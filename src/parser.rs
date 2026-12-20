@@ -4,15 +4,34 @@ use crate::diag::{Diag, Span};
 use crate::lexer::{Tok, Token};
 use std::fmt;
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Type {
     Int { signed: bool, bits: u32 },
     King,
+    Board,
+    Queen(Box<Type>),
+    Array(Box<Type>, u64),
+    Piece(String),
 }
 
 impl fmt::Display for Type {
     fn fmt(&self, f: &mut fmt::Formatter) -> fmt::Result {
-        let Type::Int { signed, bits } = self else { return f.write_str("king") };
+        let (signed, bits) = match self {
+            Type::Int { signed, bits } => (signed, bits),
+            Type::King => return f.write_str("king"),
+            Type::Board => return f.write_str("board"),
+            Type::Queen(target) => return write!(f, "queen<{target}>"),
+            Type::Piece(name) => return f.write_str(name),
+            Type::Array(..) => {
+                // `T[2][3]` is 2 rows of 3, so the outer length is written first.
+                let (mut element, mut lengths) = (self, String::new());
+                while let Type::Array(inner, length) = element {
+                    lengths += &format!("[{length}]");
+                    element = inner;
+                }
+                return write!(f, "{element}{lengths}");
+            }
+        };
         let piece = match bits {
             8 => "pawn",
             16 => "knight",
@@ -25,11 +44,27 @@ impl fmt::Display for Type {
 
 #[derive(Debug)]
 pub struct Program {
+    pub pieces: Vec<Piece>,
+    /// Every mention of a piece as a type, to check that it exists.
+    pub piece_uses: Vec<Name>,
     pub functions: Vec<Function>,
-    pub opening: Vec<Stmt>,
+    pub opening: Body,
 }
 
 #[derive(Debug)]
+pub struct Piece {
+    pub name: Name,
+    pub fields: Vec<(Type, Name)>,
+}
+
+#[derive(Debug)]
+pub struct Body {
+    pub stmts: Vec<Stmt>,
+    /// Names of variables that `&` is used on.
+    pub addressed: Vec<String>,
+}
+
+#[derive(Clone, Debug)]
 pub struct Name {
     pub text: String,
     pub span: Span,
@@ -40,7 +75,7 @@ pub struct Function {
     pub name: Name,
     pub params: Vec<(Type, Name)>,
     pub result: Option<Type>,
-    pub body: Vec<Stmt>,
+    pub body: Body,
 }
 
 #[derive(Debug)]
@@ -52,8 +87,8 @@ pub struct Stmt {
 #[derive(Debug)]
 pub enum StmtKind {
     Declare { ty: Type, name: Name, value: Expr },
-    Assign { name: Name, value: Expr },
-    Castle(Name, Name),
+    Assign { target: Expr, value: Expr },
+    Castle(Expr, Expr),
     Check { cond: Expr, then: Vec<Stmt>, otherwise: Vec<Stmt> },
     Perpetual { cond: Expr, body: Vec<Stmt> },
     Draw,
@@ -75,6 +110,17 @@ pub enum ExprKind {
     Bool(bool),
     Str(Vec<u8>),
     Var(String),
+    Square(u8),
+    Vacant,
+    Board(Vec<Expr>),
+    Array(Vec<Expr>),
+    /// `[value; length]`
+    Fill(Box<Expr>, u64),
+    Piece(Name, Vec<(Name, Expr)>),
+    Index(Box<Expr>, Box<Expr>),
+    Field(Box<Expr>, Name),
+    Deref(Box<Expr>),
+    AddressOf(Box<Expr>),
     Unary(&'static str, Box<Expr>),
     Binary(&'static str, Box<Expr>, Box<Expr>),
     Call(Name, Vec<Expr>),
@@ -98,7 +144,7 @@ fn precedence(op: &str) -> Option<u8> {
     Some(match op {
         "||" => 1,
         "&&" => 2,
-        "==" | "!=" | "<" | "<=" | ">" | ">=" => COMPARISON,
+        "==" | "!=" | "<" | "<=" | ">" | ">=" | "in" => COMPARISON,
         "|" => 4,
         "^" => 5,
         "&" => 6,
@@ -111,17 +157,20 @@ fn precedence(op: &str) -> Option<u8> {
 const COMPARISON: u8 = 3;
 
 pub fn parse(tokens: &[Token]) -> Result<Program, Diag> {
-    Parser { tokens, pos: 0, depth: 0 }.program()
+    let tokens = tokens.to_vec();
+    Parser { tokens, pos: 0, depth: 0, piece_uses: Vec::new(), addressed: Vec::new() }.program()
 }
 
 /// `tokens` always ends with `Eof`, and the parser never moves past it.
-struct Parser<'a> {
-    tokens: &'a [Token],
+struct Parser {
+    tokens: Vec<Token>,
     pos: usize,
     depth: usize,
+    piece_uses: Vec<Name>,
+    addressed: Vec<String>,
 }
 
-impl Parser<'_> {
+impl Parser {
     fn peek(&self) -> &Token {
         &self.tokens[self.pos]
     }
@@ -195,7 +244,7 @@ impl Parser<'_> {
     }
 
     fn program(&mut self) -> Result<Program, Diag> {
-        let mut functions = Vec::new();
+        let (mut pieces, mut functions) = (Vec::new(), Vec::new());
         let mut opening = None;
         loop {
             match self.word() {
@@ -208,16 +257,18 @@ impl Parser<'_> {
                     if opening.is_some() {
                         return Err(Diag::blunder(span, "a program can only have one `opening`"));
                     }
-                    opening = Some(self.block()?);
+                    opening = Some(self.body()?);
                 }
                 Some("piece") => {
-                    return Err(Diag::blunder(self.peek().span, "`piece` is not supported yet"))
+                    self.advance();
+                    pieces.push(self.piece()?);
                 }
                 _ => match opening {
                     Some(opening) if self.peek().tok == Tok::Eof => {
-                        return Ok(Program { functions, opening })
+                        let piece_uses = std::mem::take(&mut self.piece_uses);
+                        return Ok(Program { pieces, piece_uses, functions, opening });
                     }
-                    Some(_) => return Err(self.unexpected("`play` or the end of the file")),
+                    Some(_) => return Err(self.unexpected("`play`, `piece` or the end of the file")),
                     None => {
                         return Err(self
                             .unexpected("`opening`")
@@ -226,6 +277,25 @@ impl Parser<'_> {
                 },
             }
         }
+    }
+
+    fn piece(&mut self) -> Result<Piece, Diag> {
+        let name = self.name("a name for the piece")?;
+        self.expect("{")?;
+        let mut fields = Vec::new();
+        while !self.eat("}") {
+            fields.push((self.ty()?, self.name("a field name")?));
+            self.expect(";")?;
+        }
+        if fields.is_empty() {
+            return Err(Diag::blunder(name.span, "a piece needs at least one field"));
+        }
+        Ok(Piece { name, fields })
+    }
+
+    fn body(&mut self) -> Result<Body, Diag> {
+        let stmts = self.block()?;
+        Ok(Body { stmts, addressed: std::mem::take(&mut self.addressed) })
     }
 
     fn function(&mut self) -> Result<Function, Diag> {
@@ -240,11 +310,44 @@ impl Parser<'_> {
         }
         self.expect(")")?;
         let result = if self.eat("->") { Some(self.ty()?) } else { None };
-        let body = self.block()?;
+        let body = self.body()?;
         Ok(Function { name, params, result, body })
     }
 
     fn ty(&mut self) -> Result<Type, Diag> {
+        let element = self.nested(Self::element_type)?;
+        let mut lengths = Vec::new();
+        while self.eat("[") {
+            let span = self.peek().span;
+            let length = self.length()?;
+            if length == 0 {
+                return Err(Diag::blunder(span, "an array needs at least one value"));
+            }
+            lengths.push(length);
+            self.expect("]")?;
+        }
+        Ok(lengths.into_iter().rev().fold(element, |ty, n| Type::Array(Box::new(ty), n)))
+    }
+
+    fn length(&mut self) -> Result<u64, Diag> {
+        let Tok::Int(length) = self.peek().tok else {
+            return Err(self.unexpected("a length"));
+        };
+        self.advance();
+        Ok(length)
+    }
+
+    /// True at a declaration that starts with a piece's name, like `Move m` or `Move[4] list`.
+    fn at_piece_type(&self) -> bool {
+        let tok = |i: usize| self.tokens.get(self.pos + i).map(|t| &t.tok);
+        let mut i = 1;
+        while tok(i) == Some(&Tok::Punct("[")) && matches!(tok(i + 1), Some(Tok::Int(_))) {
+            i += 3;
+        }
+        self.word().is_some() && matches!(tok(i), Some(Tok::Ident(w)) if w != "in")
+    }
+
+    fn element_type(&mut self) -> Result<Type, Diag> {
         let signed = match self.word() {
             Some("king") => {
                 self.advance();
@@ -256,11 +359,28 @@ impl Parser<'_> {
                 let hint = format!("write `white {word}` (signed) or `black {word}` (unsigned)");
                 return Err(Diag::blunder(self.peek().span, "this piece needs a color").hint(hint));
             }
-            Some(word @ ("board" | "queen")) => {
-                let message = format!("`{word}` is not supported yet");
-                return Err(Diag::blunder(self.peek().span, message));
+            Some("board") => {
+                self.advance();
+                return Ok(Type::Board);
             }
-            _ => return Err(self.unexpected("a type")),
+            Some("queen") => {
+                self.advance();
+                self.expect("<")?;
+                let target = Box::new(self.ty()?);
+                if self.at(">>") {
+                    // Two closing brackets: use up the first and leave the second.
+                    self.tokens[self.pos].tok = Tok::Punct(">");
+                    self.tokens[self.pos].span.start += 1;
+                } else {
+                    self.expect(">")?;
+                }
+                return Ok(Type::Queen(target));
+            }
+            _ => {
+                let name = self.name("a type")?;
+                self.piece_uses.push(name.clone());
+                return Ok(Type::Piece(name.text));
+            }
         };
         self.advance();
         let bits = match self.word() {
@@ -316,8 +436,11 @@ impl Parser<'_> {
                 let body = self.block()?;
                 return Ok(Stmt { kind: StmtKind::Perpetual { cond, body }, span });
             }
-            "white" | "black" | "king" | "pawn" | "knight" | "bishop" | "rook" | "board"
-            | "queen" => {
+            _ if matches!(
+                word.as_str(),
+                "white" | "black" | "king" | "pawn" | "knight" | "bishop" | "rook" | "board" | "queen"
+            ) || !RESERVED.contains(&word.as_str()) && self.at_piece_type() =>
+            {
                 let ty = self.ty()?;
                 let name = self.name("a variable name")?;
                 if self.at(";") {
@@ -329,9 +452,9 @@ impl Parser<'_> {
             "castle" => {
                 self.advance();
                 self.expect("(")?;
-                let a = self.name("a variable")?;
+                let a = self.expression()?;
                 self.expect(",")?;
-                let b = self.name("a variable")?;
+                let b = self.expression()?;
                 self.expect(")")?;
                 StmtKind::Castle(a, b)
             }
@@ -360,12 +483,9 @@ impl Parser<'_> {
                 let expr = self.expression()?;
                 if !self.at("=") {
                     StmtKind::Expr(expr)
-                } else if let ExprKind::Var(text) = expr.kind {
-                    self.advance();
-                    let name = Name { text, span: expr.span };
-                    StmtKind::Assign { name, value: self.expression()? }
                 } else {
-                    return Err(Diag::blunder(expr.span, "only a variable can be assigned to"));
+                    self.advance();
+                    StmtKind::Assign { target: expr, value: self.expression()? }
                 }
             }
         };
@@ -380,10 +500,11 @@ impl Parser<'_> {
     fn binary(&mut self, min: u8) -> Result<Expr, Diag> {
         let mut left = self.nested(Self::unary)?;
         loop {
-            if self.word() == Some("in") {
-                return Err(Diag::blunder(self.peek().span, "`in` is not supported yet"));
-            }
-            let Tok::Punct(op) = self.peek().tok else { return Ok(left) };
+            let op = match self.peek().tok {
+                Tok::Punct(op) => op,
+                _ if self.word() == Some("in") => "in",
+                _ => return Ok(left),
+            };
             let Some(level) = precedence(op).filter(|p| *p >= min) else { return Ok(left) };
             let op_span = self.advance();
             if level == COMPARISON {
@@ -400,7 +521,41 @@ impl Parser<'_> {
         }
     }
 
+    /// Expressions separated by commas, up to and including `close`.
+    fn list(&mut self, close: &str) -> Result<(Vec<Expr>, usize), Diag> {
+        let mut items = Vec::new();
+        while !self.at(close) {
+            items.push(self.expression()?);
+            if !self.eat(",") {
+                break;
+            }
+        }
+        Ok((items, self.expect(close)?.end))
+    }
+
+    /// A value with its prefix operators, indexes and fields. Indexes and fields bind tighter.
     fn unary(&mut self) -> Result<Expr, Diag> {
+        let prefix = matches!(self.peek().tok, Tok::Punct("-" | "!" | "~" | "*" | "&"));
+        let mut expr = self.primary()?;
+        while !prefix {
+            let start = expr.span.start;
+            let (kind, end) = if self.eat("[") {
+                let index = self.expression()?;
+                let end = self.expect("]")?.end;
+                (ExprKind::Index(Box::new(expr), Box::new(index)), end)
+            } else if self.eat(".") {
+                let field = self.name("a field name")?;
+                let end = field.span.end;
+                (ExprKind::Field(Box::new(expr), field), end)
+            } else {
+                break;
+            };
+            expr = Expr { kind, span: Span { start, end } };
+        }
+        Ok(expr)
+    }
+
+    fn primary(&mut self) -> Result<Expr, Diag> {
         let Token { tok, span } = self.peek().clone();
         let start = span.start;
         let expr = |kind, end| Ok(Expr { kind, span: Span { start, end } });
@@ -420,7 +575,47 @@ impl Parser<'_> {
                 expr(ExprKind::Unary(op, Box::new(value)), end)
             }
             Tok::Punct(op @ ("*" | "&")) => {
-                Err(Diag::blunder(span, format!("pointers (`{op}`) are not supported yet")))
+                self.advance();
+                let value = Box::new(self.nested(Self::unary)?);
+                let end = value.span.end;
+                if op == "*" {
+                    return expr(ExprKind::Deref(value), end);
+                }
+                let mut root = &value;
+                while let ExprKind::Index(base, _) | ExprKind::Field(base, _) = &root.kind {
+                    root = base;
+                }
+                if let ExprKind::Var(name) = &root.kind {
+                    self.addressed.push(name.clone());
+                }
+                expr(ExprKind::AddressOf(value), end)
+            }
+            Tok::Punct("{") => {
+                self.advance();
+                let (squares, end) = self.list("}")?;
+                expr(ExprKind::Board(squares), end)
+            }
+            Tok::Punct("[") => {
+                self.advance();
+                if self.at("]") {
+                    return Err(self.unexpected("a value"));
+                }
+                let first = self.expression()?;
+                if self.eat(";") {
+                    let length = self.length()?;
+                    let end = self.expect("]")?.end;
+                    return expr(ExprKind::Fill(Box::new(first), length), end);
+                }
+                let mut values = vec![first];
+                let mut end = self.peek().span.end;
+                if self.eat(",") {
+                    let (rest, rest_end) = self.list("]")?;
+                    values.extend(rest);
+                    end = rest_end;
+                } else {
+                    self.expect("]")?;
+                }
+                expr(ExprKind::Array(values), end)
             }
             Tok::Punct("(") => {
                 self.advance();
@@ -433,6 +628,10 @@ impl Parser<'_> {
                     self.advance();
                     expr(ExprKind::Bool(word == "true"), span.end)
                 }
+                "vacant" => {
+                    self.advance();
+                    expr(ExprKind::Vacant, span.end)
+                }
                 "promote" | "underpromote" => {
                     self.advance();
                     let value = Box::new(self.expression()?);
@@ -444,21 +643,30 @@ impl Parser<'_> {
                     expr(ExprKind::Convert { widen: word == "promote", value, to }, end)
                 }
                 _ if is_square(&word) => {
-                    Err(Diag::blunder(span, "squares are not supported yet"))
+                    self.advance();
+                    let (file, rank) = (word.as_bytes()[0] - b'a', word.as_bytes()[1] - b'1');
+                    expr(ExprKind::Square(rank * 8 + file), span.end)
                 }
                 _ => {
                     let name = self.name("a value")?;
+                    if self.eat("{") {
+                        let mut fields = Vec::new();
+                        while !self.at("}") {
+                            let field = self.name("a field name")?;
+                            self.expect(":")?;
+                            fields.push((field, self.expression()?));
+                            if !self.eat(",") {
+                                break;
+                            }
+                        }
+                        let end = self.expect("}")?.end;
+                        self.piece_uses.push(name.clone());
+                        return expr(ExprKind::Piece(name, fields), end);
+                    }
                     if !self.eat("(") {
                         return expr(ExprKind::Var(name.text), span.end);
                     }
-                    let mut args = Vec::new();
-                    while !self.at(")") {
-                        args.push(self.expression()?);
-                        if !self.eat(",") {
-                            break;
-                        }
-                    }
-                    let end = self.expect(")")?.end;
+                    let (args, end) = self.list(")")?;
                     expr(ExprKind::Call(name, args), end)
                 }
             },

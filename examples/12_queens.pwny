@@ -1,0 +1,59 @@
+// Eight queens: place 8 queens so that none attacks another, and count every way to do it.
+
+// Squares attacked from `square` on the ranks below it.
+play attacks_below(white bishop square) -> board {
+    board attacked = {};
+    white bishop rank = square / 8;
+    white bishop file = square % 8;
+    white bishop step = 1;
+    perpetual (step <= rank) {
+        white bishop below = (rank - step) * 8;
+        attacked = attacked | {underpromote below + file to black pawn};
+        check (file - step >= 0) {
+            attacked = attacked | {underpromote below + file - step to black pawn};
+        }
+        check (file + step < 8) {
+            attacked = attacked | {underpromote below + file + step to black pawn};
+        }
+        step = step + 1;
+    }
+    checkmate attacked;
+}
+
+play show(board queens) {
+    white bishop rank = 7;
+    perpetual (rank >= 0) {
+        white bishop file = 0;
+        perpetual (file < 8) {
+            check (underpromote rank * 8 + file to black pawn in queens) { print("Q "); }
+            else { print(". "); }
+            file = file + 1;
+        }
+        print("\n");
+        rank = rank - 1;
+    }
+}
+
+// Fills the board one rank at a time.
+play solve(white bishop rank, board queens, queen<white rook> solutions) {
+    check (rank == 8) {
+        check (*solutions == 0) { show(queens); }
+        *solutions = *solutions + 1;
+        checkmate;
+    }
+    white bishop file = 0;
+    perpetual (file < 8) {
+        white bishop square = rank * 8 + file;
+        check ((attacks_below(square) & queens) == {}) {
+            solve(rank + 1, queens | {underpromote square to black pawn}, solutions);
+        }
+        file = file + 1;
+    }
+}
+
+opening {
+    white rook solutions = 0;
+    solve(0, {}, &solutions);
+    print_int(solutions);
+    print(" solutions\n");
+}

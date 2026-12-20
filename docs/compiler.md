@@ -29,6 +29,8 @@ Run `pwnyc FILE.pwny -S` to read the assembly for any program.
 
 ## Values and calls
 
+This covers values that fit in one slot. Arrays and pieces are described under Memory below.
+
 - Every variable and temporary has its own 8-byte slot on the stack. Temporaries are reused after
   each statement.
 - A slot always holds its value extended to 64 bits, by sign for white and with zeros for black.
@@ -36,6 +38,20 @@ Run `pwnyc FILE.pwny -S` to read the assembly for any program.
 - Callers push arguments right to left and remove them afterwards. Results come back in `rax`.
 - Nothing is kept in registers between instructions. This is simple but not fast; an optimizer is
   outside the first version.
+
+## Memory
+
+- An array or piece takes as many slots as its size needs, laid out inside as in C. The IR handles
+  it by address: `Load`, `Store` and `CopyMemory` do the work.
+- `place` in `src/ir.rs` finds where a value is stored, for assignment, `castle` and `&`.
+- `build` writes array and piece literals straight into their memory. Assignment builds the new
+  value separately first, so `a = [a[1], a[0]]` is safe.
+- A pointer to a small variable writes only that variable's bytes, leaving the rest of its slot
+  stale. The parser records every variable `&` is used on, and reads of those extend the value again.
+- `[value; N]` writes one element, then copies memory onto itself one element further along, so the
+  first element spreads to the rest.
+- Bounds, vacant queens and squares are checked while the program runs, unless the compiler can
+  already tell. A known bad index or square is a blunder.
 
 ## Number types
 

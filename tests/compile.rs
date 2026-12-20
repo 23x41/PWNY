@@ -47,6 +47,172 @@ fn examples() {
     win("perpetual", include_str!("../examples/05_perpetual.pwny"), "", 0);
     win("functions", include_str!("../examples/06_functions.pwny"), "3628800\n", 0);
     win("promotion", include_str!("../examples/07_promotion.pwny"), "", 44);
+    win("board", include_str!("../examples/08_board.pwny"), "center held\n", 5);
+    win("arrays", include_str!("../examples/09_arrays_pointers.pwny"), "", 10);
+    win("struct", include_str!("../examples/10_struct.pwny"), "", 16);
+}
+
+#[test]
+fn eight_queens_example() {
+    let (_, result) = play("queens", include_str!("../examples/12_queens.pwny"));
+    let text = String::from_utf8(result.unwrap().stdout).unwrap();
+    assert!(text.ends_with("\n92 solutions\n"), "{text}");
+    assert_eq!(text.matches('Q').count(), 8);
+}
+
+#[test]
+fn pointers_write_only_their_own_bytes() {
+    let source = r#"
+        play set(queen<white pawn> p, white pawn v) -> white pawn { white pawn old = *p; *p = v; checkmate old; }
+        play local(white knight n) -> white knight { queen<white knight> p = &n; *p = *p - 1; checkmate n; }
+        opening {
+            white pawn x = -1;
+            check (set(&x, 5) != -1 || x != 5) { resign "a"; }
+            check (x + set(&x, 100) != 10) { resign "order"; }
+            check (local(-32768) != 32767) { resign "param"; }
+            king k = true; queen<king> q = &k; *q = false;
+            check (k) { resign "king"; }
+            white pawn[4] a = [1, 2, 3, 4];
+            a[1] = -128;
+            check (a[0] != 1 || a[1] != -128 || a[2] != 3 || a[3] != 4) { resign "array"; }
+            Holder h = Holder { p: &a[2] };
+            queen<queen<white pawn>> pp = &h.p;
+            **pp = 9;
+            check (a[2] != 9) { resign "double"; }
+        }
+        piece Holder { queen<white pawn> p; }"#;
+    win("pointers", source, "", 0);
+}
+
+#[test]
+fn pieces_nest_copy_and_follow_c_layout() {
+    let source = r#"
+        piece Pair { black pawn tag; white bishop value; }
+        piece Box { king open; Pair[3] pairs; board squares; queen<Box> next; }
+        play total(queen<Box> b) -> white bishop {
+            white bishop sum = 0;
+            white bishop i = 0;
+            perpetual (i < 3) { sum = sum + b.pairs[i].value; i = i + 1; }
+            check (b.next != vacant) { sum = sum + total(b.next); }
+            checkmate sum;
+        }
+        opening {
+            Pair p = Pair { value: -7, tag: 255 };
+            Box a = Box { open: true, pairs: [p; 3], squares: {a1, h8}, next: vacant };
+            Box b = a;
+            b.pairs[1].value = 100;
+            b.pairs[2] = Pair { tag: 1, value: 50 };
+            a.next = &b;
+            check (total(&a) != 122) { resign "total"; }
+            check (a.pairs[1].tag != 255 || !a.open || !(h8 in a.next.squares)) { resign "fields"; }
+            castle(a.pairs[0], b.pairs[2]);
+            check (a.pairs[0].value != 50 || b.pairs[2].value != -7) { resign "castle"; }
+            p = Pair { tag: 2, value: promote p.tag to white bishop + 1 };
+            check (p.value != 256) { resign "alias"; }
+            Pair[2] row = [Pair { tag: 0, value: 0 }; 2];
+            queen<black pawn> bytes = &row[0].tag;
+            row[0].value = 0x01020304; row[1].tag = 77;
+            check (bytes[4] != 4 || bytes[7] != 1 || bytes[8] != 77) { resign "layout"; }
+        }"#;
+    win("pieces", source, "", 0);
+}
+
+#[test]
+fn arrays_of_arrays() {
+    let source = r#"opening {
+        white rook[2][3] grid = [[1, 2, 3], [4, 5, 6]];
+        black pawn i = 1;
+        castle(grid[0][2], grid[i][0]);
+        grid[0] = [grid[0][2], grid[0][1], grid[0][0]];
+        print_int(grid[0][0]); print_int(grid[0][1]); print_int(grid[0][2]); print_int(grid[1][0]);
+        white bishop[1000] many = [7; 1000];
+        checkmate many[0] + many[999] + many[500];
+    }"#;
+    win("grid", source, "4213", 21);
+}
+
+#[test]
+fn boards() {
+    let source = r#"opening {
+        black pawn s = h8;
+        board b = {a1, s, 10};
+        check (count(b) != 3 || first(b) != a1 || first(b & ~{a1}) != 10) { resign "a"; }
+        check (underpromote b to black rook != 0x8000_0000_0000_0401) { resign "bits"; }
+        check (({e2} << 8) != {e3} || ({h8} >> 63) != {a1} || ({a1, b2} ^ {a1}) != {b2}) { resign "b"; }
+        check (count(~{}) != 64 || b == {} || e4 in b || !(s in b)) { resign "c"; }
+        black rook bits = 3;
+        board back = underpromote bits to board;
+        check (back != {a1, b1}) { resign "d"; }
+    }"#;
+    win("boards", source, "", 0);
+}
+
+#[test]
+fn strings() {
+    let source = r#"
+        play length(queen<black pawn> s) -> white rook {
+            white rook n = 0;
+            perpetual (s[n] != 0) { n = n + 1; }
+            checkmate n;
+        }
+        opening {
+            queen<black pawn> s = "knight\n";
+            print(s); print(&s[2]); print_int(length(s)); print("a\0b");
+            black pawn[3] word = [104, 105, 0];
+            print(&word[0]); print("");
+        }"#;
+    win("strings", source, "knight\night\n7ahi", 0);
+}
+
+#[test]
+fn unsafe_moves_resign() {
+    for (test, body, reason) in [
+        ("over", "white bishop[3] a = [0; 3]; white rook i = 3; a[i] = 1;", "index outside the array"),
+        ("under", "white bishop[3] a = [0; 3]; white pawn i = -1; a[i] = 1;", "index outside the array"),
+        ("vacant", "queen<king> p = vacant; *p = true;", "this queen is vacant"),
+        ("vacant_print", "queen<black pawn> p = vacant; print(p);", "this queen is vacant"),
+        ("off_board", "black pawn s = 64; king k = s in {a1};", "not a square"),
+        ("off_board2", "black pawn s = 64; board b = {s};", "not a square"),
+        ("no_first", "board b = {}; black pawn s = first(b);", "no first square on an empty board"),
+    ] {
+        let result = play(test, &format!("opening {{ {body} }}")).1.unwrap();
+        let message = format!("resigns at game.pwny:1: {reason}\n");
+        assert_eq!(String::from_utf8(result.stderr).unwrap(), message);
+        assert_eq!(result.status.code(), Some(1));
+    }
+}
+
+#[test]
+fn memory_blunders() {
+    blunder("m_len", "opening { king[2] a = [true]; }", "needs 2 values, not 1");
+    blunder("m_fill", "opening { king[2] a = [true; 3]; }", "needs 2 values, not 3");
+    blunder("m_zero", "opening { king[0] a = [true]; }", "at least one value");
+    blunder("m_index", "opening { king[2] a = [true; 2]; a[2] = true; }", "index 2 is outside");
+    blunder("m_negative", "opening { king[2] a = [true; 2]; a[-1] = true; }", "index -1 is outside");
+    blunder("m_big", "opening { king[99999999999] a = [true; 99999999999]; }", "too big");
+    blunder("m_nested_big", "piece A { king[1000000] k; } piece B { A[9] a; } opening {}", "too big");
+    blunder("m_self", "piece A { B b; } piece B { A a; } opening {}", "contains itself");
+    blunder("m_unknown", "piece Move { king k; } opening { Mave m = vacant; }", "did you mean `Move`?");
+    blunder("m_field", "piece A { king open; } opening { A a = A { open: true }; a.opem = true; }", "did you mean `open`?");
+    blunder("m_missing", "piece A { king x; king y; } opening { A a = A { x: true }; }", "`y` has no value");
+    blunder("m_twice", "piece A { king x; } opening { A a = A { x: true, x: true }; }", "set twice");
+    blunder("m_param", "piece A { king x; } play f(A a) {} opening {}", "`queen<A>`");
+    blunder("m_deref", "opening { king k = true; *k = false; }", "expected a `queen`");
+    blunder("m_pointee", "opening { king k = true; queen<board> b = &k; }", "found a `queen<king>`");
+    blunder("m_vacant", "opening { king k = vacant; }", "found `vacant`");
+    blunder("m_square", "opening { board b = {64}; }", "64 is not a square");
+    blunder("m_target", "opening { 5 = 6; }", "isn't stored anywhere");
+    blunder("m_print", "opening { print(5); }", "use `print_int` for numbers");
+    blunder("m_compare", "opening { king[1] a = [true]; check (a == a) {} }", "doesn't work on a `king[1]`");
+    blunder("m_board_math", "opening { board b = {} + {}; }", "`+` doesn't work on a `board`");
+    blunder("m_untyped", "opening { [1, 2]; }", "never used");
+}
+
+#[test]
+fn returning_a_local_address_is_dubious() {
+    let source = "play f() -> queen<king> { king k = true; checkmate &k; } opening {}";
+    let (out, _) = play("dangling", source);
+    assert!(String::from_utf8(out.stderr).unwrap().contains("gone once the function ends"));
 }
 
 #[test]
@@ -232,7 +398,7 @@ fn blunders() {
     blunder("range", "opening { checkmate 2147483648; }", "does not fit in a `white bishop`");
     blunder("huge", "opening { checkmate 99999999999999999999; }", "does not fit in 64 bits");
     blunder("number", "opening { checkmate 12ab; }", "not a valid number");
-    blunder("unicode", "opening { ♞ }", "`♞` is not supported yet");
+    blunder("unicode", "opening { ♞ }", "`♞` is not part of Pwny");
     blunder("typo", "opening { white rook knights = 1; checkmate knigths; }", "did you mean `knights`?");
     blunder("typo_fn", "opening { pritn(\"x\"); }", "did you mean `print`?");
     blunder("mix", "opening { white rook a = 1; white bishop b = a; }", "`underpromote ... to white bishop`");

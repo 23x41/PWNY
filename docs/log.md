@@ -33,3 +33,17 @@ Examples 02 to 07 now compile, along with the new `11_1337.pwny` demo.
 - Misspelled variables and functions get a "did you mean" suggestion.
 - Operators are tested against Rust's results on the edge values of all 8 integer types. As one big
   program this took over 3 minutes, nearly all of it in `nasm`, so there is now one test per type.
+
+## Step 4: pointers, arrays, structs, strings, boards
+
+All 10 original examples now compile, along with the new `12_queens.pwny` demo.
+
+- Mistakes with memory resign with the file and line where they can be caught cheaply: array
+  indexes, vacant queens and squares off the board. Pointers are otherwise unchecked, because an
+  operating system needs to reach any address.
+- Pieces use C's memory layout, which hardware structures in step 8 will need.
+- Functions pass arrays and pieces by pointer, which keeps calls simple.
+- `castle` grew to swap any two stored values, such as `castle(a[i], a[j])`.
+- Additions to the first spec: `[value; N]`, shifting boards, and converting a board to its bits.
+- `count` uses the CPU's `popcnt` instruction, so programs need a CPU from about 2009 or later.
+- The queens demo finds 92 solutions, the known answer.

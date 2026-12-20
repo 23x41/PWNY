@@ -24,6 +24,18 @@ rt_write:
 .done:
     ret
 
+; print the zero-terminated string at rsi
+rt_print_at:
+    xor edx, edx
+.next:
+    cmp byte [rsi + rdx], 0
+    je .write
+    inc rdx
+    jmp .next
+.write:
+    mov edi, 1
+    jmp rt_write
+
 ; print rax as a signed number
 rt_print_int:
     sub rsp, 24
@@ -75,7 +87,7 @@ pub fn generate(module: &Module) -> String {
             let list: Vec<String> = chunk.iter().map(u8::to_string).collect();
             let _ = writeln!(asm, "    db {}", list.join(", "));
         }
-        let _ = writeln!(asm, "str_{id}_len equ $ - str_{id}");
+        let _ = writeln!(asm, "str_{id}_len equ $ - str_{id}\n    db 0");
     }
     asm.push_str("\nsection .note.GNU-stack noalloc noexec nowrite progbits\n");
     asm
@@ -142,19 +154,56 @@ impl Generator<'_> {
             Inst::Binary { op, ty, dst, a, b } => {
                 self.load("rax", *a);
                 self.load("rcx", *b);
-                self.binary(op, *ty);
+                self.binary(op, ty);
                 self.store(*dst);
             }
             Inst::Truncate { ty, dst, src } => {
                 self.load("rax", *src);
-                self.extend(*ty);
+                self.extend(ty);
                 self.store(*dst);
             }
-            Inst::Swap(a, b) => {
-                self.load("rax", Operand::Slot(*a));
-                self.load("rcx", Operand::Slot(*b));
-                self.store(*b);
-                self.line(format!("mov {}, rcx", self.address(*a)));
+            Inst::Squares { op, dst, board } => {
+                self.load("rax", *board);
+                self.line(if *op == "count" { "popcnt rax, rax" } else { "bsf rax, rax" });
+                self.store(*dst);
+            }
+            Inst::Address { dst, slot } => {
+                self.line(format!("lea rax, {}", self.address(*slot)));
+                self.store(*dst);
+            }
+            Inst::StringAddress { dst, id } => {
+                self.line(format!("lea rax, [str_{id}]"));
+                self.store(*dst);
+            }
+            Inst::Load { ty, dst, address, offset } => {
+                self.load("rcx", *address);
+                self.line(match width(ty) {
+                    (8, true) => format!("movsx rax, byte [rcx + {offset}]"),
+                    (8, false) => format!("movzx eax, byte [rcx + {offset}]"),
+                    (16, true) => format!("movsx rax, word [rcx + {offset}]"),
+                    (16, false) => format!("movzx eax, word [rcx + {offset}]"),
+                    (32, true) => format!("movsxd rax, dword [rcx + {offset}]"),
+                    (32, false) => format!("mov eax, [rcx + {offset}]"),
+                    _ => format!("mov rax, [rcx + {offset}]"),
+                });
+                self.store(*dst);
+            }
+            Inst::Store { ty, address, offset, src } => {
+                self.load("rcx", *address);
+                self.load("rax", *src);
+                let register = match width(ty).0 {
+                    8 => "al",
+                    16 => "ax",
+                    32 => "eax",
+                    _ => "rax",
+                };
+                self.line(format!("mov [rcx + {offset}], {register}"));
+            }
+            Inst::CopyMemory { dst, src, bytes } => {
+                self.load("rdi", *dst);
+                self.load("rsi", *src);
+                self.line(format!("mov ecx, {bytes}"));
+                self.line("rep movsb");
             }
             Inst::Label(label) => {
                 let _ = writeln!(self.asm, ".L{label}:");
@@ -185,6 +234,10 @@ impl Generator<'_> {
                 self.load("rax", *value);
                 self.line("call rt_print_int");
             }
+            Inst::PrintAt(address) => {
+                self.load("rsi", *address);
+                self.line("call rt_print_at");
+            }
             Inst::Return(value) => {
                 self.load("rax", *value);
                 self.line("leave");
@@ -208,11 +261,14 @@ impl Generator<'_> {
     }
 
     /// Computes `rax op rcx` into `rax`.
-    fn binary(&mut self, op: &str, ty: Type) {
-        let (signed, bits) = match ty {
-            Type::Int { signed, bits } => (signed, bits),
-            Type::King => (false, 64),
-        };
+    fn binary(&mut self, op: &str, ty: &Type) {
+        let (bits, signed) = width(ty);
+        if op == "in" {
+            self.line("bt rcx, rax");
+            self.line("setc al");
+            self.line("movzx eax, al");
+            return;
+        }
         let condition = match (op, signed) {
             ("==", _) => "e",
             ("!=", _) => "ne",
@@ -231,7 +287,7 @@ impl Generator<'_> {
         self.line("movzx eax, al");
     }
 
-    fn math(&mut self, op: &str, ty: Type, signed: bool, bits: u32) {
+    fn math(&mut self, op: &str, ty: &Type, signed: bool, bits: u32) {
         match op {
             "+" => self.line("add rax, rcx"),
             "-" => self.line("sub rax, rcx"),
@@ -280,9 +336,8 @@ impl Generator<'_> {
     }
 
     /// Wraps `rax` to the width of `ty`, then extends it back to 64 bits.
-    fn extend(&mut self, ty: Type) {
-        let Type::Int { signed, bits } = ty else { return };
-        match (bits, signed) {
+    fn extend(&mut self, ty: &Type) {
+        match width(ty) {
             (8, true) => self.line("movsx rax, al"),
             (8, false) => self.line("movzx eax, al"),
             (16, true) => self.line("movsx rax, ax"),
@@ -291,5 +346,14 @@ impl Generator<'_> {
             (32, false) => self.line("mov eax, eax"),
             _ => {}
         }
+    }
+}
+
+/// How many bits of a one-slot value are stored in memory, and whether it is signed.
+fn width(ty: &Type) -> (u32, bool) {
+    match ty {
+        Type::Int { signed, bits } => (*bits, *signed),
+        Type::King => (8, false),
+        _ => (64, false),
     }
 }

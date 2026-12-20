@@ -1,10 +1,11 @@
 //! Middlegame: check the syntax tree and lower it to a simple intermediate form.
 //!
 //! Each function becomes a flat list of instructions working on numbered 8-byte slots. A slot
-//! always holds its value extended to 64 bits according to its type.
+//! always holds its value extended to 64 bits according to its type. Arrays and pieces are laid out
+//! in memory over several slots, and an operand for one is its address.
 
 use crate::diag::{Diag, Span};
-use crate::parser::{Expr, ExprKind, Function, Name, Program, Stmt, StmtKind, Type};
+use crate::parser::{Body, Expr, ExprKind, Function, Name, Piece, Program, Stmt, StmtKind, Type};
 
 #[derive(Clone, Copy, Debug)]
 pub enum Operand {
@@ -23,13 +24,23 @@ pub enum Inst {
     Binary { op: &'static str, ty: Type, dst: usize, a: Operand, b: Operand },
     /// Cut `src` down to the width of `ty`, then extend it back to 64 bits.
     Truncate { ty: Type, dst: usize, src: Operand },
-    Swap(usize, usize),
+    /// `op` is `count` or `first`.
+    Squares { op: &'static str, dst: usize, board: Operand },
+    /// The address of a slot.
+    Address { dst: usize, slot: usize },
+    StringAddress { dst: usize, id: StrId },
+    Load { ty: Type, dst: usize, address: Operand, offset: u64 },
+    Store { ty: Type, address: Operand, offset: u64, src: Operand },
+    /// Copy bytes one at a time from the lowest address up.
+    CopyMemory { dst: Operand, src: Operand, bytes: u64 },
     Label(Label),
     Jump(Label),
     JumpIfFalse(Operand, Label),
     Call { function: String, args: Vec<Operand>, dst: usize },
     Print(StrId),
     PrintInt(Operand),
+    /// Print the zero-terminated string at this address.
+    PrintAt(Operand),
     Return(Operand),
     Exit(Operand),
     /// Print the message to stderr and exit with status 1.
@@ -55,10 +66,124 @@ pub struct Module {
 const BUILTINS: &[&str] = &["print", "print_int", "count", "first"];
 const WHITE_BISHOP: Type = Type::Int { signed: true, bits: 32 };
 const WHITE_ROOK: Type = Type::Int { signed: true, bits: 64 };
+const BLACK_ROOK: Type = Type::Int { signed: false, bits: 64 };
+const BLACK_PAWN: Type = Type::Int { signed: false, bits: 8 };
+
+/// The largest array or piece, since variables live on an 8 MiB stack.
+const MAX_SIZE: u64 = 1 << 20;
+
+fn string_type() -> Type {
+    Type::Queen(Box::new(BLACK_PAWN))
+}
+
+/// Size and alignment in bytes.
+type Layout = (u64, u64);
+
+struct PieceLayout {
+    name: String,
+    layout: Layout,
+    fields: Vec<(String, Type, u64)>,
+}
+
+/// Works out a type's layout, using `piece` for the pieces inside it.
+fn layout(
+    ty: &Type,
+    span: Span,
+    piece: &mut dyn FnMut(&str) -> Result<Layout, Diag>,
+) -> Result<Layout, Diag> {
+    Ok(match ty {
+        Type::Int { bits, .. } => (u64::from(bits / 8), u64::from(bits / 8)),
+        Type::King => (1, 1),
+        Type::Board | Type::Queen(_) => (8, 8),
+        Type::Piece(name) => piece(name)?,
+        Type::Array(element, length) => {
+            let (size, align) = layout(element, span, piece)?;
+            match size.checked_mul(*length) {
+                Some(total) if total <= MAX_SIZE => (total, align),
+                _ => return Err(too_big(ty, span)),
+            }
+        }
+    })
+}
+
+fn too_big(ty: &Type, span: Span) -> Diag {
+    Diag::blunder(span, format!("`{ty}` is too big"))
+        .hint(format!("the limit is {MAX_SIZE} bytes"))
+}
+
+/// Lays out piece `index` and any pieces inside it, adding them to `done`.
+fn lay_out_piece(
+    pieces: &[Piece],
+    index: usize,
+    busy: &mut Vec<usize>,
+    done: &mut Vec<PieceLayout>,
+) -> Result<Layout, Diag> {
+    let piece = &pieces[index];
+    if let Some(finished) = done.iter().find(|p| p.name == piece.name.text) {
+        return Ok(finished.layout);
+    }
+    if busy.contains(&index) {
+        let message = format!("`{}` contains itself", piece.name.text);
+        return Err(Diag::blunder(piece.name.span, message)
+            .hint(format!("point to it with `queen<{}>`", piece.name.text)));
+    }
+    busy.push(index);
+    let (mut size, mut align, mut fields) = (0u64, 1, Vec::<(String, Type, u64)>::new());
+    for (ty, name) in &piece.fields {
+        if fields.iter().any(|f| f.0 == name.text) {
+            return Err(Diag::blunder(name.span, format!("`{}` is already a field", name.text)));
+        }
+        let (field_size, field_align) = layout(ty, name.span, &mut |inner| {
+            let inner = pieces.iter().position(|p| p.name.text == inner).expect("checked earlier");
+            lay_out_piece(pieces, inner, busy, done)
+        })?;
+        let offset = size.next_multiple_of(field_align);
+        fields.push((name.text.clone(), ty.clone(), offset));
+        size = offset + field_size;
+        align = align.max(field_align);
+    }
+    busy.pop();
+    let layout = (size.next_multiple_of(align), align);
+    if layout.0 > MAX_SIZE {
+        return Err(too_big(&Type::Piece(piece.name.text.clone()), piece.name.span));
+    }
+    done.push(PieceLayout { name: piece.name.text.clone(), layout, fields });
+    Ok(layout)
+}
+
+/// True for types that don't fit in one slot and are handled by address.
+fn in_memory(ty: &Type) -> bool {
+    matches!(ty, Type::Array(..) | Type::Piece(_))
+}
 
 /// Checks and lowers a whole program. Also returns any warnings.
 pub fn lower(program: &Program, file: &str, source: &str) -> Result<(Module, Vec<Diag>), Diag> {
+    for (i, piece) in program.pieces.iter().enumerate() {
+        let name = &piece.name;
+        if program.pieces[..i].iter().any(|p| p.name.text == name.text) {
+            return Err(Diag::blunder(name.span, format!("`{}` is already defined", name.text)));
+        }
+    }
+    for name in &program.piece_uses {
+        if program.pieces.iter().all(|p| p.name.text != name.text) {
+            let known = program.pieces.iter().map(|p| p.name.text.as_str());
+            let diag = Diag::blunder(name.span, format!("no piece named `{}`", name.text));
+            return Err(suggest(diag, &name.text, known));
+        }
+    }
+    let mut pieces = Vec::new();
+    for index in 0..program.pieces.len() {
+        lay_out_piece(&program.pieces, index, &mut Vec::new(), &mut pieces)?;
+    }
     for (i, f) in program.functions.iter().enumerate() {
+        let params = f.params.iter().map(|(ty, name)| (ty, name));
+        for (ty, name) in params.chain(f.result.iter().map(|ty| (ty, &f.name))) {
+            if in_memory(ty) {
+                let message = format!("functions can't take or return a whole `{ty}`");
+                return Err(Diag::blunder(name.span, message)
+                    .hint(format!("pass its address as a `queen<{ty}>`")));
+            }
+        }
         let name = &f.name;
         if BUILTINS.contains(&name.text.as_str()) {
             return Err(Diag::blunder(name.span, format!("`{}` is built in", name.text)));
@@ -70,8 +195,11 @@ pub fn lower(program: &Program, file: &str, source: &str) -> Result<(Module, Vec
     let mut module = Module { functions: Vec::new(), strings: Vec::new() };
     let mut warnings = Vec::new();
     for function in program.functions.iter().map(Some).chain([None]) {
+        let body = function.map_or(&program.opening, |f| &f.body);
         let mut lowerer = Lowerer {
             all: &program.functions,
+            pieces: &pieces,
+            addressed: &body.addressed,
             function,
             file,
             source,
@@ -85,7 +213,7 @@ pub fn lower(program: &Program, file: &str, source: &str) -> Result<(Module, Vec
             next_label: 0,
             code: Vec::new(),
         };
-        lowerer.body(function.map_or(&program.opening, |f| &f.body))?;
+        lowerer.body(body)?;
         let (slots, code) = (lowerer.max_slots, lowerer.code);
         module.functions.push(Func {
             name: function.map(|f| f.name.text.clone()),
@@ -103,6 +231,13 @@ struct Var {
     slot: usize,
 }
 
+/// Somewhere a value can be read from or written to.
+#[derive(Clone, Copy)]
+enum Place {
+    Slot(usize),
+    Memory { address: Operand, offset: u64 },
+}
+
 struct Loop {
     next_turn: Label,
     end: Label,
@@ -111,6 +246,9 @@ struct Loop {
 
 struct Lowerer<'a> {
     all: &'a [Function],
+    pieces: &'a [PieceLayout],
+    /// Variables that pointers may change behind the compiler's back.
+    addressed: &'a [String],
     function: Option<&'a Function>,
     file: &'a str,
     source: &'a str,
@@ -127,11 +265,12 @@ struct Lowerer<'a> {
 }
 
 impl Lowerer<'_> {
-    fn body(&mut self, stmts: &[Stmt]) -> Result<(), Diag> {
+    fn body(&mut self, body: &Body) -> Result<(), Diag> {
         for (ty, name) in self.function.map_or(&[][..], |f| &f.params) {
-            self.declare(name, *ty)?;
+            let slot = self.slot();
+            self.declare(name, ty, slot)?;
         }
-        let ended = self.block(stmts)?;
+        let ended = self.block(&body.stmts)?;
         match self.function {
             None => self.code.push(Inst::Exit(Operand::Const(0))),
             Some(Function { result: None, .. }) => self.code.push(Inst::Return(Operand::Const(0))),
@@ -149,6 +288,35 @@ impl Lowerer<'_> {
         self.next_slot += 1;
         self.max_slots = self.max_slots.max(self.next_slot);
         self.next_slot - 1
+    }
+
+    /// Reserves memory for a value and returns the slot where it starts.
+    fn memory(&mut self, size: u64) -> usize {
+        self.next_slot += size.div_ceil(8) as usize;
+        self.max_slots = self.max_slots.max(self.next_slot);
+        // Slots count down in memory, so the last one has the lowest address.
+        self.next_slot - 1
+    }
+
+    fn layout(&self, ty: &Type, span: Span) -> Result<Layout, Diag> {
+        let pieces = self.pieces;
+        layout(ty, span, &mut |name| Ok(piece_layout(pieces, name).layout))
+    }
+
+    fn address(&mut self, slot: usize) -> Operand {
+        let dst = self.slot();
+        self.code.push(Inst::Address { dst, slot });
+        Operand::Slot(dst)
+    }
+
+    /// Resigns unless `ok` is true.
+    fn require(&mut self, ok: Operand, span: Span, reason: &str) {
+        let (bad, good) = (self.label(), self.label());
+        self.code.push(Inst::JumpIfFalse(ok, bad));
+        self.code.push(Inst::Jump(good));
+        self.code.push(Inst::Label(bad));
+        self.resign(span, reason.as_bytes());
+        self.code.push(Inst::Label(good));
     }
 
     fn label(&mut self) -> Label {
@@ -172,14 +340,13 @@ impl Lowerer<'_> {
         self.code.push(Inst::Resign(id));
     }
 
-    fn declare(&mut self, name: &Name, ty: Type) -> Result<usize, Diag> {
+    fn declare(&mut self, name: &Name, ty: &Type, slot: usize) -> Result<(), Diag> {
         if self.vars[self.scope_start..].iter().any(|v| v.name == name.text) {
             let message = format!("`{}` is already declared in this block", name.text);
             return Err(Diag::blunder(name.span, message));
         }
-        let slot = self.slot();
-        self.vars.push(Var { name: name.text.clone(), ty, slot });
-        Ok(slot)
+        self.vars.push(Var { name: name.text.clone(), ty: ty.clone(), slot });
+        Ok(())
     }
 
     fn lookup(&self, name: &str) -> Option<&Var> {
@@ -187,7 +354,7 @@ impl Lowerer<'_> {
     }
 
     fn var(&self, name: &str, span: Span) -> Result<(usize, Type), Diag> {
-        self.lookup(name).map(|v| (v.slot, v.ty)).ok_or_else(|| {
+        self.lookup(name).map(|v| (v.slot, v.ty.clone())).ok_or_else(|| {
             let known = self.vars.iter().map(|v| v.name.as_str());
             suggest(Diag::blunder(span, format!("no variable named `{name}`")), name, known)
         })
@@ -210,8 +377,11 @@ impl Lowerer<'_> {
             }
             let before = self.next_slot;
             ended |= self.statement(stmt)?;
-            // Free temporaries, but keep the slot of a newly declared variable.
-            let declared = matches!(stmt.kind, StmtKind::Declare { .. });
+            // Free temporaries, but keep the slots of a newly declared variable.
+            let declared = match &stmt.kind {
+                StmtKind::Declare { ty, .. } => self.layout(ty, stmt.span)?.0.div_ceil(8),
+                _ => 0,
+            };
             self.next_slot = before + declared as usize;
         }
         self.vars.truncate(vars);
@@ -224,29 +394,52 @@ impl Lowerer<'_> {
     fn statement(&mut self, stmt: &Stmt) -> Result<bool, Diag> {
         match &stmt.kind {
             StmtKind::Declare { ty, name, value } => {
-                let before = self.next_slot;
-                let src = self.typed(value, *ty)?;
-                self.next_slot = before;
-                let dst = self.declare(name, *ty)?;
-                self.code.push(Inst::Copy { dst, src });
+                let (size, _) = self.layout(ty, name.span)?;
+                if in_memory(ty) {
+                    let slot = self.memory(size);
+                    let address = self.address(slot);
+                    self.build(value, ty, Place::Memory { address, offset: 0 })?;
+                    self.declare(name, ty, slot)?;
+                } else {
+                    let before = self.next_slot;
+                    let src = self.typed(value, ty)?;
+                    self.next_slot = before;
+                    let dst = self.slot();
+                    self.declare(name, ty, dst)?;
+                    self.code.push(Inst::Copy { dst, src });
+                }
             }
-            StmtKind::Assign { name, value } => {
-                let (dst, ty) = self.var(&name.text, name.span)?;
-                let src = self.typed(value, ty)?;
-                self.code.push(Inst::Copy { dst, src });
+            StmtKind::Assign { target, value } => {
+                let (place, ty) = self.place(target)?;
+                let src = self.typed(value, &ty)?;
+                self.write(place, &ty, src, target.span)?;
             }
             StmtKind::Castle(a, b) => {
-                let (slot_a, ty_a) = self.var(&a.text, a.span)?;
-                let (slot_b, ty_b) = self.var(&b.text, b.span)?;
+                let (place_a, ty_a) = self.place(a)?;
+                let (place_b, ty_b) = self.place(b)?;
                 if ty_a != ty_b {
                     let message = format!("can't castle a `{ty_a}` with a `{ty_b}`");
                     return Err(Diag::blunder(b.span, message));
                 }
-                self.code.push(Inst::Swap(slot_a, slot_b));
+                let old = self.read(place_a, &ty_a);
+                let keep = if in_memory(&ty_a) {
+                    let (size, _) = self.layout(&ty_a, a.span)?;
+                    let slot = self.memory(size);
+                    let dst = self.address(slot);
+                    self.code.push(Inst::CopyMemory { dst, src: old, bytes: size });
+                    dst
+                } else {
+                    let dst = self.slot();
+                    self.code.push(Inst::Copy { dst, src: old });
+                    Operand::Slot(dst)
+                };
+                let new = self.read(place_b, &ty_b);
+                self.write(place_a, &ty_a, new, a.span)?;
+                self.write(place_b, &ty_b, keep, b.span)?;
             }
             StmtKind::Check { cond, then, otherwise } => {
                 let (no, end) = (self.label(), self.label());
-                let cond = self.typed(cond, Type::King)?;
+                let cond = self.typed(cond, &Type::King)?;
                 self.code.push(Inst::JumpIfFalse(cond, no));
                 let then_ended = self.block(then)?;
                 self.code.push(Inst::Jump(end));
@@ -259,7 +452,7 @@ impl Lowerer<'_> {
                 let (next_turn, end) = (self.label(), self.label());
                 self.code.push(Inst::Label(next_turn));
                 let forever = matches!(cond.kind, ExprKind::Bool(true));
-                let cond = self.typed(cond, Type::King)?;
+                let cond = self.typed(cond, &Type::King)?;
                 self.code.push(Inst::JumpIfFalse(cond, end));
                 self.loops.push(Loop { next_turn, end, has_draw: false });
                 self.block(body)?;
@@ -299,10 +492,18 @@ impl Lowerer<'_> {
     }
 
     fn checkmate(&mut self, value: Option<&Expr>, span: Span) -> Result<(), Diag> {
-        let result = self.function.map_or(Some(WHITE_BISHOP), |f| f.result);
+        let result = self.function.map_or(Some(WHITE_BISHOP), |f| f.result.clone());
         let value = match (value, result) {
             (Some(value), Some(ty)) => {
-                let operand = self.typed(value, ty)?;
+                let operand = self.typed(value, &ty)?;
+                if let ExprKind::AddressOf(target) = &value.kind {
+                    if matches!(target.kind, ExprKind::Var(_)) {
+                        self.warnings.push(Diag::dubious(
+                            value.span,
+                            "this variable is gone once the function ends",
+                        ));
+                    }
+                }
                 if let (None, ExprKind::Int(status @ 256..)) = (self.function, &value.kind) {
                     let message = format!(
                         "Linux keeps only 8 bits, so the exit status will be {}",
@@ -329,68 +530,157 @@ impl Lowerer<'_> {
     }
 
     /// Lowers an expression that must have type `want`.
-    fn typed(&mut self, expr: &Expr, want: Type) -> Result<Operand, Diag> {
+    fn typed(&mut self, expr: &Expr, want: &Type) -> Result<Operand, Diag> {
         let (operand, ty) = self.expr(expr, Some(want))?;
-        if ty == want {
+        if ty == *want {
             return Ok(operand);
         }
         let diag = Diag::blunder(expr.span, format!("expected a `{want}`, found a `{ty}`"));
-        Err(if widens(ty, want) {
+        Err(if widens(&ty, want) {
             diag.hint(format!("write `promote ... to {want}`"))
-        } else if narrows(ty, want) {
+        } else if narrows(&ty, want) {
             diag.hint(format!("`underpromote ... to {want}` would drop any extra bits"))
         } else {
             diag
         })
     }
 
-    /// The type an expression has by itself. `None` if it is made only of numbers.
+    /// The type an expression has by itself. `None` if it depends on context, like a number's.
     fn natural(&self, expr: &Expr) -> Option<Type> {
         match &expr.kind {
-            ExprKind::Int(_) | ExprKind::Str(_) => None,
+            ExprKind::Int(_) | ExprKind::Vacant | ExprKind::Array(_) | ExprKind::Fill(..) => None,
+            ExprKind::Str(_) => Some(string_type()),
+            ExprKind::Square(_) => Some(BLACK_PAWN),
+            ExprKind::Board(_) => Some(Type::Board),
+            ExprKind::Piece(name, _) => Some(Type::Piece(name.text.clone())),
+            ExprKind::Index(base, _) => match self.natural(base)? {
+                Type::Array(element, _) | Type::Queen(element) => Some(*element),
+                _ => None,
+            },
+            ExprKind::Field(base, field) => {
+                let mut ty = self.natural(base)?;
+                if let Type::Queen(target) = ty {
+                    ty = *target;
+                }
+                let Type::Piece(piece) = ty else { return None };
+                let fields = &piece_layout(self.pieces, &piece).fields;
+                fields.iter().find(|f| f.0 == field.text).map(|f| f.1.clone())
+            }
+            ExprKind::Deref(value) => match self.natural(value)? {
+                Type::Queen(target) => Some(*target),
+                _ => None,
+            },
+            ExprKind::AddressOf(value) => Some(Type::Queen(Box::new(self.natural(value)?))),
             ExprKind::Bool(_) | ExprKind::Unary("!", _) => Some(Type::King),
-            ExprKind::Var(name) => self.lookup(name).map(|v| v.ty),
+            ExprKind::Var(name) => self.lookup(name).map(|v| v.ty.clone()),
             ExprKind::Unary(_, value) => self.natural(value),
             ExprKind::Binary(op, a, b) => match kind(op) {
                 Kind::Compare | Kind::Logic => Some(Type::King),
                 Kind::Math => self.natural(a).or_else(|| self.natural(b)),
             },
-            ExprKind::Call(name, _) => {
-                self.all.iter().find(|f| f.name.text == name.text).and_then(|f| f.result)
+            ExprKind::Call(name, _) if matches!(name.text.as_str(), "count" | "first") => {
+                Some(BLACK_PAWN)
             }
-            ExprKind::Convert { to, .. } => Some(*to),
+            ExprKind::Call(name, _) => {
+                self.all.iter().find(|f| f.name.text == name.text).and_then(|f| f.result.clone())
+            }
+            ExprKind::Convert { to, .. } => Some(to.clone()),
         }
     }
 
     /// Lowers an expression. `want` gives numbers a type; the caller checks the one returned.
-    fn expr(&mut self, expr: &Expr, want: Option<Type>) -> Result<(Operand, Type), Diag> {
-        let number_type = want.filter(|t| *t != Type::King).unwrap_or(WHITE_ROOK);
+    fn expr(&mut self, expr: &Expr, want: Option<&Type>) -> Result<(Operand, Type), Diag> {
+        let number_type = want.filter(|t| matches!(t, Type::Int { .. })).cloned().unwrap_or(WHITE_ROOK);
         match &expr.kind {
             ExprKind::Int(value) => constant(i128::from(*value), number_type, expr.span),
             ExprKind::Bool(value) => Ok((Operand::Const(i64::from(*value)), Type::King)),
-            ExprKind::Str(_) => {
-                Err(Diag::blunder(expr.span, "strings only work in `print` and `resign` so far"))
+            ExprKind::Str(bytes) => {
+                let (dst, id) = (self.slot(), self.string(bytes.clone()));
+                self.code.push(Inst::StringAddress { dst, id });
+                Ok((Operand::Slot(dst), string_type()))
             }
-            ExprKind::Var(name) => {
-                let (slot, ty) = self.var(name, expr.span)?;
-                Ok((Operand::Slot(slot), ty))
+            ExprKind::Var(_) | ExprKind::Index(..) | ExprKind::Field(..) | ExprKind::Deref(_) => {
+                let (place, ty) = self.place(expr)?;
+                let value = self.read(place, &ty);
+                if let ExprKind::Var(name) = &expr.kind {
+                    if self.addressed.contains(name) && !in_memory(&ty) {
+                        // A pointer may have changed only the variable's own bytes, and may change
+                        // them again before this value is used.
+                        let dst = self.slot();
+                        self.code.push(Inst::Truncate { ty: ty.clone(), dst, src: value });
+                        return Ok((Operand::Slot(dst), ty));
+                    }
+                }
+                Ok((value, ty))
+            }
+            ExprKind::Square(square) => Ok((Operand::Const(i64::from(*square)), BLACK_PAWN)),
+            ExprKind::Vacant => match want {
+                Some(ty @ Type::Queen(_)) => Ok((Operand::Const(0), ty.clone())),
+                Some(ty) => {
+                    Err(Diag::blunder(expr.span, format!("expected a `{ty}`, found `vacant`")))
+                }
+                None => Err(Diag::blunder(expr.span, "`vacant` needs a `queen` type here")),
+            },
+            ExprKind::AddressOf(target) => {
+                let (place, ty) = self.place(target)?;
+                let address = match place {
+                    Place::Slot(slot) => self.address(slot),
+                    Place::Memory { address, offset: 0 } => address,
+                    Place::Memory { address, offset } => {
+                        self.binary("+", BLACK_ROOK, address, Operand::Const(offset as i64))
+                    }
+                };
+                Ok((address, Type::Queen(Box::new(ty))))
+            }
+            ExprKind::Board(squares) => {
+                let (mut fixed, mut rest) = (0u64, Vec::new());
+                for square in squares {
+                    match self.square(square)? {
+                        Operand::Const(square) => fixed |= 1 << square,
+                        square => rest.push(square),
+                    }
+                }
+                let mut board = Operand::Const(fixed as i64);
+                for square in rest {
+                    let bit = self.binary("<<", Type::Board, Operand::Const(1), square);
+                    board = self.binary("|", Type::Board, board, bit);
+                }
+                Ok((board, Type::Board))
+            }
+            ExprKind::Array(_) | ExprKind::Fill(..) | ExprKind::Piece(..) => {
+                let ty = match (self.natural(expr), want) {
+                    (Some(ty), _) => ty,
+                    (None, Some(ty @ Type::Array(..))) => ty.clone(),
+                    (None, Some(ty)) => {
+                        let message = format!("expected a `{ty}`, found an array");
+                        return Err(Diag::blunder(expr.span, message));
+                    }
+                    (None, None) => {
+                        return Err(Diag::blunder(expr.span, "an array can't be used here"))
+                    }
+                };
+                let (size, _) = self.layout(&ty, expr.span)?;
+                let slot = self.memory(size);
+                let address = self.address(slot);
+                self.build(expr, &ty, Place::Memory { address, offset: 0 })?;
+                Ok((address, ty))
             }
             ExprKind::Unary("-", value) if matches!(value.kind, ExprKind::Int(_)) => {
                 let ExprKind::Int(value) = value.kind else { unreachable!() };
                 constant(-i128::from(value), number_type, expr.span)
             }
             ExprKind::Unary("!", value) => {
-                let a = self.typed(value, Type::King)?;
+                let a = self.typed(value, &Type::King)?;
                 Ok((self.binary("==", Type::King, a, Operand::Const(0)), Type::King))
             }
             ExprKind::Unary(op, value) => {
                 let (a, ty) = self.expr(value, want)?;
-                match (ty, *op) {
+                match (&ty, *op) {
                     (Type::Int { signed: true, .. }, "-") => {
-                        Ok((self.binary("-", ty, Operand::Const(0), a), ty))
+                        Ok((self.binary("-", ty.clone(), Operand::Const(0), a), ty))
                     }
-                    (Type::Int { .. }, "~") => {
-                        Ok((self.binary("^", ty, a, Operand::Const(-1)), ty))
+                    (Type::Int { .. } | Type::Board, "~") => {
+                        Ok((self.binary("^", ty.clone(), a, Operand::Const(-1)), ty))
                     }
                     _ => Err(Diag::blunder(expr.span, format!("`{op}` doesn't work on a `{ty}`"))),
                 }
@@ -398,26 +688,32 @@ impl Lowerer<'_> {
             ExprKind::Binary(op, a, b) => match kind(op) {
                 Kind::Logic => {
                     let (dst, end) = (self.slot(), self.label());
-                    let src = self.typed(a, Type::King)?;
+                    let src = self.typed(a, &Type::King)?;
                     self.code.push(Inst::Copy { dst, src });
                     let mut test = Operand::Slot(dst);
                     if *op == "||" {
                         test = self.binary("==", Type::King, test, Operand::Const(0));
                     }
                     self.code.push(Inst::JumpIfFalse(test, end));
-                    let src = self.typed(b, Type::King)?;
+                    let src = self.typed(b, &Type::King)?;
                     self.code.push(Inst::Copy { dst, src });
                     self.code.push(Inst::Label(end));
                     Ok((Operand::Slot(dst), Type::King))
                 }
+                Kind::Compare if *op == "in" => {
+                    let square = self.square(a)?;
+                    let board = self.typed(b, &Type::Board)?;
+                    Ok((self.binary("in", Type::Board, square, board), Type::King))
+                }
                 Kind::Compare => {
                     let ty =
                         self.natural(a).or_else(|| self.natural(b)).unwrap_or(WHITE_ROOK);
-                    if ty == Type::King && !matches!(*op, "==" | "!=") {
-                        let message = format!("`{op}` doesn't work on a `king`");
+                    let equality = matches!(*op, "==" | "!=");
+                    if in_memory(&ty) || !equality && !matches!(ty, Type::Int { .. }) {
+                        let message = format!("`{op}` doesn't work on a `{ty}`");
                         return Err(Diag::blunder(expr.span, message));
                     }
-                    let (a, b) = (self.typed(a, ty)?, self.typed(b, ty)?);
+                    let (a, b) = (self.typed(a, &ty)?, self.typed(b, &ty)?);
                     Ok((self.binary(op, ty, a, b), Type::King))
                 }
                 Kind::Math => {
@@ -425,20 +721,22 @@ impl Lowerer<'_> {
                         .natural(a)
                         .or_else(|| self.natural(b))
                         .unwrap_or(number_type);
-                    if ty == Type::King {
-                        let message = format!("`{op}` doesn't work on a `king`");
+                    let shift = matches!(*op, "<<" | ">>");
+                    let works = match ty {
+                        Type::Int { .. } => true,
+                        Type::Board => shift || matches!(*op, "|" | "&" | "^"),
+                        _ => false,
+                    };
+                    if !works {
+                        let message = format!("`{op}` doesn't work on a `{ty}`");
                         return Err(Diag::blunder(expr.span, message));
                     }
-                    let (a, b) = (self.typed(a, ty)?, self.typed(b, ty)?);
+                    let right = if shift && ty == Type::Board { &BLACK_PAWN } else { &ty };
+                    let (a, b) = (self.typed(a, &ty)?, self.typed(b, right)?);
                     if matches!(*op, "/" | "%") {
-                        let (zero, ok) = (self.label(), self.label());
-                        self.code.push(Inst::JumpIfFalse(b, zero));
-                        self.code.push(Inst::Jump(ok));
-                        self.code.push(Inst::Label(zero));
-                        self.resign(expr.span, b"division by zero");
-                        self.code.push(Inst::Label(ok));
+                        self.require(b, expr.span, "division by zero");
                     }
-                    Ok((self.binary(op, ty, a, b), ty))
+                    Ok((self.binary(op, ty.clone(), a, b), ty))
                 }
             },
             ExprKind::Call(name, args) => match self.call(name, args)? {
@@ -450,32 +748,232 @@ impl Lowerer<'_> {
             ExprKind::Convert { widen, value, to } => {
                 let (src, from) = self.expr(value, None)?;
                 if *widen {
-                    if !widens(from, *to) {
+                    if !widens(&from, to) {
                         let diag = Diag::blunder(
                             expr.span,
                             format!("a `{from}` can't be promoted to a `{to}`"),
                         );
-                        return Err(if narrows(from, *to) {
+                        return Err(if narrows(&from, to) {
                             diag.hint("use `underpromote`, which may change the value")
                         } else {
                             diag
                         });
                     }
                     // Slots are already extended to 64 bits, so there is nothing to do.
-                    return Ok((src, *to));
+                    return Ok((src, to.clone()));
                 }
-                if !narrows(from, *to) {
+                if !narrows(&from, to) {
                     let diag = Diag::blunder(
                         expr.span,
                         format!("a `{from}` can't be underpromoted to a `{to}`"),
                     );
-                    return Err(if widens(from, *to) { diag.hint("use `promote`") } else { diag });
+                    return Err(if widens(&from, to) { diag.hint("use `promote`") } else { diag });
                 }
                 let dst = self.slot();
-                self.code.push(Inst::Truncate { ty: *to, dst, src });
-                Ok((Operand::Slot(dst), *to))
+                self.code.push(Inst::Truncate { ty: to.clone(), dst, src });
+                Ok((Operand::Slot(dst), to.clone()))
             }
         }
+    }
+
+    /// Lowers a square, checking that it is on the board.
+    fn square(&mut self, expr: &Expr) -> Result<Operand, Diag> {
+        let square = self.typed(expr, &BLACK_PAWN)?;
+        match square {
+            Operand::Const(0..=63) => {}
+            Operand::Const(value) => {
+                let message = format!("{value} is not a square");
+                return Err(Diag::blunder(expr.span, message).hint("squares are 0 to 63"));
+            }
+            Operand::Slot(_) => {
+                let ok = self.binary("<", BLACK_PAWN, square, Operand::Const(64));
+                self.require(ok, expr.span, "not a square");
+            }
+        }
+        Ok(square)
+    }
+
+    /// Finds where an expression's value is stored.
+    fn place(&mut self, expr: &Expr) -> Result<(Place, Type), Diag> {
+        match &expr.kind {
+            ExprKind::Var(name) => {
+                let (slot, ty) = self.var(name, expr.span)?;
+                if !in_memory(&ty) {
+                    return Ok((Place::Slot(slot), ty));
+                }
+                Ok((Place::Memory { address: self.address(slot), offset: 0 }, ty))
+            }
+            ExprKind::Deref(pointer) => self.target(pointer),
+            ExprKind::Field(base, field) => {
+                let (place, ty) = self.base(base)?;
+                let (Place::Memory { address, offset }, Type::Piece(piece)) = (place, &ty) else {
+                    let message = format!("a `{ty}` has no fields");
+                    return Err(Diag::blunder(field.span, message));
+                };
+                let fields = &piece_layout(self.pieces, piece).fields;
+                let Some((_, field_ty, at)) = fields.iter().find(|f| f.0 == field.text) else {
+                    let message = format!("`{piece}` has no field named `{}`", field.text);
+                    let known = fields.iter().map(|f| f.0.as_str());
+                    return Err(suggest(Diag::blunder(field.span, message), &field.text, known));
+                };
+                Ok((Place::Memory { address, offset: offset + at }, field_ty.clone()))
+            }
+            ExprKind::Index(base, index) => {
+                let pointer = matches!(self.natural(base), Some(Type::Queen(_)));
+                let (place, ty) = self.base(base)?;
+                let (element, length) = match ty {
+                    _ if pointer => (ty, None),
+                    Type::Array(element, length) => (*element, Some(length)),
+                    _ => {
+                        let message = format!("a `{ty}` can't be indexed");
+                        return Err(Diag::blunder(base.span, message));
+                    }
+                };
+                let Place::Memory { address, offset } = place else {
+                    unreachable!("arrays and pointer targets are in memory")
+                };
+                let (index_value, index_ty) = self.expr(index, None)?;
+                if !matches!(index_ty, Type::Int { .. }) {
+                    let message = format!("an index must be a number, not a `{index_ty}`");
+                    return Err(Diag::blunder(index.span, message));
+                }
+                let (size, _) = self.layout(&element, expr.span)?;
+                if let Some(length) = length {
+                    match index_value {
+                        // Negative numbers become huge here, so one comparison covers both ends.
+                        Operand::Const(i) if i as u64 >= length => {
+                            let message = format!("index {i} is outside the array");
+                            return Err(Diag::blunder(index.span, message)
+                                .hint(format!("its indexes are 0 to {}", length - 1)));
+                        }
+                        Operand::Const(i) => {
+                            let offset = offset + i as u64 * size;
+                            return Ok((Place::Memory { address, offset }, element));
+                        }
+                        Operand::Slot(_) => {
+                            let length = Operand::Const(length as i64);
+                            let ok = self.binary("<", BLACK_ROOK, index_value, length);
+                            self.require(ok, index.span, "index outside the array");
+                        }
+                    }
+                }
+                let size = Operand::Const(size as i64);
+                let distance = self.binary("*", BLACK_ROOK, index_value, size);
+                let address = self.binary("+", BLACK_ROOK, address, distance);
+                Ok((Place::Memory { address, offset }, element))
+            }
+            _ => Err(Diag::blunder(expr.span, "this value isn't stored anywhere")
+                .hint("use a variable, an array element, a field or `*pointer`")),
+        }
+    }
+
+    /// The place before a `.` or `[`. Pointers are followed automatically.
+    fn base(&mut self, expr: &Expr) -> Result<(Place, Type), Diag> {
+        match self.natural(expr) {
+            Some(Type::Queen(_)) => self.target(expr),
+            _ => self.place(expr),
+        }
+    }
+
+    /// The place a pointer points to.
+    fn target(&mut self, pointer: &Expr) -> Result<(Place, Type), Diag> {
+        let (address, ty) = self.expr(pointer, None)?;
+        let Type::Queen(target) = ty else {
+            let message = format!("expected a `queen`, found a `{ty}`");
+            return Err(Diag::blunder(pointer.span, message));
+        };
+        self.require(address, pointer.span, "this queen is vacant");
+        Ok((Place::Memory { address, offset: 0 }, *target))
+    }
+
+    /// Reads a value. For arrays and pieces this is its address.
+    fn read(&mut self, place: Place, ty: &Type) -> Operand {
+        match place {
+            Place::Slot(slot) => Operand::Slot(slot),
+            Place::Memory { address, offset: 0 } if in_memory(ty) => address,
+            Place::Memory { address, offset } if in_memory(ty) => {
+                self.binary("+", BLACK_ROOK, address, Operand::Const(offset as i64))
+            }
+            Place::Memory { address, offset } => {
+                let dst = self.slot();
+                self.code.push(Inst::Load { ty: ty.clone(), dst, address, offset });
+                Operand::Slot(dst)
+            }
+        }
+    }
+
+    fn write(&mut self, place: Place, ty: &Type, src: Operand, span: Span) -> Result<(), Diag> {
+        match place {
+            Place::Slot(dst) => self.code.push(Inst::Copy { dst, src }),
+            Place::Memory { .. } if in_memory(ty) => {
+                let dst = self.read(place, ty);
+                let (bytes, _) = self.layout(ty, span)?;
+                self.code.push(Inst::CopyMemory { dst, src, bytes });
+            }
+            Place::Memory { address, offset } => {
+                self.code.push(Inst::Store { ty: ty.clone(), address, offset, src });
+            }
+        }
+        Ok(())
+    }
+
+    /// Writes the value of `expr` to new memory, building arrays and pieces in place.
+    fn build(&mut self, expr: &Expr, ty: &Type, place: Place) -> Result<(), Diag> {
+        let Place::Memory { address, offset } = place else {
+            unreachable!("only memory is built in place")
+        };
+        let at = |distance: u64| Place::Memory { address, offset: offset + distance };
+        match (&expr.kind, ty) {
+            (ExprKind::Array(values), Type::Array(element, length)) => {
+                if values.len() as u64 != *length {
+                    return Err(wrong_length(expr.span, *length, values.len() as u64));
+                }
+                let (size, _) = self.layout(element, expr.span)?;
+                for (i, value) in values.iter().enumerate() {
+                    self.build(value, element, at(i as u64 * size))?;
+                }
+            }
+            (ExprKind::Fill(value, count), Type::Array(element, length)) => {
+                if count != length {
+                    return Err(wrong_length(expr.span, *length, *count));
+                }
+                self.build(value, element, place)?;
+                // Each byte is copied from one element earlier, so the first one spreads forward.
+                let (size, _) = self.layout(element, expr.span)?;
+                let src = self.read(place, ty);
+                let dst = self.read(at(size), ty);
+                self.code.push(Inst::CopyMemory { dst, src, bytes: size * (length - 1) });
+            }
+            (ExprKind::Piece(name, values), Type::Piece(wanted)) if name.text == *wanted => {
+                let pieces = self.pieces;
+                let fields = &piece_layout(pieces, wanted).fields;
+                for (i, (field, value)) in values.iter().enumerate() {
+                    if values[..i].iter().any(|(earlier, _)| earlier.text == field.text) {
+                        let message = format!("`{}` is set twice", field.text);
+                        return Err(Diag::blunder(field.span, message));
+                    }
+                    let Some((_, field_ty, distance)) = fields.iter().find(|f| f.0 == field.text)
+                    else {
+                        let message = format!("`{wanted}` has no field named `{}`", field.text);
+                        let known = fields.iter().map(|f| f.0.as_str());
+                        let diag = Diag::blunder(field.span, message);
+                        return Err(suggest(diag, &field.text, known));
+                    };
+                    self.build(value, field_ty, at(*distance))?;
+                }
+                let missing = fields.iter().find(|f| values.iter().all(|(v, _)| v.text != f.0));
+                if let Some((missing, ..)) = missing {
+                    let message = format!("`{missing}` has no value");
+                    return Err(Diag::blunder(name.span, message)
+                        .hint(format!("set every field of `{wanted}`")));
+                }
+            }
+            _ => {
+                let src = self.typed(expr, ty)?;
+                self.write(place, ty, src, expr.span)?;
+            }
+        }
+        Ok(())
     }
 
     fn binary(&mut self, op: &'static str, ty: Type, a: Operand, b: Operand) -> Operand {
@@ -497,41 +995,66 @@ impl Lowerer<'_> {
         match name.text.as_str() {
             "print" => {
                 count(1)?;
-                let ExprKind::Str(bytes) = &args[0].kind else {
-                    return Err(Diag::blunder(args[0].span, "`print` needs a string in quotes")
-                        .hint("use `print_int` for numbers"));
-                };
-                let id = self.string(bytes.clone());
-                self.code.push(Inst::Print(id));
+                if let ExprKind::Str(bytes) = &args[0].kind {
+                    // Stop at a zero byte, as printing through a pointer does.
+                    let text = bytes.split(|b| *b == 0).next().unwrap_or_default();
+                    let id = self.string(text.to_vec());
+                    self.code.push(Inst::Print(id));
+                    return Ok(None);
+                }
+                if matches!(self.natural(&args[0]), None | Some(Type::Int { .. })) {
+                    if let Ok((_, Type::Int { .. })) = self.expr(&args[0], None) {
+                        return Err(Diag::blunder(args[0].span, "`print` needs a string")
+                            .hint("use `print_int` for numbers"));
+                    }
+                }
+                let text = self.typed(&args[0], &string_type())?;
+                self.require(text, args[0].span, "this queen is vacant");
+                self.code.push(Inst::PrintAt(text));
                 return Ok(None);
             }
             "print_int" => {
                 count(1)?;
-                let value = self.typed(&args[0], WHITE_ROOK)?;
+                let value = self.typed(&args[0], &WHITE_ROOK)?;
                 self.code.push(Inst::PrintInt(value));
                 return Ok(None);
             }
             "count" | "first" => {
-                let message = format!("`{}` is not supported yet", name.text);
-                return Err(Diag::blunder(name.span, message));
+                count(1)?;
+                let board = self.typed(&args[0], &Type::Board)?;
+                let op = if name.text == "count" { "count" } else { "first" };
+                if op == "first" {
+                    self.require(board, name.span, "no first square on an empty board");
+                }
+                let dst = self.slot();
+                self.code.push(Inst::Squares { op, dst, board });
+                return Ok(Some((Operand::Slot(dst), BLACK_PAWN)));
             }
             _ => {}
         }
         let all = self.all;
         let Some(function) = all.iter().find(|f| f.name.text == name.text) else {
-            let known = all.iter().map(|f| f.name.text.as_str()).chain(BUILTINS[..2].iter().copied());
+            let known = all.iter().map(|f| f.name.text.as_str()).chain(BUILTINS.iter().copied());
             let diag = Diag::blunder(name.span, format!("no function named `{}`", name.text));
             return Err(suggest(diag, &name.text, known));
         };
         count(function.params.len())?;
         let mut operands = Vec::new();
         for (arg, (ty, _)) in args.iter().zip(&function.params) {
-            operands.push(self.typed(arg, *ty)?);
+            operands.push(self.typed(arg, ty)?);
         }
         let dst = self.slot();
         self.code.push(Inst::Call { function: name.text.clone(), args: operands, dst });
-        Ok(function.result.map(|ty| (Operand::Slot(dst), ty)))
+        Ok(function.result.clone().map(|ty| (Operand::Slot(dst), ty)))
     }
+}
+
+fn piece_layout<'a>(pieces: &'a [PieceLayout], name: &str) -> &'a PieceLayout {
+    pieces.iter().find(|p| p.name == name).expect("piece names are checked first")
+}
+
+fn wrong_length(span: Span, want: u64, found: u64) -> Diag {
+    Diag::blunder(span, format!("this array needs {want} values, not {found}"))
 }
 
 enum Kind {
@@ -543,25 +1066,26 @@ enum Kind {
 fn kind(op: &str) -> Kind {
     match op {
         "&&" | "||" => Kind::Logic,
-        "==" | "!=" | "<" | "<=" | ">" | ">=" => Kind::Compare,
+        "==" | "!=" | "<" | "<=" | ">" | ">=" | "in" => Kind::Compare,
         _ => Kind::Math,
     }
 }
 
 /// True if every value of `from` fits in the larger type `to`.
-fn widens(from: Type, to: Type) -> bool {
+fn widens(from: &Type, to: &Type) -> bool {
     match (from, to) {
         (Type::Int { signed: s1, bits: b1 }, Type::Int { signed: s2, bits: b2 }) => {
-            b1 < b2 && (s1 == s2 || s2)
+            b1 < b2 && (s1 == s2 || *s2)
         }
         _ => false,
     }
 }
 
-/// True for a smaller type, or the other color at the same size.
-fn narrows(from: Type, to: Type) -> bool {
+/// True for a smaller type, the other color at the same size, or a board to or from its bits.
+fn narrows(from: &Type, to: &Type) -> bool {
     match (from, to) {
         (Type::Int { bits: b1, .. }, Type::Int { bits: b2, .. }) => b2 <= b1 && from != to,
+        (Type::Board, bits) | (bits, Type::Board) => *bits == BLACK_ROOK,
         _ => false,
     }
 }

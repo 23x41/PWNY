@@ -32,7 +32,7 @@ pub struct Token {
 /// Longer symbols come first so that `<=` is not read as `<` then `=`.
 const PUNCT: &[&str] = &[
     "->", "&&", "||", "==", "!=", "<=", ">=", "<<", ">>", "{", "}", "(", ")", ";", ",", "=", "<",
-    ">", "+", "-", "*", "/", "%", "&", "|", "^", "~", "!",
+    ">", "+", "[", "]", ".", ":", "-", "*", "/", "%", "&", "|", "^", "~", "!",
 ];
 
 pub fn lex(source: &str) -> Result<Vec<Token>, Diag> {
@@ -69,7 +69,7 @@ pub fn lex(source: &str) -> Result<Vec<Token>, Diag> {
             Tok::Punct(punct)
         } else {
             let span = Span { start, end: pos + c.len_utf8() };
-            return Err(Diag::blunder(span, format!("`{c}` is not supported yet")));
+            return Err(Diag::blunder(span, format!("`{c}` is not part of Pwny")));
         };
         tokens.push(Token { tok, span: Span { start, end: pos } });
     }

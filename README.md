@@ -20,15 +20,25 @@ opening {                                      // the program starts here
 - **`pwnyc`** is the compiler, written in Rust with no dependencies. It generates its own x86-64
   assembly.
 
+And `board` at work:
+
+```
+opening {
+    board center = {d4, e4, d5, e5};
+    board pawns = {e4, d2};
+    check (e4 in center & pawns) { print("center held\n"); }
+}
+```
+
 ## Status
 
-Steps 1 to 3 are done. `pwnyc` compiles real programs with variables, math, conditions, loops,
-functions and basic printing. Pointers, arrays, structs and `board` come next.
+Steps 1 to 4 are done. `pwnyc` compiles programs with variables, math, conditions, loops,
+functions, pointers, arrays, structs, strings and the built-in `board` type.
 
 - [x] 1. Language spec and example programs
 - [x] 2. Smallest program through every compiler stage
 - [x] 3. Variables, math, `check`/else, loops, functions, basic printing
-- [ ] 4. Pointers, arrays, structs, strings, `board`
+- [x] 4. Pointers, arrays, structs, strings, `board`
 - [ ] 5. Better error messages and a wider test suite
 - [ ] 6. Chess move generator in Pwny: 4,865,609 positions at depth 5 from the start
 - [ ] 7. Bare-metal mode: no runtime, inline assembly, hardware memory access
@@ -36,7 +46,7 @@ functions and basic printing. Pointers, arrays, structs and `board` come next.
 
 ## Quick start
 
-You need x86-64 Linux, Rust 1.82 or newer, `nasm`, and `ld` (from binutils).
+You need x86-64 Linux (any CPU from about 2009 on), Rust 1.82 or newer, `nasm`, and `ld` (from binutils).
 
 ```
 cargo run -- examples/01_mate.pwny -o mate
@@ -49,6 +59,13 @@ For the 1337 demo, a Mandelbrot set drawn with whole numbers only:
 ```
 cargo run -- examples/11_1337.pwny -o leet
 ./leet
+```
+
+For eight queens, solved with `board`:
+
+```
+cargo run -- examples/12_queens.pwny -o queens
+./queens
 ```
 
 ## Using `pwnyc`
@@ -65,8 +82,8 @@ suggests a fix.
 
 ## Examples
 
-Examples 01 to 07 and `11_1337.pwny` compile today. Examples 08 to 10 show the planned design and
-will start working in step 4.
+All 12 programs in `examples/` compile and run. They start with the smallest program and add one
+idea at a time; `11_1337.pwny` and `12_queens.pwny` are bigger demos.
 
 ## Documentation
 
