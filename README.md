@@ -32,16 +32,17 @@ opening {
 
 ## Status
 
-Steps 1 to 5 are done. `pwnyc` compiles programs with variables, math, conditions, loops,
+Steps 1 to 6 are done. `pwnyc` compiles programs with variables, math, conditions, loops,
 functions, pointers, arrays, structs, strings and the built-in `board` type, and reports every
-mistake it finds in one go. Next is a chess move generator written in Pwny.
+mistake it finds in one go. A complete chess move generator written in Pwny gets every published
+count right. Next is bare-metal mode, for programs that run without Linux.
 
 - [x] 1. Language spec and example programs
 - [x] 2. Smallest program through every compiler stage
 - [x] 3. Variables, math, `check`/else, loops, functions, basic printing
 - [x] 4. Pointers, arrays, structs, strings, `board`
 - [x] 5. Better error messages and a wider test suite
-- [ ] 6. Chess move generator in Pwny: 4,865,609 positions at depth 5 from the start
+- [x] 6. Chess move generator in Pwny: 4,865,609 positions at depth 5 from the start
 - [ ] 7. Bare-metal mode: no runtime, inline assembly, hardware memory access
 - [ ] 8. The operating system
 
@@ -68,6 +69,16 @@ For eight queens, solved with `board`:
 cargo run -- examples/12_queens.pwny -o queens
 ./queens
 ```
+
+For the chess move generator, which checks itself against published counts:
+
+```
+cargo run -- examples/13_perft.pwny -o perft
+./perft
+```
+
+It ends with `start, depth 5: 4865609`: every possible way to play the first five moves (counting
+each side's move as one). All the counts together take about 2 seconds.
 
 ## Using `pwnyc`
 
@@ -101,8 +112,9 @@ Messages are in color in a terminal. Set `NO_COLOR` to turn that off.
 
 ## Examples
 
-All 12 programs in `examples/` compile and run. They start with the smallest program and add one
-idea at a time; `11_1337.pwny` and `12_queens.pwny` are bigger demos.
+All 13 programs in `examples/` compile and run. They start with the smallest program and add one
+idea at a time; `11_1337.pwny`, `12_queens.pwny` and
+`13_perft.pwny` are bigger demos.
 
 ## Documentation
 

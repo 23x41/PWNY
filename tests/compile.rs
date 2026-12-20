@@ -61,6 +61,33 @@ fn eight_queens_example() {
 }
 
 #[test]
+fn move_generator_counts_are_right() {
+    win("perft", include_str!("../examples/13_perft.pwny"), "\
+start, depth 1: 20
+start, depth 2: 400
+start, depth 3: 8902
+start, depth 4: 197281
+castling, depth 3: 97862
+en passant, depth 4: 43238
+promotion, depth 3: 9467
+pins, depth 3: 62379
+start, depth 5: 4865609
+", 0);
+}
+
+/// The counts only mean something if breaking a rule of chess changes them.
+#[test]
+fn move_generator_notices_a_broken_rule() {
+    let source = include_str!("../examples/13_perft.pwny");
+    let rule = "check (kind == 0 && to == p.passant) {";
+    assert_eq!(source.matches(rule).count(), 1);
+    let broken = source.replace(rule, "check (kind == 9 && to == p.passant) {");
+    let result = play("perft_broken", &broken).1.unwrap();
+    assert_eq!(result.status.code(), Some(1));
+    assert!(String::from_utf8(result.stderr).unwrap().ends_with("wrong count\n"));
+}
+
+#[test]
 fn pointers_write_only_their_own_bytes() {
     let source = r#"
         play set(queen<white pawn> p, white pawn v) -> white pawn { white pawn old = *p; *p = v; checkmate old; }

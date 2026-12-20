@@ -57,3 +57,19 @@ All 10 original examples now compile, along with the new `12_queens.pwny` demo.
 - The compiler is now a library with a small command around it, so tests can call it directly.
 - Random testing compiles 20,000 damaged programs on every test run. It found no crashes, including
   in a one-time run of 200,000.
+
+## Step 6: chess move generator
+
+`examples/13_perft.pwny` knows every rule that decides which moves are legal, including castling, en
+passant and promotion. It counts positions from the start (4,865,609 at depth 5) and from four
+well-known positions picked to expose mistakes. All nine counts match the published numbers.
+
+- It needed no changes to the compiler or the language.
+- A position is a piece made of `board` fields. A move copies the position, so nothing is undone.
+- Castling rights are stored as the set of rooks that may still castle, so any move from or to a
+  rook's square removes the right with one operation.
+- Speed: all nine counts took 1.6 seconds in total, without an optimizer.
+- A test breaks the en passant rule on purpose and checks that the counts notice.
+- Writing it showed what the language lacks: named constants (the sets for the a and h files are
+  repeated), character literals (letters in FEN are written as numbers), and reading input or
+  command-line arguments.
