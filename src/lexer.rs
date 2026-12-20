@@ -6,9 +6,8 @@ use crate::diag::{Diag, Span};
 pub enum Tok {
     Ident(String),
     Int(u64),
-    LBrace,
-    RBrace,
-    Semi,
+    Str(Vec<u8>),
+    Punct(&'static str),
     Eof,
 }
 
@@ -17,9 +16,8 @@ impl Tok {
         match self {
             Tok::Ident(name) => format!("`{name}`"),
             Tok::Int(value) => format!("`{value}`"),
-            Tok::LBrace => "`{`".into(),
-            Tok::RBrace => "`}`".into(),
-            Tok::Semi => "`;`".into(),
+            Tok::Str(_) => "a string".into(),
+            Tok::Punct(text) => format!("`{text}`"),
             Tok::Eof => "the end of the file".into(),
         }
     }
@@ -30,6 +28,12 @@ pub struct Token {
     pub tok: Tok,
     pub span: Span,
 }
+
+/// Longer symbols come first so that `<=` is not read as `<` then `=`.
+const PUNCT: &[&str] = &[
+    "->", "&&", "||", "==", "!=", "<=", ">=", "<<", ">>", "{", "}", "(", ")", ";", ",", "=", "<",
+    ">", "+", "-", "*", "/", "%", "&", "|", "^", "~", "!",
+];
 
 pub fn lex(source: &str) -> Result<Vec<Token>, Diag> {
     let mut tokens = Vec::new();
@@ -56,22 +60,51 @@ pub fn lex(source: &str) -> Result<Vec<Token>, Diag> {
             } else {
                 Tok::Ident(word.to_string())
             }
+        } else if c == '"' {
+            let (bytes, len) = string(rest, start)?;
+            pos += len;
+            Tok::Str(bytes)
+        } else if let Some(punct) = PUNCT.iter().find(|p| rest.starts_with(**p)) {
+            pos += punct.len();
+            Tok::Punct(punct)
         } else {
-            pos += c.len_utf8();
-            match c {
-                '{' => Tok::LBrace,
-                '}' => Tok::RBrace,
-                ';' => Tok::Semi,
-                _ => {
-                    let span = Span { start, end: pos };
-                    return Err(Diag::blunder(span, format!("`{c}` is not supported yet")));
-                }
-            }
+            let span = Span { start, end: pos + c.len_utf8() };
+            return Err(Diag::blunder(span, format!("`{c}` is not supported yet")));
         };
         tokens.push(Token { tok, span: Span { start, end: pos } });
     }
     tokens.push(Token { tok: Tok::Eof, span: Span { start: pos, end: pos } });
     Ok(tokens)
+}
+
+/// Reads the string literal that `text` starts with. Returns its bytes and its length in the source.
+fn string(text: &str, start: usize) -> Result<(Vec<u8>, usize), Diag> {
+    let mut bytes = Vec::new();
+    let mut chars = text.char_indices().skip(1);
+    while let Some((i, c)) = chars.next() {
+        match c {
+            '"' => return Ok((bytes, i + 1)),
+            '\n' => break,
+            '\\' => {
+                let Some((j, escape)) = chars.next() else { break };
+                bytes.push(match escape {
+                    'n' => b'\n',
+                    't' => b'\t',
+                    '0' => 0,
+                    '\\' => b'\\',
+                    '"' => b'"',
+                    _ => {
+                        let span = Span { start: start + i, end: start + j + escape.len_utf8() };
+                        return Err(Diag::blunder(span, "unknown escape in string")
+                            .hint("the escapes are \\n \\t \\\\ \\\" \\0"));
+                    }
+                });
+            }
+            _ => bytes.extend_from_slice(c.encode_utf8(&mut [0; 4]).as_bytes()),
+        }
+    }
+    let span = Span { start, end: start + 1 };
+    Err(Diag::blunder(span, "this string is never closed").hint("add `\"` on the same line"))
 }
 
 fn integer(word: &str, span: Span) -> Result<u64, Diag> {

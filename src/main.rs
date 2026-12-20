@@ -23,7 +23,14 @@ fn main() -> ExitCode {
         println!("{USAGE}");
         return ExitCode::SUCCESS;
     }
-    match options().and_then(|o| run(&o)) {
+    // Long expressions make deep syntax trees, so compile with a roomy stack.
+    let compile = || options().and_then(|o| run(&o));
+    let result = std::thread::Builder::new()
+        .stack_size(256 << 20)
+        .spawn(compile)
+        .map_err(|e| format!("could not start the compiler: {e}"))
+        .and_then(|t| t.join().unwrap_or_else(|_| Err("pwnyc crashed: this is a bug".into())));
+    match result {
         Ok(()) => ExitCode::SUCCESS,
         Err(message) => {
             eprintln!("{}", message.trim_end());
@@ -64,14 +71,16 @@ fn options() -> Result<Options, String> {
 fn run(options: &Options) -> Result<(), String> {
     let name = options.input.display().to_string();
     let source = fs::read_to_string(&options.input).map_err(|e| format!("{name}: {e}"))?;
-    let (code, warnings) = lexer::lex(&source)
+    // Only the file's own name goes into the program, not where it was on this computer.
+    let file = options.input.file_name().unwrap_or_default().to_string_lossy();
+    let (module, warnings) = lexer::lex(&source)
         .and_then(|tokens| parser::parse(&tokens))
-        .and_then(|program| ir::lower(&program))
+        .and_then(|program| ir::lower(&program, &file, &source))
         .map_err(|diag| diag.render(&name, &source))?;
     for warning in warnings {
         eprint!("{}", warning.render(&name, &source));
     }
-    let asm = codegen::generate(&code);
+    let asm = codegen::generate(&module);
     if options.assembly_only {
         return write(&options.output, &asm);
     }

@@ -2,4 +2,7 @@ play factorial(white rook n) -> white rook {
     check (n <= 1) { checkmate 1; }
     checkmate n * factorial(n - 1);
 }
-opening { print_int(factorial(10)); } // 3628800
+opening {
+    print_int(factorial(10)); // 3628800
+    print("\n");
+}

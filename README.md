@@ -6,7 +6,14 @@ Chess shapes how Pwny works, not just its keywords. A chessboard has 64 squares 
 64 bits, so the language has a built-in `board` type: a set of squares stored in one word.
 
 ```
-opening { checkmate 42; }   // a complete program: exits with status 42
+play factorial(white rook n) -> white rook {   // white rook: signed 64-bit
+    check (n <= 1) { checkmate 1; }            // check: if, checkmate: return
+    checkmate n * factorial(n - 1);
+}
+opening {                                      // the program starts here
+    print_int(factorial(10));
+    print("\n");
+}
 ```
 
 - **Pwny** is the language. Source files end in `.pwny`.
@@ -15,12 +22,12 @@ opening { checkmate 42; }   // a complete program: exits with status 42
 
 ## Status
 
-Steps 1 and 2 are done. `pwnyc` can compile `opening` and `checkmate` with a whole number, and
-nothing else yet.
+Steps 1 to 3 are done. `pwnyc` compiles real programs with variables, math, conditions, loops,
+functions and basic printing. Pointers, arrays, structs and `board` come next.
 
 - [x] 1. Language spec and example programs
 - [x] 2. Smallest program through every compiler stage
-- [ ] 3. Variables, math, `check`/else, loops, functions, basic printing
+- [x] 3. Variables, math, `check`/else, loops, functions, basic printing
 - [ ] 4. Pointers, arrays, structs, strings, `board`
 - [ ] 5. Better error messages and a wider test suite
 - [ ] 6. Chess move generator in Pwny: 4,865,609 positions at depth 5 from the start
@@ -37,6 +44,13 @@ cargo run -- examples/01_mate.pwny -o mate
 cargo test
 ```
 
+For the 1337 demo, a Mandelbrot set drawn with whole numbers only:
+
+```
+cargo run -- examples/11_1337.pwny -o leet
+./leet
+```
+
 ## Using `pwnyc`
 
 ```
@@ -51,8 +65,8 @@ suggests a fix.
 
 ## Examples
 
-`01_mate.pwny` compiles today. The rest show the planned design and will start working in steps
-3 and 4.
+Examples 01 to 07 and `11_1337.pwny` compile today. Examples 08 to 10 show the planned design and
+will start working in step 4.
 
 ## Documentation
 
