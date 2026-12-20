@@ -45,6 +45,7 @@ impl fmt::Display for Type {
 #[derive(Debug)]
 pub struct Program {
     pub pieces: Vec<Piece>,
+    pub books: Vec<Book>,
     /// Every mention of a piece as a type, to check that it exists.
     pub piece_uses: Vec<Name>,
     pub functions: Vec<Function>,
@@ -55,6 +56,14 @@ pub struct Program {
 pub struct Piece {
     pub name: Name,
     pub fields: Vec<(Type, Name)>,
+}
+
+/// A named value that is worked out while compiling.
+#[derive(Debug)]
+pub struct Book {
+    pub ty: Type,
+    pub name: Name,
+    pub value: Expr,
 }
 
 #[derive(Debug)]
@@ -110,7 +119,8 @@ pub enum ExprKind {
     Bool(bool),
     Str(Vec<u8>),
     Var(String),
-    Square(u8),
+    /// A square or a letter.
+    Byte(u8),
     Vacant,
     Board(Vec<Expr>),
     Array(Vec<Expr>),
@@ -121,6 +131,8 @@ pub enum ExprKind {
     Field(Box<Expr>, Name),
     Deref(Box<Expr>),
     AddressOf(Box<Expr>),
+    /// Assembly text, the registers to set first, and the type to read from `rax`.
+    Asm { code: String, inputs: Vec<(Name, Expr)>, result: Option<Type> },
     Unary(&'static str, Box<Expr>),
     Binary(&'static str, Box<Expr>, Box<Expr>),
     Call(Name, Vec<Expr>),
@@ -128,7 +140,7 @@ pub enum ExprKind {
 }
 
 const RESERVED: &[&str] = &[
-    "opening", "play", "piece", "check", "else", "perpetual", "draw", "tempo", "checkmate",
+    "opening", "play", "piece", "book", "asm", "check", "else", "perpetual", "draw", "tempo", "checkmate",
     "resign", "castle", "promote", "underpromote", "white", "black", "pawn", "knight", "bishop",
     "rook", "queen", "king", "board", "in", "true", "false", "vacant",
 ];
@@ -249,7 +261,7 @@ impl Parser {
 
     /// True where a new function, piece or opening starts. These words are valid nowhere else.
     fn at_item(&self) -> bool {
-        matches!(self.word(), Some("play" | "piece" | "opening"))
+        matches!(self.word(), Some("play" | "piece" | "book" | "opening"))
     }
 
     /// After a blunder, skips to where the next statement probably starts.
@@ -291,7 +303,7 @@ impl Parser {
 
     /// Returns `None` only after reporting a blunder.
     fn program(&mut self) -> Option<Program> {
-        let (mut pieces, mut functions) = (Vec::new(), Vec::new());
+        let (mut pieces, mut books, mut functions) = (Vec::new(), Vec::new(), Vec::new());
         let mut opening = None;
         let mut first_opening: Option<Span> = None;
         while self.peek().tok != Tok::Eof {
@@ -314,10 +326,14 @@ impl Parser {
                     self.advance();
                     self.piece().map(|p| pieces.push(p))
                 }
+                "book" => {
+                    self.advance();
+                    self.book().map(|b| books.push(b))
+                }
                 _ => {
                     let wanted = match first_opening {
-                        Some(_) => "`play`, `piece` or the end of the file",
-                        None => "`opening`, `play` or `piece`",
+                        Some(_) => "`play`, `piece`, `book` or the end of the file",
+                        None => "`opening`, `play`, `piece` or `book`",
                     };
                     let mut diag = self.unexpected(wanted);
                     diag.hint = translation_hint(&word);
@@ -338,7 +354,7 @@ impl Parser {
             self.report(diag.hint("every program starts with `opening { ... }`"));
         }
         let piece_uses = std::mem::take(&mut self.piece_uses);
-        Some(Program { pieces, piece_uses, functions, opening: opening? })
+        Some(Program { pieces, books, piece_uses, functions, opening: opening? })
     }
 
     fn piece(&mut self) -> Result<Piece, Diag> {
@@ -353,6 +369,40 @@ impl Parser {
             return Err(Diag::blunder(name.span, "a piece needs at least one field"));
         }
         Ok(Piece { name, fields })
+    }
+
+    fn book(&mut self) -> Result<Book, Diag> {
+        let ty = self.ty()?;
+        let name = self.name("a name for the book value")?;
+        self.expect("=")?;
+        let value = self.expression()?;
+        self.expect(";")?;
+        self.addressed.clear();
+        Ok(Book { ty, name, value })
+    }
+
+    fn asm(&mut self) -> Result<ExprKind, Diag> {
+        self.expect("(")?;
+        let mut lines = Vec::new();
+        while let Tok::Str(line) = self.peek().tok.clone() {
+            if line.contains(&0) {
+                return Err(Diag::blunder(self.peek().span, "assembly can't contain `\\0`"));
+            }
+            self.advance();
+            lines.push(String::from_utf8_lossy(&line).into_owned());
+        }
+        if lines.is_empty() {
+            return Err(self.unexpected("a string with assembly code"));
+        }
+        let mut inputs = Vec::new();
+        while self.eat(",") && !self.at(")") {
+            let register = self.name("a register")?;
+            self.expect(":")?;
+            inputs.push((register, self.expression()?));
+        }
+        self.expect(")")?;
+        let result = if self.eat_word("to") { Some(self.ty()?) } else { None };
+        Ok(ExprKind::Asm { code: lines.join("\n"), inputs, result })
     }
 
     fn body(&mut self) -> Result<Body, Diag> {
@@ -646,6 +696,10 @@ impl Parser {
                 self.advance();
                 expr(ExprKind::Str(bytes), span.end)
             }
+            Tok::Letter(letter) => {
+                self.advance();
+                expr(ExprKind::Byte(letter), span.end)
+            }
             Tok::Punct(op @ ("-" | "!" | "~")) => {
                 self.advance();
                 let value = self.nested(Self::unary)?;
@@ -706,6 +760,11 @@ impl Parser {
                     self.advance();
                     expr(ExprKind::Bool(word == "true"), span.end)
                 }
+                "asm" => {
+                    self.advance();
+                    let kind = self.asm()?;
+                    expr(kind, self.tokens[self.pos - 1].span.end)
+                }
                 "vacant" => {
                     self.advance();
                     expr(ExprKind::Vacant, span.end)
@@ -723,7 +782,7 @@ impl Parser {
                 _ if is_square(&word) => {
                     self.advance();
                     let (file, rank) = (word.as_bytes()[0] - b'a', word.as_bytes()[1] - b'1');
-                    expr(ExprKind::Square(rank * 8 + file), span.end)
+                    expr(ExprKind::Byte(rank * 8 + file), span.end)
                 }
                 _ => {
                     let name = self.name("a value")?;

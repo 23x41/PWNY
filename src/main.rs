@@ -1,4 +1,5 @@
 use std::io::IsTerminal;
+use pwnyc::Target;
 use std::path::{Path, PathBuf};
 use std::process::{Command, ExitCode};
 use std::{env, fs};
@@ -6,14 +7,16 @@ use std::{env, fs};
 /// More blunders than this are counted but not shown.
 const MAX_SHOWN: usize = 20;
 
-const USAGE: &str = "usage: pwnyc FILE.pwny [-o OUTPUT] [-S]
+const USAGE: &str = "usage: pwnyc FILE.pwny [-o OUTPUT] [-S] [--bare]
   -o OUTPUT  where to write the result (default: FILE without .pwny)
-  -S         write assembly (FILE.asm) instead of a program";
+  -S         write assembly (FILE.asm) instead of a program
+  --bare     make a disk image (FILE.img) that starts a PC without an operating system";
 
 struct Options {
     input: PathBuf,
     output: PathBuf,
     assembly_only: bool,
+    target: Target,
 }
 
 fn main() -> ExitCode {
@@ -39,10 +42,13 @@ fn main() -> ExitCode {
 
 fn options() -> Result<Options, String> {
     let (mut input, mut output, mut assembly_only) = (None, None, false);
+    let mut target = Target::Linux;
     let mut args = env::args_os().skip(1);
     while let Some(arg) = args.next() {
         if arg == "-S" {
             assembly_only = true;
+        } else if arg == "--bare" {
+            target = Target::Bare;
         } else if arg == "-o" {
             output = Some(PathBuf::from(args.next().ok_or("-o needs a file name")?));
         } else if arg.to_string_lossy().starts_with('-') {
@@ -55,15 +61,19 @@ fn options() -> Result<Options, String> {
     if input.extension().is_none_or(|e| e != "pwny") {
         return Err(format!("{} is not a .pwny file", input.display()));
     }
-    let output =
-        output.unwrap_or_else(|| input.with_extension(if assembly_only { "asm" } else { "" }));
+    let extension = match (assembly_only, target) {
+        (true, _) => "asm",
+        (false, Target::Linux) => "",
+        (false, Target::Bare) => "img",
+    };
+    let output = output.unwrap_or_else(|| input.with_extension(extension));
     // Compare real paths so `./a.pwny` and links to the source are caught too.
     if let (Ok(a), Ok(b)) = (input.canonicalize(), output.canonicalize()) {
         if a == b {
             return Err("the output would overwrite the source file".into());
         }
     }
-    Ok(Options { input, output, assembly_only })
+    Ok(Options { input, output, assembly_only, target })
 }
 
 fn run(options: &Options) -> Result<(), String> {
@@ -72,7 +82,7 @@ fn run(options: &Options) -> Result<(), String> {
     // Only the file's own name goes into the program, not where it was on this computer.
     let file = options.input.file_name().unwrap_or_default().to_string_lossy();
     let color = std::io::stderr().is_terminal() && env::var_os("NO_COLOR").is_none();
-    let (asm, warnings) = pwnyc::compile(&file, &source).map_err(|blunders| {
+    let (asm, warnings) = pwnyc::compile(&file, &source, options.target).map_err(|blunders| {
         let shown = blunders.iter().take(MAX_SHOWN);
         let mut text: String = shown.map(|d| d.render(&name, &source, color) + "\n").collect();
         let count = blunders.len();
@@ -90,15 +100,29 @@ fn run(options: &Options) -> Result<(), String> {
 
     let dir = env::temp_dir().join(format!("pwnyc-{}", std::process::id()));
     fs::create_dir(&dir).map_err(|e| format!("{}: {e}", dir.display()))?;
-    let result = build(&dir, &asm, &options.output);
+    let result = build(&dir, &asm, options);
     let _ = fs::remove_dir_all(&dir);
     result
 }
 
-fn build(dir: &Path, asm: &str, output: &Path) -> Result<(), String> {
+fn build(dir: &Path, asm: &str, options: &Options) -> Result<(), String> {
     let (asm_file, object) = (dir.join("out.asm"), dir.join("out.o"));
+    let output = &options.output;
     write(&asm_file, asm)?;
-    tool(Command::new("nasm").args(["-f", "elf64", "-o"]).arg(&object).arg(&asm_file))?;
+    // By default nasm makes many passes to shorten jumps, which takes minutes on huge programs.
+    if options.target == Target::Bare {
+        let image = dir.join("out.img");
+        tool(Command::new("nasm").args(["-O1", "-f", "bin", "-o"]).arg(&image).arg(&asm_file))?;
+        // The boot sector comes on top of the program itself.
+        let size = fs::metadata(&image).map_err(|e| format!("{}: {e}", image.display()))?.len();
+        if size > pwnyc::MAX_BARE_SIZE + 512 {
+            let limit = pwnyc::MAX_BARE_SIZE;
+            return Err(format!("the program is too big to boot: {size} bytes, limit {limit}"));
+        }
+        fs::copy(&image, output).map_err(|e| format!("{}: {e}", output.display()))?;
+        return Ok(());
+    }
+    tool(Command::new("nasm").args(["-O1", "-f", "elf64", "-o"]).arg(&object).arg(&asm_file))?;
     tool(Command::new("ld").arg("-o").arg(output).arg(&object))
 }
 

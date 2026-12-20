@@ -5,6 +5,7 @@
 //! in memory over several slots, and an operand for one is its address.
 
 use crate::diag::{translation_hint, Diag, Span};
+use crate::Target;
 use crate::parser::{Body, Expr, ExprKind, Function, Name, Piece, Program, Stmt, StmtKind, Type};
 
 #[derive(Clone, Copy, Debug)]
@@ -29,6 +30,8 @@ pub enum Inst {
     /// The address of a slot.
     Address { dst: usize, slot: usize },
     StringAddress { dst: usize, id: StrId },
+    /// The address of an entry in `Module::data`.
+    DataAddress { dst: usize, id: usize },
     Load { ty: Type, dst: usize, address: Operand, offset: u64 },
     Store { ty: Type, address: Operand, offset: u64, src: Operand },
     /// Copy bytes one at a time from the lowest address up.
@@ -41,6 +44,8 @@ pub enum Inst {
     PrintInt(Operand),
     /// Print the zero-terminated string at this address.
     PrintAt(Operand),
+    /// Assembly text from line `line` of the source. Its result is left in `rax`.
+    Asm { code: String, line: usize, inputs: Vec<(String, Operand)>, ty: Type, dst: usize },
     Return(Operand),
     Exit(Operand),
     /// Print the message to stderr and exit with status 1.
@@ -61,9 +66,27 @@ pub struct Func {
 pub struct Module {
     pub functions: Vec<Func>,
     pub strings: Vec<Vec<u8>>,
+    /// Arrays and pieces from the book, which never change.
+    pub data: Vec<Vec<u8>>,
+}
+
+enum BookValue {
+    Number(i64),
+    Text(Vec<u8>),
+    /// Index into `Module::data`.
+    Data(usize),
+}
+
+struct Book {
+    name: Name,
+    ty: Type,
+    value: BookValue,
 }
 
 const BUILTINS: &[&str] = &["print", "print_int", "count", "first"];
+const REGISTERS: &[&str] = &[
+    "rax", "rbx", "rcx", "rdx", "rsi", "rdi", "r8", "r9", "r10", "r11", "r12", "r13", "r14", "r15",
+];
 const WHITE_BISHOP: Type = Type::Int { signed: true, bits: 32 };
 const WHITE_ROOK: Type = Type::Int { signed: true, bits: 64 };
 const BLACK_ROOK: Type = Type::Int { signed: false, bits: 64 };
@@ -161,6 +184,7 @@ pub fn lower(
     program: &Program,
     file: &str,
     source: &str,
+    target: Target,
 ) -> Result<(Module, Vec<Diag>), Vec<Diag>> {
     let mut blunders = Vec::new();
     for (i, piece) in program.pieces.iter().enumerate() {
@@ -207,19 +231,74 @@ pub fn lower(
             blunders.push(already_defined(name, &first.name));
         }
     }
+    for (i, book) in program.books.iter().enumerate() {
+        let name = &book.name;
+        if let Some(first) = program.books[..i].iter().find(|b| b.name.text == name.text) {
+            blunders.push(already_defined(name, &first.name));
+        }
+    }
+    if target == Target::Bare {
+        if let Some(f) = program.functions.iter().find(|f| f.name.text == "console") {
+            if f.result.is_some() || !matches!(&f.params[..], [(ty, _)] if *ty == BLACK_PAWN) {
+                let message = "`console` has the wrong parameters or result";
+                blunders.push(
+                    Diag::blunder(f.name.span, message)
+                        .hint("`print` calls it here, so it must be `console(black pawn letter)`"),
+                );
+            }
+        }
+    }
     if !blunders.is_empty() {
         // The code can't be checked properly against broken definitions.
         return Err(blunders);
     }
-    let mut module = Module { functions: Vec::new(), strings: Vec::new() };
+    let mut module = Module { functions: Vec::new(), strings: Vec::new(), data: Vec::new() };
     let mut warnings = Vec::new();
+    let mut books = Vec::new();
+    for book in &program.books {
+        let mut lowerer = Lowerer {
+            all: &program.functions,
+            pieces: &pieces,
+            books: &books,
+            addressed: &[],
+            function: None,
+            target,
+            file,
+            source,
+            strings: &mut module.strings,
+            blunders: &mut blunders,
+            unknown: Vec::new(),
+            warnings: &mut warnings,
+            vars: Vec::new(),
+            scope_start: 0,
+            loops: Vec::new(),
+            next_slot: 0,
+            max_slots: 0,
+            next_label: 0,
+            code: Vec::new(),
+        };
+        let value = lowerer.book(book, &mut module.data).unwrap_or_else(|mut diag| {
+            let later = program.books.iter().any(|b| {
+                diag.message == format!("no variable named `{}`", b.name.text)
+            });
+            if later {
+                diag.hint = Some("a book value can only use ones defined above it".into());
+            }
+            lowerer.report(diag);
+            // Define it anyway, so that uses of it don't look wrong too.
+            BookValue::Number(0)
+        });
+        books.push(Book { name: book.name.clone(), ty: book.ty.clone(), value });
+    }
     for function in program.functions.iter().map(Some).chain([None]) {
         let body = function.map_or(&program.opening, |f| &f.body);
         let mut lowerer = Lowerer {
             all: &program.functions,
             pieces: &pieces,
+            books: &books,
             addressed: &body.addressed,
             function,
+            target,
             file,
             source,
             strings: &mut module.strings,
@@ -282,7 +361,9 @@ struct Lowerer<'a> {
     pieces: &'a [PieceLayout],
     /// Variables that pointers may change behind the compiler's back.
     addressed: &'a [String],
+    books: &'a [Book],
     function: Option<&'a Function>,
+    target: Target,
     file: &'a str,
     source: &'a str,
     strings: &'a mut Vec<Vec<u8>>,
@@ -336,6 +417,86 @@ impl Lowerer<'_> {
         }
     }
 
+    /// Works out a book value by lowering it and checking that nothing is left to do at run time.
+    fn book(
+        &mut self,
+        book: &crate::parser::Book,
+        data: &mut Vec<Vec<u8>>,
+    ) -> Result<BookValue, Diag> {
+        let (ty, value) = (&book.ty, &book.value);
+        let unknown = || {
+            Diag::blunder(value.span, "this can't be worked out before the program runs")
+                .hint("a book value can use numbers, squares, letters, math and other book values")
+        };
+        if let (ExprKind::Str(text), true) = (&value.kind, *ty == string_type()) {
+            return Ok(BookValue::Text(text.clone()));
+        }
+        if !in_memory(ty) {
+            return match self.typed(value, ty)? {
+                Operand::Const(number) if self.code.is_empty() => Ok(BookValue::Number(number)),
+                _ => Err(unknown()),
+            };
+        }
+        let (size, _) = self.layout(ty, book.name.span)?;
+        // Build it at address 0, then carry out the resulting writes on these bytes.
+        self.build(value, ty, Place::Memory { address: Operand::Const(0), offset: 0 })?;
+        let mut bytes = vec![0; size as usize];
+        for inst in &self.code {
+            match inst {
+                Inst::Store {
+                    ty,
+                    address: Operand::Const(address),
+                    offset,
+                    src: Operand::Const(src),
+                } => {
+                    let start = *address as usize + *offset as usize;
+                    let (size, _) = self.layout(ty, value.span)?;
+                    let src = &src.to_le_bytes()[..size as usize];
+                    bytes[start..start + src.len()].copy_from_slice(src);
+                }
+                Inst::CopyMemory {
+                    dst: Operand::Const(dst),
+                    src: Operand::Const(src),
+                    bytes: count,
+                } => {
+                    for i in 0..*count as usize {
+                        bytes[*dst as usize + i] = bytes[*src as usize + i];
+                    }
+                }
+                _ => return Err(unknown()),
+            }
+        }
+        data.push(bytes);
+        Ok(BookValue::Data(data.len() - 1))
+    }
+
+    /// The book value a name means, unless a variable has the same name.
+    fn find_book(&self, name: &str) -> Option<&Book> {
+        if self.lookup(name).is_some() {
+            return None;
+        }
+        self.books.iter().find(|b| b.name.text == name)
+    }
+
+    /// Book values can be read, but not written to.
+    fn check_writable(&self, target: &Expr) -> Result<(), Diag> {
+        let mut root = target;
+        while let ExprKind::Index(base, _) | ExprKind::Field(base, _) = &root.kind {
+            root = base;
+        }
+        match &root.kind {
+            ExprKind::Var(name) => match self.find_book(name) {
+                // Following a pointer from the book is fine.
+                Some(book) if in_memory(&book.ty) || std::ptr::eq(root, target) => {
+                    Err(Diag::blunder(target.span, format!("`{name}` is a book value"))
+                        .hint("book values never change"))
+                }
+                _ => Ok(()),
+            },
+            _ => Ok(()),
+        }
+    }
+
     fn slot(&mut self) -> usize {
         self.next_slot += 1;
         self.max_slots = self.max_slots.max(self.next_slot);
@@ -363,6 +524,9 @@ impl Lowerer<'_> {
 
     /// Resigns unless `ok` is true.
     fn require(&mut self, ok: Operand, span: Span, reason: &str) {
+        if matches!(ok, Operand::Const(1..) | Operand::Const(..=-1)) {
+            return;
+        }
         let (bad, good) = (self.label(), self.label());
         self.code.push(Inst::JumpIfFalse(ok, bad));
         self.code.push(Inst::Jump(good));
@@ -412,7 +576,8 @@ impl Lowerer<'_> {
             var.used = true;
         }
         self.lookup(name).map(|v| (v.slot, v.ty.clone())).ok_or_else(|| {
-            let known = self.vars.iter().map(|v| v.name.as_str());
+            let books = self.books.iter().map(|b| b.name.text.as_str());
+            let known = self.vars.iter().map(|v| v.name.as_str()).chain(books);
             suggest(Diag::blunder(span, format!("no variable named `{name}`")), name, known)
         })
     }
@@ -488,6 +653,7 @@ impl Lowerer<'_> {
                     _ => None,
                 }
                 .filter(|i| !self.vars[*i].used);
+                self.check_writable(target)?;
                 let (place, ty) = self.place(target)?;
                 if let Some(i) = set_only {
                     self.vars[i].used = false;
@@ -496,6 +662,8 @@ impl Lowerer<'_> {
                 self.write(place, &ty, src, target.span)?;
             }
             StmtKind::Castle(a, b) => {
+                self.check_writable(a)?;
+                self.check_writable(b)?;
                 let (place_a, ty_a) = self.place(a)?;
                 let (place_b, ty_b) = self.place(b)?;
                 if ty_a != ty_b {
@@ -563,6 +731,10 @@ impl Lowerer<'_> {
                 return Ok(true);
             }
             StmtKind::Expr(expr) => {
+                if matches!(expr.kind, ExprKind::Asm { .. }) {
+                    self.asm(expr)?;
+                    return Ok(false);
+                }
                 let ExprKind::Call(name, args) = &expr.kind else {
                     if let ExprKind::Var(name) = &expr.kind {
                         self.var(name, expr.span)?;
@@ -596,7 +768,8 @@ impl Lowerer<'_> {
                         ));
                     }
                 }
-                if let (None, ExprKind::Int(status @ 256..)) = (self.function, &value.kind) {
+                let linux = self.target == Target::Linux && self.function.is_none();
+                if let (true, ExprKind::Int(status @ 256..)) = (linux, &value.kind) {
                     let message = format!(
                         "Linux keeps only 8 bits, so the exit status will be {}",
                         status & 255
@@ -630,7 +803,7 @@ impl Lowerer<'_> {
         let diag = Diag::blunder(expr.span, format!("expected a `{want}`, found a `{ty}`"));
         Err(if widens(&ty, want) {
             diag.hint(format!("write `promote ... to {want}`"))
-        } else if narrows(&ty, want) {
+        } else if narrows(&ty, want) && matches!((&ty, want), (Type::Int { .. }, Type::Int { .. })) {
             diag.hint(format!("`underpromote ... to {want}` would drop any extra bits"))
         } else {
             diag
@@ -642,7 +815,7 @@ impl Lowerer<'_> {
         match &expr.kind {
             ExprKind::Int(_) | ExprKind::Vacant | ExprKind::Array(_) | ExprKind::Fill(..) => None,
             ExprKind::Str(_) => Some(string_type()),
-            ExprKind::Square(_) => Some(BLACK_PAWN),
+            ExprKind::Byte(_) => Some(BLACK_PAWN),
             ExprKind::Board(_) => Some(Type::Board),
             ExprKind::Piece(name, _) => Some(Type::Piece(name.text.clone())),
             ExprKind::Index(base, _) => match self.natural(base)? {
@@ -664,7 +837,11 @@ impl Lowerer<'_> {
             },
             ExprKind::AddressOf(value) => Some(Type::Queen(Box::new(self.natural(value)?))),
             ExprKind::Bool(_) | ExprKind::Unary("!", _) => Some(Type::King),
-            ExprKind::Var(name) => self.lookup(name).map(|v| v.ty.clone()),
+            ExprKind::Var(name) => match self.lookup(name) {
+                Some(var) => Some(var.ty.clone()),
+                None => self.find_book(name).map(|b| b.ty.clone()),
+            },
+            ExprKind::Asm { result, .. } => result.clone(),
             ExprKind::Unary(_, value) => self.natural(value),
             ExprKind::Binary(op, a, b) => match kind(op) {
                 Kind::Compare | Kind::Logic => Some(Type::King),
@@ -691,7 +868,28 @@ impl Lowerer<'_> {
                 self.code.push(Inst::StringAddress { dst, id });
                 Ok((Operand::Slot(dst), string_type()))
             }
+            ExprKind::Asm { .. } => self
+                .asm(expr)?
+                .ok_or_else(|| {
+                    Diag::blunder(expr.span, "this `asm` has no result to use")
+                        .hint("write `asm(...) to type` to read `rax`")
+                }),
             ExprKind::Var(_) | ExprKind::Index(..) | ExprKind::Field(..) | ExprKind::Deref(_) => {
+                if let ExprKind::Var(name) = &expr.kind {
+                    if let Some(Book { ty, value, .. }) = self.find_book(name) {
+                        let ty = ty.clone();
+                        match value {
+                            BookValue::Number(number) => return Ok((Operand::Const(*number), ty)),
+                            BookValue::Text(text) => {
+                                let text = text.clone();
+                                let (dst, id) = (self.slot(), self.string(text));
+                                self.code.push(Inst::StringAddress { dst, id });
+                                return Ok((Operand::Slot(dst), ty));
+                            }
+                            BookValue::Data(_) => {}
+                        }
+                    }
+                }
                 let (place, ty) = self.place(expr)?;
                 let value = self.read(place, &ty);
                 if let ExprKind::Var(name) = &expr.kind {
@@ -705,7 +903,7 @@ impl Lowerer<'_> {
                 }
                 Ok((value, ty))
             }
-            ExprKind::Square(square) => Ok((Operand::Const(i64::from(*square)), BLACK_PAWN)),
+            ExprKind::Byte(value) => Ok((Operand::Const(i64::from(*value)), BLACK_PAWN)),
             ExprKind::Vacant => match want {
                 Some(ty @ Type::Queen(_)) => Ok((Operand::Const(0), ty.clone())),
                 Some(ty) => {
@@ -781,6 +979,16 @@ impl Lowerer<'_> {
                 Kind::Logic => {
                     let (dst, end) = (self.slot(), self.label());
                     let src = self.typed(a, &Type::King)?;
+                    if let Operand::Const(left) = src {
+                        let before = self.code.len();
+                        let right = self.typed(b, &Type::King)?;
+                        if (left == 1) == (*op == "||") {
+                            // The left side decides. The right one was only checked.
+                            self.code.truncate(before);
+                            return Ok((src, Type::King));
+                        }
+                        return Ok((right, Type::King));
+                    }
                     self.code.push(Inst::Copy { dst, src });
                     let mut test = Operand::Slot(dst);
                     if *op == "||" {
@@ -838,7 +1046,9 @@ impl Lowerer<'_> {
                 }
             },
             ExprKind::Convert { widen, value, to } => {
-                let (src, from) = self.expr(value, None)?;
+                // A plain number becomes a pointer or a board by its bits.
+                let bits = !matches!(to, Type::Int { .. }) && self.natural(value).is_none();
+                let (src, from) = self.expr(value, bits.then_some(&BLACK_ROOK))?;
                 if *widen {
                     if !widens(&from, to) {
                         let diag = Diag::blunder(
@@ -860,6 +1070,9 @@ impl Lowerer<'_> {
                         format!("a `{from}` can't be underpromoted to a `{to}`"),
                     );
                     return Err(if widens(&from, to) { diag.hint("use `promote`") } else { diag });
+                }
+                if let Operand::Const(number) = src {
+                    return Ok((Operand::Const(wrap(i128::from(number), to)), to.clone()));
                 }
                 let dst = self.slot();
                 self.code.push(Inst::Truncate { ty: to.clone(), dst, src });
@@ -889,6 +1102,15 @@ impl Lowerer<'_> {
     fn place(&mut self, expr: &Expr) -> Result<(Place, Type), Diag> {
         match &expr.kind {
             ExprKind::Var(name) => {
+                if let Some(book) = self.find_book(name) {
+                    let BookValue::Data(id) = book.value else {
+                        let message = format!("`{name}` is a book value, so it isn't stored anywhere");
+                        return Err(Diag::blunder(expr.span, message));
+                    };
+                    let (ty, dst) = (book.ty.clone(), self.slot());
+                    self.code.push(Inst::DataAddress { dst, id });
+                    return Ok((Place::Memory { address: Operand::Slot(dst), offset: 0 }, ty));
+                }
                 let (slot, ty) = self.var(name, expr.span)?;
                 if !in_memory(&ty) {
                     return Ok((Place::Slot(slot), ty));
@@ -1069,9 +1291,45 @@ impl Lowerer<'_> {
     }
 
     fn binary(&mut self, op: &'static str, ty: Type, a: Operand, b: Operand) -> Operand {
+        if let (Operand::Const(a), Operand::Const(b)) = (a, b) {
+            if let Some(value) = fold(op, &ty, a, b) {
+                return Operand::Const(value);
+            }
+        }
         let dst = self.slot();
         self.code.push(Inst::Binary { op, ty, dst, a, b });
         Operand::Slot(dst)
+    }
+
+    fn asm(&mut self, expr: &Expr) -> Result<Option<(Operand, Type)>, Diag> {
+        let ExprKind::Asm { code, inputs, result } = &expr.kind else {
+            unreachable!("only called for `asm`")
+        };
+        let mut operands: Vec<(String, Operand)> = Vec::new();
+        for (register, value) in inputs {
+            if !REGISTERS.contains(&register.text.as_str()) {
+                let message = format!("`{}` is not a register to set here", register.text);
+                return Err(Diag::blunder(register.span, message)
+                    .hint(format!("use one of {}", REGISTERS.join(" "))));
+            }
+            if operands.iter().any(|(name, _)| *name == register.text) {
+                let message = format!("`{}` is set twice", register.text);
+                return Err(Diag::blunder(register.span, message));
+            }
+            let (operand, ty) = self.expr(value, None)?;
+            if in_memory(&ty) {
+                let message = format!("a `{ty}` doesn't fit in a register");
+                return Err(Diag::blunder(value.span, message).hint("pass its address with `&`"));
+            }
+            operands.push((register.text.clone(), operand));
+        }
+        if let Some(ty) = result.as_ref().filter(|ty| in_memory(ty)) {
+            return Err(Diag::blunder(expr.span, format!("a `{ty}` doesn't fit in `rax`")));
+        }
+        let line = self.source[..expr.span.start].matches('\n').count() + 1;
+        let (dst, ty) = (self.slot(), result.clone().unwrap_or(BLACK_ROOK));
+        self.code.push(Inst::Asm { code: code.clone(), line, inputs: operands, ty, dst });
+        Ok(result.clone().map(|ty| (Operand::Slot(dst), ty)))
     }
 
     fn call(&mut self, name: &Name, args: &[Expr]) -> Result<Option<(Operand, Type)>, Diag> {
@@ -1163,6 +1421,53 @@ fn kind(op: &str) -> Kind {
     }
 }
 
+/// Cuts a value to the width of `ty`, then extends it to 64 bits again.
+fn wrap(value: i128, ty: &Type) -> i64 {
+    match ty {
+        Type::Int { signed: true, bits: 8 } => i64::from(value as i8),
+        Type::Int { signed: true, bits: 16 } => i64::from(value as i16),
+        Type::Int { signed: true, bits: 32 } => i64::from(value as i32),
+        Type::Int { signed: false, bits: 8 } => i64::from(value as u8),
+        Type::Int { signed: false, bits: 16 } => i64::from(value as u16),
+        Type::Int { signed: false, bits: 32 } => i64::from(value as u32),
+        _ => value as i64,
+    }
+}
+
+/// Works out `a op b` while compiling, with the same result as the generated code. Dividing by zero
+/// is left for run time, when it resigns.
+fn fold(op: &str, ty: &Type, a: i64, b: i64) -> Option<i64> {
+    let (signed, bits) = match ty {
+        Type::Int { signed, bits } => (*signed, *bits),
+        _ => (false, 64),
+    };
+    let value = |x: i64| if signed { i128::from(x) } else { i128::from(x as u64) };
+    let (a, b) = (value(a), value(b));
+    let shift = (b & i128::from(bits - 1)) as u32;
+    let number = match op {
+        "+" => a + b,
+        "-" => a - b,
+        "*" => a.wrapping_mul(b),
+        "/" | "%" if b == 0 => return None,
+        "/" => a / b,
+        "%" => a % b,
+        "&" => a & b,
+        "|" => a | b,
+        "^" => a ^ b,
+        "<<" => a << shift,
+        ">>" => a >> shift,
+        "==" => return Some(i64::from(a == b)),
+        "!=" => return Some(i64::from(a != b)),
+        "<" => return Some(i64::from(a < b)),
+        "<=" => return Some(i64::from(a <= b)),
+        ">" => return Some(i64::from(a > b)),
+        ">=" => return Some(i64::from(a >= b)),
+        "in" => return Some((b >> a & 1) as i64),
+        _ => return None,
+    };
+    Some(wrap(number, ty))
+}
+
 /// True if every value of `from` fits in the larger type `to`.
 fn widens(from: &Type, to: &Type) -> bool {
     match (from, to) {
@@ -1173,11 +1478,15 @@ fn widens(from: &Type, to: &Type) -> bool {
     }
 }
 
-/// True for a smaller type, the other color at the same size, or a board to or from its bits.
+/// True for a smaller type, the other color at the same size, or the same 64 bits seen as a board,
+/// a pointer or a number.
 fn narrows(from: &Type, to: &Type) -> bool {
     match (from, to) {
         (Type::Int { bits: b1, .. }, Type::Int { bits: b2, .. }) => b2 <= b1 && from != to,
-        (Type::Board, bits) | (bits, Type::Board) => *bits == BLACK_ROOK,
+        (Type::Queen(_), Type::Queen(_)) => from != to,
+        (Type::Board | Type::Queen(_), bits) | (bits, Type::Board | Type::Queen(_)) => {
+            *bits == BLACK_ROOK
+        }
         _ => false,
     }
 }

@@ -73,3 +73,21 @@ well-known positions picked to expose mistakes. All nine counts match the publis
 - Writing it showed what the language lacks: named constants (the sets for the a and h files are
   repeated), character literals (letters in FEN are written as numbers), and reading input or
   command-line arguments.
+
+## Step 7: bare metal, constants, letters
+
+`pwnyc --bare` turns a Pwny program into a disk image that starts a PC by itself. The new
+`14_bare.pwny` draws a chessboard, and the move generator from step 6 runs unchanged with every
+count right.
+
+- The boot sector is our own instead of GRUB, so nothing else is needed to make an image and every
+  layer stays visible. It uses the older BIOS way of starting, which virtual PCs support. Newer real
+  PCs may only have UEFI.
+- `print` still works without Linux. A program can take it over by defining `console`.
+- `asm` names the registers it sets, so there is no need to know where variables are kept.
+- Constants are called `book`, after book moves: worked out in advance.
+- The compiler now does arithmetic on known values itself. With constants, that cut the move
+  generator's time from 1.6 to about 1 second.
+- Only tested with QEMU, not on a real PC.
+- `nasm` now runs with `-O1`. That cut its time on a 55,000-line file from 14 seconds to 0.4, and the
+  slowest test suite from 20 seconds to 2, with no change in the speed of the programs.

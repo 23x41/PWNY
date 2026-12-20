@@ -13,7 +13,11 @@ pub use diag::{Diag, Severity, Span};
 ///
 /// `file` is the name programs mention when they resign. Deeply nested source uses a lot of stack,
 /// so call this from a thread with `STACK_SIZE` bytes.
-pub fn compile(file: &str, source: &str) -> Result<(String, Vec<Diag>), Vec<Diag>> {
+pub fn compile(
+    file: &str,
+    source: &str,
+    target: Target,
+) -> Result<(String, Vec<Diag>), Vec<Diag>> {
     let (tokens, mut blunders) = lexer::lex(source);
     let program = match parser::parse(tokens) {
         Ok(program) if blunders.is_empty() => program,
@@ -27,12 +31,23 @@ pub fn compile(file: &str, source: &str) -> Result<(String, Vec<Diag>), Vec<Diag
             return Err(blunders);
         }
     };
-    let (module, mut warnings) = ir::lower(&program, file, source).map_err(|mut blunders| {
+    let (module, mut warnings) = ir::lower(&program, file, source, target).map_err(|mut blunders| {
         blunders.sort_by_key(|d| d.span.start);
         blunders
     })?;
     warnings.sort_by_key(|d| d.span.start);
-    Ok((codegen::generate(&module), warnings))
+    Ok((codegen::generate(&module, file, target), warnings))
 }
+
+/// What the program will run on.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Target {
+    Linux,
+    /// A PC with no operating system. The assembly is a whole disk image, boot sector included.
+    Bare,
+}
+
+/// The largest bare-metal program the boot sector can load, in bytes.
+pub const MAX_BARE_SIZE: u64 = 512 << 10;
 
 pub const STACK_SIZE: usize = 256 << 20;

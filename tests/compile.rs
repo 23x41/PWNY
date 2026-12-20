@@ -79,7 +79,7 @@ start, depth 5: 4865609
 #[test]
 fn move_generator_notices_a_broken_rule() {
     let source = include_str!("../examples/13_perft.pwny");
-    let rule = "check (kind == 0 && to == p.passant) {";
+    let rule = "check (kind == PAWN && to == p.passant) {";
     assert_eq!(source.matches(rule).count(), 1);
     let broken = source.replace(rule, "check (kind == 9 && to == p.passant) {");
     let result = play("perft_broken", &broken).1.unwrap();
@@ -269,9 +269,14 @@ fn math_matches_rust(color: &str, piece: &str, bits: u32) {
     } else {
         vec![0, 1, 3, 7, 100, 1i128 << (bits - 1), (1i128 << bits) - 1]
     };
-    let mut body = String::new();
-    for &a in &values {
-        for &b in &values {
+    // The same values as constants, so the compiler's own arithmetic is tested too.
+    let mut books = String::new();
+    for (i, value) in values.iter().enumerate() {
+        books += &format!("book {color} {piece} B{i} = {value};\n");
+    }
+    let (mut body, mut calls) = (String::new(), String::new());
+    for (i, &a) in values.iter().enumerate() {
+        for (j, &b) in values.iter().enumerate() {
             let shift = (b & i128::from(bits - 1)) as u32;
             let mut tests = vec![
                 ("+", wrap(a + b)),
@@ -286,9 +291,12 @@ fn math_matches_rust(color: &str, piece: &str, bits: u32) {
             if b != 0 {
                 tests.extend([("/", wrap(a / b)), ("%", a % b)]);
             }
-            body += &format!("check (true) {{ {color} {piece} a = {a}; {color} {piece} b = {b};\n");
+            // Small functions, because `nasm` is slow on one huge one.
+            calls += &format!("test_{i}_{j}();\n");
+            body += &format!("play test_{i}_{j}() {{ {color} {piece} a = {a}; {color} {piece} b = {b};\n");
             for (op, want) in tests {
                 body += &format!("check (a {op} b != {want}) {{ resign \"{a} {op} {b}\"; }}\n");
+                body += &format!("check (B{i} {op} B{j} != {want}) {{ resign \"constant {a} {op} {b}\"; }}\n");
             }
             for (op, want) in [
                 ("<", a < b),
@@ -298,12 +306,13 @@ fn math_matches_rust(color: &str, piece: &str, bits: u32) {
                 ("==", a == b),
             ] {
                 body += &format!("check ((a {op} b) != {want}) {{ resign \"{a} {op} {b}\"; }}\n");
+                body += &format!("check ((B{i} {op} B{j}) != {want}) {{ resign \"constant {a} {op} {b}\"; }}\n");
             }
             body += "}\n";
         }
     }
     let (out, result) =
-        play(&format!("math_{color}_{piece}"), &format!("opening {{\n{body}}}"));
+        play(&format!("math_{color}_{piece}"), &format!("{books}{body}opening {{\n{calls}}}"));
     assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
     let result = result.unwrap();
     assert!(result.status.success(), "{}", String::from_utf8_lossy(&result.stderr));
@@ -563,4 +572,98 @@ fn unread_variables_are_dubious() {
     let err = String::from_utf8(out.stderr).unwrap();
     assert!(err.contains("`a` is never read"), "{err}");
     assert_eq!(err.matches("?!").count(), 1, "{err}");
+}
+
+#[test]
+fn book_values() {
+    let source = r#"
+        piece Pair { black pawn tag; white bishop value; }
+        book white bishop SIZE = 3 * 4;
+        book white bishop NEGATIVE = -SIZE / 5;
+        book king BIG = SIZE > 10 && !(SIZE == 12 && false);
+        book board CORNERS = {a1, h1} | ({a1, h1} << 56);
+        book black pawn SMALL = underpromote 300 to black pawn;
+        book queen<black pawn> NAME = "book";
+        book white knight[2][3] TABLE = [[1, -2, 3], [0x1234; 3]];
+        book Pair[2] PAIRS = [Pair { value: NEGATIVE, tag: 'x' }, Pair { tag: 1, value: SIZE }];
+        play sum(queen<white knight> row) -> white knight { checkmate row[0] + row[1] + row[2]; }
+        opening {
+            check (SIZE != 12 || NEGATIVE != -2 || !BIG || SMALL != 44) { resign "numbers"; }
+            check (CORNERS != {a1, h1, a8, h8} || !(h8 in CORNERS)) { resign "board"; }
+            black pawn i = 1;
+            check (TABLE[0][i] != -2 || TABLE[i][2] != 0x1234 || sum(&TABLE[0][0]) != 2) { resign "table"; }
+            check (PAIRS[0].value != -2 || PAIRS[0].tag != 'x' || PAIRS[i].value != 12) { resign "pairs"; }
+            Pair copy = PAIRS[1];
+            copy.value = 5;
+            white bishop SIZE = 1;
+            check (copy.value + SIZE != 6) { resign "shadow"; }
+            print(NAME);
+        }"#;
+    win("books", source, "book", 0);
+}
+
+#[test]
+fn letters() {
+    win("letters", r#"opening { black pawn c = 'a'; check (c + 1 == 'b' && '\n' == 10 && '\'' == 39 && '"' == 34 && '\\' == 92) { checkmate 1; } }"#, "", 1);
+    blunder("l_long", "opening { black pawn c = 'ab'; }", "not a letter");
+    blunder("l_empty", "opening { black pawn c = ''; }", "not a letter");
+    blunder("l_wide", "opening { black pawn c = 'é'; }", "not a letter");
+    blunder("l_open", "opening { black pawn c = '", "not a letter");
+}
+
+#[test]
+fn inline_assembly() {
+    let source = r#"
+        play add(white rook a, white rook b) -> white rook {
+            checkmate asm("mov rax, rdi" "add rax, rsi", rdi: a, rsi: b) to white rook;
+        }
+        opening {
+            check (add(40, 2) != 42) { resign "add"; }
+            white pawn low = asm("mov eax, 0x1ff") to white pawn;
+            check (low != -1) { resign "narrow"; }
+            white bishop x = 1;
+            asm("mov dword [rcx], 7", rcx: &x);
+            check (x != 7) { resign "pointer"; }
+            asm("mov eax, 1" "syscall", rdi: 1, rsi: "hi\n", rdx: 3);
+            asm("xor ebx, ebx\n.again:\ninc ebx\ncmp ebx, 5\njne .again");
+        }"#;
+    win("asm", source, "hi\n", 0);
+    blunder("asm_register", "opening { asm(\"nop\", rsp: 1); }", "not a register to set here");
+    blunder("asm_twice", "opening { asm(\"nop\", rax: 1, rax: 2); }", "set twice");
+    blunder("asm_result", "opening { white rook x = asm(\"nop\"); }", "no result to use");
+    blunder("asm_empty", "opening { asm(); }", "a string with assembly code");
+    // Mistakes inside the assembly point at the Pwny source.
+    let (out, _) = play("asm_bad", "opening {\n\n asm(\"frobnicate rax\");\n}");
+    let err = String::from_utf8(out.stderr).unwrap();
+    assert!(err.contains("game.pwny:3: error"), "{err}");
+}
+
+#[test]
+fn raw_addresses() {
+    let source = r#"opening {
+        white bishop x = 5;
+        black rook address = underpromote &x to black rook;
+        queen<white bishop> p = underpromote address to queen<white bishop>;
+        *p = 6;
+        queen<black pawn> bytes = underpromote p to queen<black pawn>;
+        check (bytes[0] != 6 || underpromote 0xb8000 to queen<king> == vacant) { checkmate 1; }
+        checkmate x;
+    }"#;
+    win("raw", source, "", 6);
+}
+
+#[test]
+fn book_blunders() {
+    blunder("b_call", "play f() -> king { checkmate true; } book king A = f(); opening {}", "before the program runs");
+    blunder("b_zero", "book white bishop A = 1 / 0; opening {}", "before the program runs");
+    blunder("b_order", "book king A = B; book king B = true; opening {}", "defined above it");
+    blunder("b_set", "book king A = true; opening { A = false; }", "`A` is a book value");
+    blunder("b_set_item", "book king[1] A = [true]; opening { A[0] = false; }", "`A` is a book value");
+    blunder("b_castle", "book king[2] A = [true; 2]; opening { castle(A[0], A[1]); }", "`A` is a book value");
+    blunder("b_address", "book king A = true; opening { queen<king> p = &A; }", "isn't stored anywhere");
+    blunder("b_twice", "book king A = true; book king A = true; opening {}", "already defined");
+    blunder("b_type", "book king A = 5; opening {}", "expected a `king`");
+    blunder("b_typo", "book king OPEN = true; opening { king a = OPN; }", "did you mean `OPEN`?");
+    blunder("b_text", "book queen<black pawn>[1] A = [\"x\"]; opening {}", "before the program runs");
+    blunder("b_const", "const int A = 5;", "this is `book`");
 }

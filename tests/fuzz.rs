@@ -2,6 +2,7 @@
 //! crash, and `nasm` must accept whatever it produces. The programs are the same on every run.
 //! Set `PWNY_FUZZ_CASES` to try more of them.
 
+use pwnyc::Target;
 use std::panic::{catch_unwind, AssertUnwindSafe};
 use std::path::Path;
 use std::process::Command;
@@ -39,10 +40,11 @@ const EXAMPLES: &[&str] = &[
     include_str!("../examples/11_1337.pwny"),
     include_str!("../examples/12_queens.pwny"),
     include_str!("../examples/13_perft.pwny"),
+    include_str!("../examples/14_bare.pwny"),
 ];
 
 const WORDS: &[&str] = &[
-    "opening", "play", "piece", "check", "else", "perpetual", "draw", "tempo", "checkmate", "resign",
+    "opening", "play", "piece", "book", "asm", "'a'", "'", "check", "else", "perpetual", "draw", "tempo", "checkmate", "resign",
     "castle", "promote", "underpromote", "to", "white", "black", "pawn", "knight", "bishop", "rook",
     "queen", "king", "board", "in", "true", "false", "vacant", "print", "print_int", "count", "first",
     "x", "Move", "m", "scores", "e4", "h8", "0", "1", "64", "0xffffffffffffffff", "99999999999999999999",
@@ -106,7 +108,7 @@ fn fuzz(name: &'static str, seed: u64, make: fn(&mut Random) -> String) {
         for _ in 0..cases {
             let source = make(&mut random);
             let result = catch_unwind(AssertUnwindSafe(|| {
-                let result = pwnyc::compile("fuzz.pwny", &source);
+                let result = pwnyc::compile("fuzz.pwny", &source, Target::Linux);
                 let diags = match &result {
                     Ok((_, warnings)) => warnings,
                     Err(blunders) => blunders,
@@ -118,7 +120,8 @@ fn fuzz(name: &'static str, seed: u64, make: fn(&mut Random) -> String) {
                 result.ok()
             }));
             match result {
-                Ok(Some((asm, _))) if accepted.len() < ASSEMBLED => accepted.push((source, asm)),
+                // Only nasm knows whether the text inside `asm` is right.
+                Ok(Some((asm, _))) if accepted.len() < ASSEMBLED && !source.contains("asm") => accepted.push((source, asm)),
                 Ok(_) => {}
                 Err(_) => panic!("the compiler crashed on:\n{source}"),
             }
@@ -136,7 +139,7 @@ fn fuzz(name: &'static str, seed: u64, make: fn(&mut Random) -> String) {
     for (source, asm) in accepted {
         fs::write(&asm_file, asm).unwrap();
         let out = Command::new("nasm")
-            .args(["-f", "elf64", "-o"])
+            .args(["-O1", "-f", "elf64", "-o"])
             .args([&object, &asm_file])
             .output()
             .unwrap();

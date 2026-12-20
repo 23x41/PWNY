@@ -53,6 +53,27 @@ This covers values that fit in one slot. Arrays and pieces are described under M
 - Bounds, vacant queens and squares are checked while the program runs, unless the compiler can
   already tell. A known bad index or square is a blunder.
 
+## Constants
+
+`binary` in `src/ir.rs` works out operators on two known values right away, using `fold`, which must
+agree with the generated code. The `math_*` tests check both. A `book` value is lowered like any
+other expression and is valid if no instructions are left. For arrays and pieces, the leftover
+writes are carried out by the compiler, giving the bytes to store in the program.
+
+## Bare metal
+
+With `--bare`, `nasm` writes the disk image directly and `ld` isn't used. `src/codegen.rs` holds the
+parts that differ from Linux:
+
+- `BOOT_SECTOR`: 512 bytes that load the program, map memory and switch the CPU from 16-bit to
+  64-bit mode. The program starts at its first byte, so the opening is generated first.
+- `BARE_RUNTIME`: printing one byte at a time through `rt_put`, and stopping the machine.
+
+`%line` directives make `nasm` report mistakes inside `asm` at their line in the Pwny source.
+
+`nasm` runs with `-O1`. Its default setting shortens more jumps but is over 30 times slower on huge
+files.
+
 ## Number types
 
 A number has no type of its own. `natural` in `src/ir.rs` finds the type of the other side of an
@@ -82,7 +103,8 @@ is `translate` in `src/diag.rs`.
 2. Add any new tokens, then the syntax, checks, IR and assembly, in that order.
 3. Add tests to `tests/compile.rs` for programs that should work and programs that should fail.
    The tests build and run real programs. The `math_*` tests compare every operator with Rust on
-   each type's edge values. Keep generated test programs small: `nasm` gets very slow on huge files.
+   each type's edge values.
+   `tests/bare.rs` starts programs on a virtual PC and reads the serial port.
    `tests/fuzz.rs` damages the examples at random and checks that the compiler never crashes and
    that `nasm` accepts its output. After a big change, try more programs:
    `PWNY_FUZZ_CASES=50000 cargo test --test fuzz`.

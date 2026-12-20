@@ -89,6 +89,7 @@ pub fn translate(word: &str) -> Option<&'static str> {
         "fn" | "func" | "function" | "def" => "play",
         "main" => "opening",
         "struct" | "class" => "piece",
+        "const" | "constexpr" | "final" => "book",
         "null" | "NULL" | "nullptr" | "nil" | "None" => "vacant",
         "swap" => "castle",
         "panic" | "abort" => "resign",

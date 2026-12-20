@@ -1,4 +1,4 @@
-# Pwny language spec (draft 4)
+# Pwny language spec (draft 5)
 
 Source files end in `.pwny` and are UTF-8. `//` starts a comment that runs to the end of the line.
 Sections marked **[works]** are implemented in `pwnyc`; everything else is design.
@@ -28,7 +28,9 @@ Square names `a1` to `h8` are reserved. A square is a `black pawn` from 0 to 63.
 
 ## Literals
 Integers are decimal or `0x` hex, with optional `_` between digits **[works]**. An integer literal
-takes the type its context needs and must fit it; with no context it is a `white rook` **[works]**. Strings are `"..."` with `\n \t \\ \" \0`, of type
+takes the type its context needs and must fit it; with no context it is a `white rook` **[works]**.
+Letters like `'a'` are a `black pawn` holding the ASCII code, with the same escapes as strings and `\'`
+**[works]**. Strings are `"..."` with `\n \t \\ \" \' \0`, of type
 `queen<black pawn>`, zero-terminated **[works]**.
 They can't be written to. `resign` only takes a string in quotes. Boards are `{e4, d5}`; `{}` is the empty board. Any
 `black pawn` can be a square there, as in `{e4, s}`; a value above 63 resigns.
@@ -45,6 +47,18 @@ so white can't become black this way;
 It also turns a `board` into a `black rook` with the same bits, and back. Both take everything up to `to`
 as their operand, so `promote a + b to white rook` converts the sum. `castle(a, b);` swaps two stored values of one type:
 variables, array elements, fields or pointer targets. Assigning an array or piece copies all of it.
+
+`underpromote` also turns a `queen` into a `black rook` holding its address, a `black rook` into a
+`queen`, and one kind of `queen` into another. So `underpromote 0xb8000 to queen<black knight>` points at that address.
+
+## Book values **[works]**
+`book board FILE_A = {a1, a2, a3, a4, a5, a6, a7, a8};` outside any function names a value that is
+worked out while compiling, like an opening learned from a book. It can use numbers, squares,
+letters, operators, conversions and book values above it, but not function calls.
+A book value can be any type: arrays and pieces are stored once in the program, and a string can be
+named by itself but not inside an array or piece. Book values never change. Elements of a book
+array have addresses, so `&TABLE[0]` can be passed to a function; writing through it is an error
+the compiler can't catch. Array lengths in types must still be plain numbers.
 
 ## Expressions
 Everything here **[works]**.
@@ -89,5 +103,36 @@ meaning is only checked once the grammar is right. Dubious: code that never runs
 never read (start its name with `_` if that is on purpose), an exit status above 255, and returning
 the address of a local variable.
 
-## Planned for bare metal
-Inline assembly, volatile memory access, and building without the Linux runtime.
+## Assembly **[works]**
+`asm("out dx, al", rdx: port, rax: value);` sets the named registers, then runs the code, in NASM
+syntax. Several strings in a row are several lines. `asm("in al, dx", rdx: port) to black pawn` is
+an expression that reads its result from `rax`, cut to that type.
+
+The code may change every register except `rbp` and `rsp`, and must leave the direction flag clear.
+Its own labels should start with a dot and not with `.L`, `.D` or `.E`. A function `name` is
+`fn_name` in assembly; arguments are pushed right to left, 8 bytes each, and the result is in `rax`.
+
+## Hardware memory **[works]**
+Every read and write through a `queen` happens exactly once, in the order written, at the size of
+its type. Device memory can therefore be used through an ordinary `queen`. Copying a whole array or
+piece happens byte by byte.
+
+## Bare metal **[works]**
+`pwnyc --bare` makes a disk image that starts a PC through its BIOS, with no operating system.
+The program runs in 64-bit mode with full control of the machine, on one CPU, with interrupts off
+and no interrupt handlers: a CPU fault restarts the machine.
+
+- `print` and `print_int` call `play console(black pawn letter)` for each byte if the program
+  defines it, and otherwise send to the first serial port.
+- `resign` prints its message and stops the machine. `checkmate`, and the end of `opening`, stop it
+  without a message.
+
+| Address | Use |
+|---|---|
+| `0x1000` to `0x7000` | page tables: the first 4 GiB, each address mapped to itself |
+| `0x7c00` to `0x7e00` | boot sector, including the segment table |
+| `0x10000` up to `0x90000` | the program, at most 512 KiB |
+| `0xb8000` | text screen, 80 by 25 |
+| `0x100000` to `0x900000` | stack, growing down |
+
+Memory is all writable, including the program, book values and address 0.

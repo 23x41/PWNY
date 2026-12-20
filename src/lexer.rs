@@ -7,6 +7,7 @@ pub enum Tok {
     Ident(String),
     Int(u64),
     Str(Vec<u8>),
+    Letter(u8),
     Punct(&'static str),
     Eof,
 }
@@ -17,6 +18,7 @@ impl Tok {
             Tok::Ident(name) => format!("`{name}`"),
             Tok::Int(value) => format!("`{value}`"),
             Tok::Str(_) => "a string".into(),
+            Tok::Letter(_) => "a letter".into(),
             Tok::Punct(text) => format!("`{text}`"),
             Tok::Eof => "the end of the file".into(),
         }
@@ -69,6 +71,28 @@ pub fn lex(source: &str) -> (Vec<Token>, Vec<Diag>) {
             let (bytes, len) = string(rest, start, &mut blunders);
             pos += len;
             Tok::Str(bytes)
+        } else if c == '\'' {
+            // 'a' or '\n'
+            let mut chars = rest.chars().skip(1);
+            let (value, len) = match chars.next() {
+                Some('\\') => (chars.next().and_then(escape), 4),
+                Some(c) if c.is_ascii() && !c.is_ascii_control() && c != '\'' => (Some(c as u8), 3),
+                _ => (None, 1),
+            };
+            match value {
+                Some(value) if rest.as_bytes().get(len - 1) == Some(&b'\'') => {
+                    pos += len;
+                    Tok::Letter(value)
+                }
+                _ => {
+                    pos += 1;
+                    blunders.push(
+                        Diag::blunder(Span { start, end: pos }, "this is not a letter")
+                            .hint("write one plain character between two `'`, like 'a' or '\\n'"),
+                    );
+                    continue;
+                }
+            }
         } else if let Some(punct) = PUNCT.iter().find(|p| rest.starts_with(**p)) {
             pos += punct.len();
             Tok::Punct(punct)
@@ -98,21 +122,16 @@ fn string(text: &str, start: usize, blunders: &mut Vec<Diag>) -> (Vec<u8>, usize
             '\n' => break,
             '\\' => {
                 let Some((j, escape)) = chars.next() else { break };
-                bytes.push(match escape {
-                    'n' => b'\n',
-                    't' => b'\t',
-                    '0' => 0,
-                    '\\' => b'\\',
-                    '"' => b'"',
-                    _ => {
+                match self::escape(escape) {
+                    Some(byte) => bytes.push(byte),
+                    None => {
                         let span = Span { start: start + i, end: start + j + escape.len_utf8() };
                         blunders.push(
                             Diag::blunder(span, "unknown escape in string")
-                                .hint("the escapes are \\n \\t \\\\ \\\" \\0"),
+                                .hint("the escapes are \\n \\t \\\\ \\\" \\' \\0"),
                         );
-                        continue;
                     }
-                });
+                }
             }
             _ => bytes.extend_from_slice(c.encode_utf8(&mut [0; 4]).as_bytes()),
         }
@@ -122,6 +141,17 @@ fn string(text: &str, start: usize, blunders: &mut Vec<Diag>) -> (Vec<u8>, usize
         Diag::blunder(span, "this string is never closed").hint("add `\"` on the same line"),
     );
     (bytes, text.find('\n').unwrap_or(text.len()))
+}
+
+/// The byte meant by a backslash followed by `c`.
+fn escape(c: char) -> Option<u8> {
+    Some(match c {
+        'n' => b'\n',
+        't' => b'\t',
+        '0' => 0,
+        '\\' | '"' | '\'' => c as u8,
+        _ => return None,
+    })
 }
 
 fn integer(word: &str, span: Span) -> Result<u64, Diag> {

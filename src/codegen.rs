@@ -1,13 +1,14 @@
-//! Endgame: intermediate form to x86-64 Linux assembly in NASM syntax.
+//! Endgame: intermediate form to x86-64 assembly in NASM syntax, for Linux or for a bare PC.
 //!
 //! Callers push arguments right to left and remove them afterwards; results come back in `rax`.
 
 use crate::ir::{Func, Inst, Module, Operand};
 use crate::parser::Type;
+use crate::Target;
 use std::fmt::Write;
 
-/// Support code for printing and resigning.
-const RUNTIME: &str = "
+/// Writes to a Linux file, and resigning on Linux.
+const LINUX_RUNTIME: &str = "
 ; write rdx bytes at rsi to file rdi
 rt_write:
     test rdx, rdx
@@ -24,6 +25,18 @@ rt_write:
 .done:
     ret
 
+; print the message at rsi, rdx bytes long, to stderr and exit with 1
+rt_resign:
+    mov edi, 2
+    call rt_write
+    mov edi, 1
+    mov eax, 60 ; exit
+    syscall
+
+";
+
+/// Printing numbers and strings, the same everywhere.
+const PRINTING: &str = "
 ; print the zero-terminated string at rsi
 rt_print_at:
     xor edx, edx
@@ -64,38 +77,239 @@ rt_print_int:
     call rt_write
     add rsp, 24
     ret
-
-; print the message at rsi, rdx bytes long, to stderr and exit with 1
-rt_resign:
-    mov edi, 2
-    call rt_write
-    mov edi, 1
-    mov eax, 60 ; exit
-    syscall
 ";
 
-pub fn generate(module: &Module) -> String {
-    let mut asm = String::from("bits 64\ndefault rel\n\nsection .text\nglobal _start\n");
-    for function in &module.functions {
-        Generator { asm: &mut asm, function, divisions: 0 }.function();
+/// Printing without an operating system. `rt_put` sends one byte, in `rax`, and may change any
+/// register except `rbp` and `rsp`.
+const BARE_RUNTIME: &str = "
+; write rdx bytes at rsi
+rt_write:
+    test rdx, rdx
+    jz .done
+    movzx eax, byte [rsi]
+    push rsi
+    push rdx
+    call rt_put
+    pop rdx
+    pop rsi
+    inc rsi
+    dec rdx
+    jmp rt_write
+.done:
+    ret
+
+; print the message at rsi, rdx bytes long, and stop
+rt_resign:
+    ; if printing the message itself resigns, just stop
+    cmp byte [rt_resigning], 0
+    jne rt_halt
+    mov byte [rt_resigning], 1
+    call rt_write
+rt_halt:
+    cli
+    hlt
+    jmp rt_halt
+rt_resigning: db 0
+";
+
+const PUT_CONSOLE: &str = "
+rt_put:
+    push rax
+    call fn_console
+    add rsp, 8
+    ret
+";
+
+const PUT_SERIAL: &str = "
+; send al to the first serial port
+rt_put:
+    mov ecx, eax
+    mov edx, 0x3fd
+.wait:
+    in al, dx
+    test al, 0x20 ; ready for another byte?
+    jz .wait
+    mov edx, 0x3f8
+    mov eax, ecx
+    out dx, al
+    ret
+";
+
+/// The first sector of the disk. The BIOS loads it at 0x7c00 in 16-bit mode. It loads the rest of
+/// the program at 0x10000, maps the first 4 GiB of memory, switches to 64-bit mode and jumps in.
+const BOOT_SECTOR: &str = "
+section .boot start=0 vstart=0x7c00
+bits 16
+    jmp short boot
+    times 62 - ($ - $$) db 0 ; some BIOSes write disk details here
+boot:
+    cli
+    xor ax, ax
+    mov ds, ax
+    mov es, ax
+    mov ss, ax
+    mov sp, 0x7c00
+    jmp 0:.load
+.load:
+    cld
+    sti
+    mov cx, (program_end - _start + 511) / 512
+.read:
+    mov ax, 64 ; sectors at a time
+    cmp cx, ax
+    jae .sized
+    mov ax, cx
+.sized:
+    mov [.count], ax
+    pusha
+    mov si, .packet
+    mov ah, 0x42 ; read from the disk we started from, still in dl
+    int 0x13
+    popa
+    jc .failed
+    add word [.segment], 64 * 512 / 16
+    add [.sector], ax
+    sub cx, ax
+    jnz .read
+
+    mov ax, 3 ; 80x25 text screen
+    int 0x10
+    cli
+    in al, 0x92 ; make memory above 1 MiB reachable
+    or al, 2
+    and al, 0xfe
+    out 0x92, al
+
+    ; page tables from 0x1000 to 0x7000: 4 GiB in 2 MiB pages, each address mapped to itself
+    xor eax, eax
+    mov di, 0x1000
+    mov cx, 0x6000 / 4
+    rep stosd
+    mov word [0x1000], 0x2003
+    mov word [0x2000], 0x3003
+    mov word [0x2008], 0x4003
+    mov word [0x2010], 0x5003
+    mov word [0x2018], 0x6003
+    mov di, 0x3000
+    mov eax, 0x83
+    mov cx, 2048
+.page:
+    mov [di], eax
+    add eax, 0x200000
+    add di, 8
+    loop .page
+
+    lgdt [.gdt_size]
+    mov eax, 0x20 ; 64-bit page tables
+    mov cr4, eax
+    mov eax, 0x1000
+    mov cr3, eax
+    mov ecx, 0xc0000080
+    rdmsr
+    or eax, 0x100 ; 64-bit mode
+    wrmsr
+    mov eax, cr0
+    or eax, 0x80000001 ; paging and protection
+    mov cr0, eax
+    jmp 8:.long_mode
+
+.failed:
+    mov si, .message
+.letter:
+    lodsb
+    test al, al
+    jz .stop
+    mov ah, 0x0e
+    xor bx, bx
+    int 0x10
+    jmp .letter
+.stop:
+    hlt
+    jmp .stop
+.message: db 'disk error', 0
+
+bits 64
+.long_mode:
+    mov eax, 16
+    mov ds, eax
+    mov es, eax
+    mov ss, eax
+    mov esp, 0x900000 ; the stack grows down from 9 MiB to 1 MiB
+    mov eax, _start
+    jmp rax
+
+    align 8
+.packet:
+    dw 16
+.count: dw 0
+    dw 0
+.segment: dw 0x1000
+.sector: dq 1
+.gdt:
+    dq 0
+    dq 0x00af9a000000ffff ; code
+    dq 0x00cf92000000ffff ; data
+.gdt_size:
+    dw 23
+    dd .gdt
+    times 510 - ($ - $$) db 0
+    dw 0xaa55
+
+section .text start=512 vstart=0x10000
+";
+
+pub fn generate(module: &Module, file: &str, target: Target) -> String {
+    let mut asm = match target {
+        Target::Linux => String::from("section .text\nglobal _start\n"),
+        Target::Bare => String::from(BOOT_SECTOR),
+    };
+    asm.push_str("bits 64\ndefault rel\n");
+    // The opening comes first, so a bare-metal program starts at its first byte.
+    for function in module.functions.iter().rev() {
+        Generator { asm: &mut asm, function, file, target, divisions: 0 }.function();
     }
-    asm.push_str(RUNTIME);
-    asm.push_str("\nsection .rodata\n");
+    match target {
+        Target::Linux => {
+            asm.push_str(LINUX_RUNTIME);
+            asm.push_str(PRINTING);
+            asm.push_str("\nsection .rodata\n");
+        }
+        Target::Bare => {
+            asm.push_str(BARE_RUNTIME);
+            let console = module.functions.iter().any(|f| f.name.as_deref() == Some("console"));
+            asm.push_str(if console { PUT_CONSOLE } else { PUT_SERIAL });
+            asm.push_str(PRINTING);
+            asm.push('\n');
+        }
+    }
     for (id, bytes) in module.strings.iter().enumerate() {
         let _ = writeln!(asm, "str_{id}:");
-        for chunk in bytes.chunks(16) {
-            let list: Vec<String> = chunk.iter().map(u8::to_string).collect();
-            let _ = writeln!(asm, "    db {}", list.join(", "));
-        }
+        write_bytes(&mut asm, bytes);
         let _ = writeln!(asm, "str_{id}_len equ $ - str_{id}\n    db 0");
     }
-    asm.push_str("\nsection .note.GNU-stack noalloc noexec nowrite progbits\n");
+    for (id, bytes) in module.data.iter().enumerate() {
+        let _ = writeln!(asm, "    align 8, db 0\ndata_{id}:");
+        write_bytes(&mut asm, bytes);
+    }
+    asm.push_str(match target {
+        Target::Linux => "\nsection .note.GNU-stack noalloc noexec nowrite progbits\n",
+        Target::Bare => "program_end:\n    times (512 - ($ - $$) % 512) % 512 db 0\n",
+    });
     asm
+}
+
+fn write_bytes(asm: &mut String, bytes: &[u8]) {
+    for chunk in bytes.chunks(16) {
+        let list: Vec<String> = chunk.iter().map(u8::to_string).collect();
+        let _ = writeln!(asm, "    db {}", list.join(", "));
+    }
 }
 
 struct Generator<'a> {
     asm: &'a mut String,
     function: &'a Func,
+    file: &'a str,
+    target: Target,
     divisions: usize,
 }
 
@@ -175,6 +389,20 @@ impl Generator<'_> {
                 self.line(format!("lea rax, [str_{id}]"));
                 self.store(*dst);
             }
+            Inst::DataAddress { dst, id } => {
+                self.line(format!("lea rax, [data_{id}]"));
+                self.store(*dst);
+            }
+            Inst::Asm { code, line, inputs, ty, dst } => {
+                for (register, value) in inputs {
+                    self.load(register, *value);
+                }
+                // Makes nasm report mistakes in this code at its place in the Pwny source.
+                let file = self.file.replace(char::is_control, "?");
+                let _ = writeln!(self.asm, "%line {line}+0 {file}\n{code}");
+                self.extend(ty);
+                self.store(*dst);
+            }
             Inst::Load { ty, dst, address, offset } => {
                 self.load("rcx", *address);
                 self.line(match width(ty) {
@@ -243,6 +471,7 @@ impl Generator<'_> {
                 self.line("leave");
                 self.line("ret");
             }
+            Inst::Exit(_) if self.target == Target::Bare => self.line("jmp rt_halt"),
             Inst::Exit(status) => {
                 self.load("rdi", *status);
                 self.line("mov eax, 60 ; exit");

@@ -32,10 +32,11 @@ opening {
 
 ## Status
 
-Steps 1 to 6 are done. `pwnyc` compiles programs with variables, math, conditions, loops,
+Steps 1 to 7 are done. `pwnyc` compiles programs with variables, math, conditions, loops,
 functions, pointers, arrays, structs, strings and the built-in `board` type, and reports every
 mistake it finds in one go. A complete chess move generator written in Pwny gets every published
-count right. Next is bare-metal mode, for programs that run without Linux.
+count right. Programs can also start a PC by themselves, with no operating system. Next is the
+operating system.
 
 - [x] 1. Language spec and example programs
 - [x] 2. Smallest program through every compiler stage
@@ -43,17 +44,19 @@ count right. Next is bare-metal mode, for programs that run without Linux.
 - [x] 4. Pointers, arrays, structs, strings, `board`
 - [x] 5. Better error messages and a wider test suite
 - [x] 6. Chess move generator in Pwny: 4,865,609 positions at depth 5 from the start
-- [ ] 7. Bare-metal mode: no runtime, inline assembly, hardware memory access
+- [x] 7. Bare-metal mode: no runtime, inline assembly, hardware memory access
 - [ ] 8. The operating system
 
 ## Quick start
 
 You need x86-64 Linux (any CPU from about 2009 on), Rust 1.82 or newer, `nasm`, and `ld` (from binutils).
+Starting bare-metal programs, and the tests that do so, also need `qemu-system-x86_64`.
 
 ```
 cargo run -- examples/01_mate.pwny -o mate
 ./mate; echo $?        # 42
-cargo test
+cargo test                 # everything
+cargo test --test compile  # or one part: compile, bare or fuzz
 ```
 
 For the 1337 demo, a Mandelbrot set drawn with whole numbers only:
@@ -78,16 +81,35 @@ cargo run -- examples/13_perft.pwny -o perft
 ```
 
 It ends with `start, depth 5: 4865609`: every possible way to play the first five moves (counting
-each side's move as one). All the counts together take about 2 seconds.
+each side's move as one). All the counts together take about a second.
+
+## Without an operating system
+
+This draws a chessboard on a PC that has nothing on it but Pwny:
+
+```
+cargo run -- --bare examples/14_bare.pwny -o board.img
+qemu-system-x86_64 -cpu max -drive format=raw,file=board.img
+```
+
+The move generator works this way too, unchanged. It prints to the serial port:
+
+```
+cargo run -- --bare examples/13_perft.pwny -o perft.img
+qemu-system-x86_64 -cpu max -drive format=raw,file=perft.img -display none -serial stdio
+```
+
+Press Ctrl+C to stop it. This has only been tried on a virtual PC so far, not a real one.
 
 ## Using `pwnyc`
 
 ```
-pwnyc FILE.pwny [-o OUTPUT] [-S]
+pwnyc FILE.pwny [-o OUTPUT] [-S] [--bare]
 ```
 
 - `-o OUTPUT` sets where the result goes. The default is the source name without `.pwny`.
 - `-S` writes assembly (`FILE.asm`) instead of a program.
+- `--bare` makes a disk image (`FILE.img`) that starts a PC without an operating system.
 
 Messages use chess annotations: `??` blunder is an error, `?!` dubious is a warning, and `!`
 suggests a fix. All blunders are reported together:
@@ -112,9 +134,9 @@ Messages are in color in a terminal. Set `NO_COLOR` to turn that off.
 
 ## Examples
 
-All 13 programs in `examples/` compile and run. They start with the smallest program and add one
+All 14 programs in `examples/` compile and run. They start with the smallest program and add one
 idea at a time; `11_1337.pwny`, `12_queens.pwny` and
-`13_perft.pwny` are bigger demos.
+`13_perft.pwny` are bigger demos. `14_bare.pwny` only works with `--bare`.
 
 ## Documentation
 

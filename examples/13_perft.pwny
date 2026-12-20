@@ -1,8 +1,25 @@
 // Chess move generator. Counts every legal sequence of moves to a given depth ("perft") and
 // compares with the published numbers, so a single wrong rule shows up.
 
-// Kinds of piece, used as indexes: 0 pawn, 1 knight, 2 bishop, 3 rook, 4 queen, 5 king.
-// Colors: 0 white, 1 black.
+book board FILE_A = {a1, a2, a3, a4, a5, a6, a7, a8};
+book board FILE_H = FILE_A << 7;
+book board RANK_1 = {a1, b1, c1, d1, e1, f1, g1, h1};
+book board RANK_3 = RANK_1 << 16;
+book board RANK_6 = RANK_1 << 40;
+book board LAST_RANKS = RANK_1 | (RANK_1 << 56);
+
+// Kinds of piece, used as indexes.
+book black pawn PAWN = 0;
+book black pawn KNIGHT = 1;
+book black pawn BISHOP = 2;
+book black pawn ROOK = 3;
+book black pawn QUEEN = 4;
+book black pawn KING = 5;
+
+// Colors, also used as indexes.
+book black pawn WHITE = 0;
+book black pawn BLACK = 1;
+
 piece Position {
     board[2] colors;     // squares held by each color
     board[6] kinds;      // squares held by each kind of piece
@@ -14,28 +31,28 @@ piece Position {
 // ---- Attacks. A set of squares in, every square attacked from any of them out. ----
 
 play knight_attacks(board from) -> board {
-    board left1 = (from >> 1) & ~{h1, h2, h3, h4, h5, h6, h7, h8};
-    board right1 = (from << 1) & ~{a1, a2, a3, a4, a5, a6, a7, a8};
-    board left2 = (left1 >> 1) & ~{h1, h2, h3, h4, h5, h6, h7, h8};
-    board right2 = (right1 << 1) & ~{a1, a2, a3, a4, a5, a6, a7, a8};
+    board left1 = (from >> 1) & ~FILE_H;
+    board right1 = (from << 1) & ~FILE_A;
+    board left2 = (left1 >> 1) & ~FILE_H;
+    board right2 = (right1 << 1) & ~FILE_A;
     board near = left1 | right1;
     board far = left2 | right2;
     checkmate (near << 16) | (near >> 16) | (far << 8) | (far >> 8);
 }
 
 play king_attacks(board from) -> board {
-    board row = from | ((from >> 1) & ~{h1, h2, h3, h4, h5, h6, h7, h8})
-                     | ((from << 1) & ~{a1, a2, a3, a4, a5, a6, a7, a8});
+    board row = from | ((from >> 1) & ~FILE_H)
+                     | ((from << 1) & ~FILE_A);
     checkmate (row | (row << 8) | (row >> 8)) & ~from;
 }
 
 play pawn_attacks(board from, black pawn color) -> board {
-    check (color == 0) {
-        checkmate ((from << 7) & ~{h1, h2, h3, h4, h5, h6, h7, h8})
-                | ((from << 9) & ~{a1, a2, a3, a4, a5, a6, a7, a8});
+    check (color == WHITE) {
+        checkmate ((from << 7) & ~FILE_H)
+                | ((from << 9) & ~FILE_A);
     }
-    checkmate ((from >> 9) & ~{h1, h2, h3, h4, h5, h6, h7, h8})
-            | ((from >> 7) & ~{a1, a2, a3, a4, a5, a6, a7, a8});
+    checkmate ((from >> 9) & ~FILE_H)
+            | ((from >> 7) & ~FILE_A);
 }
 
 // Slides toward h8 until blocked. `open` leaves out the file a slide would wrap around to.
@@ -62,27 +79,27 @@ play slide_down(board from, board empty, black pawn step, board open) -> board {
 play rook_attacks(board from, board empty) -> board {
     checkmate slide_up(from, empty, 8, ~{})
             | slide_down(from, empty, 8, ~{})
-            | slide_up(from, empty, 1, ~{a1, a2, a3, a4, a5, a6, a7, a8})
-            | slide_down(from, empty, 1, ~{h1, h2, h3, h4, h5, h6, h7, h8});
+            | slide_up(from, empty, 1, ~FILE_A)
+            | slide_down(from, empty, 1, ~FILE_H);
 }
 
 play bishop_attacks(board from, board empty) -> board {
-    checkmate slide_up(from, empty, 9, ~{a1, a2, a3, a4, a5, a6, a7, a8})
-            | slide_down(from, empty, 7, ~{a1, a2, a3, a4, a5, a6, a7, a8})
-            | slide_up(from, empty, 7, ~{h1, h2, h3, h4, h5, h6, h7, h8})
-            | slide_down(from, empty, 9, ~{h1, h2, h3, h4, h5, h6, h7, h8});
+    checkmate slide_up(from, empty, 9, ~FILE_A)
+            | slide_down(from, empty, 7, ~FILE_A)
+            | slide_up(from, empty, 7, ~FILE_H)
+            | slide_down(from, empty, 9, ~FILE_H);
 }
 
 // Is `target` attacked by `color`? Looks outward from the target for each kind of attacker.
 play is_attacked(queen<Position> p, board target, black pawn color) -> king {
     board them = p.colors[color];
-    check ((knight_attacks(target) & them & p.kinds[1]) != {}) { checkmate true; }
-    check ((pawn_attacks(target, 1 - color) & them & p.kinds[0]) != {}) { checkmate true; }
-    check ((king_attacks(target) & them & p.kinds[5]) != {}) { checkmate true; }
-    board empty = ~(p.colors[0] | p.colors[1]);
-    board straight = them & (p.kinds[3] | p.kinds[4]);
+    check ((knight_attacks(target) & them & p.kinds[KNIGHT]) != {}) { checkmate true; }
+    check ((pawn_attacks(target, 1 - color) & them & p.kinds[PAWN]) != {}) { checkmate true; }
+    check ((king_attacks(target) & them & p.kinds[KING]) != {}) { checkmate true; }
+    board empty = ~(p.colors[WHITE] | p.colors[BLACK]);
+    board straight = them & (p.kinds[ROOK] | p.kinds[QUEEN]);
     check (straight != {} && (rook_attacks(target, empty) & straight) != {}) { checkmate true; }
-    board diagonal = them & (p.kinds[2] | p.kinds[4]);
+    board diagonal = them & (p.kinds[BISHOP] | p.kinds[QUEEN]);
     checkmate diagonal != {} && (bishop_attacks(target, empty) & diagonal) != {};
 }
 
@@ -93,8 +110,8 @@ play make_move(queen<Position> p, board from, board to, black pawn kind, black p
     black pawn us = p.turn;
     black pawn them = 1 - us;
     board captured = to & p.colors[them];
-    check (kind == 0 && to == p.passant) {
-        check (us == 0) { captured = to >> 8; }
+    check (kind == PAWN && to == p.passant) {
+        check (us == WHITE) { captured = to >> 8; }
         else { captured = to << 8; }
     }
     check (captured != {}) {
@@ -108,23 +125,23 @@ play make_move(queen<Position> p, board from, board to, black pawn kind, black p
     p.colors[us] = p.colors[us] ^ (from | to);
     p.kinds[kind] = p.kinds[kind] ^ (from | to);
     check (promotion != 0) {
-        p.kinds[0] = p.kinds[0] ^ to;
+        p.kinds[PAWN] = p.kinds[PAWN] ^ to;
         p.kinds[promotion] = p.kinds[promotion] | to;
     }
 
     p.passant = {};
-    check (kind == 0) {
+    check (kind == PAWN) {
         check (to == from << 16) { p.passant = from << 8; }
         check (to == from >> 16) { p.passant = from >> 8; }
     }
-    check (kind == 5) {
+    check (kind == KING) {
         // A king moving two squares is castling, so the rook moves too.
         board rook_move = {};
         check (to == from << 2) { rook_move = (from << 3) | (from << 1); }
         check (to == from >> 2) { rook_move = (from >> 4) | (from >> 1); }
         p.colors[us] = p.colors[us] ^ rook_move;
-        p.kinds[3] = p.kinds[3] ^ rook_move;
-        check (us == 0) { p.castling = p.castling & ~{a1, h1}; }
+        p.kinds[ROOK] = p.kinds[ROOK] ^ rook_move;
+        check (us == WHITE) { p.castling = p.castling & ~{a1, h1}; }
         else { p.castling = p.castling & ~{a8, h8}; }
     }
     p.castling = p.castling & ~(from | to);
@@ -136,17 +153,17 @@ play try_move(queen<Position> p, board from, board to, black pawn kind, black pa
               white bishop depth) -> white rook {
     Position next = *p;
     make_move(&next, from, to, kind, promotion);
-    check (is_attacked(&next, next.kinds[5] & next.colors[p.turn], next.turn)) { checkmate 0; }
+    check (is_attacked(&next, next.kinds[KING] & next.colors[p.turn], next.turn)) { checkmate 0; }
     checkmate perft(&next, depth - 1);
 }
 
 play castling_moves(queen<Position> p, white bishop depth) -> white rook {
-    board home = p.kinds[5] & p.colors[p.turn];
-    board taken = p.colors[0] | p.colors[1];
+    board home = p.kinds[KING] & p.colors[p.turn];
+    board taken = p.colors[WHITE] | p.colors[BLACK];
     black pawn them = 1 - p.turn;
     board right = p.castling & {h1};
     board left = p.castling & {a1};
-    check (p.turn == 1) {
+    check (p.turn == BLACK) {
         right = p.castling & {h8};
         left = p.castling & {a8};
     }
@@ -154,37 +171,37 @@ play castling_moves(queen<Position> p, white bishop depth) -> white rook {
     white rook total = 0;
     check (right != {} && (((home << 1) | (home << 2)) & taken) == {}
            && !is_attacked(p, home << 1, them)) {
-        total = total + try_move(p, home, home << 2, 5, 0, depth);
+        total = total + try_move(p, home, home << 2, KING, 0, depth);
     }
     check (left != {} && (((home >> 1) | (home >> 2) | (home >> 3)) & taken) == {}
            && !is_attacked(p, home >> 1, them)) {
-        total = total + try_move(p, home, home >> 2, 5, 0, depth);
+        total = total + try_move(p, home, home >> 2, KING, 0, depth);
     }
     checkmate total;
 }
 
 play pawn_targets(queen<Position> p, board from) -> board {
-    board empty = ~(p.colors[0] | p.colors[1]);
+    board empty = ~(p.colors[WHITE] | p.colors[BLACK]);
     board captures = pawn_attacks(from, p.turn) & (p.colors[1 - p.turn] | p.passant);
-    check (p.turn == 0) {
+    check (p.turn == WHITE) {
         board one = (from << 8) & empty;
-        board two = ((one & {a3, b3, c3, d3, e3, f3, g3, h3}) << 8) & empty;
+        board two = ((one & RANK_3) << 8) & empty;
         checkmate captures | one | two;
     }
     board one = (from >> 8) & empty;
-    board two = ((one & {a6, b6, c6, d6, e6, f6, g6, h6}) >> 8) & empty;
+    board two = ((one & RANK_6) >> 8) & empty;
     checkmate captures | one | two;
 }
 
 play targets(queen<Position> p, board from, black pawn kind) -> board {
-    check (kind == 0) { checkmate pawn_targets(p, from); }
+    check (kind == PAWN) { checkmate pawn_targets(p, from); }
     board free = ~p.colors[p.turn];
-    check (kind == 1) { checkmate knight_attacks(from) & free; }
-    check (kind == 5) { checkmate king_attacks(from) & free; }
-    board empty = ~(p.colors[0] | p.colors[1]);
+    check (kind == KNIGHT) { checkmate knight_attacks(from) & free; }
+    check (kind == KING) { checkmate king_attacks(from) & free; }
+    board empty = ~(p.colors[WHITE] | p.colors[BLACK]);
     board reached = {};
-    check (kind != 3) { reached = bishop_attacks(from, empty); }
-    check (kind != 2) { reached = reached | rook_attacks(from, empty); }
+    check (kind != ROOK) { reached = bishop_attacks(from, empty); }
+    check (kind != BISHOP) { reached = reached | rook_attacks(from, empty); }
     checkmate reached & free;
 }
 
@@ -202,11 +219,10 @@ play perft(queen<Position> p, white bishop depth) -> white rook {
             perpetual (rest != {}) {
                 board to = {first(rest)};
                 rest = rest & ~to;
-                check (kind == 0 && (to & {a1, b1, c1, d1, e1, f1, g1, h1,
-                                           a8, b8, c8, d8, e8, f8, g8, h8}) != {}) {
-                    black pawn promotion = 1;
-                    perpetual (promotion <= 4) {
-                        total = total + try_move(p, from, to, 0, promotion, depth);
+                check (kind == PAWN && (to & LAST_RANKS) != {}) {
+                    black pawn promotion = KNIGHT;
+                    perpetual (promotion <= QUEEN) {
+                        total = total + try_move(p, from, to, PAWN, promotion, depth);
                         promotion = promotion + 1;
                     }
                 } else {
@@ -233,17 +249,17 @@ play index_of(queen<black pawn> text, black pawn letter) -> white bishop {
 // Reads a position in FEN, the standard notation. The move counters at the end are ignored.
 play load(queen<Position> p, queen<black pawn> fen) {
     queen<black pawn> letters = "PNBRQKpnbrqk";
-    *p = Position { colors: [{}; 2], kinds: [{}; 6], castling: {}, passant: {}, turn: 0 };
+    *p = Position { colors: [{}; 2], kinds: [{}; 6], castling: {}, passant: {}, turn: WHITE };
     white bishop i = 0;
     white bishop rank = 7;
     white bishop file = 0;
-    perpetual (fen[i] != 32) { // space
+    perpetual (fen[i] != ' ') {
         white bishop letter = index_of(letters, fen[i]);
-        check (fen[i] == 47) { // slash: next rank
+        check (fen[i] == '/') {
             rank = rank - 1;
             file = 0;
         } else check (letter < 0) { // digit: that many empty squares
-            file = file + promote fen[i] - 48 to white bishop;
+            file = file + promote fen[i] - '0' to white bishop;
         } else {
             board square = {underpromote rank * 8 + file to black pawn};
             p.colors[letter / 6] = p.colors[letter / 6] | square;
@@ -252,9 +268,9 @@ play load(queen<Position> p, queen<black pawn> fen) {
         }
         i = i + 1;
     }
-    check (fen[i + 1] == 98) { p.turn = 1; } // b
+    check (fen[i + 1] == 'b') { p.turn = BLACK; }
     i = i + 3;
-    perpetual (fen[i] != 32) {
+    perpetual (fen[i] != ' ') {
         white bishop letter = index_of("KQkq", fen[i]);
         check (letter == 0) { p.castling = p.castling | {h1}; }
         check (letter == 1) { p.castling = p.castling | {a1}; }
@@ -262,13 +278,13 @@ play load(queen<Position> p, queen<black pawn> fen) {
         check (letter == 3) { p.castling = p.castling | {a8}; }
         i = i + 1;
     }
-    check (fen[i + 1] != 45) { // not a dash
-        p.passant = {(fen[i + 2] - 49) * 8 + fen[i + 1] - 97};
+    check (fen[i + 1] != '-') {
+        p.passant = {(fen[i + 2] - '1') * 8 + fen[i + 1] - 'a'};
     }
 }
 
 play verify(queen<black pawn> name, queen<black pawn> fen, white bishop depth, white rook wanted) {
-    Position p = Position { colors: [{}; 2], kinds: [{}; 6], castling: {}, passant: {}, turn: 0 };
+    Position p = Position { colors: [{}; 2], kinds: [{}; 6], castling: {}, passant: {}, turn: WHITE };
     load(&p, fen);
     print(name);
     print(", depth ");

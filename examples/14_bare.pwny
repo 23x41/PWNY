@@ -1,0 +1,75 @@
+// Runs without an operating system: draws a chessboard straight into the screen's memory.
+// Build with `pwnyc --bare`. It can't run on Linux, which protects that memory.
+
+// The text screen: 25 rows of 80 letters, each with a color.
+piece Cell { black pawn letter; black pawn color; }
+book queen<Cell> SCREEN = underpromote 0xb8000 to queen<Cell>;
+book white bishop WIDTH = 80;
+
+// Background color times 16, plus text color.
+book black pawn LIGHT = 7 * 16;
+book black pawn DARK = 2 * 16;
+book black pawn WHITE_PIECE = 15;
+book black pawn PLAIN = 7;
+book black pawn TITLE = 14;
+
+book black pawn[8] BACK_RANK = ['R', 'N', 'B', 'Q', 'K', 'B', 'N', 'R'];
+book board LIGHT_SQUARES = underpromote 0x55aa_55aa_55aa_55aa to board;
+
+play put(white bishop row, white bishop column, black pawn letter, black pawn color) {
+    SCREEN[row * WIDTH + column] = Cell { letter: letter, color: color };
+}
+
+play write(white bishop row, white bishop column, queen<black pawn> text, black pawn color) {
+    white bishop i = 0;
+    perpetual (text[i] != 0) {
+        put(row, column + i, text[i], color);
+        i = i + 1;
+    }
+}
+
+// The letter of the piece that starts on a square, or a space.
+play piece_at(black pawn square) -> black pawn {
+    black pawn rank = square / 8;
+    check (rank == 0 || rank == 7) { checkmate BACK_RANK[square % 8]; }
+    check (rank == 1 || rank == 6) { checkmate 'P'; }
+    checkmate ' ';
+}
+
+// Each square is 3 rows by 6 columns with its piece in the middle.
+play draw_square(black pawn square) {
+    black pawn color = DARK;
+    check (square in LIGHT_SQUARES) { color = LIGHT; }
+    check (square / 8 < 2) { color = color + WHITE_PIECE; }
+    white bishop top = (7 - promote square / 8 to white bishop) * 3;
+    white bishop left = promote square % 8 to white bishop * 6 + 2;
+    white bishop row = 0;
+    perpetual (row < 3) {
+        white bishop column = 0;
+        perpetual (column < 6) {
+            put(top + row, left + column, ' ', color);
+            column = column + 1;
+        }
+        row = row + 1;
+    }
+    put(top + 1, left + 2, piece_at(square), color);
+}
+
+opening {
+    asm("out dx, al", rdx: 0x3d4, rax: 10); // hide the blinking cursor
+    asm("out dx, al", rdx: 0x3d5, rax: 32);
+    black pawn square = 0;
+    perpetual (square < 64) {
+        draw_square(square);
+        check (square < 8) {
+            black pawn left = square * 6 + 4;
+            put(24, promote left to white bishop, 'a' + square, PLAIN);
+            put(22 - promote square to white bishop * 3, 0, '1' + square, PLAIN);
+        }
+        square = square + 1;
+    }
+    write(8, 56, "PWNY", TITLE);
+    write(10, 56, "No operating system.", PLAIN);
+    write(11, 56, "Just Pwny.", PLAIN);
+    print("board drawn\n"); // goes to the serial port
+}
