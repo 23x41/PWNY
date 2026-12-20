@@ -1,0 +1,5 @@
+piece Move { black pawn from; black pawn to; }
+opening {
+    Move m = Move { from: e2, to: e4 };
+    checkmate promote m.to - m.from to white bishop; // 16
+}

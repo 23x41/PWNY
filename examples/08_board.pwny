@@ -1,0 +1,6 @@
+opening {
+    board center = {d4, e4, d5, e5};
+    board pawns = {e4, d2};
+    check (e4 in center & pawns) { print("center held\n"); }
+    checkmate promote count(center | pawns) to white bishop; // 5
+}

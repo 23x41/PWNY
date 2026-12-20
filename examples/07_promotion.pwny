@@ -1,0 +1,6 @@
+opening {
+    black pawn small = 200;
+    white bishop wide = promote small to white bishop;
+    black pawn wrapped = underpromote wide + 100 to black pawn;
+    checkmate promote wrapped to white bishop; // 44
+}

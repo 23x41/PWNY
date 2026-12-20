@@ -1,0 +1,13 @@
+// Grains of wheat on a chessboard: 2^64 - 1 is every bit set.
+opening {
+    black rook total = 0;
+    black rook grains = 1;
+    white bishop square = 0;
+    perpetual (square < 64) {
+        total = total + grains;
+        grains = grains * 2;
+        square = square + 1;
+    }
+    check (total == 0xffff_ffff_ffff_ffff) { checkmate 0; }
+    checkmate 1;
+}

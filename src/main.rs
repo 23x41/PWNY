@@ -1,0 +1,104 @@
+mod codegen;
+mod diag;
+mod ir;
+mod lexer;
+mod parser;
+
+use std::path::{Path, PathBuf};
+use std::process::{Command, ExitCode};
+use std::{env, fs};
+
+const USAGE: &str = "usage: pwnyc FILE.pwny [-o OUTPUT] [-S]
+  -o OUTPUT  where to write the result (default: FILE without .pwny)
+  -S         write assembly (FILE.asm) instead of a program";
+
+struct Options {
+    input: PathBuf,
+    output: PathBuf,
+    assembly_only: bool,
+}
+
+fn main() -> ExitCode {
+    if env::args().skip(1).any(|a| a == "-h" || a == "--help") {
+        println!("{USAGE}");
+        return ExitCode::SUCCESS;
+    }
+    match options().and_then(|o| run(&o)) {
+        Ok(()) => ExitCode::SUCCESS,
+        Err(message) => {
+            eprintln!("{}", message.trim_end());
+            ExitCode::FAILURE
+        }
+    }
+}
+
+fn options() -> Result<Options, String> {
+    let (mut input, mut output, mut assembly_only) = (None, None, false);
+    let mut args = env::args_os().skip(1);
+    while let Some(arg) = args.next() {
+        if arg == "-S" {
+            assembly_only = true;
+        } else if arg == "-o" {
+            output = Some(PathBuf::from(args.next().ok_or("-o needs a file name")?));
+        } else if arg.to_string_lossy().starts_with('-') {
+            return Err(format!("unknown option {}\n{USAGE}", arg.to_string_lossy()));
+        } else if input.replace(PathBuf::from(arg)).is_some() {
+            return Err(format!("only one source file is supported\n{USAGE}"));
+        }
+    }
+    let input = input.ok_or(USAGE)?;
+    if input.extension().is_none_or(|e| e != "pwny") {
+        return Err(format!("{} is not a .pwny file", input.display()));
+    }
+    let output =
+        output.unwrap_or_else(|| input.with_extension(if assembly_only { "asm" } else { "" }));
+    // Compare real paths so `./a.pwny` and links to the source are caught too.
+    if let (Ok(a), Ok(b)) = (input.canonicalize(), output.canonicalize()) {
+        if a == b {
+            return Err("the output would overwrite the source file".into());
+        }
+    }
+    Ok(Options { input, output, assembly_only })
+}
+
+fn run(options: &Options) -> Result<(), String> {
+    let name = options.input.display().to_string();
+    let source = fs::read_to_string(&options.input).map_err(|e| format!("{name}: {e}"))?;
+    let (code, warnings) = lexer::lex(&source)
+        .and_then(|tokens| parser::parse(&tokens))
+        .and_then(|program| ir::lower(&program))
+        .map_err(|diag| diag.render(&name, &source))?;
+    for warning in warnings {
+        eprint!("{}", warning.render(&name, &source));
+    }
+    let asm = codegen::generate(&code);
+    if options.assembly_only {
+        return write(&options.output, &asm);
+    }
+
+    let dir = env::temp_dir().join(format!("pwnyc-{}", std::process::id()));
+    fs::create_dir(&dir).map_err(|e| format!("{}: {e}", dir.display()))?;
+    let result = build(&dir, &asm, &options.output);
+    let _ = fs::remove_dir_all(&dir);
+    result
+}
+
+fn build(dir: &Path, asm: &str, output: &Path) -> Result<(), String> {
+    let (asm_file, object) = (dir.join("out.asm"), dir.join("out.o"));
+    write(&asm_file, asm)?;
+    tool(Command::new("nasm").args(["-f", "elf64", "-o"]).arg(&object).arg(&asm_file))?;
+    tool(Command::new("ld").arg("-o").arg(output).arg(&object))
+}
+
+fn write(path: &Path, text: &str) -> Result<(), String> {
+    fs::write(path, text).map_err(|e| format!("{}: {e}", path.display()))
+}
+
+fn tool(command: &mut Command) -> Result<(), String> {
+    let name = command.get_program().to_string_lossy().into_owned();
+    let out = command.output().map_err(|e| format!("could not run {name}: {e}"))?;
+    if out.status.success() {
+        return Ok(());
+    }
+    Err(format!("{name} failed:\n{}", String::from_utf8_lossy(&out.stderr)))
+}

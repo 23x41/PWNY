@@ -1,0 +1,6 @@
+opening {
+    white bishop rank = 3;
+    white bishop file = 4;
+    castle(rank, file);
+    checkmate rank * 8 + file; // 35
+}

@@ -1,0 +1,6 @@
+opening {
+    white bishop material = -3;
+    check (material > 0) { print("white is better\n"); }
+    else check (material < 0) { print("black is better\n"); }
+    else { print("equal\n"); }
+}

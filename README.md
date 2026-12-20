@@ -1,0 +1,61 @@
+# PWNY
+
+A chess-themed systems language, its compiler, and eventually an operating system written in it.
+
+Chess shapes how Pwny works, not just its keywords. A chessboard has 64 squares and a CPU word has
+64 bits, so the language has a built-in `board` type: a set of squares stored in one word.
+
+```
+opening { checkmate 42; }   // a complete program: exits with status 42
+```
+
+- **Pwny** is the language. Source files end in `.pwny`.
+- **`pwnyc`** is the compiler, written in Rust with no dependencies. It generates its own x86-64
+  assembly.
+
+## Status
+
+Steps 1 and 2 are done. `pwnyc` can compile `opening` and `checkmate` with a whole number, and
+nothing else yet.
+
+- [x] 1. Language spec and example programs
+- [x] 2. Smallest program through every compiler stage
+- [ ] 3. Variables, math, `check`/else, loops, functions, basic printing
+- [ ] 4. Pointers, arrays, structs, strings, `board`
+- [ ] 5. Better error messages and a wider test suite
+- [ ] 6. Chess move generator in Pwny: 4,865,609 positions at depth 5 from the start
+- [ ] 7. Bare-metal mode: no runtime, inline assembly, hardware memory access
+- [ ] 8. The operating system
+
+## Quick start
+
+You need x86-64 Linux, Rust 1.82 or newer, `nasm`, and `ld` (from binutils).
+
+```
+cargo run -- examples/01_mate.pwny -o mate
+./mate; echo $?        # 42
+cargo test
+```
+
+## Using `pwnyc`
+
+```
+pwnyc FILE.pwny [-o OUTPUT] [-S]
+```
+
+- `-o OUTPUT` sets where the result goes. The default is the source name without `.pwny`.
+- `-S` writes assembly (`FILE.asm`) instead of a program.
+
+Messages use chess annotations: `??` blunder is an error, `?!` dubious is a warning, and `!`
+suggests a fix.
+
+## Examples
+
+`01_mate.pwny` compiles today. The rest show the planned design and will start working in steps
+3 and 4.
+
+## Documentation
+
+- [Language spec](docs/spec.md): what Pwny means, with working parts marked
+- [Compiler guide](docs/compiler.md): how `pwnyc` is built and how to extend it
+- [Project log](docs/log.md): what each step added and why

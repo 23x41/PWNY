@@ -1,0 +1,6 @@
+play bump(queen<white bishop> target) { *target = *target + 1; }
+opening {
+    white bishop[3] scores = [1, 3, 5];
+    bump(&scores[1]);
+    checkmate scores[0] + scores[1] + scores[2]; // 10
+}

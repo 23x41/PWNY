@@ -1,0 +1,2 @@
+// The smallest useful program: exits with status 42.
+opening { checkmate 42; }
