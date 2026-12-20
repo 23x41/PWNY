@@ -1,6 +1,6 @@
 //! Opening, part two: tokens to syntax tree.
 
-use crate::diag::{Diag, Span};
+use crate::diag::{translation_hint, Diag, Span};
 use crate::lexer::{Tok, Token};
 use std::fmt;
 
@@ -156,9 +156,20 @@ fn precedence(op: &str) -> Option<u8> {
 }
 const COMPARISON: u8 = 3;
 
-pub fn parse(tokens: &[Token]) -> Result<Program, Diag> {
-    let tokens = tokens.to_vec();
-    Parser { tokens, pos: 0, depth: 0, piece_uses: Vec::new(), addressed: Vec::new() }.program()
+/// Returns the whole program, or every blunder found.
+pub fn parse(tokens: Vec<Token>) -> Result<Program, Vec<Diag>> {
+    let mut parser = Parser {
+        tokens,
+        pos: 0,
+        depth: 0,
+        piece_uses: Vec::new(),
+        addressed: Vec::new(),
+        blunders: Vec::new(),
+    };
+    match parser.program() {
+        Some(program) if parser.blunders.is_empty() => Ok(program),
+        _ => Err(parser.blunders),
+    }
 }
 
 /// `tokens` always ends with `Eof`, and the parser never moves past it.
@@ -168,6 +179,7 @@ struct Parser {
     depth: usize,
     piece_uses: Vec<Name>,
     addressed: Vec<String>,
+    blunders: Vec<Diag>,
 }
 
 impl Parser {
@@ -217,9 +229,43 @@ impl Parser {
 
     fn expect(&mut self, punct: &str) -> Result<Span, Diag> {
         if self.at(punct) {
-            Ok(self.advance())
-        } else {
-            Err(self.unexpected(&format!("`{punct}`")))
+            return Ok(self.advance());
+        }
+        let mut diag = self.unexpected(&format!("`{punct}`"));
+        if punct == ";" && self.pos > 0 {
+            // Point just after the statement, not at whatever comes next.
+            let end = self.tokens[self.pos - 1].span.end;
+            diag.span = Span { start: end, end };
+        }
+        Err(diag)
+    }
+
+    /// Records a blunder, unless the parser is still stuck where it reported the last one.
+    fn report(&mut self, diag: Diag) {
+        if self.blunders.last().is_none_or(|last| last.span.start != diag.span.start) {
+            self.blunders.push(diag);
+        }
+    }
+
+    /// True where a new function, piece or opening starts. These words are valid nowhere else.
+    fn at_item(&self) -> bool {
+        matches!(self.word(), Some("play" | "piece" | "opening"))
+    }
+
+    /// After a blunder, skips to where the next statement probably starts.
+    fn skip_statement(&mut self) {
+        let mut depth = 0;
+        while self.peek().tok != Tok::Eof && !self.at_item() {
+            if self.at("}") && depth == 0 {
+                return;
+            }
+            let (opens, closes, ends) = (self.at("{"), self.at("}"), self.at(";"));
+            self.advance();
+            depth += usize::from(opens);
+            depth -= usize::from(closes);
+            if depth == 0 && (ends || closes && self.word() != Some("else") && !self.at(";")) {
+                return;
+            }
         }
     }
 
@@ -243,40 +289,56 @@ impl Parser {
         Ok(Name { text: word.to_string(), span: self.advance() })
     }
 
-    fn program(&mut self) -> Result<Program, Diag> {
+    /// Returns `None` only after reporting a blunder.
+    fn program(&mut self) -> Option<Program> {
         let (mut pieces, mut functions) = (Vec::new(), Vec::new());
         let mut opening = None;
-        loop {
-            match self.word() {
-                Some("play") => {
+        let mut first_opening: Option<Span> = None;
+        while self.peek().tok != Tok::Eof {
+            let word = self.word().unwrap_or("").to_string();
+            let result = match word.as_str() {
+                "play" => {
                     self.advance();
-                    functions.push(self.function()?);
+                    self.function().map(|f| functions.push(f))
                 }
-                Some("opening") => {
+                "opening" => {
                     let span = self.advance();
-                    if opening.is_some() {
-                        return Err(Diag::blunder(span, "a program can only have one `opening`"));
+                    if let Some(first) = first_opening {
+                        let message = "a program can only have one `opening`";
+                        self.report(Diag::blunder(span, message).see(first, "the first one is"));
                     }
-                    opening = Some(self.body()?);
+                    first_opening.get_or_insert(span);
+                    self.body().map(|body| opening = Some(body))
                 }
-                Some("piece") => {
+                "piece" => {
                     self.advance();
-                    pieces.push(self.piece()?);
+                    self.piece().map(|p| pieces.push(p))
                 }
-                _ => match opening {
-                    Some(opening) if self.peek().tok == Tok::Eof => {
-                        let piece_uses = std::mem::take(&mut self.piece_uses);
-                        return Ok(Program { pieces, piece_uses, functions, opening });
-                    }
-                    Some(_) => return Err(self.unexpected("`play`, `piece` or the end of the file")),
-                    None => {
-                        return Err(self
-                            .unexpected("`opening`")
-                            .hint("every program starts with `opening { ... }`"))
-                    }
-                },
+                _ => {
+                    let wanted = match first_opening {
+                        Some(_) => "`play`, `piece` or the end of the file",
+                        None => "`opening`, `play` or `piece`",
+                    };
+                    let mut diag = self.unexpected(wanted);
+                    diag.hint = translation_hint(&word);
+                    Err(diag)
+                }
+            };
+            if let Err(diag) = result {
+                self.report(diag);
+                while self.peek().tok != Tok::Eof && !self.at_item() {
+                    self.advance();
+                }
+                // Anything collected from the broken part must not leak into the next.
+                self.addressed.clear();
             }
         }
+        if first_opening.is_none() && self.blunders.is_empty() {
+            let diag = self.unexpected("`opening`");
+            self.report(diag.hint("every program starts with `opening { ... }`"));
+        }
+        let piece_uses = std::mem::take(&mut self.piece_uses);
+        Some(Program { pieces, piece_uses, functions, opening: opening? })
     }
 
     fn piece(&mut self) -> Result<Piece, Diag> {
@@ -395,13 +457,26 @@ impl Parser {
     }
 
     fn block(&mut self) -> Result<Vec<Stmt>, Diag> {
-        self.expect("{")?;
+        let start = self.expect("{")?;
         let mut stmts = Vec::new();
         while !self.eat("}") {
-            if self.peek().tok == Tok::Eof {
-                return Err(self.unexpected("`}`"));
+            if self.peek().tok == Tok::Eof || self.at_item() {
+                return Err(self.unexpected("`}`").see(start, "to close the `{`"));
             }
-            stmts.push(self.nested(Self::statement)?);
+            let first = self.peek().clone();
+            match self.nested(Self::statement) {
+                Ok(stmt) => stmts.push(stmt),
+                Err(mut diag) => {
+                    if let Tok::Ident(word) = &first.tok {
+                        if let Some(hint) = translation_hint(word) {
+                            diag = Diag::blunder(first.span, format!("`{word}` is not a Pwny word"))
+                                .hint(hint);
+                        }
+                    }
+                    self.report(diag);
+                    self.skip_statement();
+                }
+            }
         }
         Ok(stmts)
     }
@@ -409,6 +484,9 @@ impl Parser {
     fn condition(&mut self) -> Result<Expr, Diag> {
         self.expect("(")?;
         let cond = self.expression()?;
+        if self.at("=") {
+            return Err(self.unexpected("`)`").hint("use `==` to compare"));
+        }
         self.expect(")")?;
         Ok(cond)
     }

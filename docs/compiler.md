@@ -8,8 +8,8 @@ A program passes through the three phases of a chess game.
    list of simple instructions (the intermediate form, or IR).
 3. **Endgame: produce a program.** `src/codegen.rs` turns the IR into NASM assembly.
 
-`src/main.rs` reads the options, runs the phases, then calls `nasm` and `ld` in a temporary
-directory. `src/diag.rs` formats errors and warnings.
+`src/lib.rs` runs the phases. `src/main.rs` is the `pwnyc` command: it reads the options, prints
+messages, then calls `nasm` and `ld` in a temporary directory. `src/diag.rs` formats errors and warnings.
 
 ## Example
 
@@ -61,7 +61,20 @@ operator, and failing that the type the context wants, so `x + 1` works for any 
 ## Errors
 
 Every token carries a span (its byte range in the source), so a message can point at the exact
-place. The first blunder stops compilation. Warnings are printed and the build continues.
+place. Warnings are printed and the build continues.
+
+The compiler carries on after a blunder to find the rest, taking care that one mistake doesn't cause
+a pile of messages:
+
+- The lexer skips a bad symbol. Grammar blunders on the same line are then dropped.
+- The parser skips to the next statement (`skip_statement`), or the next `play`, `piece` or
+  `opening`. It doesn't report twice from the same spot.
+- `src/ir.rs` still declares a variable whose value was wrong, checks the blocks after a bad
+  condition, and reports an unknown variable once per function.
+- Grammar, then definitions, then code: each is only checked if the ones before it were clean.
+
+Words from other languages, such as `if` and `return`, get their Pwny spelling as a hint. The list
+is `translate` in `src/diag.rs`.
 
 ## Adding a feature
 
@@ -70,4 +83,7 @@ place. The first blunder stops compilation. Warnings are printed and the build c
 3. Add tests to `tests/compile.rs` for programs that should work and programs that should fail.
    The tests build and run real programs. The `math_*` tests compare every operator with Rust on
    each type's edge values. Keep generated test programs small: `nasm` gets very slow on huge files.
+   `tests/fuzz.rs` damages the examples at random and checks that the compiler never crashes and
+   that `nasm` accepts its output. After a big change, try more programs:
+   `PWNY_FUZZ_CASES=50000 cargo test --test fuzz`.
 4. Update the docs as listed in `CLAUDE.md`.

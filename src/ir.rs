@@ -4,7 +4,7 @@
 //! always holds its value extended to 64 bits according to its type. Arrays and pieces are laid out
 //! in memory over several slots, and an operand for one is its address.
 
-use crate::diag::{Diag, Span};
+use crate::diag::{translation_hint, Diag, Span};
 use crate::parser::{Body, Expr, ExprKind, Function, Name, Piece, Program, Stmt, StmtKind, Type};
 
 #[derive(Clone, Copy, Debug)]
@@ -156,41 +156,60 @@ fn in_memory(ty: &Type) -> bool {
     matches!(ty, Type::Array(..) | Type::Piece(_))
 }
 
-/// Checks and lowers a whole program. Also returns any warnings.
-pub fn lower(program: &Program, file: &str, source: &str) -> Result<(Module, Vec<Diag>), Diag> {
+/// Checks and lowers a whole program. Returns it with any warnings, or every blunder found.
+pub fn lower(
+    program: &Program,
+    file: &str,
+    source: &str,
+) -> Result<(Module, Vec<Diag>), Vec<Diag>> {
+    let mut blunders = Vec::new();
     for (i, piece) in program.pieces.iter().enumerate() {
         let name = &piece.name;
-        if program.pieces[..i].iter().any(|p| p.name.text == name.text) {
-            return Err(Diag::blunder(name.span, format!("`{}` is already defined", name.text)));
+        if let Some(first) = program.pieces[..i].iter().find(|p| p.name.text == name.text) {
+            blunders.push(already_defined(name, &first.name));
         }
     }
     for name in &program.piece_uses {
         if program.pieces.iter().all(|p| p.name.text != name.text) {
             let known = program.pieces.iter().map(|p| p.name.text.as_str());
             let diag = Diag::blunder(name.span, format!("no piece named `{}`", name.text));
-            return Err(suggest(diag, &name.text, known));
+            blunders.push(suggest(diag, &name.text, known));
         }
     }
     let mut pieces = Vec::new();
-    for index in 0..program.pieces.len() {
-        lay_out_piece(&program.pieces, index, &mut Vec::new(), &mut pieces)?;
+    if blunders.is_empty() {
+        for index in 0..program.pieces.len() {
+            let result = lay_out_piece(&program.pieces, index, &mut Vec::new(), &mut pieces);
+            if let Err(diag) = result {
+                // Pieces that use a broken piece report the same blunder again.
+                if blunders.iter().all(|b: &Diag| b.span != diag.span) {
+                    blunders.push(diag);
+                }
+            }
+        }
     }
     for (i, f) in program.functions.iter().enumerate() {
         let params = f.params.iter().map(|(ty, name)| (ty, name));
         for (ty, name) in params.chain(f.result.iter().map(|ty| (ty, &f.name))) {
             if in_memory(ty) {
                 let message = format!("functions can't take or return a whole `{ty}`");
-                return Err(Diag::blunder(name.span, message)
-                    .hint(format!("pass its address as a `queen<{ty}>`")));
+                blunders.push(
+                    Diag::blunder(name.span, message)
+                        .hint(format!("pass its address as a `queen<{ty}>`")),
+                );
             }
         }
         let name = &f.name;
         if BUILTINS.contains(&name.text.as_str()) {
-            return Err(Diag::blunder(name.span, format!("`{}` is built in", name.text)));
+            blunders.push(Diag::blunder(name.span, format!("`{}` is built in", name.text)));
         }
-        if program.functions[..i].iter().any(|g| g.name.text == name.text) {
-            return Err(Diag::blunder(name.span, format!("`{}` is already defined", name.text)));
+        if let Some(first) = program.functions[..i].iter().find(|g| g.name.text == name.text) {
+            blunders.push(already_defined(name, &first.name));
         }
+    }
+    if !blunders.is_empty() {
+        // The code can't be checked properly against broken definitions.
+        return Err(blunders);
     }
     let mut module = Module { functions: Vec::new(), strings: Vec::new() };
     let mut warnings = Vec::new();
@@ -204,6 +223,8 @@ pub fn lower(program: &Program, file: &str, source: &str) -> Result<(Module, Vec
             file,
             source,
             strings: &mut module.strings,
+            blunders: &mut blunders,
+            unknown: Vec::new(),
             warnings: &mut warnings,
             vars: Vec::new(),
             scope_start: 0,
@@ -213,7 +234,7 @@ pub fn lower(program: &Program, file: &str, source: &str) -> Result<(Module, Vec
             next_label: 0,
             code: Vec::new(),
         };
-        lowerer.body(body)?;
+        lowerer.body(body);
         let (slots, code) = (lowerer.max_slots, lowerer.code);
         module.functions.push(Func {
             name: function.map(|f| f.name.text.clone()),
@@ -222,11 +243,23 @@ pub fn lower(program: &Program, file: &str, source: &str) -> Result<(Module, Vec
             code,
         });
     }
-    Ok((module, warnings))
+    if blunders.is_empty() {
+        Ok((module, warnings))
+    } else {
+        Err(blunders)
+    }
+}
+
+fn already_defined(name: &Name, first: &Name) -> Diag {
+    Diag::blunder(name.span, format!("`{}` is already defined", name.text))
+        .see(first.span, "it is first defined")
 }
 
 struct Var {
     name: String,
+    span: Span,
+    /// True once the value has been read, or for a parameter.
+    used: bool,
     ty: Type,
     slot: usize,
 }
@@ -253,6 +286,9 @@ struct Lowerer<'a> {
     file: &'a str,
     source: &'a str,
     strings: &'a mut Vec<Vec<u8>>,
+    blunders: &'a mut Vec<Diag>,
+    /// Unknown names already reported in this function.
+    unknown: Vec<String>,
     warnings: &'a mut Vec<Diag>,
     vars: Vec<Var>,
     /// Variables from this index on belong to the innermost block.
@@ -265,23 +301,39 @@ struct Lowerer<'a> {
 }
 
 impl Lowerer<'_> {
-    fn body(&mut self, body: &Body) -> Result<(), Diag> {
+    /// Records a blunder so that checking can go on.
+    fn report(&mut self, diag: Diag) {
+        // One message per unknown name is enough.
+        if diag.message.starts_with("no variable named") {
+            if self.unknown.contains(&diag.message) {
+                return;
+            }
+            self.unknown.push(diag.message.clone());
+        }
+        self.blunders.push(diag);
+    }
+
+    fn body(&mut self, body: &Body) {
         for (ty, name) in self.function.map_or(&[][..], |f| &f.params) {
             let slot = self.slot();
-            self.declare(name, ty, slot)?;
+            self.declare(name, ty, slot);
+            if let Some(var) = self.vars.last_mut() {
+                var.used = true;
+            }
         }
-        let ended = self.block(&body.stmts)?;
+        let ended = self.block(&body.stmts);
         match self.function {
             None => self.code.push(Inst::Exit(Operand::Const(0))),
             Some(Function { result: None, .. }) => self.code.push(Inst::Return(Operand::Const(0))),
             Some(Function { name, .. }) if !ended => {
                 let message = format!("`{}` can end without a result", name.text);
-                return Err(Diag::blunder(name.span, message)
-                    .hint("every path needs a `checkmate value;`"));
+                self.report(
+                    Diag::blunder(name.span, message)
+                        .hint("every path needs a `checkmate value;`"),
+                );
             }
             Some(_) => {}
         }
-        Ok(())
     }
 
     fn slot(&mut self) -> usize {
@@ -340,20 +392,25 @@ impl Lowerer<'_> {
         self.code.push(Inst::Resign(id));
     }
 
-    fn declare(&mut self, name: &Name, ty: &Type, slot: usize) -> Result<(), Diag> {
-        if self.vars[self.scope_start..].iter().any(|v| v.name == name.text) {
+    fn declare(&mut self, name: &Name, ty: &Type, slot: usize) {
+        let mut block = self.vars[self.scope_start..].iter();
+        if let Some(first) = block.find(|v| v.name == name.text) {
             let message = format!("`{}` is already declared in this block", name.text);
-            return Err(Diag::blunder(name.span, message));
+            let diag = Diag::blunder(name.span, message).see(first.span, "it is first declared");
+            self.report(diag);
         }
-        self.vars.push(Var { name: name.text.clone(), ty: ty.clone(), slot });
-        Ok(())
+        let (name, span) = (name.text.clone(), name.span);
+        self.vars.push(Var { name, span, used: false, ty: ty.clone(), slot });
     }
 
     fn lookup(&self, name: &str) -> Option<&Var> {
         self.vars.iter().rev().find(|v| v.name == name)
     }
 
-    fn var(&self, name: &str, span: Span) -> Result<(usize, Type), Diag> {
+    fn var(&mut self, name: &str, span: Span) -> Result<(usize, Type), Diag> {
+        if let Some(var) = self.vars.iter_mut().rev().find(|v| v.name == name) {
+            var.used = true;
+        }
         self.lookup(name).map(|v| (v.slot, v.ty.clone())).ok_or_else(|| {
             let known = self.vars.iter().map(|v| v.name.as_str());
             suggest(Diag::blunder(span, format!("no variable named `{name}`")), name, known)
@@ -361,7 +418,7 @@ impl Lowerer<'_> {
     }
 
     /// Returns true if execution can't continue past the end of the block.
-    fn block(&mut self, stmts: &[Stmt]) -> Result<bool, Diag> {
+    fn block(&mut self, stmts: &[Stmt]) -> bool {
         let (vars, slots) = (self.vars.len(), self.next_slot);
         let outer_start = std::mem::replace(&mut self.scope_start, vars);
         // Parameters and the function's outermost block share one scope.
@@ -376,18 +433,33 @@ impl Lowerer<'_> {
                     .push(Diag::dubious(stmt.span, "this never runs: the code above always leaves"));
             }
             let before = self.next_slot;
-            ended |= self.statement(stmt)?;
+            ended |= self.statement(stmt).unwrap_or_else(|diag| {
+                self.report(diag);
+                if let StmtKind::Declare { ty, name, .. } = &stmt.kind {
+                    // Declare it anyway, so that later uses don't look wrong too.
+                    let slot = self.slot();
+                    self.declare(name, ty, slot);
+                }
+                matches!(stmt.kind, StmtKind::Checkmate(_))
+            });
             // Free temporaries, but keep the slots of a newly declared variable.
             let declared = match &stmt.kind {
-                StmtKind::Declare { ty, .. } => self.layout(ty, stmt.span)?.0.div_ceil(8),
+                StmtKind::Declare { ty, .. } => {
+                    self.layout(ty, stmt.span).map_or(1, |(size, _)| size.div_ceil(8))
+                }
                 _ => 0,
             };
             self.next_slot = before + declared as usize;
         }
-        self.vars.truncate(vars);
+        for var in self.vars.drain(vars..).filter(|v| !v.used && !v.name.starts_with('_')) {
+            self.warnings.push(
+                Diag::dubious(var.span, format!("`{}` is never read", var.name))
+                    .hint("remove it, or start its name with `_` if that is on purpose"),
+            );
+        }
         self.next_slot = slots;
         self.scope_start = outer_start;
-        Ok(ended)
+        ended
     }
 
     /// Returns true if execution can't continue after the statement.
@@ -399,18 +471,27 @@ impl Lowerer<'_> {
                     let slot = self.memory(size);
                     let address = self.address(slot);
                     self.build(value, ty, Place::Memory { address, offset: 0 })?;
-                    self.declare(name, ty, slot)?;
+                    self.declare(name, ty, slot);
                 } else {
                     let before = self.next_slot;
                     let src = self.typed(value, ty)?;
                     self.next_slot = before;
                     let dst = self.slot();
-                    self.declare(name, ty, dst)?;
+                    self.declare(name, ty, dst);
                     self.code.push(Inst::Copy { dst, src });
                 }
             }
             StmtKind::Assign { target, value } => {
+                // Setting a variable doesn't count as reading it.
+                let set_only = match &target.kind {
+                    ExprKind::Var(name) => self.vars.iter().rposition(|v| v.name == *name),
+                    _ => None,
+                }
+                .filter(|i| !self.vars[*i].used);
                 let (place, ty) = self.place(target)?;
+                if let Some(i) = set_only {
+                    self.vars[i].used = false;
+                }
                 let src = self.typed(value, &ty)?;
                 self.write(place, &ty, src, target.span)?;
             }
@@ -439,12 +520,12 @@ impl Lowerer<'_> {
             }
             StmtKind::Check { cond, then, otherwise } => {
                 let (no, end) = (self.label(), self.label());
-                let cond = self.typed(cond, &Type::King)?;
+                let cond = self.condition(cond);
                 self.code.push(Inst::JumpIfFalse(cond, no));
-                let then_ended = self.block(then)?;
+                let then_ended = self.block(then);
                 self.code.push(Inst::Jump(end));
                 self.code.push(Inst::Label(no));
-                let else_ended = self.block(otherwise)?;
+                let else_ended = self.block(otherwise);
                 self.code.push(Inst::Label(end));
                 return Ok(then_ended && else_ended);
             }
@@ -452,10 +533,10 @@ impl Lowerer<'_> {
                 let (next_turn, end) = (self.label(), self.label());
                 self.code.push(Inst::Label(next_turn));
                 let forever = matches!(cond.kind, ExprKind::Bool(true));
-                let cond = self.typed(cond, &Type::King)?;
+                let cond = self.condition(cond);
                 self.code.push(Inst::JumpIfFalse(cond, end));
                 self.loops.push(Loop { next_turn, end, has_draw: false });
-                self.block(body)?;
+                self.block(body);
                 let has_draw = self.loops.pop().is_some_and(|l| l.has_draw);
                 self.code.push(Inst::Jump(next_turn));
                 self.code.push(Inst::Label(end));
@@ -483,12 +564,23 @@ impl Lowerer<'_> {
             }
             StmtKind::Expr(expr) => {
                 let ExprKind::Call(name, args) = &expr.kind else {
+                    if let ExprKind::Var(name) = &expr.kind {
+                        self.var(name, expr.span)?;
+                    }
                     return Err(Diag::blunder(expr.span, "this value is never used"));
                 };
                 self.call(name, args)?;
             }
         }
         Ok(false)
+    }
+
+    /// Lowers a condition. A bad one is reported here, so the blocks after it still get checked.
+    fn condition(&mut self, cond: &Expr) -> Operand {
+        self.typed(cond, &Type::King).unwrap_or_else(|diag| {
+            self.report(diag);
+            Operand::Const(0)
+        })
     }
 
     fn checkmate(&mut self, value: Option<&Expr>, span: Span) -> Result<(), Diag> {
@@ -1105,6 +1197,9 @@ fn constant(value: i128, ty: Type, span: Span) -> Result<(Operand, Type), Diag> 
 
 /// Adds a "did you mean" hint if a known name is close to the one written.
 fn suggest<'a>(diag: Diag, name: &str, known: impl Iterator<Item = &'a str>) -> Diag {
+    if let Some(hint) = translation_hint(name) {
+        return diag.hint(hint);
+    }
     let best = known.map(|k| (distance(name, k), k)).min();
     match best {
         Some((d, k)) if d <= 2 && d < name.len() => diag.hint(format!("did you mean `{k}`?")),

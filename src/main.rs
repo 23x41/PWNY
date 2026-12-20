@@ -1,12 +1,10 @@
-mod codegen;
-mod diag;
-mod ir;
-mod lexer;
-mod parser;
-
+use std::io::IsTerminal;
 use std::path::{Path, PathBuf};
 use std::process::{Command, ExitCode};
 use std::{env, fs};
+
+/// More blunders than this are counted but not shown.
+const MAX_SHOWN: usize = 20;
 
 const USAGE: &str = "usage: pwnyc FILE.pwny [-o OUTPUT] [-S]
   -o OUTPUT  where to write the result (default: FILE without .pwny)
@@ -26,7 +24,7 @@ fn main() -> ExitCode {
     // Long expressions make deep syntax trees, so compile with a roomy stack.
     let compile = || options().and_then(|o| run(&o));
     let result = std::thread::Builder::new()
-        .stack_size(256 << 20)
+        .stack_size(pwnyc::STACK_SIZE)
         .spawn(compile)
         .map_err(|e| format!("could not start the compiler: {e}"))
         .and_then(|t| t.join().unwrap_or_else(|_| Err("pwnyc crashed: this is a bug".into())));
@@ -73,14 +71,19 @@ fn run(options: &Options) -> Result<(), String> {
     let source = fs::read_to_string(&options.input).map_err(|e| format!("{name}: {e}"))?;
     // Only the file's own name goes into the program, not where it was on this computer.
     let file = options.input.file_name().unwrap_or_default().to_string_lossy();
-    let (module, warnings) = lexer::lex(&source)
-        .and_then(|tokens| parser::parse(&tokens))
-        .and_then(|program| ir::lower(&program, &file, &source))
-        .map_err(|diag| diag.render(&name, &source))?;
+    let color = std::io::stderr().is_terminal() && env::var_os("NO_COLOR").is_none();
+    let (asm, warnings) = pwnyc::compile(&file, &source).map_err(|blunders| {
+        let shown = blunders.iter().take(MAX_SHOWN);
+        let mut text: String = shown.map(|d| d.render(&name, &source, color) + "\n").collect();
+        let count = blunders.len();
+        if count > MAX_SHOWN {
+            text += &format!("and {} more\n", count - MAX_SHOWN);
+        }
+        text + &format!("{count} blunder{}, nothing was built", if count == 1 { "" } else { "s" })
+    })?;
     for warning in warnings {
-        eprint!("{}", warning.render(&name, &source));
+        eprintln!("{}", warning.render(&name, &source, color));
     }
-    let asm = codegen::generate(&module);
     if options.assembly_only {
         return write(&options.output, &asm);
     }

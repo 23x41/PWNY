@@ -1,4 +1,4 @@
-# Pwny language spec (draft 3)
+# Pwny language spec (draft 4)
 
 Source files end in `.pwny` and are UTF-8. `//` starts a comment that runs to the end of the line.
 Sections marked **[works]** are implemented in `pwnyc`; everything else is design.
@@ -84,6 +84,10 @@ All of these **[works]**. Printing doesn't add a new line.
 
 ## Messages **[works]**
 `??` blunder: an error, nothing is built. `?!` dubious: a warning. `!` suggests a fix.
+All blunders are reported together, except that mistakes in the grammar are reported first and
+meaning is only checked once the grammar is right. Dubious: code that never runs, a variable that is
+never read (start its name with `_` if that is on purpose), an exit status above 255, and returning
+the address of a local variable.
 
 ## Planned for bare metal
 Inline assembly, volatile memory access, and building without the Linux runtime.

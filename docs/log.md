@@ -47,3 +47,13 @@ All 10 original examples now compile, along with the new `12_queens.pwny` demo.
 - Additions to the first spec: `[value; N]`, shifting boards, and converting a board to its bits.
 - `count` uses the CPU's `popcnt` instruction, so programs need a CPU from about 2009 or later.
 - The queens demo finds 92 solutions, the known answer.
+
+## Step 5: better messages, more tests
+
+- `pwnyc` reports every blunder it can find instead of stopping at the first, and shows at most 20.
+- New hints: Pwny spellings for words from other languages, `==` for `=` in a condition, and the
+  line where something was first defined. A missing `;` is shown where it belongs.
+- New warning for variables that are never read.
+- The compiler is now a library with a small command around it, so tests can call it directly.
+- Random testing compiles 20,000 damaged programs on every test run. It found no crashes, including
+  in a one-time run of 200,000.

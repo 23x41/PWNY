@@ -35,8 +35,9 @@ const PUNCT: &[&str] = &[
     ">", "+", "[", "]", ".", ":", "-", "*", "/", "%", "&", "|", "^", "~", "!",
 ];
 
-pub fn lex(source: &str) -> Result<Vec<Token>, Diag> {
-    let mut tokens = Vec::new();
+/// Always returns usable tokens, along with any blunders found on the way.
+pub fn lex(source: &str) -> (Vec<Token>, Vec<Diag>) {
+    let (mut tokens, mut blunders) = (Vec::new(), Vec::new());
     let mut pos = 0;
     while let Some(c) = source[pos..].chars().next() {
         let start = pos;
@@ -56,34 +57,44 @@ pub fn lex(source: &str) -> Result<Vec<Token>, Diag> {
             pos += len;
             let word = &rest[..len];
             if c.is_ascii_digit() {
-                Tok::Int(integer(word, Span { start, end: pos })?)
+                let value = integer(word, Span { start, end: pos });
+                Tok::Int(value.unwrap_or_else(|diag| {
+                    blunders.push(diag);
+                    0
+                }))
             } else {
                 Tok::Ident(word.to_string())
             }
         } else if c == '"' {
-            let (bytes, len) = string(rest, start)?;
+            let (bytes, len) = string(rest, start, &mut blunders);
             pos += len;
             Tok::Str(bytes)
         } else if let Some(punct) = PUNCT.iter().find(|p| rest.starts_with(**p)) {
             pos += punct.len();
             Tok::Punct(punct)
         } else {
-            let span = Span { start, end: pos + c.len_utf8() };
-            return Err(Diag::blunder(span, format!("`{c}` is not part of Pwny")));
+            // Report a run of symbols or foreign letters once.
+            let len = rest
+                .find(|c: char| c.is_ascii() || c.is_whitespace())
+                .map_or(rest.len(), |len| len.max(c.len_utf8()));
+            pos += len;
+            let message = format!("`{}` is not part of Pwny", &rest[..len]);
+            blunders.push(Diag::blunder(Span { start, end: pos }, message));
+            continue;
         };
         tokens.push(Token { tok, span: Span { start, end: pos } });
     }
     tokens.push(Token { tok: Tok::Eof, span: Span { start: pos, end: pos } });
-    Ok(tokens)
+    (tokens, blunders)
 }
 
 /// Reads the string literal that `text` starts with. Returns its bytes and its length in the source.
-fn string(text: &str, start: usize) -> Result<(Vec<u8>, usize), Diag> {
+fn string(text: &str, start: usize, blunders: &mut Vec<Diag>) -> (Vec<u8>, usize) {
     let mut bytes = Vec::new();
     let mut chars = text.char_indices().skip(1);
     while let Some((i, c)) = chars.next() {
         match c {
-            '"' => return Ok((bytes, i + 1)),
+            '"' => return (bytes, i + 1),
             '\n' => break,
             '\\' => {
                 let Some((j, escape)) = chars.next() else { break };
@@ -95,8 +106,11 @@ fn string(text: &str, start: usize) -> Result<(Vec<u8>, usize), Diag> {
                     '"' => b'"',
                     _ => {
                         let span = Span { start: start + i, end: start + j + escape.len_utf8() };
-                        return Err(Diag::blunder(span, "unknown escape in string")
-                            .hint("the escapes are \\n \\t \\\\ \\\" \\0"));
+                        blunders.push(
+                            Diag::blunder(span, "unknown escape in string")
+                                .hint("the escapes are \\n \\t \\\\ \\\" \\0"),
+                        );
+                        continue;
                     }
                 });
             }
@@ -104,7 +118,10 @@ fn string(text: &str, start: usize) -> Result<(Vec<u8>, usize), Diag> {
         }
     }
     let span = Span { start, end: start + 1 };
-    Err(Diag::blunder(span, "this string is never closed").hint("add `\"` on the same line"))
+    blunders.push(
+        Diag::blunder(span, "this string is never closed").hint("add `\"` on the same line"),
+    );
+    (bytes, text.find('\n').unwrap_or(text.len()))
 }
 
 fn integer(word: &str, span: Span) -> Result<u64, Diag> {

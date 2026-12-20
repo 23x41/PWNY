@@ -32,14 +32,15 @@ opening {
 
 ## Status
 
-Steps 1 to 4 are done. `pwnyc` compiles programs with variables, math, conditions, loops,
-functions, pointers, arrays, structs, strings and the built-in `board` type.
+Steps 1 to 5 are done. `pwnyc` compiles programs with variables, math, conditions, loops,
+functions, pointers, arrays, structs, strings and the built-in `board` type, and reports every
+mistake it finds in one go. Next is a chess move generator written in Pwny.
 
 - [x] 1. Language spec and example programs
 - [x] 2. Smallest program through every compiler stage
 - [x] 3. Variables, math, `check`/else, loops, functions, basic printing
 - [x] 4. Pointers, arrays, structs, strings, `board`
-- [ ] 5. Better error messages and a wider test suite
+- [x] 5. Better error messages and a wider test suite
 - [ ] 6. Chess move generator in Pwny: 4,865,609 positions at depth 5 from the start
 - [ ] 7. Bare-metal mode: no runtime, inline assembly, hardware memory access
 - [ ] 8. The operating system
@@ -78,7 +79,25 @@ pwnyc FILE.pwny [-o OUTPUT] [-S]
 - `-S` writes assembly (`FILE.asm`) instead of a program.
 
 Messages use chess annotations: `??` blunder is an error, `?!` dubious is a warning, and `!`
-suggests a fix.
+suggests a fix. All blunders are reported together:
+
+```
+?? blunder: no variable named `totl`
+ --> game.pwny:3:12
+3 |     check (totl > 3) { print("x"); }
+  |            ^^^^
+  ! did you mean `total`?
+
+?? blunder: no function named `prnt`
+ --> game.pwny:4:5
+4 |     prnt("big");
+  |     ^^^^
+  ! did you mean `print`?
+
+2 blunders, nothing was built
+```
+
+Messages are in color in a terminal. Set `NO_COLOR` to turn that off.
 
 ## Examples
 

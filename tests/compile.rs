@@ -391,7 +391,7 @@ fn dubious_moves_warn_but_build() {
 
 #[test]
 fn blunders() {
-    blunder("semi", "opening {\n  checkmate 42\n}", "game.pwny:3:1");
+    blunder("semi", "opening {\n  checkmate 42\n}", "game.pwny:2:15");
     blunder("no_opening", "", "expected `opening`, found the end of the file");
     blunder("unclosed", "opening {", "found the end of the file");
     blunder("two", "opening {} opening {}", "only have one `opening`");
@@ -430,4 +430,110 @@ fn refuses_to_overwrite_the_source() {
         Command::new(env!("CARGO_BIN_EXE_pwnyc")).arg(&file).arg("-o").arg(&file).output().unwrap();
     assert!(!out.status.success());
     assert_eq!(fs::read_to_string(&file).unwrap(), "opening {}");
+}
+
+/// The exact text of several messages at once.
+#[test]
+fn reports_every_blunder() {
+    let source = "play half(white bishop n) -> white bishop {
+    checkmate m / 2;
+}
+opening {
+    white rook total = half(10);
+    check (totl > 3) { prnt(\"big\"); }
+    total = total + m;
+    king total = true;
+}
+";
+    let (out, _) = play("many", source);
+    let err = String::from_utf8(out.stderr).unwrap();
+    let file = PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join("many/game.pwny");
+    let want = "?? blunder: no variable named `m`
+ --> FILE:2:15
+2 |     checkmate m / 2;
+  |               ^
+
+?? blunder: expected a `white rook`, found a `white bishop`
+ --> FILE:5:24
+5 |     white rook total = half(10);
+  |                        ^^^^^^^^
+  ! write `promote ... to white rook`
+
+?? blunder: no variable named `totl`
+ --> FILE:6:12
+6 |     check (totl > 3) { prnt(\"big\"); }
+  |            ^^^^
+  ! did you mean `total`?
+
+?? blunder: no function named `prnt`
+ --> FILE:6:24
+6 |     check (totl > 3) { prnt(\"big\"); }
+  |                        ^^^^
+  ! did you mean `print`?
+
+?? blunder: no variable named `m`
+ --> FILE:7:21
+7 |     total = total + m;
+  |                     ^
+
+?? blunder: `total` is already declared in this block
+ --> FILE:8:10
+8 |     king total = true;
+  |          ^^^^^
+  ! it is first declared on line 5
+
+6 blunders, nothing was built
+";
+    assert_eq!(err.replace(file.to_str().unwrap(), "FILE"), want);
+}
+
+/// How many blunders a program has, and their text.
+fn count_blunders(test: &str, source: &str) -> (usize, String) {
+    let err = String::from_utf8(play(test, source).0.stderr).unwrap();
+    (err.matches("?? blunder").count(), err)
+}
+
+#[test]
+fn syntax_blunders_do_not_cascade() {
+    for (test, source, count) in [
+        ("c_semi", "opening {\n king a = true\n king b = 5 5;\n a = b;\n print(;\n}", 2),
+        ("c_open", "opening {\n check (true) {\n perpetual (true) {\n", 1),
+        ("c_item", "opening {\n check (true) {\nplay f() { x x; }", 2),
+        ("c_paren", "opening {\n check (true { print(\"a\"); } else { }\n ) ;\n}", 2),
+        ("c_lex", "opening {\n king a = @ 3 $;\n king b = 0xz;\n x x;\n}", 4),
+        ("c_header", "play f( { } play g) {} opening {}", 2),
+        ("c_unknown", "opening { a = 1; a = 2; check (a == 3) { a = 4; } }", 1),
+        ("c_declared", "opening { king a = 5; check (a) { checkmate 1; } }", 1),
+    ] {
+        let (found, err) = count_blunders(test, source);
+        assert_eq!(found, count, "{test}:\n{err}");
+    }
+}
+
+#[test]
+fn many_blunders_are_cut_short() {
+    let (shown, err) = count_blunders("cut", &format!("opening {{ {} }}", "x x;\n".repeat(50)));
+    assert_eq!(shown, 20);
+    assert!(err.ends_with("and 30 more\n50 blunders, nothing was built\n"), "{err}");
+}
+
+#[test]
+fn words_from_other_languages() {
+    blunder("w_if", "opening { if (true) { print(\"x\"); } }", "this is `check`");
+    blunder("w_while", "opening { while (true) { } }", "this is `perpetual`");
+    blunder("w_return", "opening { return 5; }", "this is `checkmate`");
+    blunder("w_break", "opening { perpetual (true) { break; } }", "this is `draw`");
+    blunder("w_int", "opening { int x = 5; }", "this is `white bishop`");
+    blunder("w_fn", "fn main() {}", "this is `play`");
+    blunder("w_equals", "opening { king k = true; check (k = true) {} }", "use `==` to compare");
+    // They are ordinary names as long as they are used correctly.
+    win("w_name", "play swap(white bishop for) -> white bishop { checkmate for; } opening { checkmate swap(3); }", "", 3);
+}
+
+#[test]
+fn unread_variables_are_dubious() {
+    let (out, _) = play("unread", "opening { king a = true; a = false; king _b = true; king c = true; check (c) {} }");
+    let err = String::from_utf8(out.stderr).unwrap();
+    assert!(err.contains("`a` is never read"), "{err}");
+    assert_eq!(err.matches("?!").count(), 1, "{err}");
 }

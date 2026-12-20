@@ -18,11 +18,13 @@ pub struct Diag {
     pub span: Span,
     pub message: String,
     pub hint: Option<String>,
+    /// Another place in the source that helps explain this, and what is there.
+    pub see: Option<(Span, &'static str)>,
 }
 
 impl Diag {
     pub fn blunder(span: Span, message: impl Into<String>) -> Self {
-        Diag { severity: Severity::Blunder, span, message: message.into(), hint: None }
+        Diag { severity: Severity::Blunder, span, message: message.into(), hint: None, see: None }
     }
 
     pub fn dubious(span: Span, message: impl Into<String>) -> Self {
@@ -34,7 +36,12 @@ impl Diag {
         self
     }
 
-    pub fn render(&self, file: &str, source: &str) -> String {
+    pub fn see(mut self, span: Span, what: &'static str) -> Self {
+        self.see = Some((span, what));
+        self
+    }
+
+    pub fn render(&self, file: &str, source: &str, color: bool) -> String {
         let line_start = source[..self.span.start].rfind('\n').map_or(0, |i| i + 1);
         let line_no = source[..line_start].matches('\n').count() + 1;
         let line = source[line_start..].lines().next().unwrap_or("");
@@ -48,15 +55,53 @@ impl Diag {
             Severity::Blunder => "?? blunder",
             Severity::Dubious => "?! dubious",
         };
+        let (paint, reset) = match (color, self.severity) {
+            (false, _) => ("", ""),
+            (true, Severity::Blunder) => ("\x1b[1;31m", "\x1b[0m"),
+            (true, Severity::Dubious) => ("\x1b[1;33m", "\x1b[0m"),
+        };
         let gutter = " ".repeat(line_no.to_string().len());
         let mut out = format!(
-            "{label}: {}\n{gutter}--> {file}:{line_no}:{column}\n{line_no} | {line}\n{gutter} | {pad}{}\n",
+            "{paint}{label}{reset}: {}\n{gutter}--> {file}:{line_no}:{column}\n{line_no} | {line}\n{gutter} | {pad}{paint}{}{reset}\n",
             self.message,
             "^".repeat(width)
         );
+        if let Some((span, what)) = self.see {
+            let line = source[..span.start].matches('\n').count() + 1;
+            out.push_str(&format!("{gutter} ! {what} on line {line}\n"));
+        }
         if let Some(hint) = &self.hint {
             out.push_str(&format!("{gutter} ! {hint}\n"));
         }
         out
     }
+}
+
+/// The Pwny spelling of a word from another language.
+pub fn translate(word: &str) -> Option<&'static str> {
+    Some(match word {
+        "if" => "check",
+        "elif" | "elsif" | "elseif" => "else check",
+        "while" | "for" | "loop" => "perpetual",
+        "return" => "checkmate",
+        "break" => "draw",
+        "continue" => "tempo",
+        "fn" | "func" | "function" | "def" => "play",
+        "main" => "opening",
+        "struct" | "class" => "piece",
+        "null" | "NULL" | "nullptr" | "nil" | "None" => "vacant",
+        "swap" => "castle",
+        "panic" | "abort" => "resign",
+        "bool" | "boolean" => "king",
+        "char" | "byte" | "u8" => "black pawn",
+        "int" | "i32" => "white bishop",
+        "long" | "i64" => "white rook",
+        "u64" => "black rook",
+        "println" | "printf" | "puts" => "print",
+        _ => return None,
+    })
+}
+
+pub fn translation_hint(word: &str) -> Option<String> {
+    translate(word).map(|pwny| format!("in Pwny this is `{pwny}`"))
 }
