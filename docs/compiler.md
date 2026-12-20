@@ -24,7 +24,8 @@ _start:
 ```
 
 There is no C library: the program starts at `_start` and talks to Linux directly. A few short
-assembly routines for printing and resigning (`RUNTIME` in `src/codegen.rs`) go into every program.
+assembly routines for printing and resigning (`LINUX_RUNTIME` and `PRINTING` in `src/codegen.rs`) go
+into every program.
 Run `pwnyc FILE.pwny -S` to read the assembly for any program.
 
 ## Values and calls
@@ -67,7 +68,8 @@ parts that differ from Linux:
 
 - `BOOT_SECTOR`: 512 bytes that load the program, map memory and switch the CPU from 16-bit to
   64-bit mode. The program starts at its first byte, so the opening is generated first.
-- `BARE_RUNTIME`: printing one byte at a time through `rt_put`, and stopping the machine.
+- `BARE_RUNTIME`: printing one byte at a time through `rt_put`, and stopping the machine. It takes the
+  place of `LINUX_RUNTIME`; `PRINTING` is shared.
 
 `%line` directives make `nasm` report mistakes inside `asm` at their line in the Pwny source.
 
@@ -108,4 +110,6 @@ is `translate` in `src/diag.rs`.
    `tests/fuzz.rs` damages the examples at random and checks that the compiler never crashes and
    that `nasm` accepts its output. After a big change, try more programs:
    `PWNY_FUZZ_CASES=50000 cargo test --test fuzz`.
+   `tests/manual.rs` runs every program in the manual. It fails if the manual doesn't explain a
+   message, a reserved word or a word in `translate`, so a new one has to be added there too.
 4. Update the docs as listed in `CLAUDE.md`.

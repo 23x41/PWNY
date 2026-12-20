@@ -10,7 +10,7 @@ const MAX_SHOWN: usize = 20;
 const USAGE: &str = "usage: pwnyc FILE.pwny [-o OUTPUT] [-S] [--bare]
   -o OUTPUT  where to write the result (default: FILE without .pwny)
   -S         write assembly (FILE.asm) instead of a program
-  --bare     make a disk image (FILE.img) that starts a PC without an operating system";
+  --bare     make a disk image (FILE.img) that starts a PC by itself";
 
 struct Options {
     input: PathBuf,

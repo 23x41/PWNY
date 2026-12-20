@@ -1,0 +1,29 @@
+# About this manual
+
+This is @@EDITION@@, from @@DATE@@, for `pwnyc` @@VERSION@@.
+
+## How it's made
+
+The text is in `MANUALS/src` in the project. One command turns it into this PDF:
+
+```sh norun
+$ python3 MANUALS/build.py
+```
+
+Before it writes a single page, the build compiles every program, runs it and takes its real output. The boards are drawn from bits that a Pwny program worked out, and the pictures of the screen come from a virtual PC. If a program doesn't do what its text says, there's no PDF.
+
+The knight on the cover is made of the source code of the move generator.
+
+## Found a mistake?
+
+Please report it at `https://github.com/23x41/PWNY/issues`. The page number and a few words are enough.
+
+## Changes
+
+| Edition | Date | What's new |
+|---|---|---|
+| 1 | December 2026 | The first edition: the language, the compiler, bare metal, and the plan for PwnSlopSy |
+
+## Type and tools
+
+The text is set in Lato, code in Fira Code and the chess pieces in DejaVu Sans. WeasyPrint makes the pages.

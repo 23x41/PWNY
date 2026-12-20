@@ -1,6 +1,10 @@
 # PWNY
 
-A chess-themed systems language, its compiler, and eventually an operating system written in it.
+A chess-themed systems language, its compiler, and eventually **PwnSlopSy**, an operating system
+written in it.
+
+**New here? Read [the manual](MANUALS/PwnSlopSy-Manual.pdf) (PDF).** It starts at the first program
+and ends with a PC that runs nothing but your code.
 
 Chess shapes how Pwny works, not just its keywords. A chessboard has 64 squares and a CPU word has
 64 bits, so the language has a built-in `board` type: a set of squares stored in one word.
@@ -35,8 +39,9 @@ opening {
 Steps 1 to 7 are done. `pwnyc` compiles programs with variables, math, conditions, loops,
 functions, pointers, arrays, structs, strings and the built-in `board` type, and reports every
 mistake it finds in one go. A complete chess move generator written in Pwny gets every published
-count right. Programs can also start a PC by themselves, with no operating system. Next is the
-operating system.
+count right. Programs can also start a PC by themselves, with no operating system. A manual explains
+all of it. Next is PwnSlopSy, the operating system. Nothing of it exists yet; chapter 25 of the
+manual has the plan.
 
 - [x] 1. Language spec and example programs
 - [x] 2. Smallest program through every compiler stage
@@ -45,18 +50,19 @@ operating system.
 - [x] 5. Better error messages and a wider test suite
 - [x] 6. Chess move generator in Pwny: 4,865,609 positions at depth 5 from the start
 - [x] 7. Bare-metal mode: no runtime, inline assembly, hardware memory access
-- [ ] 8. The operating system
+- [x] The manual: 37 chapters, with every program in it tested
+- [ ] 8. PwnSlopSy, the operating system
 
 ## Quick start
 
 You need x86-64 Linux (any CPU from about 2009 on), Rust 1.82 or newer, `nasm`, and `ld` (from binutils).
-Starting bare-metal programs, and the tests that do so, also need `qemu-system-x86_64`.
+Starting bare-metal programs needs `qemu-system-x86_64`. The tests need that and Python 3.
 
 ```
 cargo run -- examples/01_mate.pwny -o mate
 ./mate; echo $?        # 42
 cargo test                 # everything
-cargo test --test compile  # or one part: compile, bare or fuzz
+cargo test --test compile  # or one part: compile, bare, fuzz or manual
 ```
 
 For the 1337 demo, a Mandelbrot set drawn with whole numbers only:
@@ -140,6 +146,8 @@ idea at a time; `11_1337.pwny`, `12_queens.pwny` and
 
 ## Documentation
 
+- [The manual](MANUALS/PwnSlopSy-Manual.pdf): learn Pwny, and look up every word and message.
+  [How it's built](MANUALS/README.md)
 - [Language spec](docs/spec.md): what Pwny means, with working parts marked
 - [Compiler guide](docs/compiler.md): how `pwnyc` is built and how to extend it
 - [Project log](docs/log.md): what each step added and why

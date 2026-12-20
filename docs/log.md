@@ -91,3 +91,18 @@ count right.
 - Only tested with QEMU, not on a real PC.
 - `nasm` now runs with `-O1`. That cut its time on a 55,000-line file from 14 seconds to 0.4, and the
   slowest test suite from 20 seconds to 2, with no change in the speed of the programs.
+
+## The manual
+
+`MANUALS/PwnSlopSy-Manual.pdf` teaches the language, the compiler and bare-metal programming, with
+exercises and their answers, and a reference for every word and message. The operating system got its
+name, PwnSlopSy; the manual has its plan in one chapter that is clearly marked as not built yet.
+
+- Building the manual compiles and runs all its programs and prints their real output. The boards are
+  drawn from bits that a Pwny program worked out, and the pictures of the PC's screen come from QEMU.
+  A page can't claim something that doesn't work.
+- `tests/manual.rs` does that check with `cargo test`. It also fails if a message, a reserved word or
+  a word from another language is missing from the manual.
+- The text is Markdown, and WeasyPrint makes the PDF. Both are easy to change and need no TeX.
+- The PDF itself is in the repository, so reading it needs no tools.
+- The help text of `--bare` now says what the option makes: a disk image.

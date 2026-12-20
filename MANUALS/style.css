@@ -1,0 +1,248 @@
+/* The manual's look: a green tournament board, a score sheet, and an old terminal. */
+
+@page {
+  size: 8.5in 11in;
+  margin: 22mm 27mm 19mm 44mm;
+  @top-left {
+    content: string(chapter);
+    font: 700 8pt Lato; letter-spacing: 0.02em; vertical-align: bottom; padding-bottom: 6mm;
+    margin-left: -20mm;
+  }
+  @bottom-left {
+    content: "PwnSlopSy: The Manual";
+    font: 8pt Lato; color: #6d7a73; vertical-align: top; padding-top: 5mm; margin-left: -20mm;
+  }
+  @bottom-right {
+    content: counter(page);
+    font: 700 9pt "Fira Code"; color: #fff; text-align: center; vertical-align: middle;
+    width: 11mm; height: 7mm; margin: 4mm 0 8mm 0; background: #1d5a3d;
+  }
+}
+@page cover { margin: 0; background: #06130d; @top-left { content: none } @bottom-left { content: none }
+  @bottom-right { content: none; background: none } }
+@page back { margin: 0; background: #06130d; @top-left { content: none } @bottom-left { content: none }
+  @bottom-right { content: none; background: none } }
+@page front { @top-left { color: #1d5a3d } }
+
+* { box-sizing: border-box; }
+html { font: 10.4pt/1.52 Lato, sans-serif; color: #18251e; --c: #1d5a3d;
+  font-variant-ligatures: common-ligatures; }
+body { margin: 0; }
+p { margin: 0 0 2.6mm; orphans: 3; widows: 3; }
+ul, ol { margin: 0 0 3mm; padding-left: 5.5mm; }
+li { margin-bottom: 1.1mm; }
+li::marker { color: var(--c); font-weight: 700; }
+a { color: inherit; text-decoration: none; }
+a.ref { color: var(--c); font-weight: 700; }
+a.ref::after { content: " (page " target-counter(attr(href), page) ")"; font-weight: 400; }
+a.web code { color: var(--c); }
+strong { font-weight: 800; }
+code, pre { font-family: "Fira Code", monospace; font-variant-ligatures: none;
+  font-feature-settings: "calt" 0, "liga" 0; }
+p code, li code, td code, th code, dd code, dt code, h1 code, h2 code, h3 code, figcaption code,
+.admonition-title code, .answer-head code, .says code, .entry code, .cap code {
+  font-size: 0.87em; color: #123d29; background: #eef2e6; padding: 0.1em 0.28em; border-radius: 2px;
+  white-space: nowrap; }
+h1 code, h2 code, h3 code { background: none; padding: 0; color: inherit; font-size: 0.92em; }
+
+/* ---- headings ---- */
+h1, h2, h3 { font-family: Lato; line-height: 1.15; break-after: avoid; }
+.chapter { break-before: page; }
+.chapter > h1 { string-set: chapter attr(data-title); font-size: 29pt; font-weight: 900; letter-spacing: -0.015em;
+  margin: 2mm 0 4mm; color: #10201a; bookmark-level: 2; position: relative; }
+.chapter > h1 .no { position: absolute; left: -24mm; width: 19mm; text-align: right; color: var(--c);
+  font: 700 29pt/1.15 "Fira Code"; letter-spacing: -0.06em; }
+.chapter > h1.plain { margin-left: -20mm; string-set: chapter content(); }
+p.intro { break-after: avoid; }
+p.lead { font-size: 13pt; line-height: 1.42; color: #3c4d44; margin-bottom: 7mm; font-weight: 400; }
+h2 { font-size: 16pt; font-weight: 900; margin: 8mm 0 2.4mm; color: #10201a; bookmark-level: 3;
+  position: relative; }
+h2 .no { position: absolute; left: -24mm; width: 19mm; text-align: right; color: var(--c);
+  font: 500 10.5pt/18.4pt "Fira Code"; }
+h3 { font-size: 11.5pt; font-weight: 900; margin: 5mm 0 1.4mm; color: var(--c); bookmark-level: none; }
+
+/* ---- code and screens ---- */
+.example { margin: 0 0 4.6mm -20mm; }
+.code { margin: 3.4mm 0 4.6mm -20mm; background: #f4f5ea; border-top: 1.6pt solid var(--c);
+  break-inside: avoid; }
+.example .code { margin: 3.4mm 0 0; }
+.example.keep { break-inside: avoid; }
+.code.long, .screen.long { break-inside: auto; }
+.code .file { font: 500 7.6pt "Fira Code"; color: var(--c); padding: 1.6mm 4mm 0; }
+.code pre, .screen pre { margin: 0; padding: 2.6mm 4mm 2.8mm; font-size: 8.5pt; line-height: 1.45;
+  white-space: pre; }
+.code .file + pre { padding-top: 1.2mm; }
+.line { orphans: 3; widows: 3; }
+.numbered .line { position: relative; padding-left: 7.5mm; }
+.numbered .n { position: absolute; left: -1mm; width: 5.5mm; text-align: right; color: #9aa79c;
+  font-size: 7.4pt; line-height: 12.5pt; }
+.code i, .message i { font-style: normal; }
+i.comment { color: #66766b; } .code i.comment { font-style: normal; }
+i.keyword { color: #a3175f; font-weight: 600; }
+i.type { color: #1d5f9e; font-weight: 500; }
+i.number, i.letter { color: #935000; }
+i.constant { color: #935000; font-weight: 500; }
+i.string { color: #2a7236; }
+i.square { color: #6a45b8; font-weight: 500; }
+i.call { color: #10201a; font-weight: 600; }
+
+.screen { margin: 3.4mm 0 4.6mm -20mm; background: #0a1d14; color: #bdf5cf; break-inside: avoid;
+  position: relative; }
+.example .screen { margin: 0; }
+.example > .screen:first-child { margin-top: 3.4mm; }
+.screen .label { position: absolute; right: 3mm; top: 1.7mm; font: 500 6.8pt "Fira Code"; color: #5f8f73; }
+.screen b { font-weight: 500; }
+.screen .prompt { color: #5f8f73; } .screen .typed { color: #fdf6dc; font-weight: 600; }
+.screen .blunder { color: #ff8078; font-weight: 600; }
+.screen .dubious { color: #ffc95c; font-weight: 600; }
+.screen .hint { color: #7fd6ff; }
+p.status { font-size: 8.6pt; color: #4d5f55; margin: 1.4mm 0 0 4mm; }
+
+/* ---- callouts, marked like moves on a score sheet ---- */
+.admonition { margin: 4mm 0 5mm -20mm; padding: 3mm 5mm 1.4mm 20mm; position: relative;
+  break-inside: avoid; background: #eef4ea; }
+.admonition::before { position: absolute; left: 0; width: 16mm; top: 2.2mm; text-align: center;
+  font: 700 17pt/1.2 "Fira Code"; font-feature-settings: "calt" 0; }
+.admonition-title { font-weight: 900; margin-bottom: 0.8mm; }
+.admonition p:last-child { margin-bottom: 1.6mm; }
+.good { background: #e9f4e9; } .good::before { content: "!"; color: #23773f; }
+.good .admonition-title { color: #1f6a38; }
+.deep { background: #e9f1f8; } .deep::before { content: "!?"; color: #1d66a8; }
+.deep .admonition-title { color: #195c98; }
+.dubious.admonition { background: #fdf3dc; } .dubious.admonition::before { content: "?!"; color: #a86400; }
+.dubious .admonition-title { color: #8a5200; }
+.blunder.admonition { background: #fbe9e8; } .blunder.admonition::before { content: "??"; color: #b3261e; }
+.blunder .admonition-title { color: #9d1f18; }
+.planned.admonition { background: #efecf8; } .planned.admonition::before { content: "…"; color: #6a4bbd; }
+.planned .admonition-title { color: #5a3dab; }
+
+/* ---- tables ---- */
+table { border-collapse: collapse; width: 100%; margin: 2.5mm 0 5mm; font-size: 9.2pt; line-height: 1.4; }
+th { text-align: left; font-weight: 900; color: var(--c); border-bottom: 1.3pt solid var(--c);
+  padding: 1.2mm 2.4mm 1.2mm 0; vertical-align: bottom; }
+td { padding: 1.25mm 2.4mm 1.25mm 0; border-bottom: 0.5pt solid #d5ddd0; vertical-align: top; }
+tr, table.keep { break-inside: avoid; }
+td a.ref { white-space: nowrap; }
+thead { display: table-header-group; }
+table.wide { margin-left: -20mm; width: 164.9mm; }
+.wide { margin: 3.5mm 0 5mm -20mm; } .wide > table { margin: 0; width: 100%; }
+
+dl { margin: 0 0 3mm; } dt { font-weight: 800; margin-top: 2.2mm; break-after: avoid; }
+dd { margin: 0.3mm 0 0 5.5mm; } dd p { margin-bottom: 1mm; }
+
+/* ---- figures ---- */
+figure { margin: 4mm 0 5.5mm -20mm; break-inside: avoid; }
+figure svg { display: block; max-width: 100%; }
+figcaption { font-size: 8.8pt; color: #4d5f55; margin-top: 2mm; line-height: 1.4; }
+.example figure { margin: 0; }
+.example figure.monitor { margin-top: 3mm; }
+.monitor img { display: block; width: 118mm; border: 3mm solid #0a1d14; }
+.boards { display: flex; flex-wrap: wrap; gap: 5mm 6mm; margin: 4mm 0 5.5mm -20mm; break-inside: avoid; }
+.mini { width: 50.5mm; } .mini svg { display: block; }
+.mini .cap { font-size: 8.8pt; font-weight: 700; margin-top: 1.6mm; line-height: 1.3; }
+.mini > code { font-size: 6.9pt; color: #4d5f55; white-space: normal; line-height: 1.35; display: block;
+  margin-top: 0.6mm; }
+
+/* ---- exercises and answers ---- */
+.exercises { margin: 5mm 0 0 -20mm; padding: 4mm 6mm 2mm 20mm; border: 1.2pt solid var(--c);
+  break-inside: avoid; position: relative; }
+.exercises::before { content: "♙"; position: absolute; left: 0; width: 18mm; text-align: center; top: 2.5mm;
+  font: 20pt "DejaVu Sans"; color: var(--c); }
+.exercises h3 { margin: 0 0 1.6mm; font-size: 12.5pt; }
+.exercises ol { list-style: none; padding: 0; margin: 0; }
+.exercises .q { font: 600 8.6pt "Fira Code"; color: var(--c); margin-right: 1mm; }
+a.answer { color: #6d7a73; font-size: 8.4pt; white-space: nowrap; }
+a.answer::after { content: ": page " target-counter(attr(href), page); }
+.answer-head { margin: 6mm 0 1.5mm; font-weight: 700; break-after: avoid; position: relative;
+  font-size: 9.6pt; line-height: 1.4; }
+.answer-head > a { position: absolute; left: -24mm; width: 19mm; text-align: right; color: var(--c);
+  font: 600 9.5pt/1.5 "Fira Code"; }
+
+/* ---- message list ---- */
+.message { margin: 0 0 4.4mm -20mm; padding: 0 0 0 12mm; break-inside: avoid; position: relative; }
+.message .says { font-weight: 800; font-size: 10pt; margin-bottom: 0.6mm; }
+.message .says > span { position: absolute; left: 0; width: 9mm; text-align: center;
+  font: 700 11pt/1.4 "Fira Code"; font-feature-settings: "calt" 0; }
+.message.blunder .says > span { color: #b3261e; } .message.dubious .says > span { color: #a86400; }
+.message p { font-size: 9.4pt; line-height: 1.42; margin: 0 0 0.7mm; }
+.message pre { font-size: 7.9pt; line-height: 1.45; margin: 1mm 0 0; padding: 1.1mm 2.6mm; background: #f4f5ea;
+  white-space: pre-wrap; }
+
+/* ---- cover, part openers, back ---- */
+.cover { page: cover; width: 8.5in; height: 11in; position: relative; overflow: hidden; }
+.knight { position: absolute; left: 0; top: 0; margin: 0; font-size: 5.6pt; line-height: 6.3pt;
+  white-space: pre; width: 8.5in; }
+.knight i { font-style: normal; }
+.knight .o { color: #0e2b1d; }
+.knight .k0 { color: #c9ffdc; } .knight .k1 { color: #93f5b6; } .knight .k2 { color: #62e394; }
+.knight .k3 { color: #3cc877; } .knight .k4 { color: #26a55e; }
+.knight .k0, .knight .k1, .knight .k2, .knight .k3, .knight .k4 { background: #0b2c1c; font-weight: 600; }
+.knight .m { color: #ff6cb6; font-weight: 600; background: #3b0f29; }
+.plate { position: absolute; left: 0; right: 0; bottom: 0; height: 3.55in; background: #06130d;
+  padding: 10mm 17mm 0; border-top: 2.2pt solid #ff5fb0; }
+.plate .name { font: 900 59pt/1 Lato; letter-spacing: -0.03em; color: #f3efd9; }
+.plate .what { font: 300 27pt/1.2 Lato; color: #f3efd9; margin-top: 1mm; }
+.plate .sub { font: 12pt/1.45 Lato; color: #93c9a8; margin-top: 4.5mm; }
+.plate .row { position: absolute; right: 17mm; top: 33mm; font: 25pt "DejaVu Sans"; color: #2f7d52;
+  letter-spacing: 0.06em; }
+.plate .edition { position: absolute; left: 17mm; bottom: 9mm; font: 500 8.4pt "Fira Code"; color: #5f9c7a; }
+
+.opener { width: 8.5in; height: 11in; position: relative; overflow: hidden; color: #fff; break-before: page; }
+.opener .big { position: absolute; right: -14mm; top: 4mm; font: 470pt/1 "DejaVu Sans"; color: #fff;
+  opacity: 0.16; }
+.opener .inside { position: absolute; left: 24mm; bottom: 30mm; width: 150mm; }
+.opener .worth { font: 500 10.5pt "Fira Code"; opacity: 0.88; }
+.opener h1.part { font: 900 50pt/1.04 Lato; letter-spacing: -0.025em; margin: 4mm 0 5mm; color: #fff;
+  bookmark-level: 1; string-set: chapter content(); }
+.opener p { font-size: 14pt; line-height: 1.45; width: 128mm; margin-bottom: 9mm; }
+.opener ol { list-style: none; padding: 0; margin: 0; font-size: 11.5pt; }
+.opener li { margin: 0; padding: 1.5mm 0; border-top: 0.6pt solid rgba(255,255,255,0.38); }
+.opener li span { font: 600 10pt "Fira Code"; display: inline-block; width: 10mm; }
+.opener li a::after { content: target-counter(attr(href), page); float: right;
+  font: 500 10pt/17.5pt "Fira Code"; }
+
+.back { page: back; break-before: page; height: 11in; text-align: center; color: #62e394; }
+.back div { font: 130pt "DejaVu Sans"; padding-top: 88mm; }
+.back p { font: 500 11pt "Fira Code"; }
+
+/* ---- preface and contents ---- */
+.preface { page: front; break-before: page; }
+.preface > h1, .contents > h1 { string-set: chapter content(); font-size: 29pt; font-weight: 900;
+  letter-spacing: -0.015em; margin: 2mm 0 5mm -20mm; bookmark-level: 1; }
+.preface .lead { margin-left: -20mm; }
+.contents { page: front; break-before: page; }
+.toc { margin-left: -20mm; columns: 2; column-gap: 9mm; font-size: 8.9pt; line-height: 1.36; }
+.tocpart { margin: 4mm 0 1mm; font: 900 12pt/1.3 Lato; color: var(--c); border-bottom: 1.3pt solid var(--c);
+  break-after: avoid; padding-bottom: 0.8mm; }
+.tocpart:first-child { margin-top: 0; }
+.tocpart .glyph { font: 13pt "DejaVu Sans"; }
+.tocch { font-weight: 800; margin-top: 1.8mm; break-after: avoid; }
+.tocch .no { display: inline-block; width: 7mm; color: var(--c); font: 600 8.6pt "Fira Code"; }
+.tocsec { padding-left: 7mm; color: #42524a; }
+.tocch a::after, .tocsec a::after { content: target-counter(attr(href), page); float: right;
+  font: 500 8pt/12.1pt "Fira Code"; }
+.tocsec a::after { color: #6d7a73; }
+
+/* ---- ASCII table ---- */
+table.ascii { margin-left: -20mm; width: 164mm; table-layout: fixed; }
+.ascii th, .ascii td { text-align: center; padding: 1mm 0; }
+.ascii th { font: 600 8pt "Fira Code"; } .ascii tbody th { border-bottom: 0.5pt solid #d5ddd0; }
+.ascii b { display: block; font: 600 10.5pt/1.3 "Fira Code"; }
+.ascii small { font: 7.2pt "Fira Code"; color: #5d6b63; }
+.ascii tr:first-child td:nth-child(2) b { font-size: 6.6pt; line-height: 13.6pt; font-weight: 400; }
+
+/* ---- index ---- */
+.index .cols { margin-left: -20mm; columns: 3; column-gap: 7mm; font-size: 8.7pt; line-height: 1.42; }
+.index .letter { font: 900 11pt Lato; color: var(--c); margin: 2.6mm 0 0.6mm; break-after: avoid; }
+.index .entry { padding-left: 3mm; text-indent: -3mm; break-inside: avoid; }
+.index .entry a::after { content: target-counter(attr(href), page); font: 500 7.8pt "Fira Code"; color: #4d5f55; }
+.index .entry a + a::before { content: ", "; }
+
+/* ---- quick reference ---- */
+.cards { margin-left: -20mm; columns: 2; column-gap: 6mm; font-size: 8.8pt; line-height: 1.4; }
+.cards .card { break-inside: avoid; margin-bottom: 4.5mm; }
+.cards h3 { margin: 0 0 1mm; padding-bottom: 0.7mm; border-bottom: 1.2pt solid var(--c); font-size: 10.5pt; }
+.cards .code { margin: 0; border: none; } .cards .example { margin: 0; }
+.cards .code pre { font-size: 7.5pt; padding: 1.5mm 2mm; line-height: 1.46; }
+.cards table { font-size: 8.2pt; margin: 0; } .cards td { padding: 0.6mm 1.4mm 0.6mm 0; }
+.cards p { margin-bottom: 1mm; }

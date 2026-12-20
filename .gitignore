@@ -7,3 +7,4 @@
 /queens
 /perft
 *.img
+__pycache__/
