@@ -3,23 +3,40 @@
 import "desktop.pwny";
 import "shell.pwny";
 
-book white rook HELP = 0;
+book white rook TERMINAL = 0;
 book white rook MEMORY = 1;
-book white rook APPS = 2;
+book white rook HELP = 2;
+book white rook APPS = 3;
 
 play app_name(white rook number) -> queen<black pawn> {
-    check (number == HELP) { checkmate "Help"; }
-    checkmate "Memory";
+    check (number == TERMINAL) { checkmate "Terminal"; }
+    check (number == MEMORY) { checkmate "Memory"; }
+    checkmate "Help";
 }
 
 play app_width(white rook number) -> white rook {
-    check (number == HELP) { checkmate 440; }
-    checkmate 416;
+    check (number == TERMINAL) { checkmate 652; }          // 80 letters, and 6 dots on each side
+    check (number == MEMORY) { checkmate 416; }
+    checkmate 440;
 }
 
 play app_height(white rook number) -> white rook {
-    check (number == HELP) { checkmate 216; }
-    checkmate 300;
+    check (number == TERMINAL) { checkmate 412; }          // 25 lines
+    check (number == MEMORY) { checkmate 300; }
+    checkmate 216;
+}
+
+// Where it is when it is opened for the first time.
+play app_x(white rook number) -> white rook {
+    check (number == TERMINAL) { checkmate 40; }
+    check (number == MEMORY) { checkmate 580; }
+    checkmate 552;
+}
+
+play app_y(white rook number) -> white rook {
+    check (number == TERMINAL) { checkmate 30; }
+    check (number == MEMORY) { checkmate 90; }
+    checkmate 470;
 }
 
 // The window has just been opened.
@@ -27,17 +44,78 @@ play open_app(white rook number) {
     queen<Picture> picture = &windows[number].picture;
     fill_box(picture, 0, 0, picture.width, picture.height, PAPER);
     check (number == HELP) { draw_help(picture); }
+    check (number == TERMINAL) { clear_terminal(picture); }
 }
 
 // Its time has come. `next` says when it wants to be asked again.
 play update_app(white rook number) {
     queen<Window> window = &windows[number];
+    check (number == TERMINAL) { window.next = ticks + 20; draw_terminal(&window.picture); checkmate; }
     window.next = ticks + 250;
     check (number == MEMORY) { draw_memory(&window.picture); window_changed(number); }
 }
 
 // The button went down inside the window.
 play click_app(white rook _number, white rook _x, white rook _y) { }
+
+// A key was pressed while the window was in front. The shell takes the terminal's keys itself.
+play key_app(white rook _number, black pawn _letter) { }
+
+// ---- The terminal ----
+
+// The text screen's 16 colors.
+book black bishop[16] COLORS = [
+    0x10130f, 0x3465a4, 0x4e9a06, 0x06989a, 0xcc0000, 0x75507b, 0xc4a000, 0xd3d7cf,
+    0x555753, 0x729fcf, 0x6fbf4a, 0x34e2e2, 0xef2929, 0xad7fa8, 0xf0c838, 0xffffff,
+];
+book white rook EDGE = 6;
+Cell[2000] in_terminal = [Cell { letter: 0, color: 0 }; 2000];     // what the window shows
+white rook cursor_place = 0;                                       // and where its cursor is
+
+play clear_terminal(queen<Picture> to) {
+    fill_box(to, 0, 0, to.width, to.height, COLORS[0]);
+    white rook i = 0;
+    perpetual (i < 2000) { in_terminal[i] = Cell { letter: ' ', color: 0 }; i = i + 1; }
+}
+
+play draw_cell(queen<Picture> to, white rook place) {
+    white rook x = EDGE + place % COLUMNS * LETTER_WIDTH;
+    white rook y = EDGE + place / COLUMNS * LETTER_HEIGHT;
+    black pawn letter = in_terminal[place].letter;
+    black pawn both = in_terminal[place].color;
+    fill_box(to, x, y, LETTER_WIDTH, LETTER_HEIGHT, COLORS[both >> 4]);
+    check (letter != ' ') { draw_letter(to, x, y, letter, COLORS[both & 15], 1); }
+}
+
+// Draws what has changed since the last time.
+play draw_terminal(queen<Picture> to) {
+    white rook place = 0;
+    perpetual (place < 2000) {
+        // Letters next to each other are one change.
+        white rook start = place;
+        perpetual (place < 2000 && place / COLUMNS == start / COLUMNS
+            && (own_screen[place].letter != in_terminal[place].letter
+                || own_screen[place].color != in_terminal[place].color)) {
+            in_terminal[place] = own_screen[place];
+            draw_cell(to, place);
+            place = place + 1;
+        }
+        check (place == start) { place = place + 1; tempo; }
+        part_changed(TERMINAL, EDGE + start % COLUMNS * LETTER_WIDTH, EDGE + start / COLUMNS * LETTER_HEIGHT,
+            (place - start) * LETTER_WIDTH, LETTER_HEIGHT);
+    }
+    white rook cursor = row * COLUMNS + column;
+    check (cursor != cursor_place) {
+        draw_cell(to, cursor_place);
+        part_changed(TERMINAL, EDGE + cursor_place % COLUMNS * LETTER_WIDTH,
+            EDGE + cursor_place / COLUMNS * LETTER_HEIGHT, LETTER_WIDTH, LETTER_HEIGHT);
+        cursor_place = cursor;
+    }
+    fill_box(to, EDGE + cursor % COLUMNS * LETTER_WIDTH, EDGE + cursor / COLUMNS * LETTER_HEIGHT + 14,
+        LETTER_WIDTH, 2, GOLD_LINE);
+    part_changed(TERMINAL, EDGE + cursor % COLUMNS * LETTER_WIDTH, EDGE + cursor / COLUMNS * LETTER_HEIGHT + 14,
+        LETTER_WIDTH, 2);
+}
 
 // ---- Numbers as text ----
 
@@ -69,8 +147,8 @@ play draw_help(queen<Picture> to) {
     draw_text(to, 20, 60, "Drag a window by its title, and close it with x.", INK);
     draw_text(to, 20, 82, "The buttons at the bottom open windows, or bring", INK);
     draw_text(to, 20, 98, "them to the front.", INK);
-    draw_text(to, 20, 120, "Text leads back to the text screen. There, type", INK);
-    draw_text(to, 20, 136, "desktop to come here again.", INK);
+    draw_text(to, 20, 120, "The terminal has all commands. Type help in it.", INK);
+    draw_text(to, 20, 136, "Text leads to the text screen, desktop back here.", INK);
     draw_text(to, 20, 174, "In VirtualBox, the right Ctrl key", GRAY_INK);
     draw_text(to, 20, 190, "lets go of the mouse.", GRAY_INK);
 }

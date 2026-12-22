@@ -16,7 +16,7 @@ play next_letter() -> black pawn {
         check (letter == 127) { checkmate BACKSPACE; }
         checkmate letter;
     }
-    check (key_waits(0)) { checkmate letter_of(take_key(0)); }
+    check (shell_has_keys() && key_waits(0)) { checkmate letter_of(take_key(0)); }
     checkmate 0;
 }
 

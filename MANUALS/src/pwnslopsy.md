@@ -151,10 +151,12 @@ A frame can come from anyone and say anything. So every length in it is compared
 
 {ix:desktop}{ix:graphics}`desktop` shows a desktop with windows:
 
-```pwny file=os/pwnslopsy.pwny hide bare noserial ready="pwny> " keys=d,e,s,k,t,o,p,ret until="desktop\npwny> " shot=1 caption="The desktop. A click on Memory at the bottom opens a map of the memory."
+```pwny file=os/pwnslopsy.pwny hide bare noserial ready="pwny> " keys=d,e,s,k,t,o,p,ret,b,o,a,r,d,ret until="g  h\npwny> " shot=1 caption="The desktop, after typing board in its terminal."
 ```
 
 Drag a window by its title, close it with the x, and click on another one to bring it to the front. `Text` at the bottom right leads back to the text screen.
+
+{ix:terminal}The terminal is the same shell as before, and what you type goes to the window in front. A command such as `ping` doesn't hold up the desktop: while it waits, you can use the other windows.
 
 The screen is 1024 dots wide and 768 high, and each dot is a `black bishop` with a color.
 
@@ -169,7 +171,7 @@ Drawing directly on the screen would flicker. So PwnSlopSy draws into a picture 
 
 ## What comes next
 
-The shell in a window, and more programs for the desktop. The move generator from {ref:perft} as a program, followed by a chess game for two players.
+More programs for the desktop. The move generator from {ref:perft} as a program, followed by a chess game for two players.
 
 ## A hypervisor for CATG64 and InvisOS
 

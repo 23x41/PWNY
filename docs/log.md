@@ -375,3 +375,14 @@ windows are a page of help and a map of the memory.
   and a key lets go of it. Help says which one.
 - QEMU keeps only a few moves for a PC that hasn't read them. The tests move the mouse in steps of 100 dots, as a hand
   would.
+
+## Desktop, step 4: the terminal
+
+The shell runs in a window, with the same commands, colors and text as on the text screen.
+
+- There is still only one shell and one text. The text screen already had a copy for the time when a guest has the
+  real one, so the window only has to show that. No command had to change.
+- Looking for changes 50 times a second is simpler than drawing in `console`, and a command that prints a lot is not
+  slowed down by drawing lines that are gone before anybody could read them.
+- The serial port always reaches the shell, whichever window is in front. It is a terminal of its own.
+- After a crash there is only the text screen. The crash screen has to work when nothing else does.

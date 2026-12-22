@@ -135,9 +135,8 @@ play open_window(white rook number) {
             black rook memory = take_row(underpromote (width * height * 4 + 4095) / 4096 to black rook);
             check (memory == 0) { print("not enough memory for a window\n"); checkmate; }
             set_picture(&window.picture, memory, width, height);
-            window.x = 60 + number * 44;
-            window.y = 40 + number * 36;
-            window.y = smaller(window.y, BAR_TOP - height - TITLE_HEIGHT - 10);
+            window.x = app_x(number);
+            window.y = app_y(number);
         }
         window.open = true;
         window.next = 0;
@@ -383,7 +382,7 @@ play start_desktop() {
     }
     // What the mouse did before doesn't count.
     perpetual (move_waits(0)) { take_move(0); }
-    check (open_count == 0) { open_window(HELP); }
+    check (open_count == 0) { open_window(HELP); open_window(TERMINAL); }
     desktop_on = true;
     hide_own_screen();
     check (focus == 0) { show_desktop(); }
@@ -395,12 +394,20 @@ play stop_desktop() {
     check (focus == 0) { leave_graphics(); show_own_screen(); }
 }
 
+// The shell reads the keyboard itself, in its window or on the text screen.
+play shell_has_keys() -> king { checkmate !desktop_on || in_front(TERMINAL); }
+
 // Called again and again while the system waits for something.
 play run_desktop() {
     check (!desktop_on || focus != 0) { checkmate; }
     // A click can end the desktop.
     perpetual (desktop_on && move_waits(0)) { follow_mouse(take_move(0)); }
     check (!desktop_on) { checkmate; }
+    // Keys are for the window in front.
+    perpetual (!shell_has_keys() && key_waits(0)) {
+        black pawn letter = letter_of(take_key(0));
+        check (letter != 0 && open_count > 0) { key_app(order[open_count - 1], letter); }
+    }
     check (ticks >= next_clock) { next_clock = ticks + TICKS_PER_SECOND; update_clock(); }
     white rook i = 0;
     perpetual (i < APPS) {

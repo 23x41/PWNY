@@ -108,7 +108,10 @@ What it doesn't have: TCP, IPv6, packets in several parts, and answers of DNS th
 - The mouse's moves wait in the line that `keyboard.pwny` has for the system, and `follow_mouse` takes them.
 - The letters are those of the text screen, saved before the first change to graphics.
 - `idle` calls `run_desktop`, as it does for the network and the guests. So it goes on while a command waits.
-- The text that the system prints goes to `own_screen` meanwhile, and `text` shows it again.
+- The text that the system prints goes to `own_screen` meanwhile, and `text` shows it again. The terminal is a
+  window that compares `own_screen` with what it shows 50 times a second, and draws the letters that changed.
+- Keys are for the window in front. If that is the terminal, `next_letter` takes them as on the text screen.
+  Otherwise `run_desktop` does and calls `key_app`. The serial port is always the shell's.
 
 ## Guests
 What a guest can expect is in [hypervisor.md](hypervisor.md). How it works here:

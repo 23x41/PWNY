@@ -60,40 +60,37 @@ fn button(pc: &mut Pc, letters: &Letters, name: &str) -> (usize, usize) {
 #[test]
 fn moves_windows() {
     let (mut pc, letters) = desktop("desktop_windows");
-    let first = "The buttons at the bottom open windows, or bring";
-    let help = pc.wait_text(&letters, first);
-    // Memory opens in front of it and covers most of the text.
+    let free = "MiB are free, of 128";
+    // Memory opens in front of the terminal, which covers it after a click.
     let (x, y) = button(&mut pc, &letters, "Memory");
     pc.click(x, y);
-    let memory = pc.wait_text(&letters, "MiB are free, of 128");
-    pc.wait_no_text(&letters, first);
-    // A click on what is still visible brings Help to the front.
-    // Not on the text, since the pointer would hide a part of it.
-    pc.click(help.0 - 12, help.1 + 5);
-    assert_eq!(pc.wait_text(&letters, first), help);
-    // Drag Memory by its title, which is above its first line of text.
-    let (x, y) = button(&mut pc, &letters, "Memory");
-    pc.click(x, y);
-    pc.wait_no_text(&letters, first);
+    let memory = pc.wait_text(&letters, free);
+    pc.click(100, 45);
+    pc.wait_no_text(&letters, free);
+    // A click on what is still visible brings it back.
+    pc.click(900, 400);
+    assert_eq!(pc.wait_text(&letters, free), memory);
+    // Drag it by its title, which is above its first line of text.
     pc.point(memory.0, memory.1 - 30);
     pc.button(true);
-    pc.slide(100, 60);
-    pc.slide(250, 140);
+    pc.slide(-100, 60);
+    pc.slide(-250, 140);
     pc.button(false);
-    pc.wait_picture(|p| letters.find(p, "MiB are free, of 128") == Some((memory.0 + 350, memory.1 + 200)));
-    pc.wait_text(&letters, first);
-    // It stays where it is without the button, and never leaves the screen completely.
-    pc.point(memory.0 + 350, memory.1 + 170);
+    pc.wait_picture(|p| letters.find(p, free) == Some((memory.0 - 350, memory.1 + 200)));
+    // It never leaves the screen completely, so it can be brought back.
+    pc.point(memory.0 - 350, memory.1 + 170);
     pc.button(true);
-    pc.slide(2000, 2000);
+    pc.slide(1100, 800);
     pc.button(false);
-    pc.wait_no_text(&letters, "MiB are free, of 128");
-    pc.slide(-300, -300);
+    pc.wait_no_text(&letters, free);
     pc.point(1000, 768 - 34 - 20);
     pc.button(true);
     pc.slide(-400, -500);
     pc.button(false);
-    pc.wait_text(&letters, "MiB are free, of 128");
+    // Without the button, nothing moves.
+    let there = pc.wait_text(&letters, free);
+    pc.slide(-100, -100);
+    assert_eq!(pc.wait_text(&letters, free), there);
 }
 
 #[test]
@@ -117,4 +114,47 @@ fn closes_and_opens_windows() {
     let clock = (1024, 34, pixels[(768 - 34) * 1024 * 3..].to_vec());
     let time = letters.find(&clock, ":").expect("the clock");
     assert!(time.0 > 900);
+}
+
+#[test]
+fn has_a_terminal() {
+    let (mut pc, letters) = desktop("desktop_terminal");
+    pc.type_line("ping 10.0.2.2");
+    pc.wait_text(&letters, "10.0.2.2 answers after");
+    // The desktop goes on while the command waits for more answers.
+    let (x, y) = button(&mut pc, &letters, "Memory");
+    pc.click(x, y);
+    pc.wait_text(&letters, "MiB are free, of 128");
+    // The keys are for Memory now, which doesn't want any.
+    pc.type_line("time");
+    pc.send("host\r");
+    pc.wait("no command named `host`");
+    assert!(!pc.got.contains("since the start"));
+    pc.click_text(&letters, "Terminal");
+    pc.type_line("time");
+    pc.wait_text(&letters, "seconds since the start");
+    // A task prints above the line that is being typed.
+    pc.type_line("start tour");
+    pc.wait_text(&letters, "b1 tour is done");
+    // All lines move up when the last one is full.
+    for _ in 0..2 {
+        pc.send("help\r");
+        pc.wait("start the PC again");
+    }
+    pc.wait_text(&letters, "restart   start the PC again");
+    pc.wait_no_text(&letters, "b1 tour is done");
+    // The same text is on the text screen.
+    pc.send("text\r");
+    pc.wait_picture(|(width, height, _)| (*width, *height) == (720, 400));
+    assert!(pc.screen().contains("restart   start the PC again\npwny> text\npwny>"), "{}", pc.screen());
+}
+
+/// A crash is shown in text, as without a desktop.
+#[test]
+fn crashes_in_text() {
+    let (mut pc, _) = desktop("desktop_crash");
+    pc.send("crash\r");
+    pc.wait("play again.");
+    pc.wait_picture(|(width, height, _)| (*width, *height) == (720, 400));
+    assert!(pc.screen().starts_with("?? PwnSlopSy has been checkmated"));
 }
