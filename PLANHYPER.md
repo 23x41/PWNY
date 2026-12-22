@@ -44,11 +44,13 @@ No running copy can host its own host, so every stack uses its own copies and it
 9. Finish enough of PwnSlopSy (tasks and shell) for it to be a useful guest in phases 2 and 3. **Done:** tasks, programs and a shell.
 
 ## Phase 2: CATG64 as host
-10. Assemble a `vmrun` routine with NASM, bring it in with `.incbin`, and `CALL` it. No new opcode.
-11. Repeat the `hlt`, COM1 and memory-isolation tests.
-12. Reserve guest memory above what the kernel and desktop use.
-13. Write the devices in `.aa` from the shared contract.
-14. Test: InvisOS reaches its login, PwnSlopSy reaches its shell, then both together.
+10. Assemble a `vmrun` routine with NASM, bring it in with `.incbin`, and `CALL` it. No new opcode. **Done.**
+11. Repeat the `hlt`, COM1 and memory-isolation tests. **Done.**
+12. Reserve guest memory above what the kernel and desktop use. **Done:** from `0x18200000` up.
+13. Write the devices in `.aa` from the shared contract. **Done.**
+14. Test: InvisOS reaches its login, PwnSlopSy reaches its shell, then both together. **Done**, all three.
+
+The code is in the CATG64 project, on its branch `hypervisor`: `lib/svm.*`, `lib/hv*.aa` and `tests/hvtest.py`.
 
 ## Phase 3: InvisOS as host
 15. Define a "run VM" device in `docs/ISA.md`: create a guest, map its memory, run it, report the exit.
@@ -76,4 +78,4 @@ The Rust part conflicts with InvisOS's goal that all code be invisible, so it's 
 - Should PwnSlopSy's shell come before the CATG64 host work, as planned here, or can a smaller PwnSlopSy be the guest at first?
 
 ## Start here
-Phase 1 is done. Step 10, the start of CATG64 as a host, is next. Each finished step gets tests, documentation and a log entry in the same commit, as `CLAUDE.md` asks.
+Phases 1 and 2 are done. Step 15, the start of InvisOS as a host, is next. Each finished step gets tests, documentation and a log entry in the same commit, as `CLAUDE.md` asks.

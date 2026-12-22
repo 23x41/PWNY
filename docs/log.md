@@ -245,3 +245,19 @@ chapter 25 of the manual planned. This finishes phase 1.
 - The programs are functions in the system. Loading them from a disk would need a format, an address of their
   own and a way to call the system, and nothing here depends on that yet.
 - Not done: the move generator as a program, and the chess game.
+
+## Steps 10 to 14 of the hypervisor plan: CATG64 as the host
+
+CATG64 runs InvisOS and PwnSlopSy, also both at once. The code is in the CATG64 project, on the branch `hypervisor`,
+with one commit for each step. Here only the documents changed: the plan, and a table in `docs/hypervisor.md` of
+where the two hosts differ.
+
+- `os/` served as the pattern. Writing the contract down first paid off: the guests needed no changes, and the same
+  packed disk works for both hosts.
+- `vmrun` is a routine of machine code that is called, because all 64 opcodes are taken.
+- Guests live above `0x18000000`, since CATG64's desktop, browser and editor use fixed addresses up to there.
+- CATG64 has no tasks that could be interrupted at any time. Guests get their turns when the kernel waits, so
+  nothing in it needed a lock.
+- CATG64's own screen has pixels, not letters. A guest's text is drawn with its font, and its picture is kept in
+  memory while a guest has the screen.
+- Its timer runs 10 times as fast while there are guests, or they would only be stopped 100 times a second.

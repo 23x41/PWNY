@@ -32,6 +32,7 @@ Please report it at `https://github.com/23x41/PWNY/issues`. The page number and 
 | 8 | December 2026 | PwnSlopSy runs other systems in virtual PCs: itself and CATG64 ({ref:pwnslopsy}) |
 | 9 | December 2026 | InvisOS runs in PwnSlopSy too, both at once, with graphics and a mouse ({ref:pwnslopsy}) |
 | 10 | December 2026 | PwnSlopSy has tasks, programs and a full shell ({ref:pwnslopsy}). `resigned` for bare metal ({ref:hardware}) |
+| 11 | December 2026 | PwnSlopSy also runs as a guest of CATG64, next to InvisOS ({ref:pwnslopsy}) |
 
 ## Type and tools
 

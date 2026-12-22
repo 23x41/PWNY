@@ -42,7 +42,7 @@ mistake it finds in one go. A complete chess move generator written in Pwny gets
 count right. Programs can also start a PC by themselves, with no operating system. A manual explains
 all of it. PwnSlopSy, the operating system, runs programs as chess pieces on a board and has
 a shell to start and capture them. It can also run other systems in virtual PCs,
-unchanged: CATG64 and InvisOS at the same time, with their desktops, and itself. Chapter 25 of the manual explains it and has the plan for the rest.
+unchanged: CATG64 and InvisOS at the same time, with their desktops, and itself. CATG64 can do the same for InvisOS and PwnSlopSy. Chapter 25 of the manual explains it and has the plan for the rest.
 
 - [x] 1. Language spec and example programs
 - [x] 2. Smallest program through every compiler stage
@@ -65,7 +65,8 @@ unchanged: CATG64 and InvisOS at the same time, with their desktops, and itself.
   - [x] InvisOS starts as a guest
   - [x] Both at once, with keys to switch between them
   - [x] Tasks and a shell for PwnSlopSy
-- [ ] 10. CATG64 as a hypervisor for InvisOS and PwnSlopSy
+- [x] 10. CATG64 as a hypervisor for InvisOS and PwnSlopSy, both at once (in the CATG64 project, on its
+  branch `hypervisor`)
 - [ ] 11. InvisOS as a hypervisor for CATG64 and PwnSlopSy
 
 ## Quick start
@@ -182,6 +183,16 @@ python3 os/pack.py guests.img catg64:512=os.img,apps.img invisos:128=invisos.img
 Then `start catg64`, Alt+F1, `start invisos`, and Alt with F1, F2 and F3 switches between all three. If
 `guests.img` has them, `cargo test --test guests` tests them too. A guest
 writes to the copy in `guests.img`, never to the original.
+
+CATG64 can be the host instead. With the kernel from its branch `hypervisor`:
+
+```
+python3 os/pack.py guests.img pwnslopsy:128=pwnslopsy.img invisos:128=invisos.img.boot,invisos.img
+qemu-system-x86_64 -enable-kvm -cpu host -m 2G -serial stdio \
+    -drive format=raw,file=os.img,index=0 -drive format=raw,file=guests.img,index=2
+```
+
+There, type `vm start pwnslopsy` and `vm start invisos`. The keys are the same.
 
 ## Using `pwnyc`
 
