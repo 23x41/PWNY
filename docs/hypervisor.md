@@ -4,7 +4,7 @@ What every host promises its guests. PwnSlopSy and CATG64 each implement it in t
 InvisOS will too, so it's written down once, here. The plan is in [PLANHYPER.md](../PLANHYPER.md).
 
 **Only what works today is in this file.** Two hosts do all of it: PwnSlopSy, in `os/`, and CATG64, in
-`lib/hv*.aa` on the branch `hypervisor` of its project. [Below](#where-the-hosts-differ) is where they differ. The small
+`lib/hv*.aa` of its project. [Below](#where-the-hosts-differ) is where they differ. The small
 programs `examples/15_hlt_guest.pwny` to `17_locked_guest.pwny` show the first pieces of it on their own.
 
 A guest gets an ordinary PC with a BIOS. It doesn't have to know that there is a host.
@@ -95,7 +95,10 @@ stops, so at least 1000 times a second while it runs, and at every port it uses.
 | While a guest has the screen | everything goes on | the kernel and its windows wait, the other guest goes on |
 | A guest in text mode | on the real text screen | drawn with the console's font, at 640 x 400 |
 | When a guest ends | says so on the screen and the serial port | on the serial port, and in the list of `vm` |
-| Network card | yes | not yet |
+| A frame for a guest whose ring is full | waits, up to 1023 of them | is lost |
+| Size of a guest's buffers for frames | every size | taken to be 2048 bytes, whatever the guest has set |
+| Frames shorter than 60 bytes, and the four bytes of the checksum | filled up with zeros | not filled up. The four bytes are counted, but hold whatever was in the buffer |
+| Reaching guests from the host's own shell | `ping` works | `ping` doesn't, since guests wait while a command runs |
 | Its own clock | 1000 a second | 1000 a second while there are guests, and it still counts 100 |
 | Commands | `guests` `start` `show` `capture` `log` | `vm` `vm start` `vm show` `vm stop` `vm log` |
 | Memory of the host | a few MiB, page by page | the first 386 MiB, for its desktop and browser |
@@ -112,5 +115,5 @@ Both read the same packed disk, made by `os/pack.py`.
 `tests/guests.rs` runs PwnSlopSy inside PwnSlopSy, a guest that never rests, one that leaves its memory,
 one that draws, one that fills its network card's rings with nonsense, a download by CATG64, and CATG64 and InvisOS, also both at once and online, if `guests.img` is there. `tests/bare.rs` has the small guests for the examples.
 
-CATG64's `tests/hvtest.py` does the same for the other host, with small guests of its own. PwnSlopSy and InvisOS
+CATG64's `tests/hvtest.py` does the same for the other host, with small guests of its own, also for the network card. PwnSlopSy and InvisOS
 are added if `HV_GUESTS` names a packed disk that has them.
