@@ -250,6 +250,7 @@ play take_turn(queen<Vm> vm) -> king {
     perpetual (is_on(vm) && ticks - start < TURN) {
         update_timer(vm);
         run_card(vm);
+        poll_network();
         check (key_waits(who) && !answer_waits(vm) && vm.settings & 0x10 == 0) {
             answer(vm, promote take_key(who) to black rook, 0);
         }

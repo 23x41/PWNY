@@ -125,7 +125,7 @@ opening {
 
 Everything travels in *frames* of up to 1514 bytes. The card writes them into memory by itself, and PwnSlopSy looks for new ones whenever it has time:
 
-```pwny file=os/internet.pwny take=poll_network
+```pwny file=os/card.pwny take=poll_network
 ```
 
 Each kind of question has its own layer inside the frame, like boxes in boxes. A ping is an ICMP message in an IP packet in an Ethernet frame. All numbers in them have their highest byte first, the other way around than in x86 memory, so small functions turn them:
@@ -196,7 +196,7 @@ This uses {ix:AMD-V}AMD-V, also called SVM. Intel's processors do the same with 
 5. InvisOS up to its login: CMOS, `rep` on ports, and its screen. **Done.**
 6. Both at once, with a key to switch between them. **Done.**
 7. CATG64 as the host, for InvisOS and PwnSlopSy. **Done**, in its own project.
-8. The network card and a virtual switch, so that they can ping each other.
+8. The network card and a virtual switch, so that they can ping each other. **Done**, see below.
 9. Extras: saving and restoring a virtual PC, a core for each, and sound.
 
 To develop it on an AMD PC with Linux, QEMU can pass AMD-V on, if nested virtualization is on:
@@ -308,6 +308,11 @@ This is what happens during a guest's turn:
 {ix:network card, imitated}Each guest has a network card, too. Its registers are ordinary memory that the guest can use without being stopped, and `run_card` looks at them once per stop. An address in there can be anything, so this function decides what the card may touch:
 
 ```pwny file=os/card.pwny take=guest_place
+```
+
+{ix:switch}Each card has its own address, and a switch brings every frame to the right one. So the guests, PwnSlopSy and the network outside can all ping each other:
+
+```pwny file=os/card.pwny take=pass_frame
 ```
 
 The timer stops every guest 1000 times a second, even one that has turned interrupts off. After 4 of those, the next one gets the processor. `docs/hypervisor.md` lists everything a guest can expect.

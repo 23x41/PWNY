@@ -66,7 +66,9 @@ stops, so at least 1000 times a second while it runs, and at every port it uses.
   The card always listens to its own address and to what is for all, whatever its filters say.
 - A driver has to look for frames by itself, and wait for the bit in the entry that says a frame was sent. Those
   of CATG64, InvisOS and PwnSlopSy do. Linux's needs the EEPROM and interrupts.
-- A frame for a full ring is lost. An entry that makes no sense is skipped, and a ring that makes none stands still.
+- All guests and the host are in one network, together with what the real card is connected to. Each has its own
+  address, so DHCP gives each its own IP address too.
+- A frame for a full ring waits until there is room. After 1023 of them, more are lost. An entry that makes no sense is skipped, and a ring that makes none stands still.
 
 ## Taking turns
 - The host's own timer stops a guest 1000 times a second, even one that has turned interrupts off.

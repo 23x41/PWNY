@@ -78,8 +78,8 @@ that. `take_big_pages` finds 2 MiB pages in a row, which virtual PCs need.
 
 - Frames wait in two rings in our memory, 64 on their way in and 16 on their way out. The card reads and writes
   them by itself.
-- The card never interrupts. `idle` calls `poll_network`, so frames are looked at whenever the shell waits for
-  a key. Nothing that handles frames can be interrupted by another part of the system that does.
+- The card never interrupts. `idle` and `take_turn` call `poll_network`, so frames are looked at whenever the shell
+  waits for a key, also while a guest is busy. Nothing that handles frames can be interrupted by another part of the system that does.
 - `receive_frame` handles what arrives at once and never waits. It answers ARP and pings, and keeps what a
   command waits for.
 - Commands such as `ping` do wait. They call `idle` meanwhile, so guests go on running and frames go on coming in.
@@ -107,7 +107,10 @@ What a guest can expect is in [hypervisor.md](hypervisor.md). How it works here:
 
 - A guest's network card is a page of 2 MiB that it writes to without being stopped. `run_card` looks at it each
   time the guest stops, sends what is in the ring, and does the reset if the guest asked for one.
-- `pass_frame` is the switch: it brings a frame to a guest, to PwnSlopSy itself, or to all.
+- `pass_frame` is the switch: it brings a frame to a guest, to PwnSlopSy itself, to the real card, or to all.
+  The real card listens to the guests' addresses as well as its own.
+- A frame for a guest whose ring is full waits in a queue of the guest's own, with room for 1024. The guest can't reach
+  the queue. `empty_queue` hands over what waits, each time the guest stops.
 - Every address in a guest's rings goes through `guest_place`, which only knows the guest's own memory. The
   registers are read again for each frame, because an answer may already have changed them.
 

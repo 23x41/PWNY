@@ -72,7 +72,7 @@ unchanged: CATG64 and InvisOS at the same time, with their desktops, and itself.
   - [x] PwnSlopSy finds the network card, and receives frames
   - [x] An address by DHCP, `ping`, and names
   - [x] A network card for each guest, which reaches PwnSlopSy
-  - [ ] Guests reach each other
+  - [x] Guests reach each other, and the network outside
   - [ ] CATG64 downloads a file as a guest
   - [ ] InvisOS too, both at once
 
@@ -181,7 +181,8 @@ qemu-system-x86_64 -enable-kvm -cpu host -m 2G -serial stdio \
     -drive format=raw,file=pwnslopsy.img -drive format=raw,file=guests.img
 ```
 
-Type `start inner`. Alt+F1 leads back to the outer one, and Alt+F2 to the guest. In the terminal, Ctrl+]
+Type `start inner`. The guest has a network card of its own and gets its own address, so `net` and `ping` work in
+both, also to each other. Alt+F1 leads back to the outer one, and Alt+F2 to the guest. In the terminal, Ctrl+]
 leads back.
 
 CATG64 and InvisOS need no changes for this. With the images that their own projects make, both fit in one

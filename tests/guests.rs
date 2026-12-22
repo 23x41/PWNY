@@ -143,6 +143,47 @@ fn has_a_network_card() {
     assert_eq!(free(&mut pc), before);
 }
 
+/// Two guests, PwnSlopSy around them, and QEMU's network outside all reach each other.
+#[test]
+fn guests_reach_each_other() {
+    if !real_amd_v() {
+        return;
+    }
+    let packed = pack("reach", &[("one", 64, OS), ("two", 64, OS)]);
+    let mut pc = start("reach", &[TEXT, &["-nic", "user,model=e1000"]].concat(), &packed);
+    pc.type_line("ping 10.0.2.15");
+    pc.wait("10.0.2.15 answers");
+    pc.wait("pwny> ");
+    let ping = |pc: &mut Pc, who: &str, to: &str| {
+        pc.type_line(&format!("ping {to}"));
+        for _ in 0..4 {
+            pc.wait(&format!("{who}{to} answers after"));
+        }
+        pc.wait("pwny> ");
+    };
+    for (name, address) in [("one", 16), ("two", 17)] {
+        pc.type_line(&format!("start {name}"));
+        pc.wait(&format!("[{name}] pwny> "));
+        ping(&mut pc, &format!("[{name}] "), "10.0.2.2");
+        pc.type_line("net");
+        pc.wait(&format!("[{name}] address 10.0.2.{address}, "));
+        ping(&mut pc, &format!("[{name}] "), "10.0.2.15");
+        if name == "one" {
+            pc.press("alt-f1");
+        }
+    }
+    ping(&mut pc, "[two] ", "10.0.2.16");
+    pc.press("alt-f2");
+    ping(&mut pc, "[one] ", "10.0.2.17");
+    pc.press("alt-f1");
+    ping(&mut pc, "", "10.0.2.16");
+    ping(&mut pc, "", "10.0.2.17");
+    // Nobody answers for one that has ended.
+    pc.type_line("capture two");
+    pc.type_line("ping 10.0.2.17");
+    pc.wait("10.0.2.17 doesn't answer");
+}
+
 #[test]
 fn says_what_is_missing() {
     let packed = pack("missing", &[("inner", 64, OS)]);

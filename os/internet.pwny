@@ -227,7 +227,7 @@ play ping(queen<black pawn> name) {
         } else {
             print(" doesn't answer\n");
         }
-        perpetual (ping_turn < 4 && ticks - start < 1000) { idle(); }
+        perpetual (ping_turn < 4 && ticks - start < 250) { idle(); }
     }
 }
 
@@ -504,15 +504,4 @@ play show_network() {
     print(", names from ");
     print_address(name_server);
     print("\n");
-}
-
-// Handles everything that has arrived.
-play poll_network() {
-    run_dhcp();
-    perpetual (true) {
-        black rook bytes = frame_waits();
-        check (bytes == 0) { draw; }
-        receive_frame(received_at + next_received * BUFFER, bytes);
-        frame_done();
-    }
 }

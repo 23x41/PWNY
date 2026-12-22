@@ -36,6 +36,7 @@ Please report it at `https://github.com/23x41/PWNY/issues`. The page number and 
 | 12 | December 2026 | PwnSlopSy finds its network card ({ref:pwnslopsy}) |
 | 13 | December 2026 | PwnSlopSy gets an address from the network, and has `ping` and `host` ({ref:pwnslopsy}) |
 | 14 | December 2026 | Every virtual PC in PwnSlopSy has a network card ({ref:pwnslopsy}) |
+| 15 | December 2026 | Virtual PCs reach each other and the network outside ({ref:pwnslopsy}) |
 
 ## Type and tools
 

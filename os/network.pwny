@@ -161,3 +161,12 @@ play print_mac(black rook mac) {
         i = i + 1;
     }
 }
+
+// The real card has room for more addresses than its own. Each guest's is one of them.
+play listen_for(black rook place, black rook mac, king listens) {
+    check (net == 0) { checkmate; }
+    black rook at = net + NET_ADDRESS + place * 8;
+    set32(at + 4, 0);
+    set32(at, mac);
+    check (listens) { set32(at + 4, mac >> 32 | 1 << 31); }
+}

@@ -302,3 +302,16 @@ Every guest has an 82540EM, connected to PwnSlopSy and to the other guest.
 - Its address is the real card's with one bit changed, so two PCs with PwnSlopSy in one network don't clash.
 - A test guest puts nonsense into the rings: addresses outside its memory, lengths of 0 and of 4 GiB, places
   behind the end, and a ring that its own frames are written over.
+
+## Networking, step 4: one network for all
+
+The guests, PwnSlopSy and the network outside reach each other. DHCP gives each guest an address of its own.
+
+- The real card can listen to 16 addresses, and each guest's is one of them. Letting it take in everything
+  would have cost time for frames that are for nobody here.
+- Nothing is translated between addresses. A guest is a PC in the same network, so PwnSlopSy only sorts frames.
+- CATG64's ring has 32 places, and it doesn't look at them for seconds while it writes to its disk. At first, frames
+  for it waited in the real card's ring for up to 20 ms, since everyone shares that one. A recording of a download
+  showed what that did: the rest was lost, and the sender waited up to 6 seconds before it tried again.
+  Now each guest has a queue of its own. It costs 2 MiB, and no guest can hold up another.
+- `ping` asks four times a second instead of once, which also makes the test with two guests much shorter.

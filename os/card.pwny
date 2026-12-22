@@ -7,6 +7,7 @@
 import "internet.pwny";
 
 book black rook NIC_ADDRESS = 0xf0000000;        // where a guest finds the registers
+book black rook QUEUE = 1024;                    // frames that can wait for a guest: 2 MiB
 
 // ---- What a guest asked for ----
 
@@ -37,32 +38,37 @@ play has_card(queen<Vm> vm) -> king { checkmate vm.nic != 0 && is_on(vm); }
 play reset_card(queen<Vm> vm) {
     check (vm.nic == 0) { checkmate; }
     fill(vm.nic, 0x20000, 0);
+    vm.nic_first = vm.nic_last;
     set32(vm.nic + NET_STATUS, 0x80080783);      // the cable is in, at full speed
     set48(vm.nic + NET_ADDRESS, vm.nic_mac);
     set16(vm.nic + NET_ADDRESS + 6, 0x8000);     // this address counts
 }
 
 play add_card(queen<Vm> vm) {
-    vm.nic = take_big_pages(1);
+    // One big page for the registers, and one that the guest can't reach for the frames that wait.
+    vm.nic = take_big_pages(2);
     check (vm.nic == 0) { checkmate; }
+    vm.nic_queue = vm.nic + BIG_PAGE;
     // The real card's address with one other bit, or a made-up one.
     black rook like = own_mac;
     check (like == 0) { like = 0x00594e575052; }
     vm.nic_mac = (like | 2) ^ vm.number << 30;
     vm.nic_sent = 0;
     vm.nic_received = 0;
+    listen_for(vm.number, vm.nic_mac, true);
     set64(vm.nested + 5 * PAGE + NIC_ADDRESS / BIG_PAGE % 512 * 8, vm.nic | 0x87);
 }
 
 play remove_card(queen<Vm> vm) {
-    check (vm.nic != 0) { give_big_pages(vm.nic, 1); }
+    check (vm.nic != 0) { give_big_pages(vm.nic, 2); listen_for(vm.number, 0, false); }
     vm.nic = 0;
 }
 
-// Sends what the guest has left for its card.
+// Brings the guest what waits for it, and sends what it has left for its card.
 play run_card(queen<Vm> vm) {
     check (vm.nic == 0) { checkmate; }
     check (get32(vm.nic + NET_CONTROL) & NET_RESET != 0) { reset_card(vm); checkmate; }
+    empty_queue(vm);
     check (get32(vm.nic + NET_SEND) & 2 == 0) { checkmate; }
     black rook ring = vm.nic + NET_SEND_RING;
     black rook most = 64;                        // not endlessly many at once
@@ -85,13 +91,12 @@ play run_card(queen<Vm> vm) {
     }
 }
 
-// Puts a frame into the guest's memory. It is lost if there is no room.
-play fill_card(queen<Vm> vm, black rook frame, black rook bytes) {
+// Puts a frame into the guest's memory. False if there is no room for it now.
+play fill_card(queen<Vm> vm, black rook frame, black rook bytes) -> king {
     black rook control = get32(vm.nic + NET_RECEIVE);
     black rook ring = vm.nic + NET_RECEIVE_RING;
-    check (control & 2 == 0) { checkmate; }
     black rook entry = next_entry(vm, ring);
-    check (entry == 0) { checkmate; }
+    check (entry == 0) { checkmate false; }
     black rook room = 2048 >> (control >> 16 & 3);
     check (control >> 25 & 1 == 1) { room = room * 16; }
     black rook length = bytes;
@@ -100,17 +105,42 @@ play fill_card(queen<Vm> vm, black rook frame, black rook bytes) {
     black rook all = length;
     check (control >> 26 & 1 == 0) { all = length + 4; }
     black rook place = guest_place(vm, get64(entry), all);
-    check (all > room || place == 0) { checkmate; }
+    check (all > room || place == 0) { checkmate true; }         // it never fits, so it is lost
     copy(place, frame, bytes);
     fill(place + bytes, all - bytes, 0);
     set64(entry + 8, all | 3 << 32);             // it is there, and whole
     entry_done(ring);
     vm.nic_received = vm.nic_received + 1;
+    checkmate true;
+}
+
+// A guest can be busy for seconds, for example with its disk. Frames wait here until it looks for them.
+play queue_frame(queen<Vm> vm, black rook frame, black rook bytes) {
+    check (get32(vm.nic + NET_RECEIVE) & 2 == 0) { checkmate; }
+    check (vm.nic_first == vm.nic_last && fill_card(vm, frame, bytes)) { checkmate; }
+    black rook next = (vm.nic_last + 1) % QUEUE;
+    check (next == vm.nic_first) { checkmate; }                  // full: this one is lost
+    black rook place = vm.nic_queue + vm.nic_last * BUFFER;
+    set64(place, bytes);
+    copy(place + 8, frame, bytes);
+    vm.nic_last = next;
+}
+
+// Hands over what waits, as far as there is room.
+play empty_queue(queen<Vm> vm) {
+    check (get32(vm.nic + NET_RECEIVE) & 2 == 0) { vm.nic_first = vm.nic_last; }
+    perpetual (vm.nic_first != vm.nic_last) {
+        black rook place = vm.nic_queue + vm.nic_first * BUFFER;
+        check (!fill_card(vm, place + 8, get64(place))) { checkmate; }
+        vm.nic_first = (vm.nic_first + 1) % QUEUE;
+    }
 }
 
 // ---- The switch ----
 
-// Brings a frame to whom it is for. `from` is a guest's number, or 0 for ourselves.
+book black rook OUTSIDE = 3;                     // where a frame comes from: 0 is us, 1 and 2 are guests
+
+// Brings a frame to whom it is for: a guest, ourselves, the network outside, or all of them.
 play pass_frame(black rook from, black rook frame, black rook bytes) {
     black rook to = get48(frame);
     king to_all = to & 1 == 1;
@@ -120,11 +150,24 @@ play pass_frame(black rook from, black rook frame, black rook bytes) {
         queen<Vm> vm = &vms[i];
         i = i + 1;
         check (!has_card(vm) || vm.number == from || !to_all && to != vm.nic_mac) { tempo; }
-        fill_card(vm, frame, bytes);
+        queue_frame(vm, frame, bytes);
         found = !to_all;
     }
-    check (from == 0 && !found) { send_frame(frame, bytes); }
+    check (from != OUTSIDE && !found && to != own_mac) { send_frame(frame, bytes); }
     check (from != 0 && (to_all || to == own_mac)) { receive_frame(frame, bytes); }
+}
+
+// Handles what has arrived from outside.
+play poll_network() {
+    run_dhcp();
+    black rook most = RECEIVED;
+    perpetual (most > 0) {
+        most = most - 1;
+        black rook bytes = frame_waits();
+        check (bytes == 0) { checkmate; }
+        pass_frame(OUTSIDE, received_at + next_received * BUFFER, bytes);
+        frame_done();
+    }
 }
 
 play show_cards() {
