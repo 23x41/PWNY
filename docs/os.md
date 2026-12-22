@@ -22,6 +22,7 @@ You can type in the window or in the terminal. Everything it prints appears in b
 | `vm.pwny` | what a virtual PC consists of, and running its processor |
 | `display.pwny` | graphics: the real card and the guests' |
 | `network.pwny` | the real network card |
+| `internet.pwny` | ARP, IP, ping, UDP, DHCP and names |
 | `devices.pwny` | its devices |
 | `bios.pwny` | its BIOS |
 | `guests.pwny` | why it stopped, whose turn it is, and who has the screen |
@@ -78,6 +79,15 @@ that. `take_big_pages` finds 2 MiB pages in a row, which virtual PCs need.
   them by itself.
 - The card never interrupts. `idle` calls `poll_network`, so frames are looked at whenever the shell waits for
   a key. Nothing that handles frames can be interrupted by another part of the system that does.
+- `receive_frame` handles what arrives at once and never waits. It answers ARP and pings, and keeps what a
+  command waits for.
+- Commands such as `ping` do wait. They call `idle` meanwhile, so guests go on running and frames go on coming in.
+- What the receiving side sends is put together in `answer_frame`, and what a command sends in `question`. A ping
+  that arrives while a command waits for its own can't overwrite it.
+- DHCP starts by itself and asks again after 1, 2, 4, 8 and then every 16 seconds. It starts anew after half of
+  the time that the address is lent for.
+
+What it doesn't have: TCP, IPv6, packets in several parts, and answers of DNS that need TCP.
 
 ## Guests
 What a guest can expect is in [hypervisor.md](hypervisor.md). How it works here:

@@ -106,13 +106,34 @@ opening {
 | `start tour` | starts a program or a virtual PC |
 | `capture b1`, `capture tour` | ends a task: its piece leaves the board |
 | `show catg64` | shows the screen of a virtual PC |
-| `net` | shows the network card, and how many frames came and went |
+| `net` | shows the network card, and the address it got |
+| `ping 10.0.2.2`, `ping example.com` | asks somebody to answer, four times |
+| `host example.com` | finds the address of a name |
 | `memory` | shows how much memory is free |
 | `time` | shows the time since the start, and the clock |
 | `clear`, `restart` | empty the screen, start the PC again |
 | `test`, `crash`, `log` | try out the memory, show the crash screen, watch the virtual PCs |
 
 `crash` makes the system itself do something wrong. The king can't be captured, so this is the end of the game: a red screen says what happened and where.
+
+## The network
+
+{ix:networking}{ix:DHCP}{ix:DNS}QEMU gives every PC a network card, and answers for a small network behind it. PwnSlopSy asks that network for an address while it starts. After that it can ask others, here QEMU itself at `10.0.2.2`:
+
+```pwny file=os/pwnslopsy.pwny hide bare noserial ready="pwny> " keys=p,i,n,g,spc,1,0,dot,0,dot,2,dot,2,ret,n,e,t,ret until="names from" shot=1 caption="QEMU answers, and net shows what PwnSlopSy knows about the network."
+```
+
+Everything travels in *frames* of up to 1514 bytes. The card writes them into memory by itself, and PwnSlopSy looks for new ones whenever it has time:
+
+```pwny file=os/internet.pwny take=poll_network
+```
+
+Each kind of question has its own layer inside the frame, like boxes in boxes. A ping is an ICMP message in an IP packet in an Ethernet frame. All numbers in them have their highest byte first, the other way around than in x86 memory, so small functions turn them:
+
+```pwny file=os/internet.pwny take=get16b
+```
+
+A frame can come from anyone and say anything. So every length in it is compared with what really arrived before it is used.
 
 ## What comes next
 
@@ -290,7 +311,7 @@ The timer stops every guest 1000 times a second, even one that has turned interr
 
 - **Protection between tasks.** A broken program can still crash the whole system.
 - Files on disk and sound.
-- Networking, so far: it finds the network card and receives frames, but does nothing with them.
+- Connections with TCP, which web pages need.
 - More than one processor core.
 - Starting through UEFI, the newer replacement for BIOS.
 

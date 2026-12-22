@@ -60,3 +60,87 @@ impl Net {
         unreachable!()
     }
 }
+
+/// Our own place in the network.
+pub const US: [u8; 6] = [2, 0, 0, 0, 0, 1];
+pub const OUR_ADDRESS: [u8; 4] = [10, 9, 8, 1];
+/// What the PC gets from our DHCP.
+pub const PC_ADDRESS: [u8; 4] = [10, 9, 8, 77];
+
+/// The checksum of IP, ICMP and UDP. 0 over something that has its checksum already.
+pub fn checksum(bytes: &[u8]) -> u16 {
+    let words = bytes.chunks(2).map(|w| u32::from(w[0]) << 8 | u32::from(*w.get(1).unwrap_or(&0)));
+    let mut sum: u32 = words.sum();
+    while sum > 0xffff {
+        sum = (sum & 0xffff) + (sum >> 16);
+    }
+    !(sum as u16)
+}
+
+/// An IP packet in a frame from us.
+pub fn packet(to: [u8; 6], address: [u8; 4], kind: u8, data: &[u8]) -> Vec<u8> {
+    let length = (20 + data.len() as u16).to_be_bytes();
+    let mut ip = vec![0x45, 0, length[0], length[1], 0, 0, 0, 0, 64, kind, 0, 0];
+    ip.extend(OUR_ADDRESS);
+    ip.extend(address);
+    let sum = checksum(&ip).to_be_bytes();
+    ip[10..12].copy_from_slice(&sum);
+    [&to[..], &US, &[8, 0], &ip, data].concat()
+}
+
+/// Puts the right checksum into an ICMP message.
+pub fn icmp(mut data: Vec<u8>) -> Vec<u8> {
+    data[2..4].fill(0);
+    let sum = checksum(&data).to_be_bytes();
+    data[2..4].copy_from_slice(&sum);
+    data
+}
+
+/// A UDP message from us, with its checksum.
+pub fn udp(to: [u8; 6], address: [u8; 4], ports: (u16, u16), data: &[u8]) -> Vec<u8> {
+    let length = 8 + data.len() as u16;
+    let mut all: Vec<u8> = [OUR_ADDRESS, address].concat();
+    all.extend([0, 17]);
+    for number in [length, ports.0, ports.1, length, 0] {
+        all.extend(number.to_be_bytes());
+    }
+    all.extend(data);
+    let sum = checksum(&all).to_be_bytes();
+    all[18..20].copy_from_slice(&sum);
+    packet(to, address, 17, &all[12..])
+}
+
+impl Net {
+    /// Gives the PC its address, as a DHCP server does.
+    pub fn give_address(&self, pc: &mut Pc) {
+        let question = |kind: u8| {
+            move |f: &[u8]| f.len() > 300 && f[12..14] == [8, 0] && f[23] == 17 && f[36..38] == [0, 67] && f[284] == kind
+        };
+        // The first question gets lost.
+        self.wait(pc, question(1));
+        for (kind, answer) in [(1, 2), (3, 5)] {
+            let asked = self.wait(pc, question(kind));
+            assert_eq!(checksum(&asked[14..34]), 0, "the checksum of IP");
+            assert_eq!(asked[70..76], PC);
+            if kind == 3 {
+                assert_eq!(asked[285..297], [50, 4, 10, 9, 8, 77, 54, 4, 10, 9, 8, 1]);
+            }
+            let mut data = asked[42..282].to_vec();
+            data[0] = 2;
+            data[16..20].copy_from_slice(&PC_ADDRESS);
+            data.extend([53, 1, answer, 54, 4, 10, 9, 8, 1, 51, 4, 0, 0, 14, 16]);
+            data.extend([1, 4, 255, 255, 255, 0, 3, 4, 10, 9, 8, 1, 6, 4, 10, 9, 8, 1, 255]);
+            self.send(&udp(ALL, [255; 4], (67, 68), &data));
+        }
+    }
+
+    /// Asks who has the PC's address, and checks the answer.
+    pub fn ask_for_pc(&self, pc: &mut Pc) {
+        let mut ask = [&ALL[..], &US, &[8, 6, 0, 1, 8, 0, 6, 4, 0, 1], &US, &OUR_ADDRESS, &[0; 6], &PC_ADDRESS].concat();
+        ask.resize(60, 0);
+        self.send(&ask);
+        let answer = self.wait(pc, |f| f[12..14] == [8, 6] && f[20..22] == [0, 2]);
+        assert_eq!(answer[..12], [US, PC].concat());
+        assert_eq!(answer[22..42], [&PC[..], &PC_ADDRESS, &US, &OUR_ADDRESS].concat());
+    }
+}

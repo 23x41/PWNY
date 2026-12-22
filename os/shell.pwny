@@ -141,7 +141,9 @@ play do_command() {
         print("start     a program or a virtual PC: start NAME\n");
         print("show      the screen of a virtual PC: show NAME, and Alt+F1 leads back\n");
         print("capture   end one: capture NAME, or capture SQUARE\n");
-        print("net       the network card, and what came and went\n");
+        print("net       the network card, and our address\n");
+        print("ping      see if somebody answers: ping NAME, or ping 10.0.2.2\n");
+        print("host      the address of a name: host NAME\n");
         print("memory    how much is free\n");
         print("time      since the start, and on the clock\n");
         print("clear     empty the screen\n");
@@ -181,6 +183,10 @@ play do_command() {
         wanted_focus = underpromote vm.number to white rook;
     } else check (begins(text, "capture ")) {
         capture(&line[8]);
+    } else check (begins(text, "ping ")) {
+        ping(&line[5]);
+    } else check (begins(text, "host ")) {
+        show_address(&line[5]);
     } else check (same(text, "restart")) {
         restart();
     } else {

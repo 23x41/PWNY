@@ -70,7 +70,7 @@ unchanged: CATG64 and InvisOS at the same time, with their desktops, and itself.
 - [ ] 11. InvisOS as a hypervisor for CATG64 and PwnSlopSy
 - [ ] 12. Networking for PwnSlopSy and its guests
   - [x] PwnSlopSy finds the network card, and receives frames
-  - [ ] An address by DHCP, `ping`, and names
+  - [x] An address by DHCP, `ping`, and names
   - [ ] A network card for each guest
   - [ ] Guests reach each other
   - [ ] CATG64 downloads a file as a guest
@@ -165,7 +165,11 @@ qemu-system-x86_64 -cpu max -m 256M -drive format=raw,file=pwnslopsy.img -serial
 ```
 
 Type `help` in the window or in the terminal. `programs` lists what you can start, for example `start tour`,
-`board` shows it as a piece on its square, and `net` shows the network card. [docs/os.md](docs/os.md) explains how it works.
+`board` shows it as a piece on its square, and `net` shows its place in the network. [docs/os.md](docs/os.md) explains how it works.
+
+QEMU gives the PC a network card without being asked, and through it an address. `ping 10.0.2.2` asks QEMU
+itself, `ping example.com` somebody far away, and `host example.com` only looks for the address. Linux has to
+allow QEMU to ping: `cat /proc/sys/net/ipv4/ping_group_range` should show a range with your group in it.
 
 It can run other systems, each in a virtual PC. This needs an AMD processor and Linux with KVM.
 `os/pack.py` puts their disks together, with a name and the memory in MiB for each. Here PwnSlopSy is

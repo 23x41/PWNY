@@ -1,0 +1,518 @@
+// PwnSlopSy's own place in the network: ARP, IPv4, answers to pings, UDP, DHCP and names.
+//
+// Addresses are numbers with the first byte highest, so 10.0.2.15 is 0x0a00020f. What arrives is handled
+// at once in `receive_frame`, which never waits. Only commands wait, and they go on calling `idle`.
+import "network.pwny";
+
+// Where things are in a frame: Ethernet has 14 bytes, IP 20, and then comes what it carries.
+book black rook IP = 14;
+book black rook INSIDE = 34;
+
+book black rook ICMP = 1;
+book black rook UDP = 17;
+
+black rook own_address = 0;                      // 0 until DHCP has given us one
+black rook network_mask = 0;
+black rook gateway = 0;
+black rook name_server = 0;
+
+// Frames on their way out. Answers have a place of their own, so that they never disturb a command.
+black pawn[1536] question = [0; 1536];
+black pawn[1536] answer_frame = [0; 1536];
+
+// Who has which address nearby.
+piece Neighbor { black rook address; black rook mac; }
+Neighbor[8] neighbors = [Neighbor { address: 0, mac: 0 }; 8];
+black rook next_neighbor = 0;
+
+// ---- Numbers with the highest byte first ----
+
+play get16b(black rook at) -> black rook { checkmate get8(at) << 8 | get8(at + 1); }
+play get32b(black rook at) -> black rook { checkmate get16b(at) << 16 | get16b(at + 2); }
+
+play set16b(black rook at, black rook value) {
+    set8(at, value >> 8);
+    set8(at + 1, value);
+}
+
+play set32b(black rook at, black rook value) {
+    set16b(at, value >> 16);
+    set16b(at + 2, value);
+}
+
+// The sum that IP, ICMP and UDP use, on top of `sum`. It is 0xffff if the checksum inside is right.
+play add_up(black rook at, black rook bytes, black rook sum) -> black rook {
+    black rook total = sum;
+    black rook i = 0;
+    perpetual (i + 1 < bytes) { total = total + get16b(at + i); i = i + 2; }
+    check (i < bytes) { total = total + (get8(at + i) << 8); }
+    perpetual (total > 0xffff) { total = (total & 0xffff) + (total >> 16); }
+    checkmate total;
+}
+
+play print_address(black rook address) {
+    black rook i = 4;
+    perpetual (i > 0) {
+        i = i - 1;
+        print_count(address >> i * 8 & 0xff);
+        check (i > 0) { print("."); }
+    }
+}
+
+// ---- Sending ----
+
+play set_ethernet(black rook frame, black rook to_mac, black rook kind) {
+    set48(frame, to_mac);
+    set48(frame + 6, own_mac);
+    set16b(frame + 12, kind);
+}
+
+// Sends `bytes` that are already at `frame + INSIDE`.
+play send_packet(black rook frame, black rook to_mac, black rook to_address, black rook kind, black rook bytes) {
+    set_ethernet(frame, to_mac, 0x0800);
+    black rook at = frame + IP;
+    set16b(at, 0x4500);
+    set16b(at + 2, 20 + bytes);
+    set16b(at + 4, 0);
+    set16b(at + 6, 0x4000);                      // don't divide it
+    set8(at + 8, 64);
+    set8(at + 9, kind);
+    set16b(at + 10, 0);
+    set32b(at + 12, own_address);
+    set32b(at + 16, to_address);
+    set16b(at + 10, ~add_up(at, 20, 0));
+    check (to_mac == own_mac) { receive_frame(frame, INSIDE + bytes); checkmate; }
+    send_frame(frame, INSIDE + bytes);
+}
+
+// The same for UDP, with the data at `frame + INSIDE + 8`.
+play send_udp(black rook frame, black rook to_mac, black rook to_address, black rook from_port, black rook port, black rook bytes) {
+    set16b(frame + INSIDE, from_port);
+    set16b(frame + INSIDE + 2, port);
+    set16b(frame + INSIDE + 4, 8 + bytes);
+    set16b(frame + INSIDE + 6, 0);               // no checksum, which IPv4 allows
+    send_packet(frame, to_mac, to_address, UDP, 8 + bytes);
+}
+
+// ---- ARP: which card has an address ----
+
+play send_arp(black rook frame, black rook kind, black rook to_mac, black rook address) {
+    set32b(frame + 14, 0x00010800);
+    set16b(frame + 18, 0x0604);
+    set16b(frame + 20, kind);
+    set48(frame + 22, own_mac);
+    set32b(frame + 28, own_address);
+    set48(frame + 32, to_mac);
+    set32b(frame + 38, address);
+    check (kind == 1) { set48(frame + 32, 0); set_ethernet(frame, TO_ALL, 0x0806); }
+    else { set_ethernet(frame, to_mac, 0x0806); }
+    send_frame(frame, 42);
+}
+
+play neighbor_mac(black rook address) -> black rook {
+    black rook i = 0;
+    perpetual (i < 8) {
+        check (neighbors[i].address == address) { checkmate neighbors[i].mac; }
+        i = i + 1;
+    }
+    checkmate 0;
+}
+
+play remember(black rook address, black rook mac) {
+    black rook i = 0;
+    perpetual (i < 8) {
+        check (neighbors[i].address == address) { neighbors[i].mac = mac; checkmate; }
+        i = i + 1;
+    }
+    neighbors[next_neighbor] = Neighbor { address: address, mac: mac };
+    next_neighbor = (next_neighbor + 1) % 8;
+}
+
+play receive_arp(black rook frame, black rook bytes) {
+    check (bytes < 42 || get32b(frame + 14) != 0x00010800 || get16b(frame + 18) != 0x0604) { checkmate; }
+    black rook from = get32b(frame + 28);
+    check (own_address == 0 || get32b(frame + 38) != own_address || from == 0) { checkmate; }
+    remember(from, get48(frame + 22));
+    check (get16b(frame + 20) == 1) {
+        send_arp(underpromote &answer_frame[0] to black rook, 2, get48(frame + 22), from);
+    }
+}
+
+// Finds the card to send to: that of `address` itself, or the gateway's. 0 if nobody answers.
+play find_mac(black rook address) -> black rook {
+    check (address == own_address) { checkmate own_mac; }
+    black rook to = address;
+    check ((address ^ own_address) & network_mask != 0) { to = gateway; }
+    check (to == 0) { checkmate 0; }
+    black rook tries = 0;
+    perpetual (tries < 3 && neighbor_mac(to) == 0) {
+        send_arp(underpromote &question[0] to black rook, 1, 0, to);
+        black rook end = ticks + 1000;
+        perpetual (ticks < end && neighbor_mac(to) == 0) { idle(); }
+        tries = tries + 1;
+    }
+    checkmate neighbor_mac(to);
+}
+
+// ---- What arrives ----
+
+play receive_frame(black rook frame, black rook bytes) {
+    black rook kind = get16b(frame + 12);
+    check (kind == 0x0806) { receive_arp(frame, bytes); }
+    check (kind == 0x0800) { receive_ip(frame, bytes); }
+}
+
+play receive_ip(black rook frame, black rook bytes) {
+    black rook at = frame + IP;
+    check (bytes < INSIDE || get8(at) >> 4 != 4) { checkmate; }
+    black rook header = (get8(at) & 15) * 4;
+    black rook total = get16b(at + 2);
+    check (header < 20 || total < header || IP + total > bytes) { checkmate; }
+    check (get16b(at + 6) & 0x3fff != 0) { checkmate; }          // only a part of something
+    check (add_up(at, header, 0) != 0xffff) { checkmate; }
+    black rook kind = get8(at + 9);
+    black rook to = get32b(at + 16);
+    king ours = own_address != 0 && to == own_address;
+    check (kind == ICMP && ours) { receive_icmp(frame, at + header, total - header); }
+    // An answer of DHCP can already have the address that we are only going to get.
+    check (kind == UDP && (ours || to == 0xffffffff || own_address == 0)) {
+        receive_udp(at, at + header, total - header);
+    }
+}
+
+// ---- Ping ----
+
+black rook ping_number = 0;                      // of the ping that waits for its answer
+black rook ping_turn = 0;
+king ping_answered = false;
+
+play receive_icmp(black rook frame, black rook at, black rook bytes) {
+    check (bytes < 8 || add_up(at, bytes, 0) != 0xffff) { checkmate; }
+    black rook kind = get8(at);
+    check (kind == 0 && get16b(at + 4) == ping_number && get16b(at + 6) == ping_turn) { ping_answered = true; }
+    check (kind != 8) { checkmate; }
+    black rook out = underpromote &answer_frame[0] to black rook;
+    copy(out + INSIDE, at, bytes);
+    set32b(out + INSIDE, 0);
+    set16b(out + INSIDE + 2, ~add_up(out + INSIDE, bytes, 0));
+    send_packet(out, get48(frame + 6), get32b(frame + IP + 12), ICMP, bytes);
+}
+
+play ping(queen<black pawn> name) {
+    black rook address = find_address(name);
+    check (address == 0) { checkmate; }
+    black rook mac = find_mac(address);
+    check (mac == 0) { print("nobody here knows the way to "); print_address(address); print("\n"); checkmate; }
+    black rook out = underpromote &question[0] to black rook;
+    ping_number = cycles() & 0xffff;
+    ping_turn = 0;
+    perpetual (ping_turn < 4) {
+        ping_turn = ping_turn + 1;
+        ping_answered = false;
+        set32b(out + INSIDE, 0x08000000);
+        set16b(out + INSIDE + 4, ping_number);
+        set16b(out + INSIDE + 6, ping_turn);
+        black rook i = 0;
+        perpetual (i < 56) { set8(out + INSIDE + 8 + i, 0x61 + i % 26); i = i + 1; }
+        set16b(out + INSIDE + 2, ~add_up(out + INSIDE, 64, 0));
+        black rook start = ticks;
+        send_packet(out, mac, address, ICMP, 64);
+        perpetual (!ping_answered && ticks - start < 1000) { idle(); }
+        black rook took = ticks - start;
+        print_address(address);
+        check (ping_answered) {
+            print(" answers after ");
+            check (took == 0) { print("less than 1"); } else { print_count(took); }
+            print(" ms\n");
+        } else {
+            print(" doesn't answer\n");
+        }
+        perpetual (ping_turn < 4 && ticks - start < 1000) { idle(); }
+    }
+}
+
+// ---- UDP ----
+
+// `ip` is where the packet's header starts, and `at` where UDP's does.
+play receive_udp(black rook ip, black rook at, black rook bytes) {
+    check (bytes < 8) { checkmate; }
+    black rook length = get16b(at + 4);
+    check (length < 8 || length > bytes) { checkmate; }
+    check (get16b(at + 6) != 0 && add_up(at, length, add_up(ip + 12, 8, UDP + length)) != 0xffff) { checkmate; }
+    black rook from_port = get16b(at);
+    black rook port = get16b(at + 2);
+    check (port == 68 && from_port == 67) { receive_dhcp(at + 8, length - 8); }
+    check (port == name_port && from_port == 53 && get32b(ip + 12) == name_server) {
+        names_length = length - 8;
+        copy(underpromote &names[0] to black rook, at + 8, names_length);
+    }
+}
+
+// ---- DHCP: an address from the network ----
+
+book black rook ASKING = 1;                      // for an offer
+book black rook TAKING = 2;                      // the offer that came
+book black rook SETTLED = 3;
+
+black rook dhcp_state = 0;
+black rook dhcp_number = 0;
+black rook dhcp_next = 0;                        // the tick when it's time to ask again
+black rook dhcp_wait = 1000;                     // longer every time that nobody answers
+
+// Asks for an offer, or for the address of an offer.
+play send_dhcp(black rook address, black rook server) {
+    black rook out = underpromote &answer_frame[0] to black rook;
+    black rook at = out + INSIDE + 8;
+    fill(at, 300, 0);
+    set32b(at, 0x01010600);
+    set32b(at + 4, dhcp_number);
+    set16b(at + 10, 0x8000);                     // answer to everyone, since we have no address yet
+    set48(at + 28, own_mac);
+    set32b(at + 236, 0x63825363);
+    set32b(at + 240, 0x35010100);                // a question...
+    black rook end = at + 243;
+    check (address != 0) {
+        set8(at + 242, 3);                       // ...or a request
+        set16b(end, 0x3204);
+        set32b(end + 2, address);
+        set16b(end + 6, 0x3604);
+        set32b(end + 8, server);
+        end = end + 12;
+    }
+    set32b(end, 0x37030103);                     // we want to know the mask, the gateway,
+    set16b(end + 4, 0x06ff);                     // and who knows names
+    black rook before = own_address;
+    own_address = 0;
+    send_udp(out, TO_ALL, 0xffffffff, 68, 67, 300);
+    own_address = before;
+}
+
+// Asks again when it's time. After half of the time that the address is ours, everything starts anew.
+play run_dhcp() {
+    check (net == 0 || ticks < dhcp_next) { checkmate; }
+    check (dhcp_state == SETTLED || dhcp_state == 0) { dhcp_wait = 1000; dhcp_number = cycles() & 0xffffffff; }
+    dhcp_state = ASKING;
+    dhcp_next = ticks + dhcp_wait;
+    check (dhcp_wait < 16000) { dhcp_wait = dhcp_wait * 2; }
+    send_dhcp(0, 0);
+}
+
+play receive_dhcp(black rook at, black rook bytes) {
+    check (dhcp_state != ASKING && dhcp_state != TAKING || bytes < 240) { checkmate; }
+    check (get8(at) != 2 || get32b(at + 4) != dhcp_number || get48(at + 28) != own_mac) { checkmate; }
+    check (get32b(at + 236) != 0x63825363) { checkmate; }
+    black rook kind = 0;
+    black rook server = 0;
+    black rook mask = 0xffffff00;
+    black rook way = 0;
+    black rook knows_names = 0;
+    black rook seconds = 3600;
+    black rook i = 240;
+    perpetual (i + 1 < bytes && get8(at + i) != 0xff) {
+        black rook option = get8(at + i);
+        check (option == 0) { i = i + 1; tempo; }
+        black rook length = get8(at + i + 1);
+        black rook value = at + i + 2;
+        i = i + 2 + length;
+        check (i > bytes) { checkmate; }
+        check (option == 53 && length == 1) { kind = get8(value); }
+        check (length < 4) { tempo; }
+        check (option == 1) { mask = get32b(value); }
+        check (option == 3) { way = get32b(value); }
+        check (option == 6) { knows_names = get32b(value); }
+        check (option == 51) { seconds = get32b(value); }
+        check (option == 54) { server = get32b(value); }
+    }
+    black rook address = get32b(at + 16);
+    check (kind == 2 && dhcp_state == ASKING && address != 0) {
+        dhcp_state = TAKING;
+        dhcp_next = ticks + 2000;
+        send_dhcp(address, server);
+    }
+    check (kind == 5 && dhcp_state == TAKING && address != 0) {
+        own_address = address;
+        network_mask = mask;
+        gateway = way;
+        name_server = knows_names;
+        neighbors = [Neighbor { address: 0, mac: 0 }; 8];
+        dhcp_state = SETTLED;
+        check (seconds < 60) { seconds = 60; }
+        dhcp_next = ticks + seconds * 500;
+    }
+    check (kind == 6 && dhcp_state == TAKING) { dhcp_state = 0; dhcp_next = ticks + 1000; }
+}
+
+// Gives DHCP a few seconds. False, with a message, if we still have no address.
+play has_address() -> king {
+    check (net == 0) { print("no network card that we know\n"); checkmate false; }
+    black rook start = ticks;
+    perpetual (own_address == 0 && ticks - start < 5000) { idle(); }
+    check (own_address == 0) { print("the network hasn't given us an address\n"); checkmate false; }
+    checkmate true;
+}
+
+// ---- Names ----
+
+black rook name_port = 0;                        // where we wait for an answer, or 0
+black pawn[1536] names = [0; 1536];              // the answer
+black rook names_length = 0;
+
+// Reads four numbers with dots. 0 if `text` is something else.
+play read_address(queen<black pawn> text) -> black rook {
+    black rook address = 0;
+    black rook numbers = 0;
+    white rook i = 0;
+    perpetual (numbers < 4) {
+        black rook number = 0;
+        white rook start = i;
+        perpetual (text[i] >= '0' && text[i] <= '9' && i - start < 3) {
+            number = number * 10 + promote text[i] - '0' to black rook;
+            i = i + 1;
+        }
+        check (i == start || number > 255) { checkmate 0; }
+        address = address << 8 | number;
+        numbers = numbers + 1;
+        check (numbers < 4) {
+            check (text[i] != '.') { checkmate 0; }
+            i = i + 1;
+        }
+    }
+    check (text[i] != 0) { checkmate 0; }
+    checkmate address;
+}
+
+// Writes a name as DNS wants it: each part with its length in front. Gives back how long that is, or 0.
+play write_name(black rook at, queen<black pawn> name) -> black rook {
+    black rook end = 1;                          // the length of the first part comes later
+    black rook part = 0;
+    white rook i = 0;
+    perpetual (true) {
+        black pawn letter = name[i];
+        i = i + 1;
+        check (letter == '.' || letter == 0) {
+            black rook length = end - part - 1;
+            check (length == 0 || length > 63) { checkmate 0; }
+            set8(at + part, length);
+            part = end;
+            end = end + 1;
+            check (letter == 0 || name[i] == 0) { set8(at + part, 0); checkmate end; }
+            tempo;
+        }
+        set8(at + end, promote letter to black rook);
+        end = end + 1;
+    }
+}
+
+// Where the name at `from` in the answer ends. Behind the answer's end if the name is broken.
+play skip_name(black rook from) -> black rook {
+    black rook at = from;
+    perpetual (at < names_length) {
+        black rook length = promote names[at] to black rook;
+        check (length == 0) { checkmate at + 1; }
+        check (length >= 0xc0) { checkmate at + 2; }         // the rest is somewhere else
+        at = at + 1 + length;
+    }
+    checkmate names_length + 1;
+}
+
+// The first address in the answer to our question, or 0.
+play first_address() -> black rook {
+    black rook start = underpromote &names[0] to black rook;
+    black rook questions = get16b(start + 4);
+    black rook answers = get16b(start + 6);
+    black rook at = 12;
+    perpetual (questions > 0 && at < names_length) { at = skip_name(at) + 4; questions = questions - 1; }
+    perpetual (answers > 0) {
+        at = skip_name(at);
+        check (at + 10 > names_length) { checkmate 0; }
+        black rook length = get16b(start + at + 8);
+        check (at + 10 + length > names_length) { checkmate 0; }
+        check (get32b(start + at) == 0x00010001 && length == 4) { checkmate get32b(start + at + 10); }
+        at = at + 10 + length;
+        answers = answers - 1;
+    }
+    checkmate 0;
+}
+
+// The address of a name, or one written as numbers. 0, with a message, if there is none.
+play find_address(queen<black pawn> name) -> black rook {
+    check (!has_address()) { checkmate 0; }
+    black rook address = read_address(name);
+    check (address != 0) { checkmate address; }
+    black rook out = underpromote &question[0] to black rook;
+    black rook mac = 0;
+    check (name_server != 0) { mac = find_mac(name_server); }
+    check (mac == 0) { print("nobody here knows names\n"); checkmate 0; }
+    black rook at = out + INSIDE + 8;
+    black rook length = write_name(at + 12, name);
+    check (length == 0) { print("this isn't a name\n"); checkmate 0; }
+    black rook number = cycles() & 0xffff;
+    set16b(at, number);
+    set16b(at + 2, 0x0100);                      // ask others if you don't know it
+    set32b(at + 4, 0x00010000);                  // one question
+    set32b(at + 8, 0);
+    set32b(at + 12 + length, 0x00010001);        // for an address
+    black rook tries = 0;
+    perpetual (tries < 3) {
+        names_length = 0;
+        name_port = 49152 + (cycles() >> 4) % 16384;
+        send_udp(out, mac, name_server, name_port, 53, 16 + length);
+        black rook start = ticks;
+        perpetual (ticks - start < 2000) {
+            idle();
+            black rook got = underpromote &names[0] to black rook;
+            check (names_length < 12) { tempo; }
+            check (get16b(got) != number || get8(got + 2) & 0x80 == 0) { names_length = 0; tempo; }
+            name_port = 0;
+            address = first_address();
+            check (address == 0) { print("there is no address for this name\n"); }
+            checkmate address;
+        }
+        tries = tries + 1;
+    }
+    name_port = 0;
+    print("nobody answers questions about names\n");
+    checkmate 0;
+}
+
+play show_address(queen<black pawn> name) {
+    black rook address = find_address(name);
+    check (address == 0) { checkmate; }
+    print_address(address);
+    print("\n");
+}
+
+// ---- The whole ----
+
+play show_network() {
+    check (net == 0) { print("no network card that we know\n"); checkmate; }
+    print("card ");
+    print_mac(own_mac);
+    check (!has_cable()) { print(", without a cable"); }
+    print(", ");
+    print_count(frames_received);
+    print(" frames received, ");
+    print_count(frames_sent);
+    print(" sent\n");
+    check (own_address == 0) { print("no address yet\n"); checkmate; }
+    print("address ");
+    print_address(own_address);
+    print(", mask ");
+    print_address(network_mask);
+    print("\ngateway ");
+    print_address(gateway);
+    print(", names from ");
+    print_address(name_server);
+    print("\n");
+}
+
+// Handles everything that has arrived.
+play poll_network() {
+    run_dhcp();
+    perpetual (true) {
+        black rook bytes = frame_waits();
+        check (bytes == 0) { draw; }
+        receive_frame(received_at + next_received * BUFFER, bytes);
+        frame_done();
+    }
+}

@@ -161,20 +161,3 @@ play print_mac(black rook mac) {
         i = i + 1;
     }
 }
-
-play show_network() {
-    check (net == 0) { print("no network card that we know\n"); checkmate; }
-    print("card ");
-    print_mac(own_mac);
-    check (!has_cable()) { print(", without a cable"); }
-    print(", ");
-    print_count(frames_received);
-    print(" frames received, ");
-    print_count(frames_sent);
-    print(" sent\n");
-}
-
-// Takes everything that has arrived.
-play poll_network() {
-    perpetual (frame_waits() > 0) { frame_done(); }
-}

@@ -34,6 +34,7 @@ Please report it at `https://github.com/23x41/PWNY/issues`. The page number and 
 | 10 | December 2026 | PwnSlopSy has tasks, programs and a full shell ({ref:pwnslopsy}). `resigned` for bare metal ({ref:hardware}) |
 | 11 | December 2026 | PwnSlopSy also runs as a guest of CATG64, next to InvisOS ({ref:pwnslopsy}) |
 | 12 | December 2026 | PwnSlopSy finds its network card ({ref:pwnslopsy}) |
+| 13 | December 2026 | PwnSlopSy gets an address from the network, and has `ping` and `host` ({ref:pwnslopsy}) |
 
 ## Type and tools
 

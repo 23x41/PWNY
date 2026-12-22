@@ -276,3 +276,16 @@ PwnSlopSy finds an Intel 82540EM, turns it on, and takes in frames. `net` shows 
   internet, and can send broken frames later.
 - `PWNY_GUESTS` names the packed disk for the tests. QEMU locks a disk that a running PC writes to, so
   `cargo test` failed whenever somebody was using `guests.img`.
+
+## Networking, step 2: an address, pings and names
+
+PwnSlopSy gets an address by DHCP, answers pings, and has the commands `ping` and `host`.
+
+- DHCP runs by itself after the start, and says nothing. Waiting for it would hold up the prompt on a PC
+  without a network. A command that needs an address waits up to 5 seconds for one.
+- There is one place for each thing that a command can wait for: one ping, one answer about a name. Only the shell
+  asks, and it does one thing at a time.
+- The first address in an answer about a name counts, even if other names come before it. The server has
+  already followed them.
+- The tests have a small network of their own, with DHCP and DNS. It loses the first question, sends answers with the wrong
+  number, and lengths that lead out of the packet. Another test sends 4000 damaged frames.
