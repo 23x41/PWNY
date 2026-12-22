@@ -1,0 +1,116 @@
+// The desktop. It is put together in memory, and only the parts that changed are copied to the card, so
+// nothing flickers.
+import "paint.pwny";
+import "keyboard.pwny";
+
+book white rook SCREEN_WIDTH = 1024;
+book white rook SCREEN_HEIGHT = 768;
+book black rook SCREEN_PAGES = 2;                // big ones: 3 MiB
+
+book black bishop DARK_SQUARE = 0x1d3b2a;
+book black bishop LIGHT_SQUARE = 0x21432f;
+book black bishop TITLE = 0x2f5c41;
+
+king desktop_on = false;
+Picture screen = Picture {
+    dots: underpromote 0 to queen<black bishop>, width: 0, height: 0,
+    clip: Area { left: 0, top: 0, right: 0, bottom: 0 },
+};
+
+// ---- What changed ----
+
+book white rook CHANGES = 16;
+Area[16] changes = [Area { left: 0, top: 0, right: 0, bottom: 0 }; 16];
+white rook change_count = 0;
+
+// Remembers that this part of the screen has to be drawn again.
+play changed(white rook x, white rook y, white rook width, white rook height) {
+    Area area = Area { left: x, top: y, right: x + width, bottom: y + height };
+    Area whole = Area { left: 0, top: 0, right: SCREEN_WIDTH, bottom: SCREEN_HEIGHT };
+    cut(&area, &whole);
+    check (is_empty(&area)) { checkmate; }
+    white rook i = 0;
+    perpetual (i < change_count) {
+        check (touches(&changes[i], &area)) { join(&changes[i], &area); checkmate; }
+        i = i + 1;
+    }
+    check (change_count == CHANGES) { join(&changes[0], &area); checkmate; }
+    changes[change_count] = area;
+    change_count = change_count + 1;
+}
+
+play all_changed() {
+    change_count = 0;
+    changed(0, 0, SCREEN_WIDTH, SCREEN_HEIGHT);
+}
+
+// ---- Putting it together ----
+
+play draw_background() {
+    white rook size = 64;
+    white rook y = screen.clip.top / size;
+    perpetual (y * size < screen.clip.bottom) {
+        white rook x = screen.clip.left / size;
+        perpetual (x * size < screen.clip.right) {
+            black bishop paint = LIGHT_SQUARE;
+            check ((x + y) % 2 == 1) { paint = DARK_SQUARE; }
+            fill_box(&screen, x * size, y * size, size, size, paint);
+            x = x + 1;
+        }
+        y = y + 1;
+    }
+    draw_large_text(&screen, (SCREEN_WIDTH - 9 * 64) / 2, 300, "PwnSlopSy", TITLE, 8);
+}
+
+// Draws what changed, and copies it to the card.
+play update_screen() {
+    white rook i = 0;
+    perpetual (i < change_count) {
+        Area area = changes[i];
+        screen.clip = area;
+        draw_background();
+        white rook y = area.top;
+        perpetual (y < area.bottom) {
+            white rook at = y * SCREEN_WIDTH + area.left;
+            asm("rep movsd", rdi: pixels + underpromote at * 4 to black rook, rsi: &screen.dots[at],
+                rcx: area.right - area.left);
+            y = y + 1;
+        }
+        i = i + 1;
+    }
+    change_count = 0;
+}
+
+// ---- On and off ----
+
+// Gives the real screen to the desktop.
+play show_desktop() {
+    turn_card_on(underpromote SCREEN_WIDTH to black rook, underpromote SCREEN_HEIGHT to black rook, 32);
+    all_changed();
+    update_screen();
+}
+
+play start_desktop() {
+    check (desktop_on) { checkmate; }
+    check (pixels == 0) { print("there is no graphics card that I know\n"); checkmate; }
+    check (underpromote screen.dots to black rook == 0) {
+        black rook memory = take_big_pages(SCREEN_PAGES);
+        check (memory == 0) { print("not enough memory for the desktop\n"); checkmate; }
+        set_picture(&screen, memory, SCREEN_WIDTH, SCREEN_HEIGHT);
+    }
+    desktop_on = true;
+    hide_own_screen();
+    check (focus == 0) { show_desktop(); }
+}
+
+play stop_desktop() {
+    check (!desktop_on) { print("this is the text screen already\n"); checkmate; }
+    desktop_on = false;
+    check (focus == 0) { leave_graphics(); show_own_screen(); }
+}
+
+// Called again and again while the system waits for something.
+play run_desktop() {
+    check (!desktop_on || focus != 0) { checkmate; }
+    update_screen();
+}

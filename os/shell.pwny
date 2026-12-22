@@ -146,6 +146,7 @@ play do_command() {
         print("host      the address of a name: host NAME\n");
         print("memory    how much is free\n");
         print("time      since the start, and on the clock\n");
+        print("desktop   with graphics, and text leads back\n");
         print("clear     empty the screen\n");
         print("test      try out the memory\n");
         print("log       print everything the virtual PCs ask of us, or stop that\n");
@@ -160,6 +161,10 @@ play do_command() {
         show_time();
     } else check (same(text, "clear")) {
         clear_screen();
+    } else check (same(text, "desktop")) {
+        start_desktop();
+    } else check (same(text, "text")) {
+        stop_desktop();
     } else check (same(text, "test")) {
         test_memory();
     } else check (same(text, "crash")) {

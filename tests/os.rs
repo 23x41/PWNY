@@ -11,6 +11,8 @@ const OS: &str = "os/pwnslopsy.pwny";
 fn types_on_the_keyboard() {
     let mut pc = Pc::start(&build("os_keyboard", OS), IMITATED);
     pc.wait("pwny> ");
+    let screen = pc.screen();
+    assert!(screen.starts_with("PwnSlopSy\n"), "{screen}");
     pc.type_line("Helq");
     pc.wait("no command named `Helq`");
     pc.press("h e l l backspace p ret");
@@ -18,7 +20,6 @@ fn types_on_the_keyboard() {
     pc.wait("pwny> ");
     let screen = pc.screen();
     assert!(screen.contains("pwny> help\nhelp      this list\n"), "{screen}");
-    assert!(screen.starts_with("PwnSlopSy\n"), "{screen}");
     // Enough lines to scroll the first one away.
     for _ in 0..3 {
         pc.send("help\r");

@@ -3,6 +3,7 @@
 
 pub mod net;
 
+use std::collections::HashMap;
 use std::io::{Read, Write};
 use std::os::unix::net::UnixStream;
 use std::path::{Path, PathBuf};
@@ -235,5 +236,92 @@ impl Drop for Pc {
     fn drop(&mut self) {
         let _ = self.child.kill();
         let _ = self.child.wait();
+    }
+}
+
+pub type Shot = (usize, usize, Vec<u8>);
+
+/// What letters look like, to read them in a picture. Learned from the text screen.
+pub struct Letters {
+    /// 16 rows of 8 dots for each letter.
+    shapes: HashMap<char, [u8; 16]>,
+}
+
+impl Letters {
+    /// Where `text` is in the picture, in any two colors, with letters that are `step` dots apart.
+    fn search(&self, picture: &Shot, text: &str, step: usize) -> Option<(usize, usize)> {
+        let (width, height, pixels) = picture;
+        let shapes: Vec<&[u8; 16]> = text.chars().map(|c| &self.shapes[&c]).collect();
+        let color = |x: usize, y: usize| &pixels[(y * width + x) * 3..][..3];
+        // The first dot that belongs to the text, seen from its corner.
+        let (dx, dy) = (0..16 * step * shapes.len())
+            .map(|i| (i % (step * shapes.len()), i / (step * shapes.len())))
+            .find(|(x, y)| x % step < 8 && shapes[x / step][*y] >> (7 - x % step) & 1 == 1)?;
+        let across = width.checked_sub(step * shapes.len())? + 1;
+        (0..height - 15).flat_map(|y| (0..across).map(move |x| (x, y))).find(|(x, y)| {
+            let ink = color(x + dx, y + dy);
+            shapes.iter().enumerate().all(|(i, shape)| {
+                shape.iter().enumerate().all(|(row, bits)| {
+                    (0..8).all(|dot| {
+                        (bits >> (7 - dot) & 1 == 1) == (color(x + i * step + dot, y + row) == ink)
+                    })
+                })
+            })
+        })
+    }
+
+    pub fn find(&self, picture: &Shot, text: &str) -> Option<(usize, usize)> {
+        self.search(picture, text, 8)
+    }
+
+    /// On the text screen, where each letter has a ninth column.
+    pub fn find_wide(&self, picture: &Shot, text: &str) -> Option<(usize, usize)> {
+        self.search(picture, text, 9)
+    }
+}
+
+impl Pc {
+    /// Prints letters on PwnSlopSy's text screen, and looks at them.
+    pub fn learn_letters(&mut self) -> Letters {
+        self.send("clear\r");
+        self.wait("pwny> ");
+        self.send("!#%()*+,-./0123456789:;<=>?@ABCDEFGHIJKLMNOPQRSTUVWXYZ\r");
+        self.wait("pwny> ");
+        self.send("[]_abcdefghijklmnopqrstuvwxyz|\r");
+        self.wait("pwny> ");
+        let text = self.screen();
+        let (width, _, pixels) = self.picture();
+        let mut shapes = HashMap::from([(' ', [0; 16])]);
+        for (row, line) in text.lines().enumerate() {
+            for (column, letter) in line.chars().enumerate() {
+                let mut shape = [0; 16];
+                for (y, bits) in shape.iter_mut().enumerate() {
+                    for x in 0..8 {
+                        let at = ((row * 16 + y) * width + column * 9 + x) * 3;
+                        *bits = *bits << 1 | u8::from(pixels[at..at + 3] != [0, 0, 0]);
+                    }
+                }
+                // Not where the cursor blinks.
+                if letter != ' ' {
+                    shapes.entry(letter).or_insert(shape);
+                }
+            }
+        }
+        Letters { shapes }
+    }
+
+    /// Waits until `text` can be read in the picture, and gives back where.
+    pub fn wait_text(&mut self, letters: &Letters, text: &str) -> (usize, usize) {
+        let start = Instant::now();
+        loop {
+            self.listen();
+            let picture = self.picture();
+            if let Some(place) = letters.find(&picture, text) {
+                return place;
+            }
+            let shot = self.pictures.display();
+            assert!(start.elapsed() < Duration::from_secs(20), "can't read {text:?} in {shot}\n{}", self.got);
+            thread::sleep(Duration::from_millis(100));
+        }
     }
 }

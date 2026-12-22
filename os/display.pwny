@@ -20,6 +20,16 @@ black rook pixels = 0;                           // of the real card, or 0 if th
 black rook saved_text = 0;
 king in_graphics = false;
 black pawn[40] text_setup = [0; 40];             // registers of the text screen
+black pawn[4096] letters = [0; 4096];            // 256 of them, 8 x 16 dots, a byte for each row
+
+// The text screen keeps its letters in every fourth byte, 32 rows for each.
+play save_letters() {
+    black rook i = 0;
+    perpetual (i < 4096) {
+        letters[i] = underpromote get8(saved_text + (i / 16 * 32 + i % 16) * 4 + 2) to black pawn;
+        i = i + 1;
+    }
+}
 
 play pci_read(black rook device, black rook place) -> black rook {
     send32(0xcf8, underpromote 1 << 31 | device << 11 | place to black bishop);
@@ -57,6 +67,7 @@ play start_display() {
                 check (saved_text == 0) { checkmate; }
                 pixels = address;
                 copy(saved_text, pixels, TEXT_BYTES);
+                save_letters();
                 move_text_setup(true);
                 text_setup[14 + 17] = text_setup[14 + 17] & 0x7f;    // don't lock the others
             }
@@ -92,15 +103,19 @@ play map_picture(queen<Vm> vm, black rook address) {
     set32(vm.vmcb + 0x05c, 1);                   // forget the old place
 }
 
+play turn_card_on(black rook width, black rook height, black rook depth) {
+    in_graphics = true;
+    card_write(CARD_ON, 0);
+    card_write(CARD_WIDTH, width);
+    card_write(CARD_HEIGHT, height);
+    card_write(CARD_DEPTH, depth);
+    card_write(CARD_ON, 0xc1);                   // on, all pixels in a row, and keep them
+}
+
 play show_graphics(queen<Vm> vm) {
     check (vm.live == 1 || pixels == 0) { checkmate; }
     vm.live = 1;
-    in_graphics = true;
-    card_write(CARD_ON, 0);
-    card_write(CARD_WIDTH, vm.card[CARD_WIDTH]);
-    card_write(CARD_HEIGHT, vm.card[CARD_HEIGHT]);
-    card_write(CARD_DEPTH, vm.card[CARD_DEPTH]);
-    card_write(CARD_ON, 0xc1);                   // on, all pixels in a row, and keep them
+    turn_card_on(vm.card[CARD_WIDTH], vm.card[CARD_HEIGHT], vm.card[CARD_DEPTH]);
     check (vm.card[6] != 0) { card_write(6, vm.card[6]); }
     card_write(8, vm.card[8]);
     card_write(9, vm.card[9]);
@@ -228,15 +243,8 @@ play bios_graphics_call(queen<Vm> vm, black rook ax) -> black rook {
 
 // The letters of 8 x 16 and the list of sizes, for the guest's BIOS.
 play fill_graphics_bios(queen<Vm> vm) {
+    copy(vm.memory + 0xf1000, underpromote &letters[0] to black rook, 4096);
     black rook i = 0;
-    check (saved_text != 0) {
-        // The real card keeps its letters in every fourth byte, 32 rows for each.
-        perpetual (i < 4096) {
-            set8(vm.memory + 0xf1000 + i, get8(saved_text + (i / 16 * 32 + i % 16) * 4 + 2));
-            i = i + 1;
-        }
-    }
-    i = 0;
     perpetual (i < MODES) { set16(vm.memory + 0xf2000 + i * 2, FIRST_MODE + i); i = i + 1; }
     set16(vm.memory + 0xf2000 + MODES * 2, 0xffff);
 }

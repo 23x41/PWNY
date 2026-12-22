@@ -1,5 +1,6 @@
 // Starts virtual PCs, gives each its turns on the processor, and shows the one that was chosen.
 import "bios.pwny";
+import "desktop.pwny";
 
 book black rook EXIT_INTERRUPT = 0x60;
 book black rook EXIT_WINDOW = 0x64;
@@ -478,7 +479,12 @@ play update_focus() {
     add_key(focus, 0xb8);                    // it doesn't see that Alt comes up again
     check (focus > 0) { hide_graphics(&vms[focus - 1]); }
     focus = wanted;
-    check (focus == 0) { leave_graphics(); show_own_screen(); checkmate; }
+    check (focus == 0) {
+        check (desktop_on) { show_desktop(); checkmate; }
+        leave_graphics();
+        show_own_screen();
+        checkmate;
+    }
     hide_own_screen();
     check (has_graphics(&vms[focus - 1])) { show_graphics(&vms[focus - 1]); checkmate; }
     leave_graphics();
@@ -502,6 +508,7 @@ play idle() {
     perpetual (fallen != {}) { clear_square(first(fallen)); }
     update_focus();
     poll_network();
+    run_desktop();
     check (focus > 0) {
         queen<Vm> vm = &vms[focus - 1];
         check (ticks - last_picture >= PICTURE && !has_graphics(vm)) { last_picture = ticks; show_guest(vm); }

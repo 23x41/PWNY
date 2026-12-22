@@ -77,7 +77,7 @@ unchanged and online: CATG64 and InvisOS at the same time, with their desktops, 
   - [x] InvisOS too, both at once
 - [ ] 13. A desktop for PwnSlopSy, in QEMU and VirtualBox
   - [x] PwnSlopSy starts in VirtualBox
-  - [ ] Drawing: rectangles, pictures and text
+  - [x] Drawing: rectangles, pictures and text
   - [ ] A pointer, windows and a taskbar
   - [ ] The shell in a window
   - [ ] Programs with windows, and chess for two players
@@ -93,7 +93,8 @@ if it is installed.
 cargo run -- examples/01_mate.pwny -o mate
 ./mate; echo $?        # 42
 cargo test                 # everything
-cargo test --test compile  # or one part: compile, bare, os, network, guests, virtualbox, fuzz or manual
+cargo test --test compile  # or one part: compile, bare, os, desktop, network, guests,
+                           # virtualbox, fuzz or manual
 ```
 
 For the 1337 demo, a Mandelbrot set drawn with whole numbers only:
@@ -174,6 +175,8 @@ qemu-system-x86_64 -cpu max -m 256M -drive format=raw,file=pwnslopsy.img -serial
 
 Type `help` in the window or in the terminal. `programs` lists what you can start, for example `start tour`,
 `board` shows it as a piece on its square, and `net` shows its place in the network. [docs/os.md](docs/os.md) explains how it works.
+
+`desktop` turns graphics on, which is only a background so far, and `text` leads back.
 
 QEMU gives the PC a network card without being asked, and through it an address. `ping 10.0.2.2` asks QEMU
 itself, `ping example.com` somebody far away, and `host example.com` only looks for the address. Linux has to

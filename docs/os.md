@@ -21,6 +21,8 @@ You can type in the window or in the terminal. Everything it prints appears in b
 | `disk.pwny` | the real IDE disks, and the packed one with all guests |
 | `vm.pwny` | what a virtual PC consists of, and running its processor |
 | `display.pwny` | graphics: the real card and the guests' |
+| `paint.pwny` | drawing: rectangles, letters, and pictures into other pictures |
+| `desktop.pwny` | the desktop |
 | `network.pwny` | the real network card |
 | `internet.pwny` | ARP, IP, ping, UDP, DHCP and names |
 | `card.pwny` | its network card, and the switch that connects all of them |
@@ -91,6 +93,17 @@ that. `take_big_pages` finds 2 MiB pages in a row, which virtual PCs need.
 
 What it doesn't have: TCP, IPv6, packets in several parts, and answers of DNS that need TCP.
 
+## The desktop
+`desktop` starts it, if there is a graphics card that `start_display` knows, and 3 MiB for the screen's picture.
+
+- It is put together in `screen`, a picture in ordinary memory. `changed` remembers which areas need to be drawn
+  again, up to 16, and `update_screen` draws those and copies them to the card.
+- Every drawing function cuts off what is outside the picture's `clip`. Drawing an area again means setting
+  `clip` to it and drawing everything.
+- The letters are those of the text screen, saved before the first change to graphics.
+- `idle` calls `run_desktop`, as it does for the network and the guests. So it goes on while a command waits.
+- The text that the system prints goes to `own_screen` meanwhile, and `text` shows it again.
+
 ## Guests
 What a guest can expect is in [hypervisor.md](hypervisor.md). How it works here:
 
@@ -117,6 +130,7 @@ What a guest can expect is in [hypervisor.md](hypervisor.md). How it works here:
 
 ## Tests
 `tests/os.rs` starts it, types on its keyboard and serial port, and reads both screen and serial port.
-`tests/pc/mod.rs` has the virtual PC for that. `tests/guests.rs` runs guests.
+`tests/pc/mod.rs` has the virtual PC for that. `tests/desktop.rs` uses the desktop. It learns the letters
+from the text screen, and then reads what the desktop shows in pictures of it. `tests/guests.rs` runs guests.
 `tests/network.rs` is the other end of the network cable, with `tests/pc/net.rs`. `tests/virtualbox.rs` starts it in
 VirtualBox, which gets a folder of its own for its settings, so your own PCs don't matter and aren't touched.

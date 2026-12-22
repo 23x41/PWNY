@@ -40,6 +40,7 @@ Please report it at `https://github.com/23x41/PWNY/issues`. The page number and 
 | 16 | December 2026 | CATG64 is online in PwnSlopSy, and downloads web pages ({ref:pwnslopsy}) |
 | 17 | December 2026 | InvisOS is online too, at the same time ({ref:pwnslopsy}) |
 | 18 | December 2026 | PwnSlopSy starts in VirtualBox ({ref:pwnslopsy}) |
+| 19 | December 2026 | PwnSlopSy draws the background of a desktop ({ref:pwnslopsy}) |
 
 ## Type and tools
 

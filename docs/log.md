@@ -347,3 +347,16 @@ InvisOS is online too, at the same time as CATG64, and they reach each other. It
 - Doing without nested paging would mean keeping a second set of page tables for each guest and following every
   change to its own. That is a project for itself.
 - The test gives VirtualBox its own folder for settings and its own socket, so the list of PCs starts empty.
+
+## Desktop, step 2: drawing
+
+`desktop` shows a background with graphics, and `text` leads back.
+
+- Everything is drawn in memory first. Reading from the card is slow, and seeing a window being drawn over
+  the background would flicker.
+- Only areas that changed are drawn, and in each of them everything that is there, from back to front. That is simpler
+  than working out what is visible, and fast enough: rows of dots are moved by one instruction.
+- 1024 x 768 is a size that every card of this kind has, and it leaves room around a window with 80 x 25 letters.
+- The letters are the card's own. A font of ours would be 4 KiB more, and look different from the text screen.
+- The tests read the desktop like a person would: they learn each letter's shape from the text screen and look for it.
+  Comparing whole pictures would fail with every small change of the design.
