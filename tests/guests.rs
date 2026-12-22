@@ -290,6 +290,47 @@ fn catg64_downloads() {
     pc.wait("10.0.2.16 answers after");
 }
 
+/// InvisOS gets its address before anybody logs in, and answers.
+#[test]
+fn invisos_answers() {
+    let Some(packed) = guests() else { return };
+    let mut pc = start("answers", &[TEXT, &["-nic", "user,model=e1000"]].concat(), &packed);
+    pc.type_line("ping 10.0.2.15");
+    pc.wait("10.0.2.15 answers");
+    pc.wait("pwny> ");
+    pc.type_line("start invisos");
+    pc.wait_screen("login:", 30);
+    pc.press("alt-f1");
+    pc.type_line("ping 10.0.2.16");
+    pc.wait("10.0.2.16 answers after");
+}
+
+/// The two guests reach each other. Then InvisOS answers PwnSlopSy while CATG64 downloads without a pause.
+#[test]
+fn both_are_online() {
+    let Some(packed) = guests() else { return };
+    let port = pc::net::serve("one more move\n".repeat(200_000));
+    let mut pc = start("online", &[TEXT, &["-nic", "user,model=e1000"]].concat(), &packed);
+    pc.type_line("start catg64");
+    pc.wait_screen("catg>", 30);
+    pc.send("ping 10.0.2.2 1\r");
+    pc.wait("1 packets transmitted, 1 received");
+    pc.press("alt-f1");
+    pc.type_line("start invisos");
+    pc.wait_screen("login:", 30);
+    pc.press("alt-f2");
+    pc.send("ping 10.0.2.17 3\r");
+    pc.wait("3 packets transmitted, 3 received");
+    pc.send(&format!("wget http://10.0.2.2:{port}/moves -\r"));
+    pc.wait("[catg64] one more move");
+    pc.press("alt-f1");
+    pc.send("ping 10.0.2.17\r");
+    for _ in 0..4 {
+        pc.wait("10.0.2.17 answers after");
+    }
+    pc.wait("[catg64] one more move");
+}
+
 /// Both at once and with graphics, while CATG64's moving desktop always has something to do.
 #[test]
 fn runs_both() {

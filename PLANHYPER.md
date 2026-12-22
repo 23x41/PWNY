@@ -29,7 +29,7 @@ No running copy can host its own host, so every stack uses its own copies and it
 - **Devices for a first boot:** PIC, PIT, IDE disk, PS/2 keyboard, COM1, screen.
 - **Also for InvisOS:** CMOS clock, `rep insw/outsw`, display ports `0x1ce/0x1cf`, RDRAND passed through.
 - **Mouse and graphics:** done, for both.
-- **Later:** sound. An e1000 network card with a virtual switch is being built in PwnSlopSy, see the README.
+- **Later:** sound. The e1000 network card with a virtual switch is done in PwnSlopSy.
 - **Scheduling:** real timer interrupts stop a guest, so a busy one can't freeze the other. A hotkey switches screens.
 
 ## Phase 1: PwnSlopSy as host

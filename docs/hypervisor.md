@@ -110,7 +110,7 @@ Both read the same packed disk, made by `os/pack.py`.
 
 ## Tests
 `tests/guests.rs` runs PwnSlopSy inside PwnSlopSy, a guest that never rests, one that leaves its memory,
-one that draws, one that fills its network card's rings with nonsense, a download by CATG64, and CATG64 and InvisOS, also both at once, if `guests.img` is there. `tests/bare.rs` has the small guests for the examples.
+one that draws, one that fills its network card's rings with nonsense, a download by CATG64, and CATG64 and InvisOS, also both at once and online, if `guests.img` is there. `tests/bare.rs` has the small guests for the examples.
 
 CATG64's `tests/hvtest.py` does the same for the other host, with small guests of its own. PwnSlopSy and InvisOS
 are added if `HV_GUESTS` names a packed disk that has them.

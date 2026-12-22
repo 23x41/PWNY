@@ -321,13 +321,15 @@ This is what happens during a guest's turn:
 wget https://example.com/ -
 ```
 
+InvisOS can do the same at the same time, with `get https://example.com/`. While one guest downloads, the other still gets its turns, and answers a ping within a few milliseconds.
+
 The timer stops every guest 1000 times a second, even one that has turned interrupts off. After 4 of those, the next one gets the processor. `docs/hypervisor.md` lists everything a guest can expect.
 
 ## What it doesn't have
 
 - **Protection between tasks.** A broken program can still crash the whole system.
 - Files on disk and sound.
-- Connections with TCP, which web pages need.
+- Connections with TCP, which web pages need. Its guests have them.
 - More than one processor core.
 - Starting through UEFI, the newer replacement for BIOS.
 

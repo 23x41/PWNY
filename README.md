@@ -41,8 +41,8 @@ functions, pointers, arrays, structs, strings and the built-in `board` type, and
 mistake it finds in one go. A complete chess move generator written in Pwny gets every published
 count right. Programs can also start a PC by themselves, with no operating system. A manual explains
 all of it. PwnSlopSy, the operating system, runs programs as chess pieces on a board and has
-a shell to start and capture them. It can also run other systems in virtual PCs,
-unchanged: CATG64 and InvisOS at the same time, with their desktops, and itself. CATG64 can do the same for InvisOS and PwnSlopSy. Chapter 25 of the manual explains it and has the plan for the rest.
+a shell to start and capture them. It has a network, with `ping` and names. It can also run other systems in virtual PCs,
+unchanged and online: CATG64 and InvisOS at the same time, with their desktops, and itself. CATG64 can do the same for InvisOS and PwnSlopSy. Chapter 25 of the manual explains it and has the plan for the rest.
 
 - [x] 1. Language spec and example programs
 - [x] 2. Smallest program through every compiler stage
@@ -68,13 +68,13 @@ unchanged: CATG64 and InvisOS at the same time, with their desktops, and itself.
 - [x] 10. CATG64 as a hypervisor for InvisOS and PwnSlopSy, both at once (in the CATG64 project, on its
   branch `hypervisor`)
 - [ ] 11. InvisOS as a hypervisor for CATG64 and PwnSlopSy
-- [ ] 12. Networking for PwnSlopSy and its guests
+- [x] 12. Networking for PwnSlopSy and its guests
   - [x] PwnSlopSy finds the network card, and receives frames
   - [x] An address by DHCP, `ping`, and names
   - [x] A network card for each guest, which reaches PwnSlopSy
   - [x] Guests reach each other, and the network outside
   - [x] CATG64 downloads a file as a guest
-  - [ ] InvisOS too, both at once
+  - [x] InvisOS too, both at once
 
 ## Quick start
 
@@ -194,7 +194,7 @@ python3 os/pack.py guests.img catg64:512=os.img,apps.img invisos:128=invisos.img
 
 Start it with the command above. Then `start catg64`, Alt+F1, `start invisos`, and Alt with F1, F2 and F3 switches
 between all three. CATG64 has a network without any setup: try `ping example.com` or `wget https://example.com/ -`
-in it. If
+in it. In InvisOS, `ping`, `lookup` and `get` do the same. If
 `guests.img` has them, `cargo test --test guests` tests them too. While a PC is using `guests.img`, name
 a copy: `PWNY_GUESTS=/path/to/copy.img cargo test --test guests`. A guest
 writes to the copy in `guests.img`, never to the original.

@@ -19,7 +19,7 @@
 3. Language and OS basics: multiple files, globals, crash screen, timer, keyboard, page allocator.
 4. Fake BIOS, PIC, PIT, IDE disk, PS/2, screen. Test: CATG64 (512 MB) reaches `catg>` and runs `ls`.
 5. Add CMOS, `rep` port I/O, the `0x1ce` display and RDRAND. Test: InvisOS (128 MB) reaches its login.
-6. Both at once, with a hotkey to switch. Test: a busy guest can't freeze the other. The e1000 network card comes after.
+6. Both at once, with a hotkey to switch. Test: a busy guest can't freeze the other.
 
 ## Phase 2: CATG64 as host
 7. Assemble the `vmrun` routine with NASM, include it with `.incbin`, and `CALL` it. No new opcode is needed.

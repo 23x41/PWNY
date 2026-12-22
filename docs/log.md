@@ -324,3 +324,13 @@ CATG64 as a guest gets an address, pings, and downloads, also with HTTPS from th
   test shouldn't depend on somebody else's server.
 - Saving a big file is slow: 3 MB took 24 seconds. CATG64 writes to its disk one word at a time, and each word
   stops the guest, so 512 KiB take over 4 seconds. The same download took 17 seconds in QEMU without PwnSlopSy.
+
+## Networking, step 6: both guests online
+
+InvisOS is online too, at the same time as CATG64, and they reach each other. It needed no code of its own.
+
+- InvisOS asks for an address before anybody logs in, so the tests only need its answers to pings, and no account.
+- By hand, with a fresh disk: first setup, login, `ping`, `lookup`, and `get` with HTTP and HTTPS, while CATG64
+  was downloading 3 MB.
+- While one guest downloads without a pause, the other answers within about 4 ms, which is one turn.
+- Still missing: TCP for PwnSlopSy itself, and connections from outside to a guest, which QEMU has to be told about.
