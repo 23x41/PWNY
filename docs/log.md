@@ -315,3 +315,12 @@ The guests, PwnSlopSy and the network outside reach each other. DHCP gives each 
   showed what that did: the rest was lost, and the sender waited up to 6 seconds before it tried again.
   Now each guest has a queue of its own. It costs 2 MiB, and no guest can hold up another.
 - `ping` asks four times a second instead of once, which also makes the test with two guests much shorter.
+
+## Networking, step 5: CATG64 is online
+
+CATG64 as a guest gets an address, pings, and downloads, also with HTTPS from the internet. It needed no change.
+
+- The test has a web server of its own and compares 5000 lines. Names and HTTPS were tried by hand, since a
+  test shouldn't depend on somebody else's server.
+- Saving a big file is slow: 3 MB took 24 seconds. CATG64 writes to its disk one word at a time, and each word
+  stops the guest, so 512 KiB take over 4 seconds. The same download took 17 seconds in QEMU without PwnSlopSy.

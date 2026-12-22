@@ -73,7 +73,7 @@ unchanged: CATG64 and InvisOS at the same time, with their desktops, and itself.
   - [x] An address by DHCP, `ping`, and names
   - [x] A network card for each guest, which reaches PwnSlopSy
   - [x] Guests reach each other, and the network outside
-  - [ ] CATG64 downloads a file as a guest
+  - [x] CATG64 downloads a file as a guest
   - [ ] InvisOS too, both at once
 
 ## Quick start
@@ -192,7 +192,9 @@ CATG64 and InvisOS need no changes for this. With the images that their own proj
 python3 os/pack.py guests.img catg64:512=os.img,apps.img invisos:128=invisos.img.boot,invisos.img
 ```
 
-Then `start catg64`, Alt+F1, `start invisos`, and Alt with F1, F2 and F3 switches between all three. If
+Start it with the command above. Then `start catg64`, Alt+F1, `start invisos`, and Alt with F1, F2 and F3 switches
+between all three. CATG64 has a network without any setup: try `ping example.com` or `wget https://example.com/ -`
+in it. If
 `guests.img` has them, `cargo test --test guests` tests them too. While a PC is using `guests.img`, name
 a copy: `PWNY_GUESTS=/path/to/copy.img cargo test --test guests`. A guest
 writes to the copy in `guests.img`, never to the original.

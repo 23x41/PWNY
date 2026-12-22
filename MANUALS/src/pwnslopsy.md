@@ -315,6 +315,12 @@ This is what happens during a guest's turn:
 ```pwny file=os/card.pwny take=pass_frame
 ```
 
+{ix:web pages}CATG64 brings its own driver for this card, and everything else that web pages need. In CATG64 as a guest, this shows a page from the internet:
+
+```sh norun
+wget https://example.com/ -
+```
+
 The timer stops every guest 1000 times a second, even one that has turned interrupts off. After 4 of those, the next one gets the processor. `docs/hypervisor.md` lists everything a guest can expect.
 
 ## What it doesn't have

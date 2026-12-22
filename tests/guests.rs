@@ -264,6 +264,32 @@ fn runs_invisos() {
     pc.wait_screen("That name and password are not right.", 20);
 }
 
+/// CATG64 has its own driver, DHCP and TCP. It downloads from a web server in this test.
+#[test]
+fn catg64_downloads() {
+    let Some(packed) = guests() else { return };
+    let lines: Vec<String> = (0..5000).map(|i| format!("move {i} is {}", i * 64 % 1337)).collect();
+    let port = pc::net::serve(lines.join("\n") + "\n");
+    let mut pc = start("downloads", &[TEXT, &["-nic", "user,model=e1000"]].concat(), &packed);
+    pc.type_line("start catg64");
+    pc.wait_screen("catg>", 30);
+    pc.send("ping 10.0.2.2 3\r");
+    pc.wait("e1000 52:54:00:52:34:56");
+    pc.wait("3 packets transmitted, 3 received");
+    pc.send(&format!("wget http://10.0.2.2:{port}/moves -\r"));
+    pc.wait("200 OK");
+    let start = pc.got.len();
+    pc.wait_up_to("move 4999 is ", 60);
+    let printed = pc.got[start..].lines().filter_map(|l| l.trim_end().strip_prefix("[catg64] "));
+    let moves: Vec<&str> = printed.filter(|l| l.starts_with("move ")).collect();
+    assert!(moves.len() >= 4999, "{} lines", moves.len());
+    assert!(moves.iter().zip(&lines).take(4999).all(|(got, sent)| got == sent), "a line is damaged");
+    // PwnSlopSy reaches it, too.
+    pc.press("alt-f1");
+    pc.type_line("ping 10.0.2.16");
+    pc.wait("10.0.2.16 answers after");
+}
+
 /// Both at once and with graphics, while CATG64's moving desktop always has something to do.
 #[test]
 fn runs_both() {

@@ -144,3 +144,28 @@ impl Net {
         assert_eq!(answer[22..42], [&PC[..], &PC_ADDRESS, &US, &OUR_ADDRESS].concat());
     }
 }
+
+/// A web server on this PC, which QEMU's network has at 10.0.2.2. It answers everything with `body`, and gives
+/// back its port. It ends with the test.
+pub fn serve(body: String) -> u16 {
+    use std::io::{Read, Write};
+    let server = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let port = server.local_addr().unwrap().port();
+    std::thread::spawn(move || {
+        for client in server.incoming() {
+            let (mut client, body) = (client.unwrap(), body.clone());
+            std::thread::spawn(move || {
+                let mut asked = Vec::new();
+                let mut bytes = [0; 1024];
+                while !asked.ends_with(b"\r\n\r\n") {
+                    match client.read(&mut bytes) {
+                        Ok(count) if count > 0 => asked.extend(&bytes[..count]),
+                        _ => return,
+                    }
+                }
+                let _ = write!(client, "HTTP/1.0 200 OK\r\nContent-Length: {}\r\n\r\n{body}", body.len());
+            });
+        }
+    });
+    port
+}
