@@ -1,34 +1,43 @@
 // Tasks are pieces on squares. The timer stops the one that is running, and the next ready square
-// gets its turn. More valuable pieces get longer turns.
+// gets its turn. More valuable pieces get longer turns. Every task except the system itself is a program with memory of its
+// own (see protection.pwny), and all it can do outside of that is in calls.pwny.
 import "interrupts.pwny";
 import "memory.pwny";
-
-book black pawn NOBODY = 0;
-book black pawn PAWN = 1;
-book black pawn KNIGHT = 2;
-book black pawn BISHOP = 3;
-book black pawn ROOK = 4;
-book black pawn QUEEN = 5;
-book black pawn KING = 6;
+import "protection.pwny";
+import "calls.pwny";
+import "kinds.pwny";
 
 book black pawn SYSTEM = e1;             // the king: the shell and the virtual PCs
-book black rook STACK_PAGES = 8;
+book black rook STACK_PAGES = 4;                  // for its interrupts and system calls. Its own stack is in its space
 book black rook STACK_END = 0x6574616d6b636568;      // stands at the lowest place of each stack
+
+// Messages, in the order in which they were sent.
+piece Mail {
+    black rook next;
+    black rook bytes;                    // what is in it comes right after this
+}
+piece Queue { black rook start; black rook end; black rook amount; }
 
 piece Task {
     black pawn kind;                     // NOBODY if the square is empty
     queen<black pawn> name;
     queen<Frame> frame;                  // where it goes on
     black rook stack;                    // 0 for the king and for virtual PCs
+    black rook space;                    // its page tables
+    black rook program_end;              // where the memory of its program ends, and what it asked for
+    black rook heap_end;
     black rook wakes;                    // the tick when it wants to go on
     black rook used;                     // ticks it has played
     white rook guest;                    // 1 or 2 if this is a virtual PC
     black pawn[72] line;                 // what it has printed of its next line
     white rook length;
+    Queue inbox;                         // messages from the system, and for it
+    Queue outbox;
 }
 Task[64] tasks = [Task {
     kind: 0, name: underpromote 0 to queen<black pawn>, frame: underpromote 0 to queen<Frame>,
-    stack: 0, wakes: 0, used: 0, guest: 0, line: [0; 72], length: 0,
+    stack: 0, space: 0, program_end: 0, heap_end: 0, wakes: 0, used: 0, guest: 0, line: [0; 72], length: 0,
+    inbox: Queue { start: 0, end: 0, amount: 0 }, outbox: Queue { start: 0, end: 0, amount: 0 },
 }; 64];
 
 black pawn current = SYSTEM;
@@ -76,8 +85,11 @@ play switch_task(queen<Frame> frame) -> queen<Frame> {
         fall(current, "ran out of its stack");
     }
     current = next_task(current);
-    turn_left = value_of(tasks[current].kind);
-    checkmate tasks[current].frame;
+    queen<Task> task = &tasks[current];
+    turn_left = value_of(task.kind);
+    check (current == SYSTEM) { leave_space(); }
+    else { enter_space(task.space, task.stack + STACK_PAGES * PAGE); }
+    checkmate task.frame;
 }
 
 // Called for every tick.
@@ -98,7 +110,7 @@ play tick(queen<Frame> frame) -> queen<Frame> {
     checkmate switch_task(frame);
 }
 
-// Lets the others play.
+// Lets the others play. Only for the system.
 play pass() { asm("int 47"); }
 
 // Sleeps until any interrupt comes, or lets somebody else play.
@@ -108,15 +120,6 @@ play nap() {
 
 play wait_ticks(black rook amount) {
     black rook end = ticks + amount;
-    check (current != SYSTEM) {
-        dont_switch = dont_switch + 1;
-        tasks[current].wakes = end;
-        ready = ready & ~{current};
-        asleep = asleep | {current};
-        dont_switch = dont_switch - 1;
-        pass();
-        checkmate;
-    }
     perpetual (ticks < end) { nap(); }
 }
 
@@ -154,7 +157,7 @@ play send_line(black pawn square) {
     dont_switch = dont_switch - 1;
 }
 
-// `console` sends every letter here that isn't the system's.
+// A letter that the current task prints.
 play task_letter(black pawn letter) {
     queen<Task> task = &tasks[current];
     check (letter != '\n') {
@@ -162,8 +165,6 @@ play task_letter(black pawn letter) {
         task.length = task.length + 1;
         check (task.length < 71) { checkmate; }
     }
-    // Wait for the system if it is far behind.
-    perpetual (output_room() < 256) { wait_ticks(5); }
     send_line(current);
 }
 
@@ -189,34 +190,48 @@ play free_square(black pawn kind) -> white rook {
     checkmate -1;
 }
 
-// Starts a program on a square. `entry` is where its code is.
-play start_task(queen<black pawn> name, black pawn kind, black rook entry) -> white rook {
+// Starts a program on a square. `program` is a file that `pwnyc --task` made.
+play start_task(queen<black pawn> name, black pawn kind, queen<black pawn> file) -> white rook {
+    queen<Program> program = asm("", rax: file) to queen<Program>;
     white rook square = free_square(kind);
     check (square < 0) { checkmate -1; }
     black rook stack = take_row(STACK_PAGES);
     check (stack == 0) { checkmate -1; }
+    black rook space = new_space();
+    check (space == 0 || !load_program(space, program)) {
+        check (space != 0) { give_space(space); }
+        give_row(stack, STACK_PAGES);
+        checkmate -1;
+    }
     *(underpromote stack to queen<black rook>) = STACK_END;
-    // When the program returns, it returns to `task_done`.
-    black rook top = stack + STACK_PAGES * PAGE - 8;
-    *(underpromote top to queen<black rook>) = asm("lea rax, [fn_task_done]") to black rook;
-    queen<Frame> frame = underpromote top - 256 to queen<Frame>;
-    frame.rip = entry;
-    frame.cs = 8;
-    frame.ss = asm("xor eax, eax" "mov ax, ss") to black rook;
+    queen<Frame> frame = underpromote stack + STACK_PAGES * PAGE - 176 to queen<Frame>;
+    frame.rip = program.opening_at;
+    frame.cs = TASK_CODE;
+    frame.ss = TASK_DATA;
     frame.rflags = 0x202;
-    frame.rsp = top;
+    frame.rsp = TASK_STACK;
     queen<Task> task = &tasks[square];
     task.name = name;
     task.frame = frame;
     task.stack = stack;
+    task.space = space;
+    task.program_end = TASK_START + program.all;
+    task.heap_end = TASK_HEAP;
     task.used = 0;
     task.guest = 0;
     task.length = 0;
+    task.inbox = Queue { start: 0, end: 0, amount: 0 };
+    task.outbox = Queue { start: 0, end: 0, amount: 0 };
     task.kind = kind;
     dont_switch = dont_switch + 1;
     ready = ready | {underpromote square to black pawn};
     dont_switch = dont_switch - 1;
     checkmate square;
+}
+
+play give_row(black rook start, black rook amount) {
+    black rook i = 0;
+    perpetual (i < amount) { give_page(start + i * PAGE); i = i + 1; }
 }
 
 // The task can't go on. Its square is cleared later, since it may still be using its stack.
@@ -234,20 +249,11 @@ play fall(black pawn square, queen<black pawn> why) {
     dont_switch = dont_switch - 1;
 }
 
-// `resign` comes here after its message. Only the task that resigned has to go.
+// `resign` comes here after its message. That was the system itself: a task that resigns only asks to be ended.
 play resigned() {
-    check (current == SYSTEM) {
-        leave_graphics();
-        show_own_screen();
-        stop();
-    }
-    fall(current, "has resigned");
-    perpetual (true) { pass(); }
-}
-
-play task_done() {
-    fall(current, "is done");
-    perpetual (true) { pass(); }
+    leave_graphics();
+    show_own_screen();
+    stop();
 }
 
 // Takes a piece off the board. Only the system calls this.
@@ -256,14 +262,17 @@ play clear_square(black pawn square) {
     ready = ready & ~{square};
     asleep = asleep & ~{square};
     fallen = fallen & ~{square};
-    black rook stack = tasks[square].stack;
-    tasks[square].stack = 0;
+    queen<Task> task = &tasks[square];
+    black rook stack = task.stack;
+    task.stack = 0;
     tasks[square].kind = NOBODY;
     tasks[square].guest = 0;
     dont_switch = dont_switch - 1;
     check (stack == 0) { checkmate; }
-    black rook i = 0;
-    perpetual (i < STACK_PAGES) { give_page(stack + i * PAGE); i = i + 1; }
+    give_row(stack, STACK_PAGES);
+    give_space(task.space);
+    drop_all_mail(&task.inbox);
+    drop_all_mail(&task.outbox);
 }
 
 // A virtual PC is a queen. It gets its turns from the system, so it is never `ready` itself.
@@ -292,6 +301,180 @@ play start_tasks() {
     current = SYSTEM;
     turn_left = value_of(KING);
     ready = {e1};
+}
+
+// ---- A task's memory, as the system sees it ----
+
+// Is this address in memory that the task may use, even if there is no page yet?
+play may_reach(black pawn square, black rook address) -> king {
+    queen<Task> task = &tasks[square];
+    checkmate address >= TASK_START && address < task.program_end || address >= TASK_HEAP && address < task.heap_end
+        || address >= TASK_STACK - STACK_MOST && address < TASK_STACK;
+}
+
+// Where an address of a task really is. 0 if it isn't the task's, or can't be changed but should be.
+play reach(black pawn square, black rook address, king changes) -> black rook {
+    check (!may_reach(square, address)) { checkmate 0; }
+    black rook space = tasks[square].space;
+    black rook page = 0;
+    black rook entry = entry_of(space, address, false);
+    check (entry != 0) { page = get64(entry); }
+    check (page & HERE == 0) { page = add_page(space, address, WRITES | NO_CODE) | WRITES; }
+    check (changes && page & WRITES == 0) { checkmate 0; }
+    page = page & ENTRY_ADDRESS;
+    check (page == 0) { checkmate 0; }
+    checkmate page | address & PAGE - 1;
+}
+
+// Copies between the system's memory and a task's. False if it isn't all the task's.
+play copy_for_task(black pawn square, black rook theirs, black rook ours, black rook bytes, king to_task) -> king {
+    black rook done = 0;
+    perpetual (done < bytes) {
+        black rook place = reach(square, theirs + done, to_task);
+        check (place == 0) { checkmate false; }
+        black rook part = PAGE - place % PAGE;
+        check (part > bytes - done) { part = bytes - done; }
+        check (to_task) { copy(place, ours + done, part); } else { copy(ours + done, place, part); }
+        done = done + part;
+    }
+    checkmate true;
+}
+
+// ---- Messages ----
+
+play add_mail(queen<Queue> queue, black rook mail) {
+    check (queue.start == 0) { queue.start = mail; } else { set64(queue.end, mail); }
+    queue.end = mail;
+    queue.amount = queue.amount + 1;
+}
+
+play drop_mail(queen<Queue> queue) {
+    black rook mail = queue.start;
+    queue.start = get64(mail);
+    queue.amount = queue.amount - 1;
+    give_memory(mail);
+}
+
+play drop_all_mail(queen<Queue> queue) { perpetual (queue.start != 0) { drop_mail(queue); } }
+
+play new_mail(black rook bytes) -> black rook {
+    black rook mail = take_memory(16 + bytes);
+    check (mail != 0) { set64(mail + 8, bytes); }
+    checkmate mail;
+}
+
+// Sends a message to a task. False if too many wait there already.
+play send_mail(black pawn square, black rook address, black rook bytes) -> king {
+    queen<Task> task = &tasks[square];
+    check (bytes > MOST_MAIL || task.space == 0 || task.inbox.amount >= MOST_WAITING) { checkmate false; }
+    black rook mail = new_mail(bytes);
+    check (mail == 0) { checkmate false; }
+    copy(mail + 16, address, bytes);
+    dont_switch = dont_switch + 1;
+    add_mail(&task.inbox, mail);
+    task.wakes = 0;
+    dont_switch = dont_switch - 1;
+    checkmate true;
+}
+
+// Takes the next message of a task. Gives back how long it was, or NO_MAIL.
+play take_mail(black pawn square, black rook address, black rook most) -> black rook {
+    queen<Task> task = &tasks[square];
+    check (task.outbox.start == 0) { checkmate NO_MAIL; }
+    dont_switch = dont_switch + 1;
+    black rook bytes = get64(task.outbox.start + 8);
+    check (bytes < most) { copy(address, task.outbox.start + 16, bytes); }
+    else { copy(address, task.outbox.start + 16, most); }
+    drop_mail(&task.outbox);
+    task.wakes = 0;
+    dont_switch = dont_switch - 1;
+    checkmate bytes;
+}
+
+// ---- System calls ----
+
+// Lets the current task sleep until this tick, or until a message moves.
+play sleep_until(queen<Frame> frame, black rook tick) -> queen<Frame> {
+    tasks[current].wakes = tick;
+    ready = ready & ~{current};
+    asleep = asleep | {current};
+    checkmate switch_task(frame);
+}
+
+// The same, and then the task makes the same call again. `int 48` has 2 bytes.
+play try_again(queen<Frame> frame, black rook tick) -> queen<Frame> {
+    frame.rip = frame.rip - 2;
+    checkmate sleep_until(frame, tick);
+}
+
+play end_task(queen<Frame> frame, queen<black pawn> why) -> queen<Frame> {
+    fall(current, why);
+    checkmate switch_task(frame);
+}
+
+// Called by `interrupt`, so nothing else runs meanwhile. Everything in the frame is the task's word, and can be wrong.
+play system_call(queen<Frame> frame) -> queen<Frame> {
+    black rook number = frame.rax;
+    black rook address = frame.rdi;
+    black rook bytes = frame.rsi;
+    queen<Task> task = &tasks[current];
+    check (number == CALL_END) {
+        check (frame.rdi == 0) { checkmate end_task(frame, "is done"); }
+        checkmate end_task(frame, "has resigned");
+    }
+    check (number == CALL_SAY) {
+        // Wait for the system if it is far behind.
+        check (output_room() < 256) { checkmate try_again(frame, ticks + 5); }
+        black pawn[64] text = [0; 64];
+        check (bytes > 64) { bytes = 64; }
+        check (!copy_for_task(current, address, underpromote &text[0] to black rook, bytes, false)) {
+            checkmate end_task(frame, "gave a wrong address");
+        }
+        black rook i = 0;
+        perpetual (i < bytes) { task_letter(text[i]); i = i + 1; }
+        frame.rax = bytes;
+        checkmate frame;
+    }
+    check (number == CALL_WAIT) { checkmate sleep_until(frame, ticks + frame.rdi); }
+    check (number == CALL_TICKS) { frame.rax = ticks; checkmate frame; }
+    check (number == CALL_MEMORY) {
+        bytes = frame.rdi;
+        frame.rax = 0;
+        check (bytes > HEAP_MOST || task.heap_end - TASK_HEAP + bytes > HEAP_MOST) { checkmate frame; }
+        // Not more than there is now. Others can still take it first.
+        check (free_count < KEPT || bytes / PAGE >= free_count - KEPT) { checkmate frame; }
+        frame.rax = task.heap_end;
+        task.heap_end = task.heap_end + (bytes + PAGE - 1) / PAGE * PAGE;
+        checkmate frame;
+    }
+    check (number == CALL_SEND) {
+        check (bytes > MOST_MAIL) { checkmate end_task(frame, "sent too much"); }
+        check (task.outbox.amount >= MOST_WAITING || free_count < KEPT + bytes / PAGE) { checkmate try_again(frame, FOREVER); }
+        black rook mail = new_mail(bytes);
+        check (mail == 0) { checkmate try_again(frame, ticks + 50); }
+        check (!copy_for_task(current, address, mail + 16, bytes, false)) {
+            give_memory(mail);
+            checkmate end_task(frame, "gave a wrong address");
+        }
+        add_mail(&task.outbox, mail);
+        checkmate frame;
+    }
+    check (number == CALL_RECEIVE) {
+        check (bytes > 0 && reach(current, address, true) == 0) { checkmate end_task(frame, "gave a wrong address"); }
+        black rook mail = task.inbox.start;
+        check (mail == 0) {
+            check (frame.rdx > ticks) { checkmate try_again(frame, frame.rdx); }
+            frame.rax = NO_MAIL;
+            checkmate frame;
+        }
+        frame.rax = get64(mail + 8);
+        check (frame.rax < bytes) { bytes = frame.rax; }
+        check (!copy_for_task(current, address, mail + 16, bytes, true)) { checkmate end_task(frame, "gave a wrong address"); }
+        drop_mail(&task.inbox);
+        checkmate frame;
+    }
+    check (number == CALL_MAIL) { frame.rax = task.inbox.amount; checkmate frame; }
+    checkmate end_task(frame, "made an unknown call");
 }
 
 // ---- Showing them ----

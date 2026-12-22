@@ -8,6 +8,7 @@ opening {
     start_memory();
     show_memory();
     start_tasks();
+    start_protection();
     start_interrupts();
     start_disk();
     start_display();

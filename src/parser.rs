@@ -121,6 +121,8 @@ pub enum ExprKind {
     Int(u64),
     Bool(bool),
     Str(Vec<u8>),
+    /// A program that this one carries inside.
+    Program(usize),
     Var(String),
     /// A square or a letter.
     Byte(u8),
@@ -713,6 +715,10 @@ impl Parser {
             Tok::Str(bytes) => {
                 self.advance();
                 expr(ExprKind::Str(bytes), span.end)
+            }
+            Tok::Program(id) => {
+                self.advance();
+                expr(ExprKind::Program(id), span.end)
             }
             Tok::Letter(letter) => {
                 self.advance();

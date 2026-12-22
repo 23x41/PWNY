@@ -1,0 +1,51 @@
+book white rook[8] STEP_FILE = [1, 2, 2, 1, -1, -2, -2, -1];
+book white rook[8] STEP_RANK = [2, 1, -1, -2, -2, -1, 1, 2];
+
+play knight_moves(white rook square) -> board {
+    board moves_to = {};
+    white rook i = 0;
+    perpetual (i < 8) {
+        white rook file = square % 8 + STEP_FILE[i];
+        white rook rank = square / 8 + STEP_RANK[i];
+        check (file >= 0 && file < 8 && rank >= 0 && rank < 8) {
+            moves_to = moves_to | {underpromote rank * 8 + file to black pawn};
+        }
+        i = i + 1;
+    }
+    checkmate moves_to;
+}
+
+// Visits every square once, always going where the fewest ways lead on.
+opening {
+    white rook[64] order = [0; 64];
+    board left = ~{a1};
+    white rook at = 0;
+    white rook moved = 1;
+    order[0] = 1;
+    perpetual (left != {}) {
+        board choices = knight_moves(at) & left;
+        check (choices == {}) { print("stuck\n"); checkmate 1; }
+        black pawn fewest = 9;
+        perpetual (choices != {}) {
+            black pawn square = first(choices);
+            choices = choices & ~{square};
+            black pawn ways = count(knight_moves(promote square to white rook) & left);
+            check (ways < fewest) { fewest = ways; at = promote square to white rook; }
+        }
+        left = left & ~{underpromote at to black pawn};
+        moved = moved + 1;
+        order[at] = moved;
+    }
+    white rook rank = 7;
+    perpetual (rank >= 0) {
+        white rook file = 0;
+        perpetual (file < 8) {
+            check (order[rank * 8 + file] < 10) { print(" "); }
+            print_int(order[rank * 8 + file]);
+            print(" ");
+            file = file + 1;
+        }
+        print("\n");
+        rank = rank - 1;
+    }
+}

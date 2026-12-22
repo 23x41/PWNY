@@ -750,6 +750,28 @@ fn several_files() {
 }
 
 #[test]
+fn programs_inside_of_programs() {
+    let dir = workdir("inside");
+    fs::write(dir.join("small.pwny"), "white rook[600] some = [1; 600]; opening { print(\"hi\"); }").unwrap();
+    let main = "import \"small.pwny\" to SMALL;\nimport \"./small.pwny\" to SAME;\nopening {
+        check (SMALL != SAME) { print(\"twice \"); }
+        white rook i = 0;
+        perpetual (i < 8) { black pawn[2] text = [SMALL[i], 0]; print(&text[0]); i = i + 1; }
+    }";
+    let (out, run) = play_files("inside", &[("game.pwny", main), ("small.pwny", "opening { print(\"hi\"); }")]);
+    assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
+    assert_eq!(run.unwrap().stdout, b"PWNYTASK");
+    // A mistake in it counts, and is shown with its own file.
+    let (out, _) = play_files("inside_bad", &[("game.pwny", main), ("small.pwny", "opening { x = 1; }")]);
+    let text = String::from_utf8_lossy(&out.stderr).into_owned();
+    assert!(!out.status.success() && text.contains("small.pwny:1:11"), "{text}");
+    // One that a task would carry doesn't work.
+    let nested = [("game.pwny", main), ("small.pwny", "import \"game.pwny\" to GAME; opening { print(GAME); }")];
+    let text = String::from_utf8_lossy(&play_files("inside_twice", &nested).0.stderr).into_owned();
+    assert!(text.contains("a program for PwnSlopSy can't carry others"), "{text}");
+}
+
+#[test]
 fn blunders_name_their_file() {
     let fails = |test: &str, files: &[(&str, &str)], wanted: &[&str]| {
         let (out, result) = play_files(test, files);

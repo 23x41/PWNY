@@ -1,0 +1,12 @@
+import "../system.pwny";
+
+// Counts to ten, once a second.
+opening {
+    white rook i = 1;
+    perpetual (i <= 10) {
+        print_int(i);
+        print("\n");
+        wait_ticks(TICKS_PER_SECOND);
+        i = i + 1;
+    }
+}

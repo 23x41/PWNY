@@ -80,7 +80,27 @@ Here a program counts to ten, once a second, while another one looks for a way f
 
 `start perft` counts chess positions with the move generator from {ref:perft}, and compares them with the published numbers. The chess game uses the same rules.
 
-Tasks go wrong sometimes. If one resigns, or the processor finds a mistake, only that piece is captured. `start blunder` and `start lost` show both. All tasks share one memory, though, so a broken task can still damage the others.
+Tasks go wrong sometimes. If one resigns, or the processor finds a mistake, only that piece is captured. `start blunder` and `start lost` show both.
+
+### Everybody has their own board
+
+{ix:protection}{ix:system calls}Each task is a program of its own, with memory of its own. Everything else is out of its reach: the memory of the others, the system, the screen and all hardware. The processor itself takes care of that. It looks up every address in the task's page tables, and refuses instructions that only the system may use.
+
+So how does `print` still work? A task can ask for something with `int 48`, a *system call*. It puts a number into `rax` that says what it wants, and the system decides. `os/system.pwny` has functions for them:
+
+```pwny file=os/programs/count.pwny part
+```
+
+`start vandal 0` up to `start vandal 23` try to do harm, each in another way. One writes over the system, one wants to turn off interrupts, one takes all the memory it can get. Try them. Only the vandal gets captured:
+
+```pwny file=os/pwnslopsy.pwny hide bare noserial ready="pwny> " keys=s,t,a,r,t,spc,v,a,n,d,a,l,spc,0,ret,s,t,a,r,t,spc,v,a,n,d,a,l,spc,5,ret,b,o,a,r,d,ret until="g  h" shot=1 caption="Two pawns tried to do harm. The king is still well."
+```
+
+{ix:`import`, a program}Your own program gets into PwnSlopSy with a file in `os/programs/` and one line in `os/programs.pwny`, plus an entry in the list below it:
+
+```pwny part
+import "programs/count.pwny" to COUNT;
+```
 
 ## Memory is boards, too
 
@@ -398,7 +418,6 @@ The timer stops every guest 1000 times a second, even one that has turned interr
 
 ## What it doesn't have
 
-- **Protection between tasks.** A broken program can still crash the whole system.
 - Files on disk and sound.
 - Connections with TCP, which web pages need. Its guests have them.
 - More than one processor core.

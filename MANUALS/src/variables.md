@@ -131,6 +131,7 @@ This is the other file, `examples/lib/score.pwny`. It has no `opening`, because 
 - All files share their names, so a function can only be defined in one of them.
 - Importing a file twice is fine. It's used once, and two files may import each other.
 - A `book` value can only use ones from above it. What a file imports counts as above.
+- `import "count.pwny" to COUNT;` puts a whole program for PwnSlopSy into this one, instead of joining the files ({ref:pwnslopsy}).
 
 ```exercises
 var-swap | Swap two variables without `castle`. How many more do you need?

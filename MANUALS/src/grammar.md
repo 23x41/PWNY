@@ -7,7 +7,7 @@ This is the exact shape of every Pwny program, for people who write tools or wan
 ```code
 program     = { import } { piece | book | global | function | opening } ;
                                                      one opening in all files together
-import      = "import" STRING ";" ;
+import      = "import" STRING [ "to" NAME ] ";" ;
 opening     = "opening" block ;
 function    = "play" NAME "(" [ params ] ")" [ "->" type ] block ;
 params      = type NAME { "," type NAME } [ "," ] ;

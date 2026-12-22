@@ -196,7 +196,6 @@ play start_amd_v() -> queen<black pawn> {
     }
     write_msr(EFER, read_msr(EFER) | SVME);
     write_msr(VM_HSAVE_PA, take_page());
-    asm("mov rax, cr4" "or eax, 0x600" "mov cr4, rax");      // vector registers, to save them
     port_map = take_row(3);
     msr_map = take_row(2);
     fill(port_map, 3 * PAGE, 0xff);
@@ -206,6 +205,8 @@ play start_amd_v() -> queen<black pawn> {
     perpetual (ticks == tick) { }
     black rook start = cycles();
     wait_ticks(50);
+    host_state = take_page();
+    asm("vmsave", rax: host_state);
     cycles_per_second = (cycles() - start) * 20;
     amd_v_is_on = true;
     checkmate "";
@@ -277,18 +278,27 @@ play map_memory(queen<Vm> vm) {
     }
 }
 
+// Saves what the processor still keeps for a guest, and gets our own back.
+play put_guest_away() {
+    check (loaded == 0) { checkmate; }
+    white rook i = 0;
+    perpetual (i < 2) {
+        check (loaded == vms[i].number) {
+            asm("vmsave", rax: vms[i].vmcb);
+            asm("fxsave64 [rax]", rax: vms[i].vectors);
+        }
+        i = i + 1;
+    }
+    asm("vmload", rax: host_state);
+    loaded = 0;
+}
+
 // Runs the guest until something stops it. Our interrupts are only held back around the switch.
 play enter(queen<Vm> vm) {
+    dont_switch = dont_switch + 1;
     check (loaded != vm.number) {
         // The processor keeps these registers until another guest needs them.
-        white rook i = 0;
-        perpetual (i < 2) {
-            check (loaded == vms[i].number && loaded != 0) {
-                asm("vmsave", rax: vms[i].vmcb);
-                asm("fxsave64 [rax]", rax: vms[i].vectors);
-            }
-            i = i + 1;
-        }
+        put_guest_away();
         asm("vmload", rax: vm.vmcb);
         asm("fxrstor64 [rax]", rax: vm.vectors);
         loaded = vm.number;
@@ -331,6 +341,9 @@ play enter(queen<Vm> vm) {
         "stgi", rax: vm.vmcb, rdi: &vm.registers[0]);
     vm.stops = vm.stops + 1;
     set32(vm.vmcb + 0x05c, 0);
+    dont_switch = dont_switch - 1;
+    // The timer may have rung meanwhile, and then others wait for their turn.
+    check (turn_left == 0) { pass(); }
 }
 
 // Makes the guest's next step an error, as if its processor had refused the instruction.

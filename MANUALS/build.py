@@ -26,7 +26,7 @@ from pathlib import Path
 HERE = Path(__file__).resolve().parent
 ROOT = HERE.parent
 PWNYC = Path(os.environ.get("PWNYC", ROOT / "target/debug/pwnyc"))
-EDITION = "Edition 31"
+EDITION = "Edition 32"
 DATE = "December 2026"
 
 # Key, piece, chess symbol, value, title, what it covers, color, chapter files.
@@ -172,6 +172,7 @@ class Examples:
         (folder / name).write_text(source)
         if "import " in source:
             shutil.copytree(ROOT / "examples/lib", folder / "lib", dirs_exist_ok=True)
+            shutil.copytree(ROOT / "os/programs", folder / "programs", dirs_exist_ok=True)
             for other in (ROOT / "os").glob("*.pwny"):
                 shutil.copy(other, folder)
         return run([PWNYC, name, *options], folder)

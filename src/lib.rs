@@ -16,7 +16,8 @@ use std::path::Path;
 pub type Compiled = Result<(String, Vec<Diag>), Vec<Diag>>;
 
 /// Compiles source text to assembly. `read` is called for each imported file. The `Source` that
-/// comes back is needed to show messages.
+/// comes back is needed to show messages, and has the paths of the programs that this one carries. The assembly includes
+/// each as `program_NUMBER`, so they have to be compiled too.
 ///
 /// Deeply nested source uses a lot of stack, so call this from a thread with `STACK_SIZE` bytes.
 pub fn compile(
@@ -56,7 +57,7 @@ fn compile_tokens(
         blunders
     })?;
     warnings.sort_by_key(|d| d.span.start);
-    Ok((codegen::generate(&module, target), warnings))
+    Ok((codegen::generate(&module, target, source.programs.len()), warnings))
 }
 
 /// What the program will run on.
@@ -65,7 +66,12 @@ pub enum Target {
     Linux,
     /// A PC with no operating system. The assembly is a whole disk image, boot sector included.
     Bare,
+    /// A task of PwnSlopSy. The assembly is a file for its `start_task`.
+    Task,
 }
+
+/// Where a task's memory begins. The first 512 GiB belong to the system.
+pub const TASK_START: u64 = 0x80_0000_0000;
 
 /// The largest bare-metal program the boot sector can load, in bytes.
 pub const MAX_BARE_SIZE: u64 = 4 << 20;

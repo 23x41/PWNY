@@ -1,0 +1,17 @@
+// The system calls: what a task can ask PwnSlopSy for. A task puts the number into `rax` and does `int 48`. The answer comes
+// back in `rax`. The system and the tasks share this file.
+book black rook CALL_END = 0;                    // reason: 0 done, 1 resigned. Never comes back
+book black rook CALL_SAY = 1;                    // address, bytes: shows text. Gives back how many bytes it took
+book black rook CALL_WAIT = 2;                   // ticks: sleeps
+book black rook CALL_TICKS = 3;                  // ticks since the start
+book black rook CALL_MEMORY = 4;                 // bytes: more memory. Gives back where it starts, or 0
+book black rook CALL_SEND = 5;                   // address, bytes: a message for the system
+book black rook CALL_RECEIVE = 6;                // address, most, tick: the next message, and how long it is. NO_MAIL if none came by then
+book black rook CALL_MAIL = 7;                   // how many messages wait
+
+book black rook NO_MAIL = ~0;
+book black rook FOREVER = ~0;
+book black rook MOST_MAIL = 0x100000;            // bytes in one message
+book black rook MOST_WAITING = 16;               // messages in one queue
+
+book black rook TICKS_PER_SECOND = 1000;

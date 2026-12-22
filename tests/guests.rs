@@ -109,6 +109,16 @@ fn shares_the_processor() {
     pc.wait("busy, 32 MiB: running");
     pc.wait("inner, 64 MiB: running");
     assert!(start.elapsed() < Duration::from_secs(5), "{:?}", start.elapsed());
+    // Neither can a task see what the processor keeps for the guests.
+    for (way, says) in [(0, "this memory isn't its own"), (18, "vector registers aren't for tasks"), (5, "not allowed")] {
+        pc.type_line(&format!("start vandal {way}"));
+        pc.wait(&format!("b2 {says}"));
+    }
+    pc.type_line("start queens");
+    pc.wait("eight queens can stand in 92 ways");
+    pc.type_line("guests");
+    pc.wait("busy, 32 MiB: running");
+    pc.wait("inner, 64 MiB: running");
 }
 
 #[test]

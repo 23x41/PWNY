@@ -235,18 +235,6 @@ play draw_help(queen<Picture> to) {
 // ---- Tasks ----
 
 white rook selected = 4;                         // the square whose task is described
-book white rook PROGRAMS = 8;
-
-play program_name(white rook number) -> queen<black pawn> {
-    check (number == 0) { checkmate "count"; }
-    check (number == 1) { checkmate "tour"; }
-    check (number == 2) { checkmate "primes"; }
-    check (number == 3) { checkmate "queens"; }
-    check (number == 4) { checkmate "perft"; }
-    check (number == 5) { checkmate "circles"; }
-    check (number == 6) { checkmate "blunder"; }
-    checkmate "lost";
-}
 
 play draw_tasks(queen<Picture> to) {
     fill_box(to, 0, 0, to.width, to.height, PAPER);
@@ -275,7 +263,7 @@ play draw_tasks(queen<Picture> to) {
     draw_text(to, SIDE, 128, "Start a program", GRAY_INK);
     white rook i = 0;
     perpetual (i < PROGRAMS) {
-        draw_button(to, SIDE + i % 2 * 96, 150 + i / 2 * 36, 88, program_name(i));
+        draw_button(to, SIDE + i % 2 * 96, 150 + i / 2 * 34, 88, program_name(i));
         i = i + 1;
     }
 }
@@ -292,7 +280,7 @@ play click_tasks(white rook x, white rook y) {
     }
     white rook i = 0;
     perpetual (i < PROGRAMS) {
-        check (hits(x, y, SIDE + i % 2 * 96, 150 + i / 2 * 36, 88)) { order_command("start ", program_name(i)); }
+        check (hits(x, y, SIDE + i % 2 * 96, 150 + i / 2 * 34, 88)) { order_command("start ", program_name(i)); }
         i = i + 1;
     }
 }

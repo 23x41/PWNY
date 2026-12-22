@@ -7,10 +7,11 @@ use std::{env, fs};
 /// More blunders than this are counted but not shown.
 const MAX_SHOWN: usize = 20;
 
-const USAGE: &str = "usage: pwnyc FILE.pwny [-o OUTPUT] [-S] [--bare]
+const USAGE: &str = "usage: pwnyc FILE.pwny [-o OUTPUT] [-S] [--bare | --task]
   -o OUTPUT  where to write the result (default: FILE without .pwny)
   -S         write assembly (FILE.asm) instead of a program
-  --bare     make a disk image (FILE.img) that starts a PC by itself";
+  --bare     make a disk image (FILE.img) that starts a PC by itself
+  --task     make a program for PwnSlopSy (FILE.task)";
 
 struct Options {
     input: PathBuf,
@@ -49,6 +50,8 @@ fn options() -> Result<Options, String> {
             assembly_only = true;
         } else if arg == "--bare" {
             target = Target::Bare;
+        } else if arg == "--task" {
+            target = Target::Task;
         } else if arg == "-o" {
             output = Some(PathBuf::from(args.next().ok_or("-o needs a file name")?));
         } else if arg.to_string_lossy().starts_with('-') {
@@ -65,6 +68,7 @@ fn options() -> Result<Options, String> {
         (true, _) => "asm",
         (false, Target::Linux) => "",
         (false, Target::Bare) => "img",
+        (false, Target::Task) => "task",
     };
     let output = output.unwrap_or_else(|| input.with_extension(extension));
     // Compare real paths so `./a.pwny` and links to the source are caught too.
@@ -77,11 +81,25 @@ fn options() -> Result<Options, String> {
 }
 
 fn run(options: &Options) -> Result<(), String> {
-    let name = options.input.display().to_string();
-    let source = fs::read_to_string(&options.input).map_err(|e| format!("{name}: {e}"))?;
+    let (asm, programs) = compile(&options.input, options.target)?;
+    if options.assembly_only {
+        return write(&options.output, &asm);
+    }
+
+    let dir = env::temp_dir().join(format!("pwnyc-{}", std::process::id()));
+    fs::create_dir(&dir).map_err(|e| format!("{}: {e}", dir.display()))?;
+    let result = build(&dir, &asm, &programs, options);
+    let _ = fs::remove_dir_all(&dir);
+    result
+}
+
+/// The assembly for a file, and the programs that it carries. Shows warnings right away.
+fn compile(input: &Path, target: Target) -> Result<(String, Vec<PathBuf>), String> {
+    let name = input.display().to_string();
+    let source = fs::read_to_string(input).map_err(|e| format!("{name}: {e}"))?;
     let color = std::io::stderr().is_terminal() && env::var_os("NO_COLOR").is_none();
     let read = |path: &Path| fs::read_to_string(path).map_err(|e| e.to_string());
-    let (source, result) = pwnyc::compile(&options.input, &source, options.target, &read);
+    let (source, result) = pwnyc::compile(input, &source, target, &read);
     let (asm, warnings) = result.map_err(|blunders| {
         let shown = blunders.iter().take(MAX_SHOWN);
         let mut text: String = shown.map(|d| d.render(&source, color) + "\n").collect();
@@ -94,25 +112,41 @@ fn run(options: &Options) -> Result<(), String> {
     for warning in warnings {
         eprintln!("{}", warning.render(&source, color));
     }
-    if options.assembly_only {
-        return write(&options.output, &asm);
-    }
-
-    let dir = env::temp_dir().join(format!("pwnyc-{}", std::process::id()));
-    fs::create_dir(&dir).map_err(|e| format!("{}: {e}", dir.display()))?;
-    let result = build(&dir, &asm, options);
-    let _ = fs::remove_dir_all(&dir);
-    result
+    Ok((asm, source.programs))
 }
 
-fn build(dir: &Path, asm: &str, options: &Options) -> Result<(), String> {
+fn build(dir: &Path, asm: &str, programs: &[PathBuf], options: &Options) -> Result<(), String> {
+    // Each program that this one carries becomes a file that its assembly includes.
+    let results: Vec<Result<(), String>> = std::thread::scope(|scope| {
+        let mut threads = Vec::new();
+        for (id, path) in programs.iter().enumerate() {
+            let work = move || {
+                let (asm, _) = compile(path, Target::Task)?;
+                let file = dir.join(format!("program_{id}.asm"));
+                write(&file, &asm)?;
+                tool(Command::new("nasm").args(["-O1", "-f", "bin", "-o"]).arg(file.with_extension("")).arg(&file))
+            };
+            threads.push(std::thread::Builder::new().stack_size(pwnyc::STACK_SIZE).spawn_scoped(scope, work));
+        }
+        let crashed = || Err("pwnyc crashed: this is a bug".into());
+        threads.into_iter().map(|t| t.map_or_else(|e| Err(e.to_string()), |t| t.join().unwrap_or_else(|_| crashed()))).collect()
+    });
+    results.into_iter().collect::<Result<(), String>>()?;
     let (asm_file, object) = (dir.join("out.asm"), dir.join("out.o"));
     let output = &options.output;
     write(&asm_file, asm)?;
     // By default nasm makes many passes to shorten jumps, which takes minutes on huge programs.
+    if options.target == Target::Task {
+        let image = dir.join("out.task");
+        tool(Command::new("nasm").args(["-O1", "-f", "bin", "-o"]).arg(&image).arg(&asm_file))?;
+        fs::copy(&image, output).map_err(|e| format!("{}: {e}", output.display()))?;
+        return Ok(());
+    }
     if options.target == Target::Bare {
         let image = dir.join("out.img");
-        tool(Command::new("nasm").args(["-O1", "-f", "bin", "-o"]).arg(&image).arg(&asm_file))?;
+        let mut nasm = Command::new("nasm");
+        nasm.args(["-O1", "-f", "bin", "-i"]).arg(dir).arg("-o").arg(&image).arg(&asm_file);
+        tool(&mut nasm)?;
         // The boot sector comes on top of the program itself.
         let size = fs::metadata(&image).map_err(|e| format!("{}: {e}", image.display()))?.len();
         if size > pwnyc::MAX_BARE_SIZE + 512 {
@@ -122,7 +156,7 @@ fn build(dir: &Path, asm: &str, options: &Options) -> Result<(), String> {
         fs::copy(&image, output).map_err(|e| format!("{}: {e}", output.display()))?;
         return Ok(());
     }
-    tool(Command::new("nasm").args(["-O1", "-f", "elf64", "-o"]).arg(&object).arg(&asm_file))?;
+    tool(Command::new("nasm").args(["-O1", "-f", "elf64", "-i"]).arg(dir).arg("-o").arg(&object).arg(&asm_file))?;
     tool(Command::new("ld").arg("-o").arg(output).arg(&object))
 }
 

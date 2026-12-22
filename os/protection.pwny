@@ -1,0 +1,149 @@
+// Every task has memory of its own, and runs where the processor allows little: outside the system's ring.
+//
+// The first 512 GiB of addresses are the system's, the same in every address space, and tasks can't use them. A task's own
+// memory begins after that:
+//   TASK_START   the program, and its variables on pages of their own
+//   TASK_HEAP    what it asks for with CALL_MEMORY
+//   TASK_STACK   the end of its stack, which grows down
+// Variables that start with 0, the heap and the stack only get pages when they are used.
+import "memory.pwny";
+import "vm.pwny";
+
+book black rook TASK_START = 0x8000000000;
+book black rook TASK_HEAP = 0x8040000000;
+book black rook TASK_STACK = 0x8080000000;
+book black rook STACK_MOST = 0x800000;           // 8 MiB
+book black rook HEAP_MOST = 0x3f000000;
+
+// The pages of a program's file: see TASK_HEADER in the compiler.
+book black rook TASK_MARK = 0x4b534154594e5750;  // "PWNYTASK"
+piece Program {
+    black rook mark;
+    black rook opening_at;
+    black rook variables;                        // where they start. Before that, nothing can be changed
+    black rook bytes;                            // of the file
+    black rook all;                              // with the variables that start with 0
+}
+
+// What the entries of page tables say.
+book black rook HERE = 1;
+book black rook WRITES = 2;
+book black rook TASKS_TOO = 4;
+book black rook NO_CODE = 1 << 63;
+book black rook ENTRY_ADDRESS = 0xffffffffff000;
+
+book black rook SYSTEM_SPACE = 0x1000;           // the page tables of the boot sector
+book black rook KEPT = 256;                      // pages that tasks can't have
+
+// The processor's table of segments. Tasks have their own two, with less rights.
+book black rook TASK_DATA = 0x1b;
+book black rook TASK_CODE = 0x23;
+black rook[8] segments = [0, 0x00af9a000000ffff, 0x00cf92000000ffff, 0x00cff2000000ffff, 0x00affa000000ffff, 0, 0, 0];
+black pawn[112] task_state = [0; 112];           // where the processor finds the stack for an interrupt of a task
+black knight[8] segments_pointer = [0; 8];
+black rook host_state = 0;                       // our own hidden registers, while a guest's are loaded
+
+play start_protection() {
+    black rook state = underpromote &task_state[0] to black rook;
+    set16(state + 102, 104);                     // no port is allowed
+    segments[5] = 103 | (state & 0xffffff) << 16 | 0x89 << 40 | (state >> 24 & 0xff) << 56;
+    segments[6] = state >> 32;
+    segments_pointer[3] = 63;
+    set64(underpromote &segments_pointer[4] to black rook, underpromote &segments[0] to black rook);
+    asm("lgdt [rax]" "mov ax, 0x28" "ltr ax", rax: &segments_pointer[3]);
+    write_msr(EFER, read_msr(EFER) | 1 << 11);   // memory without code
+    // Vector registers are only for guests. `enter_space` turns them off for tasks.
+    asm("mov rax, cr4" "or eax, 0x600" "mov cr4, rax");
+    check (asm("cpuid", rax: 0) to black bishop >= 7) {
+        // Newer processors also stop the system from using a task's memory by mistake.
+        black rook extras = asm("cpuid" "mov rax, rbx", rax: 7, rcx: 0) to black rook;
+        black rook bits = 0;
+        check (extras >> 7 & 1 != 0) { bits = bits | 1 << 20; }
+        check (extras >> 20 & 1 != 0) { bits = bits | 1 << 21; }
+        asm("mov rcx, cr4" "or rcx, rax" "mov cr4, rcx", rax: bits);
+    }
+}
+
+// Before a task goes on: its memory, its stack for interrupts, and nothing of a guest in the processor.
+play enter_space(black rook space, black rook stack_end) {
+    put_guest_away();
+    set64(underpromote &task_state[4] to black rook, stack_end);
+    asm("mov cr3, rax" "mov rcx, cr0" "or rcx, 8" "mov cr0, rcx", rax: space);
+}
+
+play leave_space() { asm("mov cr3, rax" "clts", rax: SYSTEM_SPACE); }
+
+// A page for a task, or 0. The last ones are kept for the system.
+play spare_page() -> black rook {
+    check (free_count <= KEPT) { checkmate 0; }
+    checkmate take_page();
+}
+
+play new_space() -> black rook {
+    black rook space = spare_page();
+    check (space != 0) { set64(space, get64(SYSTEM_SPACE)); }
+    checkmate space;
+}
+
+// Where the page tables say what is at this address of a task. 0 if there is no table for it yet, and none is made.
+play entry_of(black rook space, black rook address, king make) -> black rook {
+    check (address < TASK_START || address >= TASK_STACK) { checkmate 0; }
+    black rook table = space;
+    black rook shift = 39;
+    perpetual (shift > 12) {
+        black rook place = table + (address >> shift & 511) * 8;
+        check (get64(place) & HERE == 0) {
+            check (!make) { checkmate 0; }
+            black rook page = spare_page();
+            check (page == 0) { checkmate 0; }
+            set64(place, page | HERE | WRITES | TASKS_TOO);
+        }
+        table = get64(place) & ENTRY_ADDRESS;
+        shift = shift - 9;
+    }
+    checkmate table + (address >> 12 & 511) * 8;
+}
+
+// Gives a task a page at this address, and says where it really is. 0 if no memory is left.
+play add_page(black rook space, black rook address, black rook rights) -> black rook {
+    black rook entry = entry_of(space, address, true);
+    check (entry == 0) { checkmate 0; }
+    black rook page = spare_page();
+    check (page == 0) { checkmate 0; }
+    set64(entry, page | HERE | TASKS_TOO | rights);
+    checkmate page;
+}
+
+// Copies a program into a new space. False if there isn't enough memory.
+play load_program(black rook space, queen<Program> program) -> king {
+    black rook from = underpromote program to black rook;
+    black rook at = 0;
+    perpetual (at < program.bytes) {
+        black rook rights = 0;
+        check (at >= program.variables) { rights = WRITES | NO_CODE; }
+        black rook page = add_page(space, TASK_START + at, rights);
+        check (page == 0) { checkmate false; }
+        black rook bytes = program.bytes - at;
+        check (bytes > PAGE) { bytes = PAGE; }
+        copy(page, from + at, bytes);
+        at = at + PAGE;
+    }
+    checkmate true;
+}
+
+// Gives back a table of pages, and everything below it. `level` is 1 for a table of real pages.
+play give_table(black rook table, white rook level) {
+    black rook i = 0;
+    perpetual (i < 512) {
+        black rook entry = get64(table + i * 8);
+        i = i + 1;
+        check (entry & HERE == 0) { tempo; }
+        check (level > 1) { give_table(entry & ENTRY_ADDRESS, level - 1); } else { give_page(entry & ENTRY_ADDRESS); }
+    }
+    give_page(table);
+}
+
+play give_space(black rook space) {
+    set64(space, 0);                             // the system's own part stays
+    give_table(space, 4);
+}

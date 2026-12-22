@@ -18,6 +18,7 @@ $ pwnyc --help
 | {ix:`-o`}`-o NAME` | Uses another name or folder for the result. |
 | {ix:`-S`}`-S` | Writes the assembly instead: `game.asm`. This doesn't need `nasm` or `ld`. |
 | {ix:`--bare`}`--bare` | Makes a disk image that starts a PC: `game.img`. With `-S`, it writes the assembly of that. |
+| {ix:`--task`}`--task` | Makes a program for PwnSlopSy: `game.task` ({ref:pwnslopsy}). |
 | `-h` or `--help` | Shows the help above. |
 
 </div>

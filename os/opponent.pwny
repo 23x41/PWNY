@@ -1,6 +1,8 @@
 // The computer's side of the chess game. It looks ahead: every move, every answer, and so on, as deep as there is
-// time for, and assumes that both sides play their best. It runs as a task, so the desktop goes on meanwhile.
-import "rules.pwny";
+// time for, and assumes that both sides play their best. It runs as a task (programs/opponent.pwny), so the
+// desktop goes on meanwhile. Who imports this has to say what time it is with `now`, and with `interrupted` whether the answer
+// is still wanted.
+import "question.pwny";
 
 // What a piece is worth, in hundredths of a pawn.
 book white bishop[7] WORTH = [0, 100, 320, 330, 500, 900, 0];
@@ -76,14 +78,6 @@ book white bishop[7][64] PLACES = [
     ],
 ];
 
-piece Choice {
-    black pawn from;
-    black pawn to;
-    black pawn kind;
-    black pawn promotion;
-    white bishop worth;                          // a guess, to try the best ones first
-}
-
 // ---- How good is a position? ----
 
 play few_pieces(queen<Position> p) -> king {
@@ -152,20 +146,8 @@ white rook[49] since = [0; 49];
 
 black rook looked_at = 0;                        // positions
 king stopping = false;
+king gone = false;                               // nobody wants the answer any more
 black rook stop_at = 0;                          // the tick when time is up, or 0
-
-play key_of(queen<Position> p) -> black rook {
-    black rook key = underpromote p.colors[WHITE] to black rook * 0x9e3779b97f4a7c15;
-    key = (key ^ key >> 29 ^ underpromote p.colors[BLACK] to black rook) * 0xbf58476d1ce4e5b9;
-    white rook kind = 1;
-    perpetual (kind <= 5) {
-        key = (key ^ key >> 31 ^ underpromote p.kinds[kind] to black rook) * 0x94d049bb133111eb;
-        kind = kind + 1;
-    }
-    key = (key ^ key >> 30 ^ underpromote p.castling to black rook) * 0x9e3779b97f4a7c15;
-    key = (key ^ key >> 29 ^ underpromote p.passant to black rook) * 0xbf58476d1ce4e5b9;
-    checkmate key ^ key >> 32 ^ promote p.turn to black rook;
-}
 
 // A position that was there before counts as a draw at once: whoever wants more can do something else.
 play is_draw(white rook ply) -> king {
@@ -269,7 +251,8 @@ play try_choice(white rook ply, queen<Choice> choice) -> king {
 play look_at_clock() {
     looked_at = looked_at + 1;
     check (looked_at % 128 != 0) { checkmate; }
-    check (asked != working_on || stop_at != 0 && ticks >= stop_at) { stopping = true; }
+    check (interrupted()) { gone = true; }
+    check (gone || stop_at != 0 && now() >= stop_at) { stopping = true; }
 }
 
 // Goes on with captures only, until nothing is left hanging. Stopping in the middle of an exchange would
@@ -355,9 +338,6 @@ play search(white rook ply, white rook depth, white bishop low, white bishop hig
 
 // How well it plays: how many moves it looks ahead, for how long, and how much of the result is luck. Luck also makes each
 // game a different one.
-book white rook EASY = 0;
-book white rook MEDIUM = 1;
-book white rook HARD = 2;
 book white rook[3] DEPTHS = [1, 3, 40];
 book black rook[3] TIMES = [1000, 2000, 5000];   // in ticks
 book black rook[3] LUCK = [90, 16, 6];           // in hundredths of a pawn
@@ -380,6 +360,7 @@ play think(white rook deepest, black rook time, black rook most_luck) -> king {
     looked_at = 0;
     depth_done = 0;
     stopping = false;
+    gone = false;
     stop_at = 0;
     since[0] = 0;
     white rook i = 0;
@@ -390,7 +371,7 @@ play think(white rook deepest, black rook time, black rook most_luck) -> king {
     }
     i = 0;
     perpetual (i < 256) { extra[i] = next_luck(most_luck); i = i + 1; }
-    black rook begun = ticks;
+    black rook begun = now();
     list_choices(0, true);
     // Only the legal ones
     white rook end = 0;
@@ -424,7 +405,7 @@ play think(white rook deepest, black rook time, black rook most_luck) -> king {
             }
             i = i + 1;
         }
-        check (asked != working_on) { checkmate false; }
+        check (gone) { checkmate false; }
         check (stopping) { checkmate true; }
         depth_done = depth;
         check (end == 1 || floor >= NEARLY_MATE || floor <= -NEARLY_MATE) { checkmate true; }
@@ -436,69 +417,18 @@ play think(white rook deepest, black rook time, black rook most_luck) -> king {
         }
         // The first look always comes to its end. A deeper one needs several times as long as the one before.
         stop_at = begun + time;
-        check (ticks - begun > time / 3) { checkmate true; }
+        check (now() - begun > time / 3) { checkmate true; }
         depth = depth + 1;
     }
     checkmate true;
 }
 
-// ---- The task ----
-
-// The game puts its question here and counts `asked` up. The answer to it is in `answer` when `answered` is the same.
-Position asked_position = Position { colors: [{}; 2], kinds: [{}; 7], castling: {}, passant: {}, turn: 0 };
-black rook[101] question_keys = [0; 101];
-white rook question_past = 0;
-white rook question_level = 0;
-black rook asked = 0;
-black rook working_on = 0;
-black rook answered = 0;
-Choice answer = Choice { from: 0, to: 0, kind: 0, promotion: 0, worth: 0 };
-
-play opponent_program() {
-    perpetual (true) {
-        check (asked == answered) { wait_ticks(20); tempo; }
-        dont_switch = dont_switch + 1;
-        working_on = asked;
-        ahead[0] = asked_position;
-        past = question_past;
-        white rook i = 0;
-        perpetual (i <= past) { keys[i] = question_keys[i]; i = i + 1; }
-        white rook level = question_level;
-        luck = luck + ticks;
-        dont_switch = dont_switch - 1;
-        check (!think(DEPTHS[level], TIMES[level], LUCK[level])) { tempo; }
-        dont_switch = dont_switch + 1;
-        check (asked == working_on) { answer = found; answered = asked; }
-        dont_switch = dont_switch - 1;
-    }
-}
-
-white rook opponent_at = -1;                     // its square on the board of tasks
-queen<black pawn> opponent_name = vacant;
-
-// Somebody can capture it like any other piece.
-play has_opponent() -> king {
-    checkmate opponent_at >= 0 && tasks[opponent_at].kind != NOBODY && tasks[opponent_at].name == opponent_name
-        && !(underpromote opponent_at to black pawn in fallen);
-}
-
-play call_opponent() -> king {
-    check (has_opponent()) { checkmate true; }
-    asked = answered;
-    opponent_at = start_task("opponent", QUEEN, asm("lea rax, [fn_opponent_program]") to black rook);
-    check (opponent_at < 0) { checkmate false; }
-    opponent_name = tasks[opponent_at].name;
-    checkmate true;
-}
-
-play send_opponent_away() {
-    check (has_opponent()) { clear_square(underpromote opponent_at to black pawn); }
-    opponent_at = -1;
-}
-
-// Forgets a question that hasn't been answered.
-play stop_asking() {
-    dont_switch = dont_switch + 1;
-    check (asked != answered) { asked = asked + 1; answered = asked; }
-    dont_switch = dont_switch - 1;
+// Finds an answer to a question. It is in `found`.
+play answer_question(queen<Question> question) -> king {
+    ahead[0] = question.position;
+    past = question.past;
+    white rook i = 0;
+    perpetual (i <= past) { keys[i] = question.keys[i]; i = i + 1; }
+    white rook level = question.level;
+    checkmate think(DEPTHS[level], TIMES[level], LUCK[level]);
 }

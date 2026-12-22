@@ -69,6 +69,14 @@ fix: Import a file whose name ends in `.pwny`.
 ```
 
 ```message whole
+code: import "game.pwny" to GAME;\n opening { print(GAME); }
+says: a program for PwnSlopSy can't carry others
+hint: to use what is in the file, leave out `to` and the name
+why: `import ... to` puts a program for PwnSlopSy into this one, and that can't have another one inside.
+fix: Usually you want `import "game.pwny";`, which joins the files.
+```
+
+```message whole
 code: opening { }\n import "score.pwny";
 says: this `import` is in the wrong place
 hint: write `import "file.pwny";` before everything else in the file

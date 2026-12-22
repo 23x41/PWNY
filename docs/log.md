@@ -524,3 +524,19 @@ A program for a bare PC can have 4 MiB, instead of 512 KiB. PwnSlopSy already ha
 - Which places are taken is a `board`, as for whole pages. Many systems write a list into the free places instead. That is
   shorter, but one piece written past its end would then break the list, and giving something back twice wouldn't be noticed.
 - `take_row` skips boards without a free page now. It looked at every single page before.
+
+## Online, step 4: protection between tasks
+
+Every task runs in ring 3 with page tables of its own, and asks the system for everything else with `int 48`.
+
+- Programs were functions of the system before, and used its variables. Now each is compiled for itself, and the system carries the results: `import
+  "count.pwny" to COUNT;`. The build is still one command, and the two sides can't share a variable by accident.
+- The system stays in the first 512 GiB of every address space, so an interrupt doesn't need other page tables, and a pointer of a task can never
+  mean something of the system's.
+- `int 48` instead of `syscall`: it takes a little longer, but it saves a task in the same way as every other interrupt, so there is only one path.
+- A call that has to wait is made again later, instead of stopping in the middle. That way no call has a half finished state that a captured
+  task could leave behind.
+- The chess opponent used to share variables with the game. It gets its questions as messages now, and the game checks the answers.
+- `vmrun` leaves some registers of the guest in the processor, among them the one that says where the stack for interrupts is. As long as
+  everything was in ring 0, nobody needed it. Now they are changed back before a task goes on. The same goes for vector registers.
+- `vandal` found one mistake while this was built: a task that wrote over its own code was told that it had no memory left.

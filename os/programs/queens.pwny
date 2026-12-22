@@ -1,0 +1,40 @@
+// Every square that a queen attacks on the ranks above her.
+play above_queen(black pawn square) -> board {
+    board attacked = {};
+    white rook rank = promote square / 8 to white rook;
+    white rook file = promote square % 8 to white rook;
+    white rook step = 1;
+    perpetual (rank + step < 8) {
+        white rook side = -1;
+        perpetual (side <= 1) {
+            white rook to_file = file + side * step;
+            check (to_file >= 0 && to_file < 8) {
+                attacked = attacked | {underpromote (rank + step) * 8 + to_file to black pawn};
+            }
+            side = side + 1;
+        }
+        step = step + 1;
+    }
+    checkmate attacked;
+}
+
+play place_queens(white rook rank, board attacked) -> white rook {
+    check (rank == 8) { checkmate 1; }
+    white rook ways = 0;
+    white rook file = 0;
+    perpetual (file < 8) {
+        black pawn square = underpromote rank * 8 + file to black pawn;
+        check (!(square in attacked)) {
+            ways = ways + place_queens(rank + 1, attacked | above_queen(square));
+        }
+        file = file + 1;
+    }
+    checkmate ways;
+}
+
+// Counts the ways to place eight queens.
+opening {
+    print("eight queens can stand in ");
+    print_int(place_queens(0, {}));
+    print(" ways\n");
+}

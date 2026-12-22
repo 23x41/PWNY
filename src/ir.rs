@@ -31,6 +31,7 @@ pub enum Inst {
     /// The address of a slot.
     Address { dst: usize, slot: usize },
     StringAddress { dst: usize, id: StrId },
+    ProgramAddress { dst: usize, id: usize },
     /// The address of an entry in `Module::data`.
     DataAddress { dst: usize, id: usize },
     /// The address of an entry in `Module::globals`.
@@ -85,6 +86,8 @@ pub enum Global {
 enum BookValue {
     Number(i64),
     Text(Vec<u8>),
+    /// Index into `Source::programs`.
+    Program(usize),
     /// Index into `Module::data`.
     Data(usize),
     /// Index into `Module::globals`. The value itself isn't known while compiling.
@@ -250,7 +253,7 @@ pub fn lower(
             blunders.push(already_defined(name, &first.name));
         }
     }
-    if target == Target::Bare {
+    if target != Target::Linux {
         if let Some(f) = program.functions.iter().find(|f| f.name.text == "resigned") {
             if f.result.is_some() || !f.params.is_empty() {
                 let message = "`resigned` has the wrong parameters or result";
@@ -454,6 +457,13 @@ impl Lowerer<'_> {
         };
         if let (ExprKind::Str(text), true) = (&value.kind, *ty == string_type()) {
             return Ok(BookValue::Text(text.clone()));
+        }
+        if let ExprKind::Program(id) = &value.kind {
+            if self.target == Target::Task {
+                return Err(Diag::blunder(value.span, "a program for PwnSlopSy can't carry others")
+                    .hint("to use what is in the file, leave out `to` and the name"));
+            }
+            return Ok(BookValue::Program(*id));
         }
         if !in_memory(ty) {
             return match self.typed(value, ty)? {
@@ -855,7 +865,7 @@ impl Lowerer<'_> {
     fn natural(&self, expr: &Expr) -> Option<Type> {
         match &expr.kind {
             ExprKind::Int(_) | ExprKind::Vacant | ExprKind::Array(_) | ExprKind::Fill(..) => None,
-            ExprKind::Str(_) => Some(string_type()),
+            ExprKind::Str(_) | ExprKind::Program(_) => Some(string_type()),
             ExprKind::Byte(_) => Some(BLACK_PAWN),
             ExprKind::Board(_) => Some(Type::Board),
             ExprKind::Piece(name, _) => Some(Type::Piece(name.text.clone())),
@@ -909,6 +919,7 @@ impl Lowerer<'_> {
                 self.code.push(Inst::StringAddress { dst, id });
                 Ok((Operand::Slot(dst), string_type()))
             }
+            ExprKind::Program(_) => unreachable!("only a book value can be a program"),
             ExprKind::Asm { .. } => self
                 .asm(expr)?
                 .ok_or_else(|| {
@@ -925,6 +936,12 @@ impl Lowerer<'_> {
                                 let text = text.clone();
                                 let (dst, id) = (self.slot(), self.string(text));
                                 self.code.push(Inst::StringAddress { dst, id });
+                                return Ok((Operand::Slot(dst), ty));
+                            }
+                            BookValue::Program(id) => {
+                                let id = *id;
+                                let dst = self.slot();
+                                self.code.push(Inst::ProgramAddress { dst, id });
                                 return Ok((Operand::Slot(dst), ty));
                             }
                             BookValue::Data(_) | BookValue::Global(_) => {}

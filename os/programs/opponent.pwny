@@ -1,0 +1,21 @@
+import "../system.pwny";
+import "../opponent.pwny";
+
+// Waits for questions about chess, and answers them. A newer question makes the one before unimportant.
+Question question = Question {
+    number: 0, position: Position { colors: [{}; 2], kinds: [{}; 7], castling: {}, passant: {}, turn: 0 }, keys: [0; 101],
+    past: 0, level: 0,
+};
+
+play interrupted() -> king { checkmate mail_waits(); }
+
+opening {
+    perpetual (true) {
+        receive(underpromote &question to black rook, QUESTION_BYTES, FOREVER);
+        luck = luck + now();
+        // Several questions at once: only the last one counts.
+        check (mail_waits() || !answer_question(&question)) { tempo; }
+        Answer answer = Answer { number: question.number, choice: found };
+        send(underpromote &answer to black rook, ANSWER_BYTES);
+    }
+}

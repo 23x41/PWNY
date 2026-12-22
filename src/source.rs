@@ -16,6 +16,8 @@ struct File {
 #[derive(Default)]
 pub struct Source {
     pub text: String,
+    /// Programs that this one carries inside, each once.
+    pub programs: Vec<PathBuf>,
     files: Vec<File>,
 }
 
@@ -83,13 +85,21 @@ fn add(path: &Path, text: &str, read: Reader, seen: &mut Vec<PathBuf>, loaded: &
     let (mut tokens, mut blunders) = lex(text);
     tokens.pop(); // the end of the file
     let mut used = 0;
-    while let [Token { tok: Tok::Ident(word), .. }, Token { tok: Tok::Str(name), span }, Token { tok: Tok::Punct(";"), .. }, ..] =
+    let mut carried = Vec::new();
+    while let [Token { tok: Tok::Ident(word), .. }, Token { tok: Tok::Str(name), span }, rest @ ..] =
         &tokens[used..]
     {
         if word != "import" {
             break;
         }
-        used += 3;
+        // `import "file.pwny" to NAME;` doesn't join the files.
+        let program = match rest {
+            [Token { tok: Tok::Punct(";"), .. }, ..] => None,
+            [Token { tok: Tok::Ident(to), .. }, name @ Token { tok: Tok::Ident(_), .. }, Token { tok: Tok::Punct(";"), .. }, ..]
+                if to == "to" => Some(name.clone()),
+            _ => break,
+        };
+        used += if program.is_some() { 5 } else { 3 };
         let name = String::from_utf8_lossy(name).into_owned();
         if !name.ends_with(".pwny") {
             let message = format!("`{name}` is not a .pwny file");
@@ -98,6 +108,23 @@ fn add(path: &Path, text: &str, read: Reader, seen: &mut Vec<PathBuf>, loaded: &
         }
         let other = path.parent().unwrap_or(Path::new("")).join(&name);
         let real = same_file(&other);
+        if let Some(name) = program {
+            let programs = &mut loaded.source.programs;
+            let id = programs.iter().position(|p| same_file(p) == real).unwrap_or_else(|| {
+                programs.push(other);
+                programs.len() - 1
+            });
+            // The same as `book queen<black pawn> NAME = ` and the program.
+            let word = |text: &str| Tok::Ident(text.into());
+            let span = *span;
+            let all = [word("book"), word("queen"), Tok::Punct("<"), word("black"), word("pawn"), Tok::Punct(">"),
+                name.tok.clone(), Tok::Punct("="), Tok::Program(id), Tok::Punct(";")];
+            carried.extend(all.into_iter().map(|tok| {
+                let span = if tok == name.tok { name.span } else { span };
+                Token { tok, span }
+            }));
+            continue;
+        }
         if seen.contains(&real) {
             continue;
         }
@@ -113,7 +140,7 @@ fn add(path: &Path, text: &str, read: Reader, seen: &mut Vec<PathBuf>, loaded: &
     let start = loaded.source.add(path, text);
     let moved = |span: Span| Span { start: span.start + start, end: span.end + start };
     loaded.tokens.extend(
-        tokens.into_iter().skip(used).map(|t| Token { tok: t.tok, span: moved(t.span) }),
+        carried.into_iter().chain(tokens.into_iter().skip(used)).map(|t| Token { tok: t.tok, span: moved(t.span) }),
     );
     loaded.blunders.extend(blunders.into_iter().map(|mut diag| {
         diag.span = moved(diag.span);

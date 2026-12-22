@@ -2,6 +2,7 @@
 import "screen.pwny";
 import "keyboard.pwny";
 import "tasks.pwny";
+import "calls.pwny";
 
 // What the processor was doing, in the order in which `interrupt_entries` saves it.
 piece Frame {
@@ -13,13 +14,12 @@ piece Frame {
     black rook rip; black rook cs; black rook rflags; black rook rsp; black rook ss;
 }
 
-book black rook TICKS_PER_SECOND = 1000;
 book black rook PIT_SPEED = 1193182;
 
 // Times the timer has rung since the start.
 black rook ticks = 0;
 
-black rook[96] idt = [0; 96];          // 48 entries of 16 bytes
+black rook[98] idt = [0; 98];          // 49 entries of 16 bytes
 black knight[8] idt_pointer = [0; 8];
 
 // One entry for each interrupt. All of them save the registers, call `interrupt`, and go on where
@@ -28,7 +28,7 @@ play interrupt_entries() {
     asm("align 16"
         "..@entries:"
         "%assign vector 0"
-        "%rep 48"
+        "%rep 49"
         "align 16"
         "%if vector != 8 && (vector < 10 || vector > 14) && vector != 17 && vector != 21 && vector != 29 && vector != 30"
         "push 0"                // the others come with an error number
@@ -79,11 +79,23 @@ play interrupt_entries() {
 
 // Handles an interrupt, and gives back what to go on with.
 play interrupt(queen<Frame> frame) -> queen<Frame> {
+    check (frame.vector == 48) { checkmate system_call(frame); }
     check (frame.vector < 32) {
-        check (current == SYSTEM) { crash(frame); }
+        // A mistake of the system itself. Tasks run in ring 3.
+        check (frame.cs & 3 == 0) { crash(frame); }
+        check (frame.vector == 14) {
+            black rook address = asm("mov rax, cr2") to black rook;
+            check (frame.error & HERE == 0 && reach(current, address, true) != 0) { checkmate frame; }
+            check (address < TASK_STACK && address >= TASK_STACK - STACK_MOST - PAGE * 16 && address < TASK_STACK - STACK_MOST) {
+                fall(current, "ran out of its stack");
+                checkmate switch_task(frame);
+            }
+            check (frame.error & HERE == 0 && may_reach(current, address)) { fall(current, "ran out of memory"); checkmate switch_task(frame); }
+        }
         // Only this task has to go.
         put_square(current);
-        put_output_text(name_of(frame.vector));
+        check (frame.vector == 14 && frame.error & HERE != 0) { put_output_text("this memory isn't its own"); }
+        else { put_output_text(name_of(frame.vector)); }
         put_output('\n');
         fall(current, "is captured");
         checkmate switch_task(frame);
@@ -103,6 +115,7 @@ play name_of(black rook vector) -> queen<black pawn> {
     check (vector == 6) { checkmate "unknown instruction"; }
     check (vector == 8) { checkmate "error while handling an error"; }
     check (vector == 13) { checkmate "not allowed"; }
+    check (vector == 7) { checkmate "vector registers aren't for tasks"; }
     check (vector == 14) { checkmate "no memory at this address"; }
     checkmate "processor error";
 }
@@ -157,14 +170,16 @@ play set_timer() {
 play start_interrupts() {
     black rook vector = 0;
     black rook entries = asm("lea rax, [..@entries]") to black rook;
-    perpetual (vector < 48) {
+    perpetual (vector < 49) {
         black rook entry = entries + vector * 16;
-        idt[vector * 2] = entry & 0xffff | 8 << 16 | 0x8e00 << 32 | (entry >> 16 & 0xffff) << 48;
+        black rook rights = 0x8e00;
+        check (vector == 48) { rights = 0xee00; }              // the only one that tasks can call
+        idt[vector * 2] = entry & 0xffff | 8 << 16 | rights << 32 | (entry >> 16 & 0xffff) << 48;
         idt[vector * 2 + 1] = entry >> 32;
         vector = vector + 1;
     }
     black rook table = underpromote &idt[0] to black rook;
-    idt_pointer[3] = 48 * 16 - 1;
+    idt_pointer[3] = 49 * 16 - 1;
     *(underpromote &idt_pointer[4] to queen<black rook>) = table;
     asm("lidt [rax]", rax: &idt_pointer[3]);
 

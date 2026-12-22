@@ -114,6 +114,46 @@ rt_halt:
 rt_resigning: db 0
 ";
 
+/// The same for a task of PwnSlopSy, with its system calls: 0 ends the task, and 1 shows text.
+const TASK_RUNTIME: &str = "
+; write rdx bytes at rsi
+rt_write:
+    test rdx, rdx
+    jz .done
+    mov rdi, rsi
+    mov rsi, rdx
+.more:
+    mov eax, 1
+    int 48 ; gives back how many it took
+    add rdi, rax
+    sub rsi, rax
+    jnz .more
+.done:
+    ret
+
+; print the message at rsi, rdx bytes long, and end
+rt_resign:
+    call rt_write
+    mov edi, 1
+    jmp rt_end
+rt_halt:
+    xor edi, edi
+rt_end:
+    xor eax, eax
+    int 48
+";
+
+/// A task's file starts with this. Then come the code and what never changes, and on pages of their own the variables.
+const TASK_HEADER: &str = "
+section .text start=0 vstart=TASK_START
+header:
+    db 'PWNYTASK'
+    dq _start
+    dq data_start - header
+    dq image_end - header
+    dq zeros_end - header
+";
+
 const PUT_CONSOLE: &str = "
 rt_put:
     push rax
@@ -283,10 +323,12 @@ bits 64
 section .text start=512 vstart=0x900000
 ";
 
-pub fn generate(module: &Module, target: Target) -> String {
+/// `programs` is how many others this one carries.
+pub fn generate(module: &Module, target: Target, programs: usize) -> String {
     let mut asm = match target {
         Target::Linux => String::from("section .text\nglobal _start\n"),
         Target::Bare => String::from(BOOT_SECTOR),
+        Target::Task => TASK_HEADER.replace("TASK_START", &format!("{:#x}", crate::TASK_START)),
     };
     asm.push_str("bits 64\ndefault rel\n");
     // The opening comes first, so a bare-metal program starts at its first byte.
@@ -298,6 +340,10 @@ pub fn generate(module: &Module, target: Target) -> String {
             asm.push_str(LINUX_RUNTIME);
             asm.push_str(PRINTING);
             asm.push_str("\nsection .rodata\n");
+        }
+        Target::Task => {
+            asm.push_str(TASK_RUNTIME);
+            asm.push_str(PRINTING);
         }
         Target::Bare => {
             asm.push_str(BARE_RUNTIME);
@@ -322,8 +368,14 @@ pub fn generate(module: &Module, target: Target) -> String {
         let _ = writeln!(asm, "    align 8, db 0\ndata_{id}:");
         write_bytes(&mut asm, bytes);
     }
+    for id in 0..programs {
+        let _ = writeln!(asm, "    align 8, db 0\nprogram_{id}: incbin \"program_{id}\"");
+    }
     if target == Target::Linux && !module.globals.is_empty() {
         asm.push_str("\nsection .data\n");
+    }
+    if target == Target::Task {
+        asm.push_str("    align 4096, db 0\ndata_start:\n");
     }
     let empty = |g: &Global| matches!(g, Global::Bytes(b) if b.iter().all(|b| *b == 0));
     for (id, global) in module.globals.iter().enumerate().filter(|(_, g)| !empty(g)) {
@@ -346,10 +398,11 @@ pub fn generate(module: &Module, target: Target) -> String {
     }
     asm.push_str(match target {
         Target::Linux => "\nsection .note.GNU-stack noalloc noexec nowrite progbits\n",
+        Target::Task => "image_end:\n",
         Target::Bare => "program_end:\n    times (512 - ($ - $$) % 512) % 512 db 0\nimage_end:\n",
     });
-    if target == Target::Bare {
-        // Not in the image: the program clears this memory when it starts.
+    if target != Target::Linux {
+        // Not in the image: a bare program clears this memory when it starts, and a task gets it empty.
         let _ = writeln!(asm, "absolute image_end\nzeros:\n{zeros}zeros_end:");
     }
     asm
@@ -459,6 +512,10 @@ impl Generator<'_> {
                 self.line(format!("lea rax, [str_{id}]"));
                 self.store(*dst);
             }
+            Inst::ProgramAddress { dst, id } => {
+                self.line(format!("lea rax, [program_{id}]"));
+                self.store(*dst);
+            }
             Inst::DataAddress { dst, id } => {
                 self.line(format!("lea rax, [data_{id}]"));
                 self.store(*dst);
@@ -545,7 +602,7 @@ impl Generator<'_> {
                 self.line("leave");
                 self.line("ret");
             }
-            Inst::Exit(_) if self.target == Target::Bare => self.line("jmp rt_halt"),
+            Inst::Exit(_) if self.target != Target::Linux => self.line("jmp rt_halt"),
             Inst::Exit(status) => {
                 self.load("rdi", *status);
                 self.line("mov eax, 60 ; exit");

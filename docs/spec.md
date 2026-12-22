@@ -14,6 +14,10 @@ their paths start at that file's folder. All files share one set of names, and o
 `opening`. Each file is used once, however often it is imported, and files may import each other.
 Imported files count as standing above the file that imports them, which matters for book values.
 
+`import "count.pwny" to COUNT;` is different: it compiles the file as a program of its own for PwnSlopSy, as with `--task`, and
+puts the result into this one. `COUNT` is then a book value of the type `queen<black pawn>`, the address of its first byte. The two
+share no names. Such a program can't carry others itself.
+
 ## Types **[works]**
 
 | Type | Meaning |
@@ -154,3 +158,10 @@ and no interrupt handlers: a CPU fault restarts the machine.
 | after that | free, as far as the PC has memory |
 
 Memory is all writable, including the program, book values and address 0.
+
+## Programs for PwnSlopSy **[works]**
+`pwnyc --task` makes a file for PwnSlopSy's `start_task`. The program runs at `0x8000000000` in memory of its own, outside the
+system's ring. `print`, `resign` and the end of `opening` are system calls (`int 48`), listed in `os/calls.pwny`. The exit status is
+ignored. The file starts with the 8 letters `PWNYTASK` and four numbers of 8 bytes: the address of the opening, and counted from the start
+of the file where the variables begin (on a page of their own), where the file ends, and where the variables that start as
+zeros end. The system only lets a program change its variables, and only run what comes before them.

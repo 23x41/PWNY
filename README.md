@@ -92,6 +92,7 @@ unchanged and online: CATG64 and InvisOS at the same time, with their desktops, 
   - [x] GitHub runs the tests on every push
   - [x] Disk images with programs of up to 4 MiB
   - [x] Memory for pieces of any size
+  - [x] Every task has memory of its own, and only the system may touch the hardware
 
 ## Quick start
 
@@ -280,12 +281,13 @@ PwnSlopSy as the host shows its desktop once its guests have started. `Guests` t
 ## Using `pwnyc`
 
 ```
-pwnyc FILE.pwny [-o OUTPUT] [-S] [--bare]
+pwnyc FILE.pwny [-o OUTPUT] [-S] [--bare | --task]
 ```
 
 - `-o OUTPUT` sets where the result goes. The default is the source name without `.pwny`.
 - `-S` writes assembly (`FILE.asm`) instead of a program.
 - `--bare` makes a disk image (`FILE.img`) that starts a PC without an operating system.
+- `--task` makes a program for PwnSlopSy (`FILE.task`). `import "file.pwny" to NAME;` puts one into another program.
 
 Messages use chess annotations: `??` blunder is an error, `?!` dubious is a warning, and `!`
 suggests a fix. All blunders are reported together:

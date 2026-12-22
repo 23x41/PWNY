@@ -1,0 +1,53 @@
+import "../system.pwny";
+
+// Tries to do harm, each time in another way. None of it may work. `start vandal 3` tries the third.
+black pawn[16] words = [0; 16];
+black rook[4] own = [0; 4];
+
+play fall_deeper(black rook depth) -> black rook { checkmate fall_deeper(depth + 1) + 1; }
+
+play put(black rook address, black rook value) { *(underpromote address to queen<black rook>) = value; }
+
+opening {
+    receive(underpromote &words[0] to black rook, 15, now() + 10);
+    black rook way = 0;
+    white rook i = 0;
+    perpetual (words[i] >= '0' && words[i] <= '9') { way = way * 10 + promote words[i] - '0' to black rook; i = i + 1; }
+    black rook start = 0x8000000000;
+    check (way == 0) { put(0x900000, 0); }                       // the system's code
+    else check (way == 1) { print_int(*(underpromote 0x900000 to queen<white rook>)); }
+    else check (way == 2) { put(0xb8000, 0x4f214f214f214f21); }  // the screen
+    else check (way == 3) { put(0x1000, 0); }                    // the page tables
+    else check (way == 4) { put(start + 40, 0x90909090); }       // its own code
+    else check (way == 5) { asm("cli"); }
+    else check (way == 6) { asm("out dx, al", rdx: 0x64, rax: 0xfe); }
+    else check (way == 7) { asm("mov cr3, rax", rax: 0); }
+    else check (way == 8) { asm("lidt [rax]", rax: &own[0]); }
+    else check (way == 9) { asm("int 32"); }                     // as if the timer had rung
+    else check (way == 10) { asm("jmp rax", rax: &own[0]); }     // variables aren't code
+    else check (way == 11) { asm("push 0x3202" "popf" "cli"); }  // allows itself ports first
+    else check (way == 12) { asm("mov ax, 16" "mov ss, ax"); }
+    else check (way == 13) { print_count(fall_deeper(0)); }
+    else check (way == 14) { call(CALL_SAY, 0x900000, 100, 0); } // the system shall read its own memory...
+    else check (way == 15) { send(~0 - 5, 100); }
+    else check (way == 16) { receive(0x900000, 100, 0); }
+    else check (way == 17) { asm("vmrun", rax: start); }
+    else check (way == 18) { asm("movaps xmm0, xmm1"); }         // vector registers may belong to a guest
+    else check (way == 19) { call(1234, 0, 0, 0); }
+    else check (way == 20) {
+        // All memory there is
+        perpetual (true) {
+            black rook more = more_memory(0x1000000);
+            check (more == 0) { resign "no more memory"; }
+            black rook at = 0;
+            perpetual (at < 0x1000000) { put(more + at, 1); at = at + 4096; }
+        }
+    }
+    else check (way == 21) { asm("jmp rax", rax: 0x800000000000); }      // an address that can't exist
+    else check (way == 22) { start = more_memory(0x100000); perpetual (true) { send(start, 0x100000); } }      // nobody reads these
+    else check (way == 23) { asm("push 0x4102" "popf" "nop" "iretq"); }
+    else { print("I know 24 ways\n"); checkmate 1; }
+    print("it worked!\n");
+}
+
+play print_count(black rook value) { print_int(underpromote value to white rook); }

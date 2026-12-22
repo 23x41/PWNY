@@ -1,0 +1,2 @@
+// Never ends and never sleeps. Everyone else still gets to play.
+opening { perpetual (true) { } }

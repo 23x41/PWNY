@@ -53,6 +53,7 @@ Please report it at `https://github.com/23x41/PWNY/issues`. The page number and 
 | 29 | December 2026 | GitHub tests every program in this manual on every push |
 | 30 | December 2026 | A program for a bare PC can have 4 MiB ({ref:bare}) |
 | 31 | December 2026 | PwnSlopSy hands out memory in pieces of any size ({ref:pwnslopsy}) |
+| 32 | December 2026 | Every task of PwnSlopSy has memory of its own, and programs can carry others inside ({ref:pwnslopsy}) |
 
 ## Type and tools
 

@@ -1,0 +1,5 @@
+// Has a mistake that Pwny finds by itself.
+opening {
+    white rook[1] zero = [0];
+    print_int(1337 / zero[0]);
+}

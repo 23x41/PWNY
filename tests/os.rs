@@ -2,7 +2,7 @@
 
 mod pc;
 
-use pc::{build, Pc, TEXT_ONLY};
+use pc::{build, Pc, IMITATED, REAL, TEXT_ONLY};
 use std::time::{Duration, Instant};
 
 const OS: &str = "os/pwnslopsy.pwny";
@@ -79,6 +79,57 @@ fn shows_what_went_wrong() {
     pc.wait("reaching for 0x100000000");
     pc.wait("play again.");
     assert!(pc.screen().starts_with("?? PwnSlopSy has been checkmated"));
+}
+
+/// Tasks only have their own memory, and only the system calls. `os/programs/vandal.pwny` says what each of these tries.
+fn stops_vandals(test: &str, cpu: &[&str]) {
+    let mut pc = Pc::start(&build(test, OS), &[TEXT_ONLY, cpu].concat());
+    pc.wait("MiB free of ");
+    pc.wait("pwny> ");
+    pc.send("start count\r");
+    pc.wait("a2 1");
+    let foreign = "this memory isn't its own";
+    let wrong = "vandal gave a wrong address";
+    for (way, says) in [
+        foreign, foreign, foreign, foreign, foreign, "not allowed", "not allowed", "not allowed", "not allowed", "not allowed",
+        foreign, "not allowed", "not allowed", "vandal ran out of its stack", wrong, wrong, wrong, "vandal is captured",
+        "vector registers aren't for tasks", "vandal made an unknown call", "no more memory", "not allowed",
+    ].iter().enumerate() {
+        pc.send(&format!("start vandal {way}\r"));
+        pc.wait(&format!("b2 {}", if way == 20 { "resigns at vandal.pwny:" } else { says }));
+        pc.wait(if way == 20 { says } else { "\n" });
+        if says.contains(' ') && !says.starts_with("vandal") && way != 20 {
+            pc.wait("b2 vandal is captured");
+        }
+    }
+    // Messages that nobody reads: it waits, and doesn't fill the memory.
+    pc.send("start vandal 22\r");
+    pc.wait("pawn to b2");
+    std::thread::sleep(Duration::from_millis(500));
+    pc.send("memory\r");
+    pc.wait("memory\n");
+    pc.wait("MiB free");
+    pc.send("capture b2\rstart vandal 23\r");
+    pc.wait("b2 vandal is captured");
+    // All of its memory came back, and everybody else is well.
+    pc.send("test\r");
+    pc.wait("20000 times a piece taken or given back");
+    pc.send("start queens\r");
+    pc.wait("eight queens can stand in 92 ways");
+    pc.wait_all("a2 7");
+    assert!(!pc.got.contains("it worked!"), "{}", pc.got);
+}
+
+#[test]
+fn stops_vandals_on_an_imitated_processor() {
+    stops_vandals("os_vandals", IMITATED);
+}
+
+#[test]
+fn stops_vandals_on_the_real_processor() {
+    if std::fs::OpenOptions::new().read(true).write(true).open("/dev/kvm").is_ok() {
+        stops_vandals("os_vandals_real", REAL);
+    }
 }
 
 /// The number before ` ms` in the line of `tasks` that has `name`.

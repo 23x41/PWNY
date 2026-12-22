@@ -88,7 +88,6 @@ play serial_waits() -> king {
 
 // `print`, `print_int` and `resign` send every letter here.
 play console(black pawn letter) {
-    check (current != SYSTEM) { task_letter(letter); checkmate; }
     serial_put(letter);
     check (serial_only) { checkmate; }
     check (letter == '\n') {

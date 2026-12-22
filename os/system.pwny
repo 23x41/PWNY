@@ -1,0 +1,17 @@
+// For programs that run as tasks: the system calls as functions. `print` and `resign` work without this.
+import "calls.pwny";
+
+play call(black rook number, black rook a, black rook b, black rook c) -> black rook {
+    checkmate asm("int 48", rax: number, rdi: a, rsi: b, rdx: c) to black rook;
+}
+
+play wait_ticks(black rook amount) { call(CALL_WAIT, amount, 0, 0); }
+play now() -> black rook { checkmate call(CALL_TICKS, 0, 0, 0); }
+play more_memory(black rook bytes) -> black rook { checkmate call(CALL_MEMORY, bytes, 0, 0); }
+play send(black rook address, black rook bytes) { call(CALL_SEND, address, bytes, 0); }
+play mail_waits() -> king { checkmate call(CALL_MAIL, 0, 0, 0) > 0; }
+
+// Waits for a message, but only until this tick. FOREVER is possible, and 0 to only take what is there.
+play receive(black rook address, black rook most, black rook until) -> black rook {
+    checkmate call(CALL_RECEIVE, address, most, until);
+}

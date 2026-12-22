@@ -65,7 +65,7 @@ other expression and is valid if no instructions are left. For arrays and pieces
 writes are carried out by the compiler, giving the bytes to store in the program.
 
 A global variable's starting value is worked out in the same way. It is then stored in `.data`, or in
-`.bss` if it's all zeros. Bare-metal programs clear that part themselves, at 9 MiB, so it takes no room in
+`.bss` if it's all zeros. Bare-metal programs clear that part themselves, right after the program, so it takes no room in
 the disk image.
 
 ## Bare metal
@@ -78,6 +78,12 @@ parts that differ from Linux:
   read. The program starts at its first byte, so the opening is generated first.
 - `BARE_RUNTIME`: printing one byte at a time through `rt_put`, and stopping the machine. It takes the
   place of `LINUX_RUNTIME`; `PRINTING` is shared.
+
+`--task` works the same with `TASK_HEADER` and `TASK_RUNTIME`, which prints and ends with system calls.
+
+For `import "file.pwny" to NAME;`, `src/source.rs` keeps the path in `Source::programs` and puts a book value in place of the import. The assembly
+includes each such program as a file, `program_0` and so on. `src/main.rs` compiles all of them at the same time and calls `nasm` for each before
+the main program.
 
 `%line` directives make `nasm` report mistakes inside `asm` at their line in the Pwny source.
 

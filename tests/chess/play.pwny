@@ -1,6 +1,10 @@
 // Runs the opponent of PwnSlopSy's chess game on Linux: puzzles, and whole games against itself with the rules of the game
 // on the desktop. The clock stands still here, so it always looks as deep as it is told to.
 import "../../os/apps.pwny";
+import "../../os/opponent.pwny";
+
+play now() -> black rook { checkmate 0; }
+play interrupted() -> king { checkmate false; }
 
 // The system asks where its memory ends, which only a program for a bare PC has. It isn't used here.
 play _ends() { asm("zeros_end:"); }
@@ -27,12 +31,11 @@ play puzzle(queen<black pawn> name, queen<black pawn> fen, white rook deepest) {
 
 // Lets it move for whoever's turn it is, in the way that the task does.
 play one_move(white rook deepest, black rook most_luck) {
-    ask_opponent();
-    working_on = asked;
-    ahead[0] = asked_position;
-    past = question_past;
+    prepare_question();
+    ahead[0] = chess_question.position;
+    past = chess_question.past;
     white rook i = 0;
-    perpetual (i <= past) { keys[i] = question_keys[i]; i = i + 1; }
+    perpetual (i <= past) { keys[i] = chess_question.keys[i]; i = i + 1; }
     check (!think(deepest, 1000, most_luck)) { resign "stopped"; }
     queen<Position> p = &game[played_count];
     check (!(found.from in p.colors[p.turn]) || kind_on(p, {found.from}) != found.kind) { resign "not its piece"; }

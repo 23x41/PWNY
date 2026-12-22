@@ -16,8 +16,10 @@ You can type in the window or in the terminal. Everything it prints appears in b
 | `interrupts.pwny` | interrupts, the crash screen and the timer |
 | `keyboard.pwny` | keys and what they mean, and the mouse |
 | `memory.pwny` | hands out memory |
-| `tasks.pwny` | tasks: turns, sleeping, starting and ending, and what they print |
-| `programs.pwny` | the programs it brings along |
+| `tasks.pwny` | tasks: turns, sleeping, starting and ending, what they print, and their system calls |
+| `protection.pwny` | memory of its own for each task |
+| `calls.pwny`, `system.pwny` | the system calls, and functions for programs that use them |
+| `programs.pwny`, `programs/` | the programs it brings along |
 | `disk.pwny` | the real IDE disks, and the packed one with all guests |
 | `vm.pwny` | what a virtual PC consists of, and running its processor |
 | `display.pwny` | graphics: the real card and the guests' |
@@ -26,7 +28,8 @@ You can type in the window or in the terminal. Everything it prints appears in b
 | `apps.pwny` | what is inside each window |
 | `guest_window.pwny` | virtual PCs in windows, and the list of them |
 | `chess.pwny` | the chess game, and drawing pieces and boards |
-| `opponent.pwny` | the computer that plays against you |
+| `opponent.pwny`, `question.pwny` | the computer that plays against you, and what it and the game tell each other |
+| `kinds.pwny` | the numbers for the kinds of pieces |
 | `rules.pwny` | the rules of chess, and `perft` to check them |
 | `pieces.pwny` | what the pieces look like, written by `pieces.py` |
 | `network.pwny` | the real network card |
@@ -41,7 +44,7 @@ You can type in the window or in the terminal. Everything it prints appears in b
 | `shell.pwny` | the prompt and its commands |
 
 ## Interrupts
-`interrupt_entries` has one short entry for each of 48 interrupts. They save all registers as a `Frame`
+`interrupt_entries` has one short entry for each of 49 interrupts. They save all registers as a `Frame`
 on the stack and call `interrupt`, which gives back the frame to go on with. The labels are of the form
 `..@name`, since any other label would break the ones the compiler makes.
 
@@ -50,7 +53,8 @@ on the stack and call `interrupt`, which gives back the frame to go on with. The
 - 32 is the timer, 1000 times a second. It counts `ticks` and ends turns.
 - 33 is the keyboard. The key's number goes into a line of waiting keys.
 
-- 47 is `pass`: a task gives up the rest of its turn.
+- 47 is `pass`: the system gives up the rest of its turn.
+- 48 is a system call. Tasks can only cause this one.
 
 The system calls `nap` when it has nothing to do. That passes the turn on, or sleeps until the next
 interrupt if nobody else wants to play.
@@ -61,14 +65,38 @@ interrupt if nobody else wants to play.
 - A turn is as many milliseconds as the piece is worth: 1, 3, 3, 5, 9, and 10 for the king.
 - The king on e1 is the system: the shell, and all virtual PCs. A virtual PC stands on the board as a queen,
   but gets its turns from the king.
-- Each task has a stack of 32 KiB. A number at its end shows if it ran over, when the task is switched.
-  All tasks share all memory, so a broken one can still damage the others.
-- `resign` in a task ends only that task. This uses the function `resigned`, see the spec.
+- `resign` in a task ends only that task.
 - What a task prints is collected line by line. The system shows finished lines above the prompt, each
   with the square it came from.
 - Code that must not be interrupted by another task raises `dont_switch` and lowers it afterwards.
 
-A new program needs a function in `programs.pwny`, a line in `show_programs`, and an entry in `start_program`.
+A new program needs a file in `programs/`, an `import` of it with a name in `programs.pwny`, and an entry in `describe` there.
+
+### Memory of their own
+A task is a program that `pwnyc --task` made. It runs in ring 3, where the processor refuses everything that concerns the hardware, and with
+page tables of its own.
+
+| Address | Use |
+|---|---|
+| below 512 GiB | the system's, the same for everybody. Tasks can't read or write it |
+| `0x8000000000` | the program: its code and book values can't be changed, and its variables can't be run |
+| `0x8040000000` | memory it asked for with `CALL_MEMORY`, up to 1008 MiB |
+| up to `0x8080000000` | its stack, up to 8 MiB |
+
+Variables that start with 0, asked memory and the stack get their pages when they are used for the first time. The last 1 MiB of the PC's memory is
+never given to tasks. A second stack of 16 KiB, which the task can't see, is for interrupts and system calls.
+
+- While a system call runs, nothing else does. One that has to wait puts the task to sleep and moves it back by one
+  instruction, so it makes the same call again when it wakes up. So no call is ever half done.
+- The system never uses an address from a task directly. `copy_for_task` looks it up in the task's page tables first. Newer processors
+  also stop the system if it did so by mistake (SMAP and SMEP).
+- Tasks and the system send each other messages: `CALL_SEND` and `CALL_RECEIVE`, and `send_mail` and `take_mail` on the system's side. Up to 16 wait
+  in each direction. `start NAME WORDS` sends the words as the first one.
+- What the system reads in a message is only a task's word. The chess game checks that the opponent's move is legal, for example.
+- While a guest has its turn, the processor keeps registers for it that a task could see or that the next interrupt needs. `put_guest_away`
+  saves them before a task goes on, and tasks can't use vector registers at all.
+
+`start vandal 0` to `start vandal 23` try to do harm in 24 ways, and the tests check that only the vandal itself suffers.
 
 ## Memory
 Every page of 4 KiB is a square, and one `board` holds 64 of them. A square on the board is a free page.

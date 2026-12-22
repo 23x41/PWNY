@@ -1,0 +1,44 @@
+// What the chess game and its opponent tell each other. The opponent is a task, so they only have messages.
+import "rules.pwny";
+
+book white rook EASY = 0;
+book white rook MEDIUM = 1;
+book white rook HARD = 2;
+
+piece Choice {
+    black pawn from;
+    black pawn to;
+    black pawn kind;
+    black pawn promotion;
+    white bishop worth;                          // a guess, to try the best ones first
+}
+
+// `past` is how many positions before this one could still be repeated. Their keys come first, and then this one's.
+piece Question {
+    black rook number;
+    Position position;
+    black rook[101] keys;
+    white rook past;
+    white rook level;
+}
+
+book black rook QUESTION_BYTES = 928;
+
+piece Answer {
+    black rook number;                           // of the question
+    Choice choice;
+}
+book black rook ANSWER_BYTES = 16;
+
+play key_of(queen<Position> p) -> black rook {
+    black rook key = underpromote p.colors[WHITE] to black rook * 0x9e3779b97f4a7c15;
+    key = (key ^ key >> 29 ^ underpromote p.colors[BLACK] to black rook) * 0xbf58476d1ce4e5b9;
+    white rook kind = 1;
+    perpetual (kind <= 5) {
+        key = (key ^ key >> 31 ^ underpromote p.kinds[kind] to black rook) * 0x94d049bb133111eb;
+        kind = kind + 1;
+    }
+    key = (key ^ key >> 30 ^ underpromote p.castling to black rook) * 0x9e3779b97f4a7c15;
+    key = (key ^ key >> 29 ^ underpromote p.passant to black rook) * 0xbf58476d1ce4e5b9;
+    checkmate key ^ key >> 32 ^ promote p.turn to black rook;
+}

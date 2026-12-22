@@ -1,6 +1,8 @@
 // A chess game in a window of the desktop, for two players at one PC or against the computer.
 import "rules.pwny";
-import "opponent.pwny";
+import "question.pwny";
+import "tasks.pwny";
+import "programs/opponent.pwny" to OPPONENT;
 import "pieces.pwny";
 import "paint.pwny";
 
@@ -101,7 +103,7 @@ play forget_choice() { chosen = {}; can_reach = {}; promotes_on = {}; }
 // The game goes on somewhere else, so the computer's answer isn't wanted any more.
 play stop_waiting() {
     thinks = false;
-    stop_asking();
+    asked = asked + 1;                           // so an answer that still comes is an old one
 }
 
 play is_computers_turn() -> king { checkmate result == GOING_ON && game[played_count].turn == computer; }
@@ -142,17 +144,44 @@ play play_move(board to, black pawn promotion) {
 
 // ---- Playing against the computer ----
 
-play ask_opponent() {
-    dont_switch = dont_switch + 1;
-    asked_position = game[played_count];
+// The opponent is a task. It gets each position as a question, with the number `asked`.
+Question chess_question = Question {
+    number: 0, position: Position { colors: [{}; 2], kinds: [{}; 7], castling: {}, passant: {}, turn: 0 }, keys: [0; 101],
+    past: 0, level: 0,
+};
+black rook asked = 0;
+white rook opponent_at = -1;                     // its square on the board of tasks
+black rook opponent_space = 0;
+
+// Somebody can capture it like any other piece, and then another task may stand there.
+play has_opponent() -> king {
+    checkmate opponent_at >= 0 && tasks[opponent_at].kind != NOBODY && tasks[opponent_at].stack == opponent_space
+        && !(underpromote opponent_at to black pawn in fallen);
+}
+
+play call_opponent() -> king {
+    check (has_opponent()) { checkmate true; }
+    opponent_at = start_task("opponent", QUEEN, OPPONENT);
+    check (opponent_at < 0) { checkmate false; }
+    opponent_space = tasks[opponent_at].stack;
+    checkmate true;
+}
+
+play send_opponent_away() {
+    check (has_opponent()) { clear_square(underpromote opponent_at to black pawn); }
+    opponent_at = -1;
+}
+
+play prepare_question() {
+    asked = asked + 1;
+    chess_question.number = asked;
+    chess_question.position = game[played_count];
     white rook at = played_count;
     perpetual (at > 0 && played_count - at < 100 && !played[at].captures && played[at].kind != PAWN) { at = at - 1; }
-    question_past = played_count - at;
+    chess_question.past = played_count - at;
     white rook i = 0;
-    perpetual (i <= question_past) { question_keys[i] = key_of(&game[at + i]); i = i + 1; }
-    question_level = level;
-    asked = asked + 1;
-    dont_switch = dont_switch - 1;
+    perpetual (i <= chess_question.past) { chess_question.keys[i] = key_of(&game[at + i]); i = i + 1; }
+    chess_question.level = level;
 }
 
 // Called again and again. True if there is something new to show.
@@ -167,14 +196,26 @@ play go_on_with_game() -> king {
     }
     check (!thinks) {
         check (!is_computers_turn()) { checkmate false; }
-        ask_opponent();
-        thinks = true;
+        prepare_question();
+        thinks = send_mail(underpromote opponent_at to black pawn, underpromote &chess_question to black rook, QUESTION_BYTES);
         checkmate true;
     }
-    check (answered != asked) { checkmate false; }
+    Answer answer = Answer { number: 0, choice: Choice { from: 0, to: 0, kind: 0, promotion: 0, worth: 0 } };
+    black rook bytes = take_mail(underpromote opponent_at to black pawn, underpromote &answer to black rook, ANSWER_BYTES);
+    check (bytes != ANSWER_BYTES || answer.number != asked) { checkmate false; }
     thinks = false;
-    chosen = {answer.from};
-    play_move({answer.to}, answer.promotion);
+    // A task's word isn't enough: the move has to be a legal one.
+    queen<Position> p = &game[played_count];
+    queen<Choice> choice = &answer.choice;
+    king fits = choice.from < 64 && choice.to < 64 && choice.kind >= PAWN && choice.kind <= KING;
+    check (fits) { fits = {choice.from} & p.kinds[choice.kind] & p.colors[p.turn] != {}; }
+    check (fits) { fits = choice.to in legal_targets(p, {choice.from}, choice.kind); }
+    check (fits && choice.kind == PAWN && choice.to in LAST_RANKS) {
+        fits = choice.promotion >= KNIGHT && choice.promotion <= QUEEN;
+    } else { choice.promotion = 0; }
+    check (!fits) { send_opponent_away(); checkmate true; }
+    chosen = {choice.from};
+    play_move({choice.to}, choice.promotion);
     checkmate true;
 }
 

@@ -1,0 +1,8 @@
+// The kinds of pieces, for tasks and for chess.
+book black pawn NOBODY = 0;
+book black pawn PAWN = 1;
+book black pawn KNIGHT = 2;
+book black pawn BISHOP = 3;
+book black pawn ROOK = 4;
+book black pawn QUEEN = 5;
+book black pawn KING = 6;

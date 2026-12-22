@@ -1,0 +1,24 @@
+play is_prime(white rook n) -> king {
+    white rook d = 3;
+    perpetual (d * d <= n) {
+        check (n % d == 0) { checkmate false; }
+        d = d + 2;
+    }
+    checkmate n % 2 == 1 && n > 1 || n == 2;
+}
+
+// Counts primes, which takes a while.
+opening {
+    white rook found = 0;
+    white rook n = 0;
+    perpetual (n < 1000000) {
+        check (is_prime(n)) { found = found + 1; }
+        n = n + 1;
+        check (n % 250000 == 0) {
+            print_int(found);
+            print(" primes below ");
+            print_int(n);
+            print("\n");
+        }
+    }
+}

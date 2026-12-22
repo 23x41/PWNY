@@ -1,0 +1,2 @@
+// Has a mistake that only the processor finds, since nothing checks a `queen`.
+opening { print_int(*(underpromote 0x4000000000 to queen<white rook>)); }

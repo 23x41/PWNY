@@ -8,6 +8,8 @@ pub enum Tok {
     Int(u64),
     Str(Vec<u8>),
     Letter(u8),
+    /// Another program, by its index in `Source::programs`. Only `source.rs` makes these.
+    Program(usize),
     Punct(&'static str),
     Eof,
 }
@@ -19,6 +21,7 @@ impl Tok {
             Tok::Int(value) => format!("`{value}`"),
             Tok::Str(_) => "a string".into(),
             Tok::Letter(_) => "a letter".into(),
+            Tok::Program(_) => "a program".into(),
             Tok::Punct(text) => format!("`{text}`"),
             Tok::Eof => "the end of the file".into(),
         }
