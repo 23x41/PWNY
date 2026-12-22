@@ -1,0 +1,486 @@
+// Starts virtual PCs, gives each its turns on the processor, and shows the one that was chosen.
+import "bios.pwny";
+
+book black rook EXIT_INTERRUPT = 0x60;
+book black rook EXIT_WINDOW = 0x64;
+book black rook EXIT_CPUID = 0x72;
+book black rook EXIT_INVD = 0x76;
+book black rook EXIT_HLT = 0x78;
+book black rook EXIT_PORT = 0x7b;
+book black rook EXIT_MSR = 0x7c;
+book black rook EXIT_SHUTDOWN = 0x7f;
+book black rook EXIT_BIOS = 0x81;
+book black rook EXIT_MEMORY = 0x400;
+
+book black rook TURN = 4;                // ticks
+book black rook PICTURE = 20;            // ticks between two looks at a guest's screen
+
+play is_on(queen<Vm> vm) -> king { checkmate vm.state == RUNNING || vm.state == SLEEPING; }
+
+// ---- What stops a guest ----
+
+play end(queen<Vm> vm, queen<black pawn> why) {
+    finish_line(vm);
+    vm.state = ENDED;
+    say(vm);
+    print(why);
+    print(" at ");
+    print_hex(get64(vm.vmcb + RIP));
+    print(", stop number ");
+    print_count(vm.stops);
+    print("\n");
+}
+
+// `ins` and `outs`: ports to or from memory, many times.
+play handle_row(queen<Vm> vm, black rook info) {
+    king reads = info & 1 != 0;
+    black rook size = info >> 4 & 7;
+    black rook port = info >> 16 & 0xffff;
+    black rook mask = 0xffff;                              // how much of the registers counts
+    check (info & 0x100 != 0) { mask = 0xffffffff; }
+    check (info & 0x200 != 0) { mask = ~0; }
+    white rook pointer = RSI;
+    black rook segment = ES + (info >> 10 & 7) * 16;
+    check (reads) { pointer = RDI; segment = ES; }
+    black rook base = get64(vm.vmcb + segment + 8);
+    // In 64-bit mode, only fs and gs have a start that counts.
+    check (mask == ~0 && segment < 0x440) { base = 0; }
+    black rook left = 1;
+    check (info & 8 != 0) { left = vm.registers[RCX] & mask; }
+    black rook at = vm.registers[pointer] & mask;
+    king down = get64(vm.vmcb + RFLAGS) & 0x400 != 0;
+    // Not endlessly many at once, so that the others get their turns.
+    black rook most = 4096;
+    black rook page = 1;                                   // the last page used, and where it is
+    black rook place = 0;
+    perpetual (left > 0 && most > 0) {
+        black rook value = 0;
+        check (reads) { value = port_read(vm, port, size); }
+        black rook i = 0;
+        perpetual (i < size) {
+            black rook address = base + (at + i & mask);
+            check (address & ~4095 != page) {
+                page = address & ~4095;
+                place = real_address(vm, page);
+                check (place == 0) { end(vm, "used a port with memory that isn't there"); checkmate; }
+            }
+            check (reads) {
+                set8(place + (address & 4095), value >> i * 8);
+            } else {
+                value = value | get8(place + (address & 4095)) << i * 8;
+            }
+            i = i + 1;
+        }
+        check (!reads) { port_write(vm, port, size, value); }
+        check (down) { at = at - size & mask; } else { at = at + size & mask; }
+        left = left - 1;
+        most = most - 1;
+    }
+    black rook keep = ~mask;
+    check (mask == 0xffffffff) { keep = 0; }
+    vm.registers[pointer] = vm.registers[pointer] & keep | at;
+    check (info & 8 != 0) { vm.registers[RCX] = vm.registers[RCX] & keep | left; }
+    check (left == 0) { set64(vm.vmcb + RIP, get64(vm.vmcb + INFO_2)); }
+}
+
+play handle_port(queen<Vm> vm) {
+    black rook info = get64(vm.vmcb + INFO);
+    check (info & 4 != 0) { handle_row(vm, info); checkmate; }
+    black rook size = info >> 4 & 7;
+    black rook port = info >> 16 & 0xffff;
+    black rook mask = (1 << size * 8) - 1;
+    black rook rax = get64(vm.vmcb + RAX);
+    king reads = info & 1 != 0;
+    check (reads) {
+        rax = rax & ~mask | port_read(vm, port, size) & mask;
+        check (size == 4) { rax = rax & mask; }
+        set64(vm.vmcb + RAX, rax);
+    } else {
+        port_write(vm, port, size, rax & mask);
+    }
+    set64(vm.vmcb + RIP, get64(vm.vmcb + INFO_2));
+    check (log) {
+        say(vm);
+        check (reads) { print("in "); } else { print("out "); }
+        print_hex(port);
+        print(", ");
+        print_hex(rax & mask);
+        print("\n");
+    }
+}
+
+// The guest asks what its processor can do. It has everything the real one has, except what would
+// need more help from us.
+play handle_cpuid(queen<Vm> vm) {
+    black bishop[4] answer = [0; 4];
+    black rook leaf = get64(vm.vmcb + RAX) & 0xffffffff;
+    asm("cpuid"
+        "mov [rdi], eax"
+        "mov [rdi + 4], ebx"
+        "mov [rdi + 8], ecx"
+        "mov [rdi + 12], edx", rax: leaf, rcx: vm.registers[RCX], rdi: &answer[0]);
+    check (leaf == 1) {
+        // monitor, fma, x2apic, xsave, osxsave, avx, f16c, and that this is a virtual PC
+        answer[2] = answer[2] & ~(1 << 3 | 1 << 12 | 1 << 21 | 1 << 26 | 1 << 27 | 1 << 28 | 1 << 29 | 1 << 31);
+        // the local interrupt controller, memory types, machine checks
+        answer[3] = answer[3] & ~(1 << 7 | 1 << 9 | 1 << 12 | 1 << 14);
+    } else check (leaf == 7) {
+        answer = [0, answer[1] & ~(1 << 5 | 1 << 16 | 1 << 17 | 1 << 28 | 1 << 30 | 1 << 31), 0, 0];
+    } else check (leaf == 0xd || leaf == 0x8000000a || leaf >= 0x40000000 && leaf < 0x80000000) {
+        answer = [0; 4];
+    } else check (leaf == 0x80000001) {
+        answer[2] = answer[2] & ~(1 << 2 | 1 << 11 | 1 << 15 | 1 << 16);
+    }
+    set64(vm.vmcb + RAX, promote answer[0] to black rook);
+    vm.registers[RBX] = promote answer[1] to black rook;
+    vm.registers[RCX] = promote answer[2] to black rook;
+    vm.registers[RDX] = promote answer[3] to black rook;
+    skip(vm, 2);
+}
+
+play handle_msr(queen<Vm> vm) {
+    king writes = get64(vm.vmcb + INFO) == 1;
+    black rook number = vm.registers[RCX] & 0xffffffff;
+    black rook value = vm.registers[RDX] << 32 | get64(vm.vmcb + RAX) & 0xffffffff;
+    check (log) {
+        say(vm);
+        check (writes) { print("wrmsr "); } else { print("rdmsr "); }
+        print_hex(number);
+        print("\n");
+    }
+    check (writes) {
+        check (number == promote EFER to black rook) {
+            black rook efer = get64(vm.vmcb + VM_EFER);
+            king paging = get64(vm.vmcb + CR0) & 1 << 31 != 0;
+            check (value & ~0xd01 != 0 || paging && (value ^ efer) & 0x100 != 0) {
+                refuse(vm, NOT_ALLOWED);
+                checkmate;
+            }
+            set64(vm.vmcb + VM_EFER, value & ~0x400 | efer & 0x400 | SVME);
+        } else check (number == 0x277) {
+            set64(vm.vmcb + VM_PAT, value);
+        } else check (number != 0x10 && number != 0x1b && number != 0x8b) {
+            refuse(vm, NOT_ALLOWED);
+            checkmate;
+        }
+        skip(vm, 2);
+        checkmate;
+    }
+    check (number == promote EFER to black rook) {
+        value = get64(vm.vmcb + VM_EFER) & ~SVME;
+    } else check (number == 0x277) {
+        value = get64(vm.vmcb + VM_PAT);
+    } else check (number == 0x10) {
+        value = cycles();
+    } else check (number == 0x1b || number == 0x8b || number == 0xfe) {
+        value = 0;
+    } else {
+        refuse(vm, NOT_ALLOWED);
+        checkmate;
+    }
+    set64(vm.vmcb + RAX, value & 0xffffffff);
+    vm.registers[RDX] = value >> 32;
+    skip(vm, 2);
+}
+
+play handle(queen<Vm> vm) {
+    black rook reason = get64(vm.vmcb + REASON);
+    check (reason == EXIT_INTERRUPT) {
+        // It was for us, and has been handled already.
+    } else check (reason == EXIT_WINDOW) {
+        // The guest can take an interrupt now: `prepare` will see that.
+    } else check (reason == EXIT_PORT) {
+        handle_port(vm);
+    } else check (reason == EXIT_CPUID) {
+        handle_cpuid(vm);
+    } else check (reason == EXIT_HLT) {
+        skip(vm, 1);
+        check (get64(vm.vmcb + RFLAGS) & 0x200 == 0) { end(vm, "halted for good"); checkmate; }
+        vm.state = SLEEPING;
+    } else check (reason == EXIT_MSR) {
+        handle_msr(vm);
+    } else check (reason == EXIT_INVD) {
+        skip(vm, 2);
+    } else check (reason == EXIT_BIOS && get64(vm.vmcb + CR0) & 1 == 0
+        && get64(vm.vmcb + CS + 8) == BIOS && get64(vm.vmcb + RIP) < 1024) {
+        bios_call(vm, get64(vm.vmcb + RIP) / 4);
+        skip(vm, 3);
+    } else check (reason == EXIT_SHUTDOWN) {
+        end(vm, "crashed");
+    } else check (reason == EXIT_MEMORY) {
+        say(vm);
+        print("reached for ");
+        print_hex(get64(vm.vmcb + INFO_2));
+        print("\n");
+        end(vm, "left its memory");
+    } else check (reason == 0x7a || reason >= 0x80 && reason <= 0x8d) {
+        refuse(vm, UNKNOWN_INSTRUCTION);
+    } else {
+        say(vm);
+        print("exit ");
+        print_hex(reason);
+        print("\n");
+        end(vm, "can't run");
+    }
+}
+
+// Decides which interrupt the guest gets as it goes on.
+play prepare(queen<Vm> vm) {
+    black rook vmcb = vm.vmcb;
+    set32(vmcb + INTERRUPTS, 1 << 24);
+    set32(vmcb + STOPS, get32(vmcb + STOPS) & ~(1 << 4));
+    set64(vmcb + EVENT, vm.event);
+    king full = vm.event != 0;
+    vm.event = 0;
+    check (!interrupt_waits(vm)) { checkmate; }
+    check (!full && get64(vmcb + RFLAGS) & 0x200 != 0 && get64(vmcb + SHADOW) & 1 == 0) {
+        set64(vmcb + EVENT, take_interrupt(vm) | 1 << 31);
+        checkmate;
+    }
+    // Not now. Stop as soon as it can take one.
+    set32(vmcb + INTERRUPTS, 1 << 24 | 1 << 20 | 15 << 16 | 1 << 8);
+    set32(vmcb + STOPS, get32(vmcb + STOPS) | 1 << 4);
+}
+
+// Lets a guest run for one turn. False if it had nothing to do.
+play take_turn(queen<Vm> vm) -> king {
+    black rook start = ticks;
+    king worked = false;
+    white rook who = underpromote vm.number to white rook;
+    perpetual (is_on(vm) && ticks - start < TURN) {
+        update_timer(vm);
+        check (key_waits(who) && !answer_waits(vm) && vm.settings & 0x10 == 0) {
+            answer(vm, promote take_key(who) to black rook, 0);
+        }
+        check (vm.state == SLEEPING) {
+            check (!interrupt_waits(vm)) { draw; }
+            vm.state = RUNNING;
+        }
+        worked = true;
+        prepare(vm);
+        enter(vm);
+        // An interrupt that was cut off by this stop has to come again.
+        black rook cut_off = get64(vm.vmcb + CUT_OFF);
+        check (cut_off & 1 << 31 != 0) { vm.event = cut_off; }
+        handle(vm);
+    }
+    check (vm.state == RESTARTING) { power_on(vm); worked = true; }
+    check (vm.length > 0 && ticks - vm.last_letter > 100) { finish_line(vm); }
+    checkmate worked;
+}
+
+// ---- Starting and ending ----
+
+// Starts the guest again when its current stop has been handled.
+play start_again(queen<Vm> vm) { vm.state = RESTARTING; }
+
+// Everything as it is when a PC is switched on. Its memory stays.
+play power_on(queen<Vm> vm) {
+    finish_line(vm);
+    reset_processor(vm);
+    vm.master = Pic { waiting: 0, blocked: 0, busy: 0, base: 8, step: 0, show_busy: 0 };
+    vm.slave = Pic { waiting: 0, blocked: 0xff, busy: 0, base: 0x70, step: 0, show_busy: 0 };
+    vm.timers = [Timer {
+        reload: 0, start: beats(), access: 3, write_high: 0, read_high: 0, latched: 0, low: 0,
+    }; 3];
+    vm.next_ring = beats() + 0x10000;
+    vm.speaker = 0;
+    vm.a20 = 2;
+    vm.pci = 0;
+    vm.settings = 0x65;
+    vm.command = 0;
+    vm.device_command = 0;
+    vm.first_answer = 0;
+    vm.last_answer = 0;
+    vm.mouse_on = 0;
+    vm.serial = [0; 8];
+    vm.first_typed = 0;
+    vm.last_typed = 0;
+    vm.crt = [0; 32];
+    vm.crt[10] = 14;
+    vm.crt[11] = 15;
+    vm.channels[0].control = 0;
+    vm.channels[1].control = 0;
+    reset_channel(&vm.channels[0]);
+    reset_channel(&vm.channels[1]);
+    start_bios(vm);
+    check (!disk_read(vm.drives[0].start, 1, vm.memory + 0x7c00) || get16(vm.memory + 0x7dfe) != 0xaa55) {
+        end(vm, "has no disk to start from");
+        checkmate;
+    }
+    vm.state = RUNNING;
+}
+
+play allow_msr(black rook place) {
+    black rook at = msr_map + place / 4;
+    set8(at, get8(at) & ~(3 << place % 4 * 2));
+}
+
+// Starts the virtual PC with this name from the packed disk. Gives back its number, or 0.
+play start_guest(queen<black pawn> name) -> white rook {
+    white rook i = 0;
+    white rook found = -1;
+    perpetual (i < 2) {
+        check (vms[i].state != OFF && same(&vms[i].name[0], name)) {
+            check (is_on(&vms[i])) { print("it is running already\n"); checkmate i + 1; }
+            capture_guest(&vms[i]);
+        }
+        i = i + 1;
+    }
+    i = 0;
+    perpetual (i < 2) {
+        check (vms[i].state == OFF && found < 0) { found = i; }
+        i = i + 1;
+    }
+    check (found < 0) { print("there is only room for two, `capture` one first\n"); checkmate 0; }
+    queen<Vm> vm = &vms[found];
+    vm.drives = [Drive { start: 0, sectors: 0 }; 4];
+    black rook memory = 0;
+    i = 0;
+    perpetual (have_disk && i < underpromote table.count to white rook) {
+        queen<Entry> entry = &table.entries[i];
+        check (same(&entry.name[0], name) && entry.unit < 4) {
+            vm.drives[entry.unit] = Drive {
+                start: promote entry.start to black rook, sectors: promote entry.sectors to black rook,
+            };
+            vm.name = entry.name;
+            memory = promote entry.memory to black rook;
+        }
+        i = i + 1;
+    }
+    check (memory < 32 || memory > 3072 || vm.drives[0].sectors == 0) {
+        print("no virtual PC with this name, try `guests`\n");
+        checkmate 0;
+    }
+    check (!start_amd_v()) {
+        print("this processor has no AMD-V, or it is turned off\n");
+        checkmate 0;
+    }
+    // The registers that belong to a guest alone don't have to stop it.
+    allow_msr(0x174); allow_msr(0x175); allow_msr(0x176);
+    allow_msr(0x2081); allow_msr(0x2082); allow_msr(0x2083); allow_msr(0x2084);
+    allow_msr(0x2100); allow_msr(0x2101); allow_msr(0x2102);
+    check (vm.vmcb == 0) {
+        vm.vmcb = take_page();
+        vm.vectors = take_page();
+        vm.nested = take_row(6);
+    }
+    vm.number = underpromote found to black rook + 1;
+    vm.size = memory / 2 * 0x200000;
+    vm.memory = take_big_pages(vm.size / BIG_PAGE);
+    check (vm.memory == 0) { print("not enough memory for it\n"); checkmate 0; }
+    vm.stops = 0;
+    vm.length = 0;
+    fill(vm.nested, 6 * PAGE, 0);
+    map_memory(vm);
+    power_on(vm);
+    checkmate found + 1;
+}
+
+// Ends a guest and takes its memory back.
+play capture_guest(queen<Vm> vm) {
+    check (vm.state == OFF) { checkmate; }
+    finish_line(vm);
+    check (loaded == vm.number) { loaded = 0; }
+    give_big_pages(vm.memory, vm.size / BIG_PAGE);
+    vm.state = OFF;
+    check (focus == underpromote vm.number to white rook) { wanted_focus = 0; }
+}
+
+play guest_named(queen<black pawn> name) -> queen<Vm> {
+    white rook i = 0;
+    perpetual (i < 2) {
+        check (vms[i].state != OFF && same(&vms[i].name[0], name)) { checkmate &vms[i]; }
+        i = i + 1;
+    }
+    checkmate underpromote 0 to queen<Vm>;
+}
+
+play show_guests() {
+    check (!have_disk) { print("no packed disk found, see os/pack.py\n"); checkmate; }
+    black rook i = 0;
+    perpetual (i < table.count) {
+        queen<Entry> entry = &table.entries[i];
+        i = i + 1;
+        check (entry.unit != 0) { tempo; }
+        print(&entry.name[0]);
+        print(", ");
+        print_count(promote entry.memory to black rook);
+        print(" MiB: ");
+        queen<Vm> vm = guest_named(&entry.name[0]);
+        check (underpromote vm to black rook == 0) { print("off\n"); tempo; }
+        check (is_on(vm)) { print("running, "); } else { print("ended, "); }
+        print_count(vm.stops);
+        print(" stops, on Alt+F");
+        print_count(vm.number + 1);
+        print("\n");
+    }
+}
+
+// ---- The screen ----
+
+black knight[2000] shown = [0; 2000];      // what the real screen has now
+black rook last_picture = 0;
+black rook shown_cursor = 0;
+
+// Copies what changed on the guest's screen. Writing to the real one is slow.
+play show_guest(queen<Vm> vm) {
+    queen<black knight> from = underpromote vm.memory + 0xb8000 to queen<black knight>;
+    queen<black knight> real = underpromote 0xb8000 to queen<black knight>;
+    white rook i = 0;
+    perpetual (i < 2000) {
+        check (from[i] != shown[i]) { shown[i] = from[i]; real[i] = from[i]; }
+        i = i + 1;
+    }
+    black rook cursor = promote vm.crt[10] to black rook << 16 | promote vm.crt[14] to black rook << 8
+        | promote vm.crt[15] to black rook;
+    check (cursor != shown_cursor) {
+        shown_cursor = cursor;
+        send8(0x3d4, 10); send8(0x3d5, vm.crt[10]);
+        send8(0x3d4, 14); send8(0x3d5, vm.crt[14]);
+        send8(0x3d4, 15); send8(0x3d5, vm.crt[15]);
+    }
+}
+
+// Gives the screen and the keyboard to whoever was chosen with Alt and F1, F2 or F3.
+play update_focus() {
+    white rook wanted = wanted_focus;
+    check (wanted == focus) { checkmate; }
+    check (wanted > 0 && vms[wanted - 1].state == OFF) { wanted_focus = focus; checkmate; }
+    add_key(focus, 0xb8);                    // it doesn't see that Alt comes up again
+    focus = wanted;
+    check (focus == 0) { show_own_screen(); checkmate; }
+    hide_own_screen();
+    // Everything has to be drawn.
+    white rook i = 0;
+    perpetual (i < 2000) {
+        shown[i] = 0;
+        SCREEN[i] = Cell { letter: 0, color: 0 };
+        i = i + 1;
+    }
+    shown_cursor = ~0;
+    last_picture = 0;
+}
+
+// Gives every guest a turn, and sleeps if none had anything to do.
+play idle() {
+    update_focus();
+    check (focus > 0) {
+        queen<Vm> vm = &vms[focus - 1];
+        check (ticks - last_picture >= PICTURE) { last_picture = ticks; show_guest(vm); }
+        // What comes from the serial port is typed for the guest. Ctrl+] leads back to us.
+        perpetual (receive8(0x3fd) & 1 != 0) {
+            black pawn letter = receive8(0x3f8);
+            check (letter == 29) { wanted_focus = 0; draw; }
+            black rook next = (vm.last_typed + 1) % 256;
+            check (next != vm.first_typed) { vm.typed[vm.last_typed] = letter; vm.last_typed = next; }
+        }
+    }
+    king worked = false;
+    white rook i = 0;
+    perpetual (i < 2) {
+        check (vms[i].state != OFF && take_turn(&vms[i])) { worked = true; }
+        i = i + 1;
+    }
+    check (!worked) { nap(); }
+}

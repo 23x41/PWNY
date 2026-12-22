@@ -1,23 +1,15 @@
 // The line to type on.
 import "interrupts.pwny";
 import "memory.pwny";
+import "guests.pwny";
 
 book white rook LONGEST = 77;
 black pawn[80] line = [0; 80];
 white rook length = 0;
 
-play same(queen<black pawn> a, queen<black pawn> b) -> king {
-    white rook i = 0;
-    perpetual (a[i] == b[i]) {
-        check (a[i] == 0) { checkmate true; }
-        i = i + 1;
-    }
-    checkmate false;
-}
-
 // The next letter from the keyboard or the serial port, or 0 if there is none.
 play next_letter() -> black pawn {
-    check (receive8(0x3fd) & 1 != 0) {
+    check (focus == 0 && receive8(0x3fd) & 1 != 0) {
         black pawn letter = receive8(0x3f8);
         check (letter == 13) { checkmate '\n'; }
         check (letter == 127) { checkmate BACKSPACE; }
@@ -31,7 +23,7 @@ play read_line() {
     length = 0;
     perpetual (true) {
         black pawn letter = next_letter();
-        check (letter == 0) { nap(); tempo; }
+        check (letter == 0) { idle(); tempo; }
         check (letter == '\n') { draw; }
         check (letter == BACKSPACE) {
             check (length > 0) {
@@ -92,6 +84,11 @@ play do_command() {
         print("time      since the start\n");
         print("clear     empty the screen\n");
         print("test      try out the memory\n");
+        print("guests    the virtual PCs on the packed disk\n");
+        print("start     start one: start NAME\n");
+        print("show      show its screen: show NAME, and Alt+F1 leads back\n");
+        print("capture   end one: capture NAME\n");
+        print("log       print everything they ask of us, or stop that\n");
         print("crash     see the crash screen\n");
         print("restart   start the PC again\n");
     } else check (same(text, "memory")) {
@@ -105,6 +102,21 @@ play do_command() {
         test_memory();
     } else check (same(text, "crash")) {
         print_count(*(underpromote 0x100000000 to queen<black rook>));
+    } else check (same(text, "guests")) {
+        show_guests();
+    } else check (same(text, "log")) {
+        log = !log;
+    } else check (begins(text, "start ")) {
+        white rook number = start_guest(&line[6]);
+        check (number > 0) { wanted_focus = number; }
+    } else check (begins(text, "show ")) {
+        queen<Vm> vm = guest_named(&line[5]);
+        check (underpromote vm to black rook == 0) { print("it isn't running\n"); checkmate; }
+        wanted_focus = underpromote vm.number to white rook;
+    } else check (begins(text, "capture ")) {
+        queen<Vm> vm = guest_named(&line[8]);
+        check (underpromote vm to black rook == 0) { print("it isn't running\n"); checkmate; }
+        capture_guest(vm);
     } else check (same(text, "restart")) {
         restart();
     } else {

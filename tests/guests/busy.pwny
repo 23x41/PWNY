@@ -1,0 +1,6 @@
+// A guest that never rests and doesn't let itself be interrupted.
+opening {
+    print("busy\n");
+    asm("cli");
+    perpetual (true) { }
+}

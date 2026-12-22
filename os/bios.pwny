@@ -1,0 +1,256 @@
+// The BIOS of a virtual PC. Every interrupt of 16-bit mode leads to a `vmmcall`, which stops the guest,
+// and the work is done here.
+import "devices.pwny";
+
+book black rook BIOS = 0xf0000;
+book black rook LOW_MEMORY = 0x9f000;        // below this, all memory is the guest's
+
+play set_register(queen<Vm> vm, white rook which, black rook value, black rook mask) {
+    vm.registers[which] = vm.registers[which] & ~mask | value & mask;
+}
+
+play set_rax(queen<Vm> vm, black rook value, black rook mask) {
+    set64(vm.vmcb + RAX, get64(vm.vmcb + RAX) & ~mask | value & mask);
+}
+
+// The carry flag that the guest sees after the call: on for a failure.
+play set_carry(queen<Vm> vm, king on) {
+    black rook place = get64(vm.vmcb + SS + 8) + (get64(vm.vmcb + RSP) + 4 & 0xffff);
+    check (place + 2 > vm.size) { checkmate; }
+    black rook flags = vm.memory + place;
+    check (on) { set16(flags, get16(flags) | 1); } else { set16(flags, get16(flags) & ~1); }
+}
+
+play disk_result(queen<Vm> vm, king good) {
+    set_carry(vm, !good);
+    check (good) { set_rax(vm, 0, 0xff00); } else { set_rax(vm, 0x0400, 0xff00); }
+}
+
+// Moves sectors between a guest's disk and its memory.
+play bios_disk(queen<Vm> vm, king writes, black rook sector, black rook amount, black rook address) -> king {
+    black rook number = vm.registers[RDX] & 0x7f;
+    check (number >= 4 || vm.registers[RDX] & 0x80 == 0) { checkmate false; }
+    black rook start = vm.drives[number].start;
+    black rook sectors = vm.drives[number].sectors;
+    check (sector >= sectors || amount > sectors - sector) { checkmate false; }
+    check (address >= vm.size || amount * SECTOR > vm.size - address) { checkmate false; }
+    black rook done = 0;
+    perpetual (done < amount) {
+        black rook now = amount - done;
+        check (now > 128) { now = 128; }
+        check (!disk_move(writes, start + sector + done, now, vm.memory + address + done * SECTOR)) {
+            checkmate false;
+        }
+        done = done + now;
+    }
+    checkmate true;
+}
+
+play bios_disk_call(queen<Vm> vm) {
+    black rook call = get64(vm.vmcb + RAX) >> 8 & 0xff;
+    black rook number = vm.registers[RDX] & 0x7f;
+    black rook sectors = 0;
+    check (vm.registers[RDX] & 0x80 != 0 && number < 4) { sectors = vm.drives[number].sectors; }
+    check (sectors == 0) { set_rax(vm, 0x0100, 0xff00); set_carry(vm, true); checkmate; }
+    black rook packet = get64(vm.vmcb + DS + 8) + (vm.registers[RSI] & 0xffff);
+    check (call == 0 || call == 1) {
+        disk_result(vm, true);
+    } else check (call == 2 || call == 3) {
+        black rook cx = vm.registers[RCX];
+        black rook track = cx >> 8 & 0xff | (cx & 0xc0) << 2;
+        black rook head = vm.registers[RDX] >> 8 & 0xff;
+        black rook sector = (track * 16 + head) * 63 + (cx & 63) - 1;
+        black rook to_address = get64(vm.vmcb + ES + 8) + (vm.registers[RBX] & 0xffff);
+        disk_result(vm, bios_disk(vm, call == 3, sector, get64(vm.vmcb + RAX) & 0xff, to_address));
+    } else check (call == 8) {
+        black rook tracks = sectors / 1008;
+        check (tracks > 1024) { tracks = 1024; }
+        check (tracks == 0) { tracks = 1; }
+        black rook last = tracks - 1;
+        set_register(vm, RCX, (last & 0xff) << 8 | last >> 2 & 0xc0 | 63, 0xffff);
+        set_register(vm, RDX, 15 << 8 | 1, 0xffff);
+        disk_result(vm, true);
+    } else check (call == 0x15) {
+        set_register(vm, RCX, sectors >> 16, 0xffff);
+        set_register(vm, RDX, sectors, 0xffff);
+        disk_result(vm, true);
+        set_rax(vm, 0x0300, 0xff00);
+    } else check (call == 0x41) {
+        set_register(vm, RBX, 0xaa55, 0xffff);
+        set_register(vm, RCX, 1, 0xffff);
+        disk_result(vm, true);
+        set_rax(vm, 0x2100, 0xff00);
+    } else check ((call == 0x42 || call == 0x43) && packet + 16 <= vm.size) {
+        black rook at = vm.memory + packet;
+        black rook to_address = get16(at + 6) * 16 + get16(at + 4);
+        disk_result(vm, bios_disk(vm, call == 0x43, get64(at + 8), get16(at + 2), to_address));
+    } else check (call == 0x48 && packet + 26 <= vm.size) {
+        black rook at = vm.memory + packet;
+        set16(at, 26);
+        set16(at + 2, 0);
+        set32(at + 4, sectors / 1008);
+        set32(at + 8, 16);
+        set32(at + 12, 63);
+        set64(at + 16, sectors);
+        set16(at + 24, SECTOR);
+        disk_result(vm, true);
+    } else {
+        disk_result(vm, false);
+    }
+}
+
+// Which memory there is: 20 bytes for each part, and rbx says which one comes next.
+play bios_memory_map(queen<Vm> vm) {
+    black rook which = vm.registers[RBX] & 0xffffffff;
+    black rook at = get64(vm.vmcb + ES + 8) + (vm.registers[RDI] & 0xffff);
+    check (which > 2 || at + 20 > vm.size) { set_carry(vm, true); checkmate; }
+    black rook start = 0;
+    black rook bytes = LOW_MEMORY;
+    black rook kind = 1;                     // 1 is free to use, 2 is not
+    check (which == 1) { start = LOW_MEMORY; bytes = 0x100000 - LOW_MEMORY; kind = 2; }
+    check (which == 2) { start = 0x100000; bytes = vm.size - 0x100000; }
+    set64(vm.memory + at, start);
+    set64(vm.memory + at + 8, bytes);
+    set32(vm.memory + at + 16, kind);
+    set64(vm.vmcb + RAX, 0x534d4150);        // "SMAP"
+    vm.registers[RCX] = 20;
+    vm.registers[RBX] = (which + 1) % 3;
+    set_carry(vm, false);
+}
+
+play bios_system_call(queen<Vm> vm) {
+    black rook ax = get64(vm.vmcb + RAX) & 0xffff;
+    black rook above = (vm.size - 0x1000000) >> 16;
+    check (ax == 0xe820) {
+        bios_memory_map(vm);
+    } else check (ax == 0xe801) {
+        set_rax(vm, 0x3c00, 0xffff);
+        set_register(vm, RCX, 0x3c00, 0xffff);
+        set_register(vm, RBX, above, 0xffff);
+        set_register(vm, RDX, above, 0xffff);
+        set_carry(vm, false);
+    } else check (ax >> 8 == 0x88) {
+        set_rax(vm, 0xfc00, 0xffff);
+        set_carry(vm, false);
+    } else check (ax == 0x2400 || ax == 0x2401) {
+        set_rax(vm, 0, 0xff00);              // all address lines are always on
+        set_carry(vm, false);
+    } else {
+        set_rax(vm, 0x8600, 0xff00);
+        set_carry(vm, true);
+    }
+}
+
+play clear_guest_screen(queen<Vm> vm) {
+    black rook i = 0;
+    perpetual (i < 4000) { set16(vm.memory + 0xb8000 + i, 0x0720); i = i + 2; }
+    vm.crt[14] = 0;
+    vm.crt[15] = 0;
+}
+
+play bios_letter(queen<Vm> vm, black rook letter) {
+    black rook place = promote vm.crt[14] to black rook << 8 | promote vm.crt[15] to black rook;
+    black rook screen = vm.memory + 0xb8000;
+    check (letter == 13) {
+        place = place / 80 * 80;
+    } else check (letter == 10) {
+        place = place + 80;
+    } else check (letter == 8) {
+        check (place % 80 != 0) { place = place - 1; }
+    } else check (letter != 7) {
+        check (place < 2000) { set16(screen + place * 2, letter | 0x0700); }
+        place = place + 1;
+    }
+    check (place >= 2000) {
+        copy(screen, screen + 160, 160 * 24);
+        black rook i = 1920;
+        perpetual (i < 2000) { set16(screen + i * 2, 0x0720); i = i + 1; }
+        place = 1920 + place % 80;
+    }
+    vm.crt[14] = underpromote place >> 8 to black pawn;
+    vm.crt[15] = underpromote place to black pawn;
+}
+
+play bios_screen_call(queen<Vm> vm) {
+    black rook ax = get64(vm.vmcb + RAX) & 0xffff;
+    check (ax >> 8 == 0) {
+        clear_guest_screen(vm);
+    } else check (ax >> 8 == 2) {
+        black rook dx = vm.registers[RDX];
+        black rook place = (dx >> 8 & 0xff) * 80 + (dx & 0xff);
+        vm.crt[14] = underpromote place >> 8 to black pawn;
+        vm.crt[15] = underpromote place to black pawn;
+    } else check (ax >> 8 == 3) {
+        black rook place = promote vm.crt[14] to black rook << 8 | promote vm.crt[15] to black rook;
+        set_register(vm, RDX, place / 80 << 8 | place % 80, 0xffff);
+        set_register(vm, RCX, 0x0607, 0xffff);
+    } else check (ax >> 8 == 0x0e) {
+        bios_letter(vm, ax & 0xff);
+    } else check (ax >> 8 == 0x0f) {
+        set_rax(vm, 0x5003, 0xffff);
+        set_register(vm, RBX, 0, 0xff00);
+    } else check (ax >> 8 == 0x4f) {
+        set_rax(vm, 0x0100, 0xffff);         // no graphics
+    }
+}
+
+// The guest called interrupt `number`, or its hardware did.
+play bios_call(queen<Vm> vm, black rook number) {
+    check (log) {
+        say(vm);
+        print("bios ");
+        print_hex(number);
+        print(", ax ");
+        print_hex(get64(vm.vmcb + RAX) & 0xffffffff);
+        print("\n");
+    }
+    check (number == 0x10) {
+        bios_screen_call(vm);
+    } else check (number == 0x13) {
+        bios_disk_call(vm);
+    } else check (number == 0x15) {
+        bios_system_call(vm);
+    } else check (number == 0x11) {
+        set_rax(vm, 0x0021, 0xffff);
+    } else check (number == 0x12) {
+        set_rax(vm, LOW_MEMORY / 1024, 0xffff);
+    } else check (number == 0x1a) {
+        check (get64(vm.vmcb + RAX) >> 8 & 0xff == 0) {
+            black rook count = get32(vm.memory + 0x46c);
+            set_register(vm, RCX, count >> 16, 0xffff);
+            set_register(vm, RDX, count, 0xffff);
+            set_rax(vm, 0, 0xff);
+        } else {
+            set_carry(vm, true);
+        }
+    } else check (number >= 8 && number < 16 && vm.master.base == 8) {
+        // Hardware, before the guest has handlers of its own.
+        check (number == 8) { set32(vm.memory + 0x46c, get32(vm.memory + 0x46c) + 1); }
+        check (number == 9) { keyboard_read(vm); }
+        pic_write(&vm.master, 0, 0x20);
+    } else check (number >= 0x70 && number < 0x78) {
+        pic_write(&vm.slave, 0, 0x20);
+        pic_write(&vm.master, 0, 0x20);
+    }
+}
+
+// Fills in what a BIOS leaves in memory.
+play start_bios(queen<Vm> vm) {
+    black rook i = 0;
+    perpetual (i < 256) {
+        set32(vm.memory + i * 4, BIOS >> 4 << 16 | i * 4);
+        set32(vm.memory + BIOS + i * 4, 0xcfd9010f);         // vmmcall, iret
+        i = i + 1;
+    }
+    set16(vm.memory + 0x410, 0x21);
+    set16(vm.memory + 0x413, LOW_MEMORY / 1024);
+    set8(vm.memory + 0x449, 3);
+    set16(vm.memory + 0x44a, 80);
+    set16(vm.memory + 0x463, 0x3d4);
+    set8(vm.memory + 0x484, 24);
+    set16(vm.memory + 0x485, 16);
+    i = 0;
+    perpetual (i < 4 && vm.drives[i].sectors != 0) { i = i + 1; }
+    set8(vm.memory + 0x475, i);
+    clear_guest_screen(vm);
+}

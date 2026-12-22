@@ -1,0 +1,6 @@
+// A guest that reaches for memory it doesn't have.
+opening {
+    print("reaching\n");
+    asm("mov qword [0x40000000], 1");
+    print("got it\n");
+}

@@ -1,6 +1,6 @@
 # Hypervisor plan: three hosts, nine systems
 
-**Status:** steps 1 and 2 work (`examples/15_hlt_guest.pwny` to `17_locked_guest.pwny`); the rest is only planned. It builds on chapter 25 of the manual (`MANUALS/src/pwnslopsy.md`).
+**Status:** PwnSlopSy runs CATG64 (`os/`, see `docs/hypervisor.md`). PLANHYPER.md says which step is next. It builds on chapter 25 of the manual (`MANUALS/src/pwnslopsy.md`).
 
 **Goal:** three separate stacks under Linux/KVM, each one a host with two guests. No running copy hosts its own host.
 - PwnSlopSy runs CATG64 and InvisOS

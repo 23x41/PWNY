@@ -16,6 +16,12 @@ You can type in the window or in the terminal. Everything it prints appears in b
 | `interrupts.pwny` | interrupts, the crash screen and the timer |
 | `keyboard.pwny` | keys, and what they mean |
 | `memory.pwny` | hands out memory |
+| `disk.pwny` | the real IDE disks, and the packed one with all guests |
+| `vm.pwny` | what a virtual PC consists of, and running its processor |
+| `devices.pwny` | its devices |
+| `bios.pwny` | its BIOS |
+| `guests.pwny` | why it stopped, whose turn it is, and who has the screen |
+| `pack.py` | packs the guests' disks into one image |
 | `shell.pwny` | the prompt and its commands |
 
 ## Interrupts
@@ -43,4 +49,4 @@ that. `take_big_pages` finds 2 MiB pages in a row, which virtual PCs need.
 
 ## Tests
 `tests/os.rs` starts it, types on its keyboard and serial port, and reads both screen and serial port.
-`tests/pc/mod.rs` has the virtual PC for that.
+`tests/pc/mod.rs` has the virtual PC for that. `tests/guests.rs` runs guests.

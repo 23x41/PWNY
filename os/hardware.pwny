@@ -51,3 +51,21 @@ play fill(black rook address, black rook bytes, black pawn value) {
 play copy(black rook to_address, black rook from_address, black rook bytes) {
     asm("rep movsb", rdi: to_address, rsi: from_address, rcx: bytes);
 }
+
+play same(queen<black pawn> a, queen<black pawn> b) -> king {
+    white rook i = 0;
+    perpetual (a[i] == b[i]) {
+        check (a[i] == 0) { checkmate true; }
+        i = i + 1;
+    }
+    checkmate false;
+}
+
+play begins(queen<black pawn> text, queen<black pawn> with) -> king {
+    white rook i = 0;
+    perpetual (with[i] != 0) {
+        check (text[i] != with[i]) { checkmate false; }
+        i = i + 1;
+    }
+    checkmate true;
+}

@@ -1,0 +1,391 @@
+// A virtual PC: what it consists of, and how its processor is run. Needs AMD-V with nested paging.
+import "memory.pwny";
+import "disk.pwny";
+
+// Prints a line for every port, special register and BIOS call a guest uses.
+king log = false;
+
+piece Pic {                      // an interrupt controller
+    black rook waiting;          // a bit for each interrupt that has arrived
+    black rook blocked;
+    black rook busy;             // and for each that is being handled
+    black rook base;             // the first interrupt's number
+    black rook step;             // which byte of its setup comes next, or 0
+    black rook show_busy;
+}
+piece Timer {                    // a counter of the timer chip
+    black rook reload;
+    black rook start;            // when it began, in its own beats
+    black rook access;           // 1 low byte, 2 high byte, 3 both
+    black rook write_high;       // the next byte written is the high one
+    black rook read_high;
+    black rook latched;          // a saved count plus 0x10000, or 0
+    black rook low;              // the low byte, while waiting for the high one
+}
+piece Drive {
+    black rook start;            // on the packed disk
+    black rook sectors;          // 0 if there is none
+}
+piece Channel {                  // two disks that share their ports
+    black rook[8] register;      // what was written last to each port
+    black rook[8] before;        // and before that, for 48-bit numbers
+    black rook status;
+    black rook error;
+    black rook control;
+    black rook sector;           // where the next one is read or written
+    black rook left;             // how many sectors are still to come
+    black rook place;            // in `data`, and SECTOR when nothing is moving
+    black rook writes;
+    black pawn[512] data;
+}
+piece Vm {
+    black pawn[16] name;
+    black rook state;            // OFF, RUNNING, SLEEPING, ENDED or RESTARTING
+    black rook number;           // 1 or 2
+    black rook vmcb;
+    black rook memory;           // where its address 0 really is
+    black rook size;
+    black rook nested;           // its nested page tables
+    black rook vectors;          // a page to keep its vector registers in
+    black rook[14] registers;    // rbx, rcx, rdx, rsi, rdi, rbp, r8 to r15
+    black rook stops;
+    black rook event;            // an interrupt that was cut off and has to come again
+    Pic master;
+    Pic slave;
+    Timer[3] timers;
+    black rook next_ring;        // when the timer rings next
+    black rook speaker;          // port 0x61
+    black rook clock_number;     // port 0x70
+    black rook a20;
+    black rook pci;
+    // The keyboard's controller.
+    black rook settings;
+    black rook command;          // waits for a byte from port 0x60
+    black rook device_command;   // the keyboard or the mouse waits for one
+    black pawn[64] answers;      // for port 0x60
+    black pawn[64] from_mouse;   // 1 if the answer is the mouse's
+    black rook first_answer;
+    black rook last_answer;
+    black rook mouse_on;
+    // The first serial port.
+    black pawn[8] serial;
+    black pawn[2] speed;
+    black pawn[256] typed;
+    black rook first_typed;
+    black rook last_typed;
+    black pawn[82] line;
+    black rook length;
+    black rook last_letter;      // the tick when it was printed
+    // The screen.
+    black rook crt_number;
+    black pawn[32] crt;
+    black rook retrace;
+    Channel[2] channels;
+    Drive[4] drives;
+}
+
+book black rook OFF = 0;
+book black rook RUNNING = 1;
+book black rook SLEEPING = 2;    // after hlt, until an interrupt comes
+book black rook ENDED = 3;
+book black rook RESTARTING = 4;
+
+// Places in a VMCB.
+book black rook STOPS = 0x00c;
+book black rook STOPS_AMD = 0x010;
+book black rook INTERRUPTS = 0x060;
+book black rook SHADOW = 0x068;
+book black rook REASON = 0x070;
+book black rook INFO = 0x078;
+book black rook INFO_2 = 0x080;
+book black rook CUT_OFF = 0x088;
+book black rook EVENT = 0x0a8;
+book black rook ES = 0x400;
+book black rook CS = 0x410;
+book black rook SS = 0x420;
+book black rook DS = 0x430;
+book black rook GDTR = 0x460;
+book black rook LDTR = 0x470;
+book black rook IDTR = 0x480;
+book black rook TR = 0x490;
+book black rook VM_EFER = 0x4d0;
+book black rook CR4 = 0x548;
+book black rook CR3 = 0x550;
+book black rook CR0 = 0x558;
+book black rook DR7 = 0x560;
+book black rook DR6 = 0x568;
+book black rook RFLAGS = 0x570;
+book black rook RIP = 0x578;
+book black rook RSP = 0x5d8;
+book black rook RAX = 0x5f8;
+book black rook VM_PAT = 0x668;
+
+book white rook RBX = 0;
+book white rook RCX = 1;
+book white rook RDX = 2;
+book white rook RSI = 3;
+book white rook RDI = 4;
+book white rook RBP = 5;
+
+book black bishop EFER = 0xc0000080;
+book black bishop VM_CR = 0xc0010114;
+book black bishop VM_HSAVE_PA = 0xc0010117;
+book black rook SVME = 1 << 12;
+
+book black rook UNKNOWN_INSTRUCTION = 6;
+book black rook NOT_ALLOWED = 13;
+
+king amd_v_is_on = false;
+black rook port_map = 0;                // every bit is 1: all ports stop a guest
+black rook msr_map = 0;
+black rook loaded = 0;                  // whose extra registers the processor has now
+black rook cycles_per_second = 0;
+
+play get16(black rook address) -> black rook {
+    checkmate promote *(underpromote address to queen<black knight>) to black rook;
+}
+play get32(black rook address) -> black rook {
+    checkmate promote *(underpromote address to queen<black bishop>) to black rook;
+}
+play get64(black rook address) -> black rook {
+    checkmate *(underpromote address to queen<black rook>);
+}
+play get8(black rook address) -> black rook {
+    checkmate promote *(underpromote address to queen<black pawn>) to black rook;
+}
+play set8(black rook address, black rook value) {
+    *(underpromote address to queen<black pawn>) = underpromote value to black pawn;
+}
+play set16(black rook address, black rook value) {
+    *(underpromote address to queen<black knight>) = underpromote value to black knight;
+}
+play set32(black rook address, black rook value) {
+    *(underpromote address to queen<black bishop>) = underpromote value to black bishop;
+}
+play set64(black rook address, black rook value) {
+    *(underpromote address to queen<black rook>) = value;
+}
+
+// Turns AMD-V on. False if this processor can't do what is needed.
+play start_amd_v() -> king {
+    check (amd_v_is_on) { checkmate true; }
+    check (asm("cpuid", rax: 0x80000000) to black bishop < 0x8000000a) { checkmate false; }
+    check (asm("cpuid" "mov eax, ecx", rax: 0x80000001) to black bishop & 4 == 0) {
+        checkmate false;
+    }
+    check (read_msr(VM_CR) & 16 != 0) { checkmate false; }
+    check (asm("cpuid" "mov eax, edx", rax: 0x8000000a) to black bishop & 1 == 0) {
+        checkmate false;
+    }
+    write_msr(EFER, read_msr(EFER) | SVME);
+    write_msr(VM_HSAVE_PA, take_page());
+    asm("mov rax, cr4" "or eax, 0x600" "mov cr4, rax");      // vector registers, to save them
+    port_map = take_row(3);
+    msr_map = take_row(2);
+    fill(port_map, 3 * PAGE, 0xff);
+    fill(msr_map, 2 * PAGE, 0xff);
+    // How fast does the processor count?
+    black rook tick = ticks;
+    perpetual (ticks == tick) { }
+    black rook start = cycles();
+    wait_ticks(50);
+    cycles_per_second = (cycles() - start) * 20;
+    amd_v_is_on = true;
+    checkmate true;
+}
+
+// Takes a few pages in a row.
+play take_row(black rook amount) -> black rook {
+    black rook start = take_page();
+    black rook have = 1;
+    perpetual (have < amount) {
+        black rook next = take_page();
+        // Pages come in order as long as nobody gave one back. If not, begin again from here.
+        check (next == start + have * PAGE) { have = have + 1; } else { start = next; have = 1; }
+    }
+    checkmate start;
+}
+
+play set_segment(black rook address, black rook selector, black rook kind, black rook limit, black rook base) {
+    set16(address, selector);
+    set16(address + 2, kind);
+    set32(address + 4, limit);
+    set64(address + 8, base);
+}
+
+// A processor right after a PC was switched on and its BIOS is done.
+play reset_processor(queen<Vm> vm) {
+    black rook vmcb = vm.vmcb;
+    fill(vmcb, PAGE, 0);
+    // What stops the guest: interrupts for us, cpuid, invd, hlt, invlpga, ports, special registers,
+    // and a crash. Then everything of AMD-V, monitor, mwait and xsetbv.
+    set32(vmcb + STOPS, 1 | 1 << 18 | 1 << 22 | 1 << 24 | 1 << 26 | 1 << 27 | 1 << 28 | 1 << 31);
+    set32(vmcb + STOPS_AMD, 0x7f | 15 << 10);
+    set64(vmcb + 0x040, port_map);
+    set64(vmcb + 0x048, msr_map);
+    set32(vmcb + 0x058, vm.number);
+    set32(vmcb + 0x05c, 1);                      // forget old addresses, once
+    set32(vmcb + INTERRUPTS, 1 << 24);           // only its own interrupts are its business
+    set64(vmcb + 0x090, 1);
+    set64(vmcb + 0x0b0, vm.nested);
+
+    black rook segment = ES;
+    perpetual (segment <= 0x450) {
+        set_segment(vmcb + segment, 0, 0x93, 0xffff, 0);
+        segment = segment + 16;
+    }
+    set_segment(vmcb + CS, 0, 0x9b, 0xffff, 0);
+    set_segment(vmcb + GDTR, 0, 0, 0xffff, 0);
+    set_segment(vmcb + LDTR, 0, 0x82, 0xffff, 0);
+    set_segment(vmcb + IDTR, 0, 0, 0x3ff, 0);
+    set_segment(vmcb + TR, 0, 0x8b, 0xffff, 0);
+    set64(vmcb + VM_EFER, SVME);
+    set64(vmcb + CR0, 0x10);
+    set64(vmcb + DR7, 0x400);
+    set64(vmcb + DR6, 0xffff0ff0);
+    set64(vmcb + RFLAGS, 0x202);
+    set64(vmcb + RIP, 0x7c00);
+    set64(vmcb + RSP, 0x7000);
+    set64(vmcb + VM_PAT, 0x0007040600070406);
+    vm.registers = [0; 14];
+    vm.registers[RDX] = 0x80;                    // the disk it starts from
+    vm.event = 0;
+    check (loaded == vm.number) { loaded = 0; }
+    // Vector registers as after power-on.
+    fill(vm.vectors, PAGE, 0);
+    set16(vm.vectors, 0x37f);
+    set32(vm.vectors + 24, 0x1f80);
+}
+
+// Nested page tables: `size` bytes from `memory` on are the guest's, in pages of 2 MiB.
+play map_memory(queen<Vm> vm) {
+    set64(vm.nested, vm.nested + PAGE | 7);
+    black rook i = 0;
+    perpetual (i < 4) {
+        set64(vm.nested + PAGE + i * 8, vm.nested + (2 + i) * PAGE | 7);
+        i = i + 1;
+    }
+    i = 0;
+    perpetual (i < vm.size / BIG_PAGE) {
+        set64(vm.nested + 2 * PAGE + i * 8, vm.memory + i * BIG_PAGE | 0x87);
+        i = i + 1;
+    }
+}
+
+// Runs the guest until something stops it. Our interrupts are only held back around the switch.
+play enter(queen<Vm> vm) {
+    check (loaded != vm.number) {
+        // The processor keeps these registers until another guest needs them.
+        white rook i = 0;
+        perpetual (i < 2) {
+            check (loaded == vms[i].number && loaded != 0) {
+                asm("vmsave", rax: vms[i].vmcb);
+                asm("fxsave64 [rax]", rax: vms[i].vectors);
+            }
+            i = i + 1;
+        }
+        asm("vmload", rax: vm.vmcb);
+        asm("fxrstor64 [rax]", rax: vm.vectors);
+        loaded = vm.number;
+    }
+    asm("clgi"
+        "push rbp"
+        "push rdi"
+        "mov rbx, [rdi]"
+        "mov rcx, [rdi + 8]"
+        "mov rdx, [rdi + 16]"
+        "mov rsi, [rdi + 24]"
+        "mov rbp, [rdi + 40]"
+        "mov r8, [rdi + 48]"
+        "mov r9, [rdi + 56]"
+        "mov r10, [rdi + 64]"
+        "mov r11, [rdi + 72]"
+        "mov r12, [rdi + 80]"
+        "mov r13, [rdi + 88]"
+        "mov r14, [rdi + 96]"
+        "mov r15, [rdi + 104]"
+        "mov rdi, [rdi + 32]"
+        "vmrun"
+        "xchg rdi, [rsp]"
+        "mov [rdi], rbx"
+        "mov [rdi + 8], rcx"
+        "mov [rdi + 16], rdx"
+        "mov [rdi + 24], rsi"
+        "mov [rdi + 40], rbp"
+        "mov [rdi + 48], r8"
+        "mov [rdi + 56], r9"
+        "mov [rdi + 64], r10"
+        "mov [rdi + 72], r11"
+        "mov [rdi + 80], r12"
+        "mov [rdi + 88], r13"
+        "mov [rdi + 96], r14"
+        "mov [rdi + 104], r15"
+        "pop qword [rdi + 32]"
+        "pop rbp"
+        "cld"
+        "stgi", rax: vm.vmcb, rdi: &vm.registers[0]);
+    vm.stops = vm.stops + 1;
+    set32(vm.vmcb + 0x05c, 0);
+}
+
+// Makes the guest's next step an error, as if its processor had refused the instruction.
+play refuse(queen<Vm> vm, black rook error) {
+    vm.event = error | 3 << 8 | 1 << 31;
+    check (error == NOT_ALLOWED && get64(vm.vmcb + CR0) & 1 != 0) {
+        vm.event = vm.event | 1 << 11;
+    }
+}
+
+play skip(queen<Vm> vm, black rook bytes) {
+    set64(vm.vmcb + RIP, get64(vm.vmcb + RIP) + bytes);
+    set64(vm.vmcb + SHADOW, 0);
+}
+
+// Where a guest's address really is, or 0 if it has nothing there. `bytes` must not cross a page.
+play real_address(queen<Vm> vm, black rook address) -> black rook {
+    black rook at = address;
+    check (get64(vm.vmcb + CR0) >> 31 & 1 != 0) {
+        // Through the guest's own page tables, which must be those of 64-bit mode.
+        black rook next = get64(vm.vmcb + CR3) & 0x000ffffffffff000;
+        black rook shift = 39;
+        perpetual (true) {
+            check (next + PAGE > vm.size) { checkmate 0; }
+            black rook entry = get64(vm.memory + next + (address >> shift & 511) * 8);
+            check (entry & 1 == 0) { checkmate 0; }
+            next = entry & 0x000ffffffffff000;
+            check (shift == 12 || shift < 39 && entry & 0x80 != 0) {
+                black rook inside = (1 << shift) - 1;
+                at = next & ~inside | address & inside;
+                draw;
+            }
+            shift = shift - 9;
+        }
+    }
+    check (at >= vm.size) { checkmate 0; }
+    checkmate vm.memory + at;
+}
+
+play say(queen<Vm> vm) {
+    print("[");
+    print(&vm.name[0]);
+    print("] ");
+}
+
+Vm[2] vms = [Vm {
+    name: [0; 16], state: 0, number: 0, vmcb: 0, memory: 0, size: 0, nested: 0, vectors: 0,
+    registers: [0; 14], stops: 0, event: 0,
+    master: Pic { waiting: 0, blocked: 0, busy: 0, base: 0, step: 0, show_busy: 0 },
+    slave: Pic { waiting: 0, blocked: 0, busy: 0, base: 0, step: 0, show_busy: 0 },
+    timers: [Timer { reload: 0, start: 0, access: 0, write_high: 0, read_high: 0, latched: 0, low: 0 }; 3],
+    next_ring: 0, speaker: 0, clock_number: 0, a20: 0, pci: 0,
+    settings: 0, command: 0, device_command: 0, answers: [0; 64], from_mouse: [0; 64],
+    first_answer: 0, last_answer: 0, mouse_on: 0,
+    serial: [0; 8], speed: [0; 2], typed: [0; 256], first_typed: 0, last_typed: 0,
+    line: [0; 82], length: 0, last_letter: 0,
+    crt_number: 0, crt: [0; 32], retrace: 0,
+    channels: [Channel {
+        register: [0; 8], before: [0; 8], status: 0, error: 0, control: 0, sector: 0, left: 0,
+        place: 0, writes: 0, data: [0; 512],
+    }; 2],
+    drives: [Drive { start: 0, sectors: 0 }; 4],
+}; 2];

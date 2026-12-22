@@ -41,8 +41,8 @@ functions, pointers, arrays, structs, strings and the built-in `board` type, and
 mistake it finds in one go. A complete chess move generator written in Pwny gets every published
 count right. Programs can also start a PC by themselves, with no operating system. A manual explains
 all of it. Next is PwnSlopSy, the operating system. Its first parts work: a
-prompt, a crash screen, a timer, the keyboard and memory. Chapter 25 of the manual has the plan. The start of its later hypervisor already works: a bare-metal program runs
-a tiny virtual PC, answers when that prints to its serial port, and keeps it out of its own memory.
+prompt, a crash screen, a timer, the keyboard and memory. It can also run other systems in virtual PCs,
+unchanged: itself, and CATG64. Chapter 25 of the manual has the plan for the rest.
 
 - [x] 1. Language spec and example programs
 - [x] 2. Smallest program through every compiler stage
@@ -60,7 +60,7 @@ a tiny virtual PC, answers when that prints to its serial port, and keeps it out
   - [x] Nested paging: a guest can't reach the hypervisor's memory
   - [x] In the language: programs in several files, and global variables
   - [x] The base of PwnSlopSy: crash screen, timer, keyboard, page allocator
-  - [ ] CATG64 starts as a guest
+  - [x] CATG64 starts as a guest
   - [ ] InvisOS starts as a guest
   - [ ] Both at once, with keys to switch between them
   - [ ] Tasks and a shell for PwnSlopSy
@@ -74,7 +74,7 @@ Starting bare-metal programs needs `qemu-system-x86_64`. The tests need that and
 cargo run -- examples/01_mate.pwny -o mate
 ./mate; echo $?        # 42
 cargo test                 # everything
-cargo test --test compile  # or one part: compile, bare, os, fuzz or manual
+cargo test --test compile  # or one part: compile, bare, os, guests, fuzz or manual
 ```
 
 For the 1337 demo, a Mandelbrot set drawn with whole numbers only:
@@ -154,6 +154,23 @@ qemu-system-x86_64 -cpu max -m 256M -drive format=raw,file=pwnslopsy.img -serial
 ```
 
 Type `help` in the window or in the terminal. [docs/os.md](docs/os.md) explains how it works.
+
+It can run other systems, each in a virtual PC. This needs an AMD processor and Linux with KVM.
+`os/pack.py` puts their disks together, with a name and the memory in MiB for each. Here PwnSlopSy is
+its own guest:
+
+```
+python3 os/pack.py guests.img inner:64=pwnslopsy.img
+qemu-system-x86_64 -enable-kvm -cpu host -m 2G -serial stdio \
+    -drive format=raw,file=pwnslopsy.img -drive format=raw,file=guests.img
+```
+
+Type `start inner`. Alt+F1 leads back to the outer one, and Alt+F2 to the guest. In the terminal, Ctrl+]
+leads back.
+
+CATG64 needs no changes for this: `catg64:512=os.img,apps.img`, with the two images that
+its own project makes. If `guests.img` has it, `cargo test --test guests` tests it too. A guest
+writes to the copy in `guests.img`, never to the original.
 
 ## Using `pwnyc`
 

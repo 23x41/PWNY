@@ -1,0 +1,604 @@
+// The devices of a virtual PC. Each is only as complete as its guests need.
+import "vm.pwny";
+
+// ---- Interrupt controllers ----
+
+play raise(queen<Vm> vm, black rook line) {
+    check (line < 8) {
+        vm.master.waiting = vm.master.waiting | 1 << line;
+    } else {
+        vm.slave.waiting = vm.slave.waiting | 1 << line - 8;
+    }
+}
+
+// The most important interrupt that may come now, or 8.
+play best(queen<Pic> pic) -> black rook {
+    black rook ready = pic.waiting & ~pic.blocked;
+    black rook i = 0;
+    perpetual (i < 8) {
+        check (pic.busy >> i & 1 != 0) { checkmate 8; }
+        check (ready >> i & 1 != 0) { checkmate i; }
+        i = i + 1;
+    }
+    checkmate 8;
+}
+
+play update_slave(queen<Vm> vm) {
+    check (best(&vm.slave) < 8) {
+        vm.master.waiting = vm.master.waiting | 4;
+    } else {
+        vm.master.waiting = vm.master.waiting & ~4;
+    }
+}
+
+play interrupt_waits(queen<Vm> vm) -> king {
+    update_slave(vm);
+    checkmate best(&vm.master) < 8;
+}
+
+// Starts handling the most important interrupt, and says its number.
+play take_interrupt(queen<Vm> vm) -> black rook {
+    black rook line = best(&vm.master);
+    vm.master.busy = vm.master.busy | 1 << line;
+    check (line == 2) {
+        black rook second = best(&vm.slave);
+        vm.slave.busy = vm.slave.busy | 1 << second;
+        vm.slave.waiting = vm.slave.waiting & ~(1 << second);
+        checkmate vm.slave.base + second;
+    }
+    vm.master.waiting = vm.master.waiting & ~(1 << line);
+    checkmate vm.master.base + line;
+}
+
+play pic_write(queen<Pic> pic, black rook place, black rook value) {
+    check (place == 0) {
+        check (value & 0x10 != 0) {
+            *pic = Pic { waiting: 0, blocked: 0, busy: 0, base: 0, step: 2, show_busy: 0 };
+        } else check (value & 8 != 0) {
+            check (value & 2 != 0) { pic.show_busy = value & 1; }
+        } else check (value & 0x60 == 0x60) {
+            pic.busy = pic.busy & ~(1 << (value & 7));
+        } else check (value & 0x20 != 0) {
+            pic.busy = pic.busy & pic.busy - 1;            // the most important one is done
+        }
+        checkmate;
+    }
+    check (pic.step == 2) { pic.base = value & 0xf8; pic.step = 3; checkmate; }
+    check (pic.step == 3) { pic.step = 4; checkmate; }
+    check (pic.step == 4) { pic.step = 0; checkmate; }
+    pic.blocked = value;
+}
+
+play pic_read(queen<Pic> pic, black rook place) -> black rook {
+    check (place == 1) { checkmate pic.blocked; }
+    check (pic.show_busy != 0) { checkmate pic.busy; }
+    checkmate pic.waiting;
+}
+
+// ---- Timer ----
+
+// Time in beats of the timer chip.
+play beats() -> black rook {
+    black rook now = cycles();
+    checkmate now / cycles_per_second * PIT_SPEED
+        + now % cycles_per_second * PIT_SPEED / cycles_per_second;
+}
+
+play full_count(queen<Timer> timer) -> black rook {
+    check (timer.reload == 0) { checkmate 0x10000; }
+    checkmate timer.reload;
+}
+
+play timer_count(queen<Timer> timer) -> black rook {
+    black rook full = full_count(timer);
+    checkmate full - (beats() - timer.start) % full & 0xffff;
+}
+
+play timer_write(queen<Vm> vm, black rook place, black rook value) {
+    check (place == 3) {
+        black rook which = value >> 6;
+        check (which == 3) { checkmate; }
+        queen<Timer> timer = &vm.timers[which];
+        black rook access = value >> 4 & 3;
+        check (access == 0) {
+            check (timer.latched == 0) { timer.latched = timer_count(timer) | 0x10000; }
+            checkmate;
+        }
+        timer.access = access;
+        timer.write_high = 0;
+        timer.read_high = 0;
+        timer.latched = 0;
+        checkmate;
+    }
+    queen<Timer> timer = &vm.timers[place];
+    check (timer.access == 1) {
+        timer.reload = value;
+    } else check (timer.access == 2) {
+        timer.reload = value << 8;
+    } else check (timer.write_high == 0) {
+        timer.low = value;
+        timer.write_high = 1;
+        checkmate;
+    } else {
+        timer.reload = timer.low | value << 8;
+        timer.write_high = 0;
+    }
+    timer.start = beats();
+    check (place == 0) { vm.next_ring = timer.start + full_count(timer); }
+}
+
+play timer_read(queen<Vm> vm, black rook place) -> black rook {
+    check (place == 3) { checkmate 0xff; }
+    queen<Timer> timer = &vm.timers[place];
+    black rook count = timer.latched;
+    check (count == 0) { count = timer_count(timer); }
+    check (timer.access == 1) { timer.latched = 0; checkmate count & 0xff; }
+    check (timer.access == 2) { timer.latched = 0; checkmate count >> 8 & 0xff; }
+    timer.read_high = timer.read_high ^ 1;
+    check (timer.read_high == 1) { checkmate count & 0xff; }
+    timer.latched = 0;
+    checkmate count >> 8 & 0xff;
+}
+
+play update_timer(queen<Vm> vm) {
+    black rook now = beats();
+    check (now >= vm.next_ring) {
+        raise(vm, 0);
+        black rook full = full_count(&vm.timers[0]);
+        vm.next_ring = vm.next_ring + full;
+        // Rings that nobody could have heard are lost.
+        check (vm.next_ring + PIT_SPEED / 20 < now) { vm.next_ring = now + full; }
+    }
+}
+
+// ---- Keyboard and mouse ----
+
+play answer_waits(queen<Vm> vm) -> king { checkmate vm.first_answer != vm.last_answer; }
+
+// Rings for the byte that can be read next.
+play ring_keyboard(queen<Vm> vm) {
+    check (!answer_waits(vm)) { checkmate; }
+    check (vm.from_mouse[vm.first_answer] == 1) {
+        check (vm.settings & 2 != 0) { raise(vm, 12); }
+    } else {
+        check (vm.settings & 1 != 0) { raise(vm, 1); }
+    }
+}
+
+play answer(queen<Vm> vm, black rook value, black pawn mouse) {
+    black rook next = (vm.last_answer + 1) % 64;
+    check (next == vm.first_answer) { checkmate; }
+    king quiet = !answer_waits(vm);
+    vm.answers[vm.last_answer] = underpromote value to black pawn;
+    vm.from_mouse[vm.last_answer] = mouse;
+    vm.last_answer = next;
+    check (quiet) { ring_keyboard(vm); }
+}
+
+play keyboard_read(queen<Vm> vm) -> black rook {
+    check (!answer_waits(vm)) { checkmate 0; }
+    black rook value = promote vm.answers[vm.first_answer] to black rook;
+    vm.first_answer = (vm.first_answer + 1) % 64;
+    ring_keyboard(vm);
+    checkmate value;
+}
+
+play keyboard_status(queen<Vm> vm) -> black rook {
+    black rook status = 0x14;
+    check (answer_waits(vm)) {
+        status = status | 1;
+        check (vm.from_mouse[vm.first_answer] == 1) { status = status | 0x20; }
+    }
+    checkmate status;
+}
+
+play to_device(queen<Vm> vm, black rook value, black pawn mouse) {
+    check (vm.device_command != 0) {
+        vm.device_command = 0;               // the number that belongs to the last command
+        answer(vm, 0xfa, mouse);
+        checkmate;
+    }
+    answer(vm, 0xfa, mouse);
+    check (value == 0xff) {
+        answer(vm, 0xaa, mouse);
+        check (mouse == 1) { answer(vm, 0, 1); vm.mouse_on = 0; }
+    } else check (value == 0xf2) {
+        check (mouse == 1) { answer(vm, 0, 1); } else { answer(vm, 0xab, 0); answer(vm, 0x41, 0); }
+    } else check (value == 0xf3 || value == 0xed || value == 0xf0 || value == 0xe8) {
+        vm.device_command = value;
+    } else check (mouse == 1 && value == 0xf4) {
+        vm.mouse_on = 1;
+    } else check (mouse == 1 && value == 0xf5) {
+        vm.mouse_on = 0;
+    }
+}
+
+play keyboard_write(queen<Vm> vm, black rook value) {
+    black rook command = vm.command;
+    vm.command = 0;
+    check (command == 0x60) { vm.settings = value; ring_keyboard(vm); checkmate; }
+    check (command == 0xd4) { to_device(vm, value, 1); checkmate; }
+    check (command == 0xd1) { checkmate; }
+    to_device(vm, value, 0);
+}
+
+play keyboard_command(queen<Vm> vm, black rook value) {
+    vm.command = 0;
+    check (value == 0x20) { answer(vm, vm.settings, 0); }
+    check (value == 0x60 || value == 0xd4 || value == 0xd1) { vm.command = value; }
+    check (value == 0xa7) { vm.settings = vm.settings | 0x20; }
+    check (value == 0xa8) { vm.settings = vm.settings & ~0x20; }
+    check (value == 0xa9 || value == 0xab) { answer(vm, 0, 0); }
+    check (value == 0xaa) { answer(vm, 0x55, 0); }
+    check (value == 0xad) { vm.settings = vm.settings | 0x10; }
+    check (value == 0xae) { vm.settings = vm.settings & ~0x10; }
+    check (value == 0xd0) { answer(vm, 0xcf, 0); }
+    check (value == 0xfe) { start_again(vm); }
+}
+
+// ---- Serial port ----
+
+play finish_line(queen<Vm> vm) {
+    check (vm.length == 0) { checkmate; }
+    vm.line[vm.length] = 0;
+    vm.length = 0;
+    // Only for the real serial port: the guest has a screen of its own.
+    king before = serial_only;
+    serial_only = true;
+    say(vm);
+    print(&vm.line[0]);
+    print("\n");
+    serial_only = before;
+}
+
+play serial_write(queen<Vm> vm, black rook place, black rook value) {
+    black pawn small = underpromote value to black pawn;
+    king speed = vm.serial[3] & 0x80 != 0;
+    check (speed && place < 2) { vm.speed[place] = small; checkmate; }
+    check (place != 0) { vm.serial[place] = small; checkmate; }
+    check (value == 13) { checkmate; }
+    check (value == 10) { finish_line(vm); checkmate; }
+    check (vm.length == 80) { finish_line(vm); }
+    vm.line[vm.length] = small;
+    vm.length = vm.length + 1;
+    vm.last_letter = ticks;
+}
+
+play serial_read(queen<Vm> vm, black rook place) -> black rook {
+    king speed = vm.serial[3] & 0x80 != 0;
+    check (speed && place < 2) { checkmate promote vm.speed[place] to black rook; }
+    check (place == 0) {
+        check (vm.first_typed == vm.last_typed) { checkmate 0; }
+        black rook letter = promote vm.typed[vm.first_typed] to black rook;
+        vm.first_typed = (vm.first_typed + 1) % 256;
+        checkmate letter;
+    }
+    check (place == 2) {
+        check (vm.serial[2] & 1 != 0) { checkmate 0xc1; }
+        checkmate 1;
+    }
+    check (place == 5) {
+        check (vm.first_typed != vm.last_typed) { checkmate 0x61; }
+        checkmate 0x60;
+    }
+    check (place == 6) { checkmate 0xb0; }
+    checkmate promote vm.serial[place] to black rook;
+}
+
+// ---- Clock and memory size ----
+
+play clock_read(queen<Vm> vm) -> black rook {
+    black rook number = vm.clock_number;
+    check (number < 14 || number == 0x32) {
+        checkmate promote cmos(underpromote number to black pawn) to black rook;
+    }
+    black rook above = (vm.size - 0x1000000) >> 16;
+    check (number == 0x15) { checkmate 0x7f; }
+    check (number == 0x16) { checkmate 2; }
+    check (number == 0x17 || number == 0x30) { checkmate 0; }
+    check (number == 0x18 || number == 0x31) { checkmate 0xfc; }
+    check (number == 0x34) { checkmate above & 0xff; }
+    check (number == 0x35) { checkmate above >> 8; }
+    checkmate 0;
+}
+
+// ---- Disks ----
+
+play drive_of(queen<Vm> vm, black rook which) -> queen<Drive> {
+    black rook second = vm.channels[which].register[6] >> 4 & 1;
+    checkmate &vm.drives[which * 2 + second];
+}
+
+play disk_rings(queen<Vm> vm, black rook which) {
+    check (vm.channels[which].control & 2 == 0) { raise(vm, 14 + which); }
+}
+
+play disk_fails(queen<Vm> vm, black rook which) {
+    vm.channels[which].status = 0x41;
+    vm.channels[which].error = 4;
+    vm.channels[which].left = 0;
+    vm.channels[which].place = SECTOR;
+    disk_rings(vm, which);
+}
+
+// Reads the next sector for the guest.
+play next_sector(queen<Vm> vm, black rook which) {
+    queen<Channel> channel = &vm.channels[which];
+    queen<Drive> drive = drive_of(vm, which);
+    check (channel.sector >= drive.sectors
+        || !disk_read(drive.start + channel.sector, 1, underpromote &channel.data[0] to black rook)) {
+        disk_fails(vm, which);
+        checkmate;
+    }
+    channel.place = 0;
+    channel.status = 0x58;
+    disk_rings(vm, which);
+}
+
+play set_word(queen<Channel> channel, black rook place, black rook value) {
+    set16(underpromote &channel.data[0] to black rook + place * 2, value);
+}
+
+// The disk describes itself.
+play identify(queen<Vm> vm, black rook which) {
+    queen<Channel> channel = &vm.channels[which];
+    black rook sectors = drive_of(vm, which).sectors;
+    channel.data = [0; 512];
+    black rook tracks = sectors / 1008;
+    check (tracks > 16383) { tracks = 16383; }
+    set_word(channel, 0, 0x40);
+    set_word(channel, 1, tracks);
+    set_word(channel, 3, 16);
+    set_word(channel, 6, 63);
+    queen<black pawn> model = "WPYND SI K                              ";    // each pair is swapped
+    black rook i = 0;
+    perpetual (i < 40) {
+        channel.data[54 + i] = model[i];
+        check (i < 20) { channel.data[20 + i] = '1'; }
+        check (i < 8) { channel.data[46 + i] = '1'; }
+        i = i + 1;
+    }
+    set_word(channel, 49, 0x200);                // sectors have plain numbers
+    set_word(channel, 53, 1);
+    set_word(channel, 54, tracks);
+    set_word(channel, 55, 16);
+    set_word(channel, 56, 63);
+    set_word(channel, 57, tracks * 1008);
+    set_word(channel, 58, tracks * 1008 >> 16);
+    set_word(channel, 60, sectors);
+    set_word(channel, 61, sectors >> 16);
+    set_word(channel, 80, 0x7e);
+    set_word(channel, 82, 0x4000);
+    set_word(channel, 83, 0x7400);               // 48-bit numbers
+    set_word(channel, 84, 0x4000);
+    set_word(channel, 86, 0x3400);
+    set_word(channel, 87, 0x4000);
+    set_word(channel, 100, sectors);
+    set_word(channel, 101, sectors >> 16);
+    channel.left = 0;
+    channel.writes = 0;
+    channel.place = 0;
+    channel.status = 0x58;
+    disk_rings(vm, which);
+}
+
+play disk_command(queen<Vm> vm, black rook which, black rook command) {
+    queen<Channel> channel = &vm.channels[which];
+    check (drive_of(vm, which).sectors == 0) { checkmate; }
+    channel.error = 0;
+    channel.status = 0x50;
+    channel.place = SECTOR;
+    check (command == 0xec) { identify(vm, which); checkmate; }
+    king long = command == 0x24 || command == 0x34;
+    king reads = command == 0x20 || command == 0x21 || command == 0x24;
+    king writes = command == 0x30 || command == 0x31 || command == 0x34;
+    check (reads || writes) {
+        channel.sector = channel.register[3] | channel.register[4] << 8 | channel.register[5] << 16;
+        channel.left = channel.register[2];
+        check (long) {
+            channel.sector = channel.sector | channel.before[3] << 24 | channel.before[4] << 32
+                | channel.before[5] << 40;
+            channel.left = channel.left | channel.before[2] << 8;
+            check (channel.left == 0) { channel.left = 65536; }
+        } else check (channel.register[6] & 0x40 != 0) {
+            channel.sector = channel.sector | (channel.register[6] & 15) << 24;
+            check (channel.left == 0) { channel.left = 256; }
+        } else {
+            // Head, track and sector.
+            channel.sector = ((channel.register[4] | channel.register[5] << 8) * 16
+                + (channel.register[6] & 15)) * 63 + channel.register[3] - 1;
+            check (channel.left == 0) { channel.left = 256; }
+        }
+        check (writes) {
+            channel.writes = 1;
+            channel.place = 0;
+            channel.status = 0x58;
+        } else {
+            channel.writes = 0;
+            next_sector(vm, which);
+        }
+        checkmate;
+    }
+    // Flushing, settings, sleeping and testing: nothing to do.
+    check (command == 0xe7 || command == 0xea || command == 0xef || command == 0x91 || command == 0x10
+        || command == 0x40 || command == 0x42 || command == 0xe0 || command == 0xe1 || command == 0xc6) {
+        disk_rings(vm, which);
+        checkmate;
+    }
+    disk_fails(vm, which);
+}
+
+// A whole sector was moved.
+play sector_done(queen<Vm> vm, black rook which) {
+    queen<Channel> channel = &vm.channels[which];
+    check (channel.writes == 1) {
+        queen<Drive> drive = drive_of(vm, which);
+        check (channel.sector >= drive.sectors || !disk_write(drive.start + channel.sector, 1,
+            underpromote &channel.data[0] to black rook)) {
+            disk_fails(vm, which);
+            checkmate;
+        }
+    }
+    channel.status = 0x50;
+    check (channel.left == 0) { checkmate; }             // it was `identify`
+    channel.left = channel.left - 1;
+    channel.sector = channel.sector + 1;
+    check (channel.left == 0) {
+        check (channel.writes == 1) { disk_rings(vm, which); }
+        checkmate;
+    }
+    check (channel.writes == 1) {
+        channel.place = 0;
+        channel.status = 0x58;
+        disk_rings(vm, which);
+    } else {
+        next_sector(vm, which);
+    }
+}
+
+play disk_data_read(queen<Vm> vm, black rook which, black rook size) -> black rook {
+    queen<Channel> channel = &vm.channels[which];
+    check (channel.place + size > SECTOR || channel.writes == 1) { checkmate 0; }
+    black rook at = underpromote &channel.data[0] to black rook + channel.place;
+    black rook value = get16(at);
+    check (size == 4) { value = get32(at); }
+    channel.place = channel.place + size;
+    check (channel.place == SECTOR) { sector_done(vm, which); }
+    checkmate value;
+}
+
+play disk_data_write(queen<Vm> vm, black rook which, black rook size, black rook value) {
+    queen<Channel> channel = &vm.channels[which];
+    check (channel.place + size > SECTOR || channel.writes == 0) { checkmate; }
+    black rook at = underpromote &channel.data[0] to black rook + channel.place;
+    check (size == 4) { set32(at, value); } else { set16(at, value); }
+    channel.place = channel.place + size;
+    check (channel.place == SECTOR) { sector_done(vm, which); }
+}
+
+play disk_port_read(queen<Vm> vm, black rook which, black rook place) -> black rook {
+    // Without a disk in either place, nothing answers.
+    check (vm.drives[which * 2].sectors == 0 && vm.drives[which * 2 + 1].sectors == 0) {
+        checkmate 0xff;
+    }
+    queen<Channel> channel = &vm.channels[which];
+    check (drive_of(vm, which).sectors == 0) { checkmate 0; }
+    check (place == 7) { checkmate channel.status; }
+    check (place == 1) { checkmate channel.error; }
+    checkmate channel.register[place];
+}
+
+play disk_port_write(queen<Vm> vm, black rook which, black rook place, black rook value) {
+    queen<Channel> channel = &vm.channels[which];
+    check (place == 7) { disk_command(vm, which, value); checkmate; }
+    channel.before[place] = channel.register[place];
+    channel.register[place] = value;
+}
+
+// After a restart, the registers say that this is a disk.
+play reset_channel(queen<Channel> channel) {
+    channel.register = [0, 0, 1, 1, 0, 0, 0, 0];
+    channel.before = [0; 8];
+    channel.status = 0x50;
+    channel.error = 1;
+    channel.place = SECTOR;
+    channel.left = 0;
+    channel.writes = 0;
+}
+
+// ---- Screen ----
+
+play screen_read(queen<Vm> vm, black rook port) -> black rook {
+    check (port == 0x3d4) { checkmate vm.crt_number; }
+    check (port == 0x3d5) { checkmate promote vm.crt[vm.crt_number & 31] to black rook; }
+    check (port == 0x3da) { vm.retrace = vm.retrace ^ 9; checkmate vm.retrace; }
+    check (port == 0x3cc) { checkmate 0x67; }
+    checkmate 0;
+}
+
+play screen_write(queen<Vm> vm, black rook port, black rook value) {
+    check (port == 0x3d4) { vm.crt_number = value; }
+    check (port == 0x3d5) { vm.crt[vm.crt_number & 31] = underpromote value to black pawn; }
+}
+
+// ---- All ports ----
+
+play read_byte(queen<Vm> vm, black rook port) -> black rook {
+    check (port >= 0x3f8 && port <= 0x3ff) { checkmate serial_read(vm, port - 0x3f8); }
+    check (port >= 0x1f0 && port <= 0x1f7) { checkmate disk_port_read(vm, 0, port - 0x1f0); }
+    check (port >= 0x170 && port <= 0x177) { checkmate disk_port_read(vm, 1, port - 0x170); }
+    check (port == 0x3f6) { checkmate disk_port_read(vm, 0, 7); }
+    check (port == 0x376) { checkmate disk_port_read(vm, 1, 7); }
+    check (port == 0x20 || port == 0x21) { checkmate pic_read(&vm.master, port - 0x20); }
+    check (port == 0xa0 || port == 0xa1) { checkmate pic_read(&vm.slave, port - 0xa0); }
+    check (port >= 0x40 && port <= 0x43) { checkmate timer_read(vm, port - 0x40); }
+    check (port == 0x60) { checkmate keyboard_read(vm); }
+    check (port == 0x64) { checkmate keyboard_status(vm); }
+    check (port == 0x61) {
+        // Bit 5 is on once the third counter has run out.
+        black rook value = vm.speaker & 15 | (beats() >> 6 & 1) << 4;
+        check (beats() - vm.timers[2].start >= full_count(&vm.timers[2])) { value = value | 0x20; }
+        checkmate value;
+    }
+    check (port == 0x71) { checkmate clock_read(vm); }
+    check (port == 0x92) { checkmate vm.a20; }
+    check (port >= 0x3c0 && port <= 0x3df) { checkmate screen_read(vm, port); }
+    checkmate 0xff;
+}
+
+play write_byte(queen<Vm> vm, black rook port, black rook value) {
+    check (port >= 0x3f8 && port <= 0x3ff) { serial_write(vm, port - 0x3f8, value); checkmate; }
+    check (port >= 0x1f0 && port <= 0x1f7) { disk_port_write(vm, 0, port - 0x1f0, value); checkmate; }
+    check (port >= 0x170 && port <= 0x177) { disk_port_write(vm, 1, port - 0x170, value); checkmate; }
+    check (port == 0x3f6 || port == 0x376) {
+        queen<Channel> channel = &vm.channels[(0x3f6 - port) >> 7];
+        check (channel.control & 4 != 0 && value & 4 == 0) { reset_channel(channel); }
+        channel.control = value;
+        checkmate;
+    }
+    check (port == 0x20 || port == 0x21) { pic_write(&vm.master, port - 0x20, value); checkmate; }
+    check (port == 0xa0 || port == 0xa1) { pic_write(&vm.slave, port - 0xa0, value); checkmate; }
+    check (port >= 0x40 && port <= 0x43) { timer_write(vm, port - 0x40, value); checkmate; }
+    check (port == 0x60) { keyboard_write(vm, value); checkmate; }
+    check (port == 0x64) { keyboard_command(vm, value); checkmate; }
+    check (port == 0x61) {
+        check (vm.speaker & 1 == 0 && value & 1 != 0) { vm.timers[2].start = beats(); }
+        vm.speaker = value;
+        checkmate;
+    }
+    check (port == 0x70) { vm.clock_number = value & 127; checkmate; }
+    check (port == 0x92) {
+        check (value & 1 != 0) { start_again(vm); }
+        vm.a20 = value;
+        checkmate;
+    }
+    check (port >= 0x3c0 && port <= 0x3df) { screen_write(vm, port, value); }
+}
+
+play port_read(queen<Vm> vm, black rook port, black rook size) -> black rook {
+    check (size > 1) {
+        check (port == 0x1f0) { checkmate disk_data_read(vm, 0, size); }
+        check (port == 0x170) { checkmate disk_data_read(vm, 1, size); }
+        check (port == 0xcf8) { checkmate vm.pci; }
+    }
+    black rook value = 0;
+    black rook i = 0;
+    perpetual (i < size) {
+        value = value | read_byte(vm, port + i) << i * 8;
+        i = i + 1;
+    }
+    checkmate value;
+}
+
+play port_write(queen<Vm> vm, black rook port, black rook size, black rook value) {
+    check (size > 1) {
+        check (port == 0x1f0) { disk_data_write(vm, 0, size, value); checkmate; }
+        check (port == 0x170) { disk_data_write(vm, 1, size, value); checkmate; }
+        check (port == 0xcf8) { vm.pci = value; checkmate; }
+    }
+    black rook i = 0;
+    perpetual (i < size) {
+        write_byte(vm, port + i, value >> i * 8 & 0xff);
+        i = i + 1;
+    }
+}

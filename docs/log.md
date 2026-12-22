@@ -195,3 +195,19 @@ keyboard, memory, and a prompt with a few commands. `docs/os.md` describes the f
 - Everything printed also goes to the serial port, and text from there counts as typed. That makes tests
   and work in a terminal easy.
 - There is no guard below the stack. It has 8 MiB, and running out of it still destroys what's below.
+
+## Step 6 of the hypervisor plan: CATG64 runs
+
+PwnSlopSy starts CATG64 from copies of its own images. It reaches `catg>`, runs `ls` and prints a file.
+
+- The BIOS is one `vmmcall` for each interrupt. All of its work is in Pwny, so there is almost no 16-bit code.
+- All guests' disks are packed into one image with a table in front. A PC has only four IDE places, and two
+  guests with two disks each plus our own would need five. Packing also keeps the originals safe.
+- The guest's screen is copied, not mapped. That leaves PwnSlopSy free to show its own at any time.
+- Guests run while the shell waits for a key. That was enough for fair turns, without tasks.
+- The processor holds one guest's extra registers (`vmload`, `fxrstor`) until another one runs. Most stops
+  return to the same guest, so they stay cheap.
+- `cpuid` hides `xsave` and AVX, because saving those registers for each guest isn't done.
+- Reading the code as a guest that wants out found two holes before the commit: the BIOS could write one
+  byte past the guest's memory, and `xsetbv` reached the real processor. Both are closed.
+- PwnSlopSy as its own guest tests BIOS, disk, timer, keyboard and memory without files of other projects.

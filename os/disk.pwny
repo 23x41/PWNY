@@ -1,0 +1,100 @@
+// The disks of the real PC: IDE, asked again and again until they are ready.
+//
+// One disk can be packed by os/pack.py. It has the disks of all virtual PCs, one after the other. Its
+// first sector is a table: "PWNYDISK", the number of entries, then 32 bytes for each.
+import "interrupts.pwny";
+
+book black rook SECTOR = 512;
+
+piece Entry {
+    black pawn[16] name;         // the virtual PC it belongs to
+    black bishop unit;           // its place there: 0 is the disk to start from
+    black bishop memory;         // MiB for the virtual PC
+    black bishop start;          // the first sector on the packed disk
+    black bishop sectors;
+}
+piece Table {
+    black rook magic;
+    black rook count;
+    Entry[15] entries;
+    black rook[2] rest;
+}
+Table table = Table {
+    magic: 0, count: 0,
+    entries: [Entry { name: [0; 16], unit: 0, memory: 0, start: 0, sectors: 0 }; 15],
+    rest: [0; 2],
+};
+book black rook MAGIC = 0x4b534944594e5750;     // "PWNYDISK"
+
+// Which disk is packed.
+black knight disk_port = 0;
+black pawn disk_second = 0;      // 16 for the second disk of a pair
+king have_disk = false;
+
+play disk_ready(black pawn wanted) -> king {
+    white rook tries = 0;
+    perpetual (tries < 20000000) {
+        black pawn status = receive8(disk_port + 7);
+        check (status & 0x80 == 0) {
+            check (status & 0x21 != 0) { checkmate false; }
+            check (status & wanted == wanted) { checkmate true; }
+            check (status == 0) { checkmate false; }
+        }
+        tries = tries + 1;
+    }
+    checkmate false;
+}
+
+// Reads or writes sectors, at most 256.
+play disk_move(king writes, black rook sector, black rook amount, black rook address) -> king {
+    send8(disk_port + 6, 0xe0 | disk_second | underpromote sector >> 24 & 15 to black pawn);
+    check (!disk_ready(0x40)) { checkmate false; }
+    send8(disk_port + 2, underpromote amount to black pawn);
+    send8(disk_port + 3, underpromote sector to black pawn);
+    send8(disk_port + 4, underpromote sector >> 8 to black pawn);
+    send8(disk_port + 5, underpromote sector >> 16 to black pawn);
+    check (writes) { send8(disk_port + 7, 0x30); } else { send8(disk_port + 7, 0x20); }
+    black rook i = 0;
+    perpetual (i < amount) {
+        // Give it a moment to become busy.
+        receive8(disk_port + 0x206);
+        receive8(disk_port + 0x206);
+        check (!disk_ready(8)) { checkmate false; }
+        check (writes) {
+            asm("rep outsw", rdx: disk_port, rcx: 256, rsi: address + i * SECTOR);
+        } else {
+            asm("rep insw", rdx: disk_port, rcx: 256, rdi: address + i * SECTOR);
+        }
+        i = i + 1;
+    }
+    check (writes) { checkmate disk_ready(0x40); }
+    checkmate true;
+}
+
+play disk_read(black rook sector, black rook amount, black rook address) -> king {
+    checkmate disk_move(false, sector, amount, address);
+}
+
+play disk_write(black rook sector, black rook amount, black rook address) -> king {
+    checkmate disk_move(true, sector, amount, address);
+}
+
+// Looks for the packed disk in all four places.
+play start_disk() {
+    white rook place = 0;
+    perpetual (place < 4) {
+        disk_port = 0x1f0;
+        check (place >= 2) { disk_port = 0x170; }
+        disk_second = 0;
+        check (place % 2 == 1) { disk_second = 16; }
+        place = place + 1;
+        check (receive8(disk_port + 7) == 0xff) { tempo; }
+        send8(disk_port + 0x206, 2);             // no interrupts
+        send8(disk_port + 6, 0xe0 | disk_second);
+        receive8(disk_port + 0x206);
+        receive8(disk_port + 0x206);
+        check (receive8(disk_port + 7) & 0x40 == 0) { tempo; }
+        check (!disk_read(0, 1, underpromote &table to black rook)) { tempo; }
+        check (table.magic == MAGIC && table.count <= 15) { have_disk = true; checkmate; }
+    }
+}

@@ -7,7 +7,7 @@ PwnSlopSy is an operating system written in Pwny. It has only just begun. This c
 
 ## What works: the first PwnSlopSy
 
-You can start it and type on it. It's in the folder `os`, in six files:
+You can start it and type on it. It's in the folder `os`, in several files:
 
 ```pwny file=os/pwnslopsy.pwny bare noserial ready="pwny> " keys=h,e,l,p,ret,m,e,m,o,r,y,ret until="free of 128\npwny" shot=1 caption="PwnSlopSy, photographed while the build typed help and memory."
 ```
@@ -138,8 +138,8 @@ If you've read {ref:hardware}, you have already seen simple versions of the seco
 
 {ix:hypervisor (planned)}{ix:CATG64}{ix:InvisOS}A *hypervisor* is a system that runs other operating systems, each in its own virtual PC. After its first version, PwnSlopSy should run two finished ones side by side: CATG64, whose programs can be written as DNA, and InvisOS, whose source is invisible characters. Neither should need changes.
 
-!!! planned "A design with three steps built"
-    This comes from reading the code of all three projects. Only steps 1 to 3 below have been built. Neither CATG64 nor InvisOS has run in it yet.
+!!! planned "Partly built"
+    PwnSlopSy runs CATG64, unchanged. InvisOS comes next, and then the two other directions. The sections that start with "What works" are real.
 
 ### Why they fit
 
@@ -271,14 +271,40 @@ Page tables aren't enough, though. These would get around them, so they stop the
 | `vmsave` and the rest of AMD-V | writes to real memory, past the tables | refused |
 | `invd` | throws away what the hypervisor just wrote | skipped |
 
-One hole is left: a guest that runs in circles never stops. Ending its turn needs a timer, which comes later.
+One hole is left in this small program: a guest that runs in circles never stops. PwnSlopSy closes it with its timer.
+
+### What works: a whole system as a guest
+
+PwnSlopSy puts these pieces together. It gives a guest a PC with a BIOS, a timer, a keyboard, disks and a screen, and CATG64 starts in it without any change: it reaches its prompt, lists its files and shows one. PwnSlopSy can even be its own guest:
+
+```sh norun
+$ python3 os/pack.py guests.img inner:64=pwnslopsy.img
+$ qemu-system-x86_64 -enable-kvm -cpu host -m 2G \
+    -drive format=raw,file=pwnslopsy.img -drive format=raw,file=guests.img
+```
+
+| At PwnSlopSy's prompt | What it does |
+|---|---|
+| `guests` | lists the virtual PCs on the packed disk |
+| `start inner` | starts one and shows its screen |
+| `show inner` | shows it again; so does Alt+F2, or Alt+F3 for a second one |
+| `capture inner` | ends it and takes its memory back |
+| `log` | prints everything the guests ask for, to the serial port |
+
+Alt+F1 always leads back to PwnSlopSy. The keyboard's interrupt looks for it first, so no guest can prevent it.
+
+This is what happens during a guest's turn:
+
+```pwny file=os/guests.pwny take=take_turn
+```
+
+The timer stops every guest 1000 times a second, even one that has turned interrupts off. After 4 of those, the next one gets the processor. `docs/hypervisor.md` lists everything a guest can expect.
 
 ## What the first version won't have
 
 - **Protection between tasks.** A broken program will be able to crash the whole system.
 - Files on disk, networking, sound and a mouse.
 - More than one processor core.
-- The hypervisor.
 - Starting through UEFI, the newer replacement for BIOS.
 
 These are left out to keep the first version small enough to finish. The README at `https://github.com/23x41/PWNY` always says which step the project is at.

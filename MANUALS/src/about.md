@@ -29,6 +29,7 @@ Please report it at `https://github.com/23x41/PWNY/issues`. The page number and 
 | 5 | December 2026 | The third step: a virtual PC has memory of its own and can't reach the hypervisor |
 | 6 | December 2026 | Programs in several files with `import`, and global variables ({ref:variables}) |
 | 7 | December 2026 | The first parts of PwnSlopSy: a prompt, crash screen, timer, keyboard and memory ({ref:pwnslopsy}) |
+| 8 | December 2026 | PwnSlopSy runs other systems in virtual PCs: itself and CATG64 ({ref:pwnslopsy}) |
 
 ## Type and tools
 

@@ -17,13 +17,32 @@ white rook row = 0;
 white rook column = 0;
 black pawn color = PLAIN;
 
-// While a virtual PC has the screen, our own text only goes to the serial port.
-king screen_is_ours = true;
+// Where our own text goes: the real screen, or a copy while a virtual PC has the real one.
+queen<Cell> canvas = SCREEN;
+Cell[2000] own_screen = [Cell { letter: 0, color: 0 }; 2000];
+
+// While this is on, text only goes to the serial port.
+king serial_only = false;
+
+play hide_own_screen() {
+    check (canvas != SCREEN) { checkmate; }
+    canvas = &own_screen[0];
+    copy(underpromote canvas to black rook, 0xb8000, 4000);
+}
+
+play show_own_screen() {
+    check (canvas == SCREEN) { checkmate; }
+    copy(0xb8000, underpromote canvas to black rook, 4000);
+    canvas = SCREEN;
+    send8(0x3d4, 10);
+    send8(0x3d5, 14);
+    show_cursor();
+}
 
 play clear_screen() {
     white rook i = 0;
     perpetual (i < ROWS * COLUMNS) {
-        SCREEN[i] = Cell { letter: ' ', color: color };
+        canvas[i] = Cell { letter: ' ', color: color };
         i = i + 1;
     }
     row = 0;
@@ -32,6 +51,7 @@ play clear_screen() {
 }
 
 play show_cursor() {
+    check (canvas != SCREEN) { checkmate; }
     black knight place = underpromote row * COLUMNS + column to black knight;
     send8(0x3d4, 14);
     send8(0x3d5, underpromote place >> 8 to black pawn);
@@ -44,10 +64,11 @@ play new_line() {
     row = row + 1;
     check (row == ROWS) {
         row = ROWS - 1;
-        copy(0xb8000, 0xb8000 + 160, 160 * 24);
+        black rook top = underpromote canvas to black rook;
+        copy(top, top + 160, 160 * 24);
         white rook i = 0;
         perpetual (i < COLUMNS) {
-            SCREEN[row * COLUMNS + i] = Cell { letter: ' ', color: color };
+            canvas[row * COLUMNS + i] = Cell { letter: ' ', color: color };
             i = i + 1;
         }
     }
@@ -62,14 +83,14 @@ play serial_put(black pawn letter) {
 // `print`, `print_int` and `resign` send every letter here.
 play console(black pawn letter) {
     serial_put(letter);
-    check (!screen_is_ours) { checkmate; }
+    check (serial_only) { checkmate; }
     check (letter == '\n') {
         new_line();
     } else check (letter == 8) {
         // Backspace: one place back, on the same line.
         check (column > 0) { column = column - 1; }
     } else {
-        SCREEN[row * COLUMNS + column] = Cell { letter: letter, color: color };
+        canvas[row * COLUMNS + column] = Cell { letter: letter, color: color };
         column = column + 1;
         check (column == COLUMNS) { new_line(); }
     }

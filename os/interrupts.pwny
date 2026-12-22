@@ -105,7 +105,8 @@ play show_register(queen<black pawn> name, black rook value) {
 
 // The crash screen. The PC stops here.
 play crash(queen<Frame> frame) {
-    screen_is_ours = true;
+    serial_only = false;
+    canvas = SCREEN;
     color = CRASH;
     clear_screen();
     print("?? PwnSlopSy has been checkmated: ");

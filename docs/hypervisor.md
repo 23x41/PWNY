@@ -3,75 +3,71 @@
 What every host promises its guests. PwnSlopSy, CATG64 and InvisOS will each implement it in their own
 language, so it's written down once, here. The plan is in [PLANHYPER.md](../PLANHYPER.md).
 
-**Only what a working program does today is in this file.** It grows with every step. So far that
-program is `examples/17_locked_guest.pwny`.
+**Only what works today is in this file.** The host that does all of it is PwnSlopSy, in `os/`. The small
+programs `examples/15_hlt_guest.pwny` to `17_locked_guest.pwny` show the first pieces of it on their own.
 
-## The guest's processor
+A guest gets an ordinary PC with a BIOS. It doesn't have to know that there is a host.
+
+## The processor
 - AMD-V with nested paging only, one processor for each guest.
-- It starts in 16-bit mode with interrupts off. The program starts at `0x7c00`, and all
-  general registers are 0.
-- Its interrupt table is empty, so any fault is a crash.
-- All registers survive a stop: `vmrun` takes care of `rax` and `rsp`, the host of the other 14.
-- It turns only its own interrupts on and off. The host's are not affected. No interrupts reach it yet.
+- It starts in 16-bit mode at `0x7c00` with the first sector of its first disk, `0x80` in `dl`, and
+  interrupts on, as after a BIOS.
+- All registers survive a stop, also those for vectors, `fs`, `gs` and `syscall`.
+- `cpuid` tells the truth except for what a guest can't have: AMD-V, `monitor`, `xsave` and with it AVX,
+  the local interrupt controller, and what depends on those. Leaves for virtual PCs are empty.
+- An unknown special register (MSR) is refused with error 13. The guest has `EFER` and the page
+  attributes of its own, and can use those for `syscall`, `sysenter`, `fs` and `gs` freely.
+- The time-stamp counter is the real one.
 
 ## Memory
-- The guest has its own addresses from 0 up, 2 MiB for now, all 0 at the start except its program.
-- Reaching for anything else ends it, and the host prints the address.
+- One block from address 0 up, all zeros at the start. The BIOS says how large it is.
+- Reaching for anything else ends the guest, and the host prints the address.
 
-## Special registers (MSRs)
-- All of them stop the guest. It has an `EFER` of its own, where it can set bits 0, 8 and 11 for `syscall`,
-  64-bit mode and pages that can't run. AMD-V looks turned off there, and can't be turned on.
-- Every other one is refused with error 13, as if the processor didn't have it.
+## The BIOS
+Interrupts of 16-bit mode lead to `0xf0000`, where each has a `vmmcall` and an `iret`.
 
-## Why a guest stops
+| Interrupt | Calls |
+|---|---|
+| `0x10` screen | set mode (always text of 80 x 25), cursor, print a letter; graphics are "not there" |
+| `0x11`, `0x12` | equipment, memory below 640 KiB |
+| `0x13` disk | reset, read and write by track or by number (`0x42`, `0x43`), size, "extensions are there" |
+| `0x15` system | memory map (`0xe820`, `0xe801`, `0x88`), address line 20 |
+| `0x1a` | ticks since the start |
 
-| Exit | Reason | What the host does |
-|---|---|---|
-| `0x78` | `hlt` | ends the guest |
-| `0x7b` | `in` or `out`, on any port | imitates the device, then goes on after the instruction |
-| `0x7c` | special register | answers for `EFER`, refuses the others |
-| `0x76` | `invd` | skips it, since it would lose the host's own writes |
-| `0x7a`, `0x80` to `0x86` | instructions of AMD-V | refuses with error 6: `vmsave` could write to the host |
-| `0x8a` to `0x8c` | `monitor`, `mwait` | refuses with error 6 |
-| `0x400` | memory that isn't the guest's | ends the guest and says which address |
-| `0x7f` | crash (triple fault) | ends the guest and says where |
-| any other | | ends the guest and prints the number |
+## Devices
 
-`ins` and `outs`, also with `rep`, end the guest for now.
+| Ports | Device |
+|---|---|
+| `0x20`, `0xa0` | two interrupt controllers |
+| `0x40` to `0x43`, `0x61` | timer: the first counter rings on line 0, the third can be measured |
+| `0x60`, `0x64` | keyboard on line 1, and a mouse on line 12 that never moves |
+| `0x70` | clock: the real time, and the size of the memory |
+| `0x1f0`, `0x170` | four IDE disks on lines 14 and 15, by port, with 28-bit and 48-bit numbers |
+| `0x3d4`, `0x3da` | cursor of the text screen at `0xb8000` |
+| `0x3f8` | serial port, without interrupts |
+| `0x92`, or `0xfe` to `0x64` | restart |
 
-## Ports
-- An access of 2 or 4 bytes is one byte for each of the ports in a row.
-- Reading a port without a device gives all ones. Writing to it does nothing.
-- As on every PC, a 1 or 2 byte `in` leaves the rest of `rax` alone, and a 4 byte one clears the upper half.
+Everything else reads as ones, and writing to it does nothing. That includes PCI, so there are no cards.
+`ins` and `outs` with `rep` work on all of them.
 
-## COM1
+The host prints a guest's serial text line by line, as `[name] ` and the line. Lines longer than 80
+letters are split, `\r` is left out, and a line without an end appears after a tenth of a second.
 
-| Port | Read | Write |
-|---|---|---|
-| `0x3f8` | 0: nothing is ever received | the next letter |
-| `0x3f9` | what was written | kept, but no interrupts come |
-| `0x3fa` | no interrupt waiting: `0x01`, or `0xc1` with the buffer on | bit 0 turns the buffer on |
-| `0x3fb` | what was written | bit 7 shows the speed at `0x3f8` and `0x3f9` |
-| `0x3fc` | what was written | kept |
-| `0x3fd` | `0x60`: always ready | ignored |
-| `0x3fe` | `0xb0`: connected | ignored |
-| `0x3ff` | what was written | kept |
-
-The host prints a guest's text line by line, as `guest: ` and the line. Lines longer than 80 letters
-are split, and `\r` is left out.
+## Taking turns
+- The host's own timer stops a guest 1000 times a second, even one that has turned interrupts off.
+  A turn is 4 ms.
+- A guest that sleeps with `hlt` gets no turns until one of its interrupts comes.
+- `hlt` with interrupts off ends it. So does a crash (a "triple fault").
 
 ## Log
-With `LOG` set to `true`, the host prints every port and MSR access: `out 0x3f8, 0x48`. It's off by default.
+`log` in PwnSlopSy's shell prints every port, special register and BIOS call to the serial port.
 
-## Not there yet
-- A guest that never stops by itself keeps the processor forever. That needs the timer.
-- `cpuid` goes to the real processor, so it also lists what the host refuses, such as AMD-V.
-- `xsetbv` and the debug registers `dr0` to `dr3` go to the real processor. The host uses neither.
-
-## QEMU's imitation of AMD-V
-Under `-cpu max`, a guest that sets 64-bit mode in `EFER` before PAE in `cr4` breaks the host at its next stop.
-The real AMD-V handles both orders, so develop with `-enable-kvm -cpu host`.
+## Known gaps
+- The debug registers `dr0` to `dr3` are shared by everyone. The host doesn't use them.
+- A disk is read while everyone else waits.
+- Under QEMU's `-cpu max`, a guest that turns on 64-bit mode in `EFER` before PAE in `cr4` breaks the host at
+  its next stop. The real AMD-V handles both orders, so use `-enable-kvm -cpu host`.
 
 ## Tests
-`tests/bare.rs` has the guests that every host must pass: halting, crashing, printing, long lines,
-all registers and port sizes, and attempts to reach the host.
+`tests/guests.rs` runs PwnSlopSy inside PwnSlopSy, a guest that never rests, one that leaves its memory,
+and CATG64 if `guests.img` is there. `tests/bare.rs` has the small guests for the examples.
