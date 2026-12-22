@@ -297,9 +297,10 @@ fn catg64_downloads() {
     pc.send("ping 10.0.2.2 3\r");
     pc.wait("e1000 52:54:00:52:34:56");
     pc.wait("3 packets transmitted, 3 received");
+    // From before the download: its first lines can come together with "200 OK".
+    let start = pc.got.len();
     pc.send(&format!("wget http://10.0.2.2:{port}/moves -\r"));
     pc.wait("200 OK");
-    let start = pc.got.len();
     pc.wait_up_to("move 4999 is ", 60);
     // On a busy PC, a tenth of a second can pass within a line, and PwnSlopSy then prints it in two parts. So this
     // compares all letters, but not where the lines end.

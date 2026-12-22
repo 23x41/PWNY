@@ -422,8 +422,9 @@ them.
 - PwnSlopSy in PwnSlopSy had a desktop without letters. It saved them from the card's memory, where a virtual card has
   none. A real BIOS keeps the address of its letters at the place of interrupt 0x43, and now ours does, too.
 - In VirtualBox this part doesn't work, because the virtual PCs don't.
-- The test that downloads with CATG64 failed once while many others were running. No letter was wrong: on a busy PC, a
-  tenth of a second can pass within a line, and then it is printed in two parts. The test compares letters now.
+- The test that downloads with CATG64 sometimes failed while many others were running. It began to compare after "200 OK",
+  and the first line of the file can come together with that. Now it begins before the download. It also compares letters and
+  not lines, because on a very busy PC a line can be printed in two parts.
 - The PC that `virtualbox.py` makes has no serial port, and there the desktop stood still. A missing port reads as `0xff`, so
   the shell saw letters without end. All tests had a serial port, since they listen to it. Now two have none.
 
