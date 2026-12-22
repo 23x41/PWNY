@@ -11,6 +11,11 @@ play more_memory(black rook bytes) -> black rook { checkmate call(CALL_MEMORY, b
 play send(black rook address, black rook bytes) { call(CALL_SEND, address, bytes, 0); }
 play mail_waits() -> king { checkmate call(CALL_MAIL, 0, 0, 0) > 0; }
 
+play seconds_now() -> black rook { checkmate call(CALL_DATE, 0, 0, 0); }
+
+// Fills memory with random bytes. False if somebody might guess them, so don't make keys of those.
+play fill_random(black rook address, black rook bytes) -> king { checkmate call(CALL_RANDOM, address, bytes, 0) == 1; }
+
 // Waits for a message, but only until this tick. FOREVER is possible, and 0 to only take what is there.
 play receive(black rook address, black rook most, black rook until) -> black rook {
     checkmate call(CALL_RECEIVE, address, most, until);

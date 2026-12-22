@@ -10,8 +10,9 @@ import "programs/circles.pwny" to CIRCLES;
 import "programs/blunder.pwny" to BLUNDER;
 import "programs/lost.pwny" to LOST;
 import "programs/vandal.pwny" to VANDAL;
+import "programs/lucky.pwny" to LUCKY;
 
-book white rook PROGRAMS = 9;
+book white rook PROGRAMS = 10;
 
 piece Known { queen<black pawn> name; black pawn kind; queen<black pawn> file; queen<black pawn> about; }
 
@@ -24,6 +25,7 @@ play describe(queen<Known> to, white rook number) {
     check (number == 5) { *to = Known { name: "circles", kind: PAWN, file: CIRCLES, about: "never ends" }; checkmate; }
     check (number == 6) { *to = Known { name: "blunder", kind: PAWN, file: BLUNDER, about: "has a mistake in it" }; checkmate; }
     check (number == 7) { *to = Known { name: "lost", kind: PAWN, file: LOST, about: "reaches for memory that isn't there" }; checkmate; }
+    check (number == 8) { *to = Known { name: "lucky", kind: KNIGHT, file: LUCKY, about: "a square for today" }; checkmate; }
     *to = Known { name: "vandal", kind: PAWN, file: VANDAL, about: "tries to do harm: vandal 0 to vandal 23" };
 }
 

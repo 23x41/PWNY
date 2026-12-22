@@ -1,0 +1,14 @@
+import "../system.pwny";
+import "../calendar.pwny";
+
+// Picks a square at random.
+opening {
+    black pawn[1] byte = [0];
+    fill_random(underpromote &byte[0] to black rook, 1);
+    black pawn[3] name = ['a' + byte[0] % 8, '1' + byte[0] / 8 % 8, 0];
+    print("on ");
+    print_date(seconds_now());
+    print(" the lucky square is ");
+    print(&name[0]);
+    print("\n");
+}

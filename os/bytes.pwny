@@ -1,0 +1,76 @@
+// Reading and writing memory by its address, for the system and for programs.
+
+play get16(black rook address) -> black rook {
+    checkmate promote *(underpromote address to queen<black knight>) to black rook;
+}
+play get32(black rook address) -> black rook {
+    checkmate promote *(underpromote address to queen<black bishop>) to black rook;
+}
+play get64(black rook address) -> black rook {
+    checkmate *(underpromote address to queen<black rook>);
+}
+play get8(black rook address) -> black rook {
+    checkmate promote *(underpromote address to queen<black pawn>) to black rook;
+}
+play set8(black rook address, black rook value) {
+    *(underpromote address to queen<black pawn>) = underpromote value to black pawn;
+}
+play set16(black rook address, black rook value) {
+    *(underpromote address to queen<black knight>) = underpromote value to black knight;
+}
+play set32(black rook address, black rook value) {
+    *(underpromote address to queen<black bishop>) = underpromote value to black bishop;
+}
+play set64(black rook address, black rook value) {
+    *(underpromote address to queen<black rook>) = value;
+}
+
+// ---- Numbers with the highest byte first, as in the network ----
+
+play get16b(black rook at) -> black rook { checkmate get8(at) << 8 | get8(at + 1); }
+play get32b(black rook at) -> black rook { checkmate get16b(at) << 16 | get16b(at + 2); }
+
+play set16b(black rook at, black rook value) {
+    set8(at, value >> 8);
+    set8(at + 1, value);
+}
+
+play set32b(black rook at, black rook value) {
+    set16b(at, value >> 16);
+    set16b(at + 2, value);
+}
+
+play get64b(black rook at) -> black rook { checkmate get32b(at) << 32 | get32b(at + 4); }
+
+play set64b(black rook at, black rook value) {
+    set32b(at, value >> 32);
+    set32b(at + 4, value);
+}
+
+// ---- Many bytes ----
+
+play fill(black rook address, black rook bytes, black pawn value) {
+    asm("rep stosb", rdi: address, rcx: bytes, rax: value);
+}
+
+play copy(black rook to_address, black rook from_address, black rook bytes) {
+    asm("rep movsb", rdi: to_address, rsi: from_address, rcx: bytes);
+}
+
+play same(queen<black pawn> a, queen<black pawn> b) -> king {
+    white rook i = 0;
+    perpetual (a[i] == b[i]) {
+        check (a[i] == 0) { checkmate true; }
+        i = i + 1;
+    }
+    checkmate false;
+}
+
+play begins(queen<black pawn> text, queen<black pawn> with) -> king {
+    white rook i = 0;
+    perpetual (with[i] != 0) {
+        check (text[i] != with[i]) { checkmate false; }
+        i = i + 1;
+    }
+    checkmate true;
+}

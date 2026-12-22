@@ -540,3 +540,14 @@ Every task runs in ring 3 with page tables of its own, and asks the system for e
 - `vmrun` leaves some registers of the guest in the processor, among them the one that says where the stack for interrupts is. As long as
   everything was in ring 0, nobody needed it. Now they are changed back before a task goes on. The same goes for vector registers.
 - `vandal` found one mistake while this was built: a task that wrote over its own code was told that it had no memory left.
+
+## Online, step 5: the date and random numbers
+
+TLS needs both: a certificate has an end, and a key is only as good as the luck it was made of.
+
+- SHA-256 came early for this, though it belongs to step 26. A pool that is mixed with a real hash is much easier to trust than one of my own making.
+- The processor's source isn't enough alone. Some answer with the same number again and again and still say that all is well, so that is checked, and
+  the moments of keys go in as well.
+- Without a source, `fill_random` says so instead of doing its best quietly. TLS will refuse to start then.
+- The clock is read twice until both are the same, because it can move on in the middle. A clock with twelve hours works as well.
+- `tests/crypto.rs` compares the hashes and 500 years of dates with Python's.

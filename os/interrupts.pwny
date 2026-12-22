@@ -3,6 +3,8 @@ import "screen.pwny";
 import "keyboard.pwny";
 import "tasks.pwny";
 import "calls.pwny";
+import "date.pwny";
+import "random.pwny";
 
 // What the processor was doing, in the order in which `interrupt_entries` saves it.
 piece Frame {

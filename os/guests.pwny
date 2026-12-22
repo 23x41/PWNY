@@ -506,6 +506,7 @@ play redraw() {
 
 // Gives every guest a turn, and sleeps if none had anything to do.
 play idle() {
+    check (ticks - clock_tick >= 60000) { set_date(); stir(); }
     perpetual (fallen != {}) { clear_square(first(fallen)); }
     update_focus();
     poll_network();

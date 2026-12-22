@@ -1,0 +1,42 @@
+// Hashes the numbers 0, 1, 2 ... as bytes, for every length up to 300, in one go and in pieces. And dates.
+import "../../os/crypto/sha256.pwny";
+import "../../os/calendar.pwny";
+
+play show(black rook at, black rook bytes) {
+    black rook i = 0;
+    perpetual (i < bytes) {
+        black pawn[3] hex = ["0123456789abcdef"[get8(at + i) >> 4], "0123456789abcdef"[get8(at + i) & 15], 0];
+        print(&hex[0]);
+        i = i + 1;
+    }
+    print("\n");
+}
+
+opening {
+    black pawn[300] data = [0; 300];
+    black rook at = underpromote &data[0] to black rook;
+    black pawn[32] result = [0; 32];
+    black rook to = underpromote &result[0] to black rook;
+    black rook i = 0;
+    perpetual (i < 300) { set8(at + i, i); i = i + 1; }
+    i = 0;
+    perpetual (i <= 300) {
+        Sha256 sha = Sha256 { state: [0; 8], block: [0; 64], bytes: 0 };
+        sha256_start(&sha);
+        sha256_add(&sha, at, i / 3);
+        sha256_add(&sha, at + i / 3, i - i / 3);
+        sha256_end(&sha, to);
+        show(to, 32);
+        i = i + 1;
+    }
+    // Noon on every 97th day for 500 years, there and back
+    i = 0;
+    perpetual (i < 1880) {
+        black rook seconds = i * 97 * 86400 + 43200 + i;
+        Date date = Date { year: 0, month: 0, day: 0, hour: 0, minute: 0, second: 0, weekday: 0 };
+        find_date(&date, seconds);
+        check (seconds_at(date.year, date.month, date.day) != seconds / 86400 * 86400) { resign "there and back is different"; }
+        print_date(seconds); print(" "); print(weekday_name(date.weekday)); print("\n");
+        i = i + 1;
+    }
+}

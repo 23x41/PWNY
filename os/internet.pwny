@@ -25,21 +25,6 @@ piece Neighbor { black rook address; black rook mac; }
 Neighbor[8] neighbors = [Neighbor { address: 0, mac: 0 }; 8];
 black rook next_neighbor = 0;
 
-// ---- Numbers with the highest byte first ----
-
-play get16b(black rook at) -> black rook { checkmate get8(at) << 8 | get8(at + 1); }
-play get32b(black rook at) -> black rook { checkmate get16b(at) << 16 | get16b(at + 2); }
-
-play set16b(black rook at, black rook value) {
-    set8(at, value >> 8);
-    set8(at + 1, value);
-}
-
-play set32b(black rook at, black rook value) {
-    set16b(at, value >> 16);
-    set16b(at + 2, value);
-}
-
 // The sum that IP, ICMP and UDP use, on top of `sum`. It is 0xffff if the checksum inside is right.
 play add_up(black rook at, black rook bytes, black rook sum) -> black rook {
     black rook total = sum;
@@ -157,6 +142,7 @@ play find_mac(black rook address) -> black rook {
 // ---- What arrives ----
 
 play receive_frame(black rook frame, black rook bytes) {
+    surprise(false);
     black rook kind = get16b(frame + 12);
     check (kind == 0x0806) { receive_arp(frame, bytes); }
     check (kind == 0x0800) { receive_ip(frame, bytes); }

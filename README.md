@@ -93,6 +93,7 @@ unchanged and online: CATG64 and InvisOS at the same time, with their desktops, 
   - [x] Disk images with programs of up to 4 MiB
   - [x] Memory for pieces of any size
   - [x] Every task has memory of its own, and only the system may touch the hardware
+  - [x] The date, and random numbers that are good enough for keys
 
 ## Quick start
 

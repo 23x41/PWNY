@@ -16,6 +16,10 @@ You can type in the window or in the terminal. Everything it prints appears in b
 | `interrupts.pwny` | interrupts, the crash screen and the timer |
 | `keyboard.pwny` | keys and what they mean, and the mouse |
 | `memory.pwny` | hands out memory |
+| `bytes.pwny` | reading and writing memory by its address |
+| `date.pwny`, `calendar.pwny` | the PC's clock, and turning seconds into dates |
+| `random.pwny` | random numbers |
+| `crypto/` | hashes, for the random numbers |
 | `tasks.pwny` | tasks: turns, sleeping, starting and ending, what they print, and their system calls |
 | `protection.pwny` | memory of its own for each task |
 | `calls.pwny`, `system.pwny` | the system calls, and functions for programs that use them |
@@ -113,6 +117,20 @@ what somebody else has left there. `test` in the shell takes and gives back 20,0
 | `0x100000` to `0x900000` | its stack |
 | `0x900000` | PwnSlopSy itself, and after it the global variables that start with zeros |
 | after that | free pages |
+
+## Date
+`set_date` reads the PC's clock at the start and once a minute, and `seconds_now` counts on with the ticks in between. The clock is taken as the
+time in Greenwich (UTC): QEMU and VirtualBox set it that way, if nobody tells them otherwise. `date` shows it.
+
+## Random numbers
+`fill_random` fills memory with bytes that nobody can guess. They come out of a pool of 32 bytes with SHA-256, and the pool changes each
+time, so they say nothing about earlier ones. What goes in:
+
+- `rdseed` or `rdrand` of the processor. Eight numbers have to be different at the start, since some processors are known to always give the same one.
+- the exact moments of keys and mouse movements, and when frames arrive
+
+`fill_random` gives back false if the processor has no source and there were fewer than 256 keys and mouse movements so far. Then the numbers must not be used for
+keys. Frames don't count for that, because somebody else may know when they were sent. `random` shows 32 bytes and where they came from.
 
 ## Network
 `start_network` looks for an Intel 82540EM, which QEMU and VirtualBox give their PCs, and turns it on. Without one,

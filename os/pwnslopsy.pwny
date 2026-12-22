@@ -10,6 +10,8 @@ opening {
     start_tasks();
     start_protection();
     start_interrupts();
+    set_date();
+    start_random();
     start_disk();
     start_display();
     start_network();

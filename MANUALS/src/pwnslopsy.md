@@ -145,7 +145,8 @@ opening {
 | `ping 10.0.2.2`, `ping example.com` | asks somebody to answer, four times |
 | `host example.com` | finds the address of a name |
 | `memory` | shows how much memory is free |
-| `time` | shows the time since the start, and the clock |
+| `time`, `date` | show the time since the start, and the clock in Greenwich |
+| `random` | shows 32 random bytes that nobody can guess |
 | `desktop`, `text` | show the desktop, and go back to text |
 | `clear`, `restart` | empty the screen, start the PC again |
 | `test`, `crash`, `log` | try out the memory, show the crash screen, watch the virtual PCs |
@@ -166,7 +167,7 @@ Everything travels in *frames* of up to 1514 bytes. The card writes them into me
 
 Each kind of question has its own layer inside the frame, like boxes in boxes. A ping is an ICMP message in an IP packet in an Ethernet frame. All numbers in them have their highest byte first, the other way around than in x86 memory, so small functions turn them:
 
-```pwny file=os/internet.pwny take=get16b
+```pwny file=os/bytes.pwny take=get16b
 ```
 
 A frame can come from anyone and say anything. So every length in it is compared with what really arrived before it is used.

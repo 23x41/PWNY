@@ -1,0 +1,53 @@
+// Dates as numbers: seconds since the start of 1970, as nearly every computer counts them.
+
+piece Date { black rook year; black rook month; black rook day; black rook hour; black rook minute; black rook second; black rook weekday; }
+
+// Counts days with a year that starts in March, so that the odd day of leap years comes last.
+play seconds_at(black rook year, black rook month, black rook day) -> black rook {
+    black rook y = year;
+    check (month <= 2) { y = y - 1; }
+    black rook of_year = (153 * ((month + 9) % 12) + 2) / 5 + day - 1;
+    checkmate (y * 365 + y / 4 - y / 100 + y / 400 + of_year - 719468) * 86400;
+}
+
+play find_date(queen<Date> date, black rook seconds) {
+    black rook days = seconds / 86400;
+    date.hour = seconds / 3600 % 24;
+    date.minute = seconds / 60 % 60;
+    date.second = seconds % 60;
+    date.weekday = (days + 3) % 7;               // 0 is Monday
+    // 146097 days are 400 years, and from then on everything repeats.
+    days = days + 719468;
+    black rook rest = days % 146097;
+    black rook y = (rest - rest / 1460 + rest / 36524 - rest / 146096) / 365;
+    black rook of_year = rest - (365 * y + y / 4 - y / 100);
+    black rook month = (5 * of_year + 2) / 153;
+    date.day = of_year - (153 * month + 2) / 5 + 1;
+    date.month = (month + 2) % 12 + 1;
+    date.year = y + days / 146097 * 400;
+    check (date.month <= 2) { date.year = date.year + 1; }
+}
+
+play print_two(black rook number) {
+    check (number < 10) { print("0"); }
+    print_int(underpromote number to white rook);
+}
+
+play weekday_name(black rook weekday) -> queen<black pawn> {
+    check (weekday == 0) { checkmate "Monday"; }
+    check (weekday == 1) { checkmate "Tuesday"; }
+    check (weekday == 2) { checkmate "Wednesday"; }
+    check (weekday == 3) { checkmate "Thursday"; }
+    check (weekday == 4) { checkmate "Friday"; }
+    check (weekday == 5) { checkmate "Saturday"; }
+    checkmate "Sunday";
+}
+
+// 2026-12-22 20:15:00
+play print_date(black rook seconds) {
+    Date date = Date { year: 0, month: 0, day: 0, hour: 0, minute: 0, second: 0, weekday: 0 };
+    find_date(&date, seconds);
+    print_int(underpromote date.year to white rook);
+    print("-"); print_two(date.month); print("-"); print_two(date.day); print(" ");
+    print_two(date.hour); print(":"); print_two(date.minute); print(":"); print_two(date.second);
+}

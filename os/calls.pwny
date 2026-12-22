@@ -8,6 +8,8 @@ book black rook CALL_MEMORY = 4;                 // bytes: more memory. Gives ba
 book black rook CALL_SEND = 5;                   // address, bytes: a message for the system
 book black rook CALL_RECEIVE = 6;                // address, most, tick: the next message, and how long it is. NO_MAIL if none came by then
 book black rook CALL_MAIL = 7;                   // how many messages wait
+book black rook CALL_RANDOM = 8;                 // address, bytes up to 256: random numbers. Gives back 1 if they are good for keys
+book black rook CALL_DATE = 9;                   // seconds since the start of 1970
 
 book black rook NO_MAIL = ~0;
 book black rook FOREVER = ~0;

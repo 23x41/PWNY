@@ -190,10 +190,12 @@ play button_width(white rook number) -> white rook {
 }
 
 play update_clock() {
-    white rook minute = promote clock(2) to white rook;
+    Date date = Date { year: 0, month: 0, day: 0, hour: 0, minute: 0, second: 0, weekday: 0 };
+    find_date(&date, seconds_now());
+    white rook minute = underpromote date.minute to white rook;
     check (minute == bar_minute) { checkmate; }
     bar_minute = minute;
-    black pawn hours = clock(4);
+    black pawn hours = underpromote date.hour to black pawn;
     bar_clock[0] = '0' + hours / 10;
     bar_clock[1] = '0' + hours % 10;
     bar_clock[2] = ':';

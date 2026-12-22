@@ -1,0 +1,118 @@
+// Random numbers that nobody can guess, which keys are made of.
+//
+// Everything that is hard to know goes into a pool of 32 bytes with SHA-256: what the processor's own source says, and the exact
+// moments when keys, the mouse, the disk and the network interrupt us. Numbers come out of the pool with SHA-256 too, and then
+// the pool changes, so what comes out says nothing about what is inside, nor about numbers from before.
+import "hardware.pwny";
+import "crypto/sha256.pwny";
+
+black rook[4] pool = [0; 4];
+black rook[8] moments = [0; 8];                  // since the pool was stirred
+black rook moment_count = 0;
+black rook surprises = 0;                        // moments that nobody could have foreseen, since the start
+
+book white rook NO_SOURCE = 0;
+book white rook RDRAND = 1;
+book white rook RDSEED = 2;
+white rook source = NO_SOURCE;                   // what the processor has
+
+// How many surprises are enough without the processor's help. Each counts as one bit, though most have more.
+book black rook ENOUGH = 256;
+
+// One number from the processor. False if it has none right now.
+play from_processor(queen<black rook> to) -> king {
+    white rook tries = 0;
+    perpetual (tries < 20) {
+        black rook good = 0;
+        check (source == RDSEED) { good = asm("rdseed rdx" "setc al" "movzx eax, al" "mov [rdi], rdx", rdi: to) to black rook; }
+        else { good = asm("rdrand rdx" "setc al" "movzx eax, al" "mov [rdi], rdx", rdi: to) to black rook; }
+        check (good == 1) { checkmate true; }
+        asm("pause");
+        tries = tries + 1;
+    }
+    checkmate false;
+}
+
+// Some processors say that all is well and give the same number again and again. Those don't count.
+play works() -> king {
+    black rook before = 0;
+    white rook i = 0;
+    perpetual (i < 8) {
+        black rook next = 0;
+        check (!from_processor(&next) || next == before || next == 0 || next == ~0) { checkmate false; }
+        before = next;
+        i = i + 1;
+    }
+    checkmate true;
+}
+
+play start_random() {
+    black rook most = asm("cpuid", rax: 0) to black rook & 0xffffffff;
+    source = NO_SOURCE;
+    check (most >= 7 && asm("cpuid" "mov rax, rbx", rax: 7, rcx: 0) to black rook >> 18 & 1 != 0) {
+        source = RDSEED;
+        check (!works()) { source = NO_SOURCE; }
+    }
+    check (source == NO_SOURCE && asm("cpuid" "mov rax, rcx", rax: 1) to black rook >> 30 & 1 != 0) {
+        source = RDRAND;
+        check (!works()) { source = NO_SOURCE; }
+    }
+    stir();
+}
+
+// Something happened at this moment. Called by interrupts, so it is short. Only what a person does counts: frames come from
+// somebody who may know when they arrive.
+play surprise(king counts) {
+    white rook place = underpromote moment_count % 8 to white rook;
+    moments[place] = (moments[place] << 13 | moments[place] >> 51) ^ cycles();
+    moment_count = moment_count + 1;
+    check (counts) { surprises = surprises + 1; }
+}
+
+// Mixes everything new into the pool.
+play stir() {
+    black rook[5] new = [cycles(), seconds_now(), moment_count, 0, 0];
+    white rook i = 0;
+    perpetual (i < 2 && source != NO_SOURCE) {
+        // The pool has 256 bits, and each number up to 64.
+        from_processor(&new[3 + i]);
+        i = i + 1;
+    }
+    dont_switch = dont_switch + 1;
+    Sha256 sha = Sha256 { state: [0; 8], block: [0; 64], bytes: 0 };
+    sha256_start(&sha);
+    sha256_add(&sha, underpromote &pool[0] to black rook, 32);
+    sha256_add(&sha, underpromote &moments[0] to black rook, 64);
+    sha256_add(&sha, underpromote &new[0] to black rook, 40);
+    sha256_end(&sha, underpromote &pool[0] to black rook);
+    dont_switch = dont_switch - 1;
+}
+
+// Can the numbers be used for keys?
+play is_unguessable() -> king { checkmate source != NO_SOURCE || surprises >= ENOUGH; }
+
+// Fills memory with random bytes. They are always different, but only good for keys if this gives back true.
+play fill_random(black rook address, black rook bytes) -> king {
+    dont_switch = dont_switch + 1;
+    stir(); stir();                              // 256 new bits from the processor
+    black rook[5] part = [0; 5];
+    black rook done = 0;
+    perpetual (done <= bytes) {
+        // The last round only makes a new pool.
+        part[4] = done;
+        check (done == bytes) { part[4] = ~0; }
+        Sha256 sha = Sha256 { state: [0; 8], block: [0; 64], bytes: 0 };
+        sha256_start(&sha);
+        sha256_add(&sha, underpromote &pool[0] to black rook, 32);
+        sha256_add(&sha, underpromote &part[4] to black rook, 8);
+        sha256_end(&sha, underpromote &part[0] to black rook);
+        check (done == bytes) { copy(underpromote &pool[0] to black rook, underpromote &part[0] to black rook, 32); draw; }
+        black rook amount = bytes - done;
+        check (amount > 32) { amount = 32; }
+        copy(address + done, underpromote &part[0] to black rook, amount);
+        done = done + amount;
+    }
+    fill(underpromote &part[0] to black rook, 40, 0);
+    dont_switch = dont_switch - 1;
+    checkmate is_unguessable();
+}

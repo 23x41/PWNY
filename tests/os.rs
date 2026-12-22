@@ -192,6 +192,43 @@ fn tasks_take_turns() {
     pc.wait("nobody captures the king");
 }
 
+/// The date is the PC's, and random numbers are never the same, even if the PC starts in the same way.
+#[test]
+fn knows_the_date_and_random_numbers() {
+    let image = build("os_date", OS);
+    let mut seen = std::collections::HashSet::new();
+    let bases = ["2024-02-29T23:59:58", "2026-12-31T12:00:00", "2026-12-31T12:00:00"];
+    let says = [["Friday, 2024-03-01 00:00:0"], ["Thursday, 2026-12-31 12:00:0"], ["Thursday, 2026-12-31 12:00:0"]];
+    for (base, says) in bases.iter().zip(says) {
+        let mut pc = Pc::start(&image, &[TEXT_ONLY, &["-rtc", &format!("base={base}")]].concat());
+        pc.wait("pwny> ");
+        std::thread::sleep(Duration::from_millis(2500));
+        pc.send("date\r");
+        pc.wait(says[0]);
+        for _ in 0..3 {
+            pc.send("random\r");
+            pc.wait("random\n");
+            pc.wait("from the processor (");
+            let line = pc.got.lines().rev().find(|l| l.len() == 64).unwrap().to_string();
+            assert!(line.bytes().all(|b| b.is_ascii_hexdigit()) && seen.insert(line), "{}", pc.got);
+        }
+        pc.send("start lucky\r");
+        pc.wait(&format!("on {}", &says[0].split_once(", ").unwrap().1[..10]));
+        pc.wait(" the lucky square is ");
+    }
+    // Without a source in the processor, it takes some keys first.
+    let mut pc = Pc::start(&image, &["-cpu", "qemu64", "-vga", "cirrus"]);
+    pc.wait("pwny> ");
+    pc.send("random\r");
+    pc.wait("0 moments of keys and the mouse\nnot good enough for keys");
+    for _ in 0..12 {
+        pc.type_line("123456789012");
+        pc.wait("try `help`");
+    }
+    pc.send("random\r");
+    pc.wait("moments of keys and the mouse\npwny>");
+}
+
 #[test]
 fn a_blunder_costs_one_piece() {
     let mut pc = Pc::start(&build("os_blunder", OS), TEXT_ONLY);

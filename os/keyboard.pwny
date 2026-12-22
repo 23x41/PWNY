@@ -87,6 +87,7 @@ play byte_arrived() {
     black pawn status = receive8(0x64);
     check (status & 1 == 0) { checkmate; }
     black pawn value = receive8(0x60);
+    surprise(true);
     check (status & 0x20 != 0) { mouse_arrived(value); } else { key_arrived(value); }
 }
 

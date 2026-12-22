@@ -473,6 +473,17 @@ play system_call(queen<Frame> frame) -> queen<Frame> {
         drop_mail(&task.inbox);
         checkmate frame;
     }
+    check (number == CALL_DATE) { frame.rax = seconds_now(); checkmate frame; }
+    check (number == CALL_RANDOM) {
+        black pawn[256] random = [0; 256];
+        check (bytes > 256) { bytes = 256; }
+        frame.rax = 0;
+        check (fill_random(underpromote &random[0] to black rook, bytes)) { frame.rax = 1; }
+        check (!copy_for_task(current, address, underpromote &random[0] to black rook, bytes, true)) {
+            checkmate end_task(frame, "gave a wrong address");
+        }
+        checkmate frame;
+    }
     check (number == CALL_MAIL) { frame.rax = task.inbox.amount; checkmate frame; }
     checkmate end_task(frame, "made an unknown call");
 }

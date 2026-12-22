@@ -1,0 +1,43 @@
+// The date. The PC's clock is read when the system starts, and once a minute after that. In between, the ticks count on.
+// It is taken as the time in Greenwich (UTC), which is what certificates and other computers use.
+import "hardware.pwny";
+import "calendar.pwny";
+
+black rook clock_seconds = 0;                    // since the start of 1970, when `clock_tick` was
+black rook clock_tick = 0;
+
+// A number of the clock. Most clocks count in tens and ones of 4 bits each.
+play clock(black pawn number) -> black rook {
+    black pawn value = cmos(number);
+    check (number == 4 && cmos(11) & 2 == 0) {
+        // A clock with twelve hours, and a bit for the afternoon
+        black pawn afternoon = value >> 7;
+        value = value & 127;
+        check (cmos(11) & 4 == 0) { value = (value >> 4) * 10 + (value & 15); }
+        checkmate promote value % 12 + afternoon * 12 to black rook;
+    }
+    check (cmos(11) & 4 != 0) { checkmate promote value to black rook; }
+    checkmate promote (value >> 4) * 10 + (value & 15) to black rook;
+}
+
+play read_clock() -> black rook {
+    // It may move on while it is read. Two times the same is right.
+    black rook before = 1;
+    white rook tries = 0;
+    perpetual (tries < 10) {
+        black rook patience = 1000000;
+        perpetual (cmos(10) & 0x80 != 0 && patience > 0) { patience = patience - 1; }
+        black rook now = seconds_at(2000 + clock(9), clock(8), clock(7)) + clock(4) * 3600 + clock(2) * 60 + clock(0);
+        check (now == before) { draw; }
+        before = now;
+        tries = tries + 1;
+    }
+    checkmate before;
+}
+
+play set_date() {
+    clock_seconds = read_clock();
+    clock_tick = ticks;
+}
+
+play seconds_now() -> black rook { checkmate clock_seconds + (ticks - clock_tick) / 1000; }
