@@ -39,6 +39,7 @@ Please report it at `https://github.com/23x41/PWNY/issues`. The page number and 
 | 15 | December 2026 | Virtual PCs reach each other and the network outside ({ref:pwnslopsy}) |
 | 16 | December 2026 | CATG64 is online in PwnSlopSy, and downloads web pages ({ref:pwnslopsy}) |
 | 17 | December 2026 | InvisOS is online too, at the same time ({ref:pwnslopsy}) |
+| 18 | December 2026 | PwnSlopSy starts in VirtualBox ({ref:pwnslopsy}) |
 
 ## Type and tools
 

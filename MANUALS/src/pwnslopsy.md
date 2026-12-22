@@ -18,6 +18,17 @@ $ qemu-system-x86_64 -cpu max -drive format=raw,file=pwnslopsy.img
 
 It's meant for learning and for fun. It's small enough to read completely, and everything in it is written in Pwny with a little `asm`.
 
+### In VirtualBox
+
+{ix:VirtualBox}VirtualBox works too. This makes a PC with the right settings and starts it:
+
+```sh norun
+$ python3 os/virtualbox.py pwnslopsy.img
+$ VBoxManage startvm PwnSlopSy
+```
+
+Run the first line again after you've built a new image, while the PC is off. Only one part of this chapter doesn't work there: VirtualBox doesn't offer *nested paging*, which PwnSlopSy needs to run other systems. Use QEMU for those.
+
 ## Tasks are pieces on squares
 
 {ix:tasks}A running program is a *task*. Every task sits on a square, so there can be up to 64, and its piece says how important it is.
@@ -185,7 +196,7 @@ This uses {ix:AMD-V}AMD-V, also called SVM. Intel's processors do the same with 
 - **BIOS:** both use it to start. Each of its calls is a `vmmcall`, which stops the guest, and Pwny does the work.
 - **Devices that write to memory:** a real network card given to a virtual PC could write anywhere, unless the IOMMU stops it. So the card is always imitated.
 - **Size:** a bare Pwny program can be 512 KiB at most today, and use one processor core.
-- **Real PCs** need drivers for their own disk, network and USB. Until then this runs in QEMU.
+- **Real PCs** need drivers for their own disk, network and USB. Until then this runs in QEMU, and without virtual PCs of its own also in VirtualBox.
 
 ### The steps
 

@@ -367,8 +367,10 @@ play start_guest(queen<black pawn> name) -> white rook {
         print("no program or virtual PC with this name, try `programs` or `guests`\n");
         checkmate 0;
     }
-    check (!start_amd_v()) {
-        print("this processor has no AMD-V, or it is turned off\n");
+    queen<black pawn> missing = start_amd_v();
+    check (missing[0] != 0) {
+        print(missing);
+        print("\n");
         checkmate 0;
     }
     // The registers that belong to a guest alone don't have to stop it.

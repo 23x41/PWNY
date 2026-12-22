@@ -181,15 +181,18 @@ play set64(black rook address, black rook value) {
 }
 
 // Turns AMD-V on. False if this processor can't do what is needed.
-play start_amd_v() -> king {
-    check (amd_v_is_on) { checkmate true; }
-    check (asm("cpuid", rax: 0x80000000) to black bishop < 0x8000000a) { checkmate false; }
+// Gives back what is missing, or "" if virtual PCs can run.
+play start_amd_v() -> queen<black pawn> {
+    queen<black pawn> missing = "this processor has no AMD-V, or it is turned off";
+    check (amd_v_is_on) { checkmate ""; }
+    check (asm("cpuid", rax: 0x80000000) to black bishop < 0x8000000a) { checkmate missing; }
     check (asm("cpuid" "mov eax, ecx", rax: 0x80000001) to black bishop & 4 == 0) {
-        checkmate false;
+        checkmate missing;
     }
-    check (read_msr(VM_CR) & 16 != 0) { checkmate false; }
+    check (read_msr(VM_CR) & 16 != 0) { checkmate missing; }
     check (asm("cpuid" "mov eax, edx", rax: 0x8000000a) to black bishop & 1 == 0) {
-        checkmate false;
+        // VirtualBox gives its PCs AMD-V, but not this part of it.
+        checkmate "AMD-V is here, but nested paging is missing. VirtualBox never has it";
     }
     write_msr(EFER, read_msr(EFER) | SVME);
     write_msr(VM_HSAVE_PA, take_page());
@@ -205,7 +208,7 @@ play start_amd_v() -> king {
     wait_ticks(50);
     cycles_per_second = (cycles() - start) * 20;
     amd_v_is_on = true;
-    checkmate true;
+    checkmate "";
 }
 
 play set_segment(black rook address, black rook selector, black rook kind, black rook limit, black rook base) {

@@ -75,17 +75,25 @@ unchanged and online: CATG64 and InvisOS at the same time, with their desktops, 
   - [x] Guests reach each other, and the network outside
   - [x] CATG64 downloads a file as a guest
   - [x] InvisOS too, both at once
+- [ ] 13. A desktop for PwnSlopSy, in QEMU and VirtualBox
+  - [x] PwnSlopSy starts in VirtualBox
+  - [ ] Drawing: rectangles, pictures and text
+  - [ ] A pointer, windows and a taskbar
+  - [ ] The shell in a window
+  - [ ] Programs with windows, and chess for two players
+  - [ ] Virtual PCs in windows
 
 ## Quick start
 
 You need x86-64 Linux (any CPU from about 2009 on), Rust 1.82 or newer, `nasm`, and `ld` (from binutils).
-Starting bare-metal programs needs `qemu-system-x86_64`. The tests need that and Python 3.
+Starting bare-metal programs needs `qemu-system-x86_64`. The tests need that and Python 3, and test VirtualBox
+if it is installed.
 
 ```
 cargo run -- examples/01_mate.pwny -o mate
 ./mate; echo $?        # 42
 cargo test                 # everything
-cargo test --test compile  # or one part: compile, bare, os, network, guests, fuzz or manual
+cargo test --test compile  # or one part: compile, bare, os, network, guests, virtualbox, fuzz or manual
 ```
 
 For the 1337 demo, a Mandelbrot set drawn with whole numbers only:
@@ -170,6 +178,23 @@ Type `help` in the window or in the terminal. `programs` lists what you can star
 QEMU gives the PC a network card without being asked, and through it an address. `ping 10.0.2.2` asks QEMU
 itself, `ping example.com` somebody far away, and `host example.com` only looks for the address. Linux has to
 allow QEMU to ping: `cat /proc/sys/net/ipv4/ping_group_range` should show a range with your group in it.
+
+### In VirtualBox
+
+This makes a PC named PwnSlopSy in VirtualBox, with the right settings, and starts it:
+
+```
+python3 os/virtualbox.py pwnslopsy.img
+VBoxManage startvm PwnSlopSy
+```
+
+After building a new image, turn the PC off and run the first line again: the same PC gets the new disk. PCs that
+it didn't make are never changed. This was tried with VirtualBox 7.2.
+
+Everything works there except virtual PCs inside PwnSlopSy. VirtualBox doesn't give its PCs nested paging, even
+if nested AMD-V is turned on, so those need QEMU.
+
+### Virtual PCs
 
 It can run other systems, each in a virtual PC. This needs an AMD processor and Linux with KVM.
 `os/pack.py` puts their disks together, with a name and the memory in MiB for each. Here PwnSlopSy is

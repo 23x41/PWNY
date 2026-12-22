@@ -334,3 +334,16 @@ InvisOS is online too, at the same time as CATG64, and they reach each other. It
   was downloading 3 MB.
 - While one guest downloads without a pause, the other answers within about 4 ms, which is one turn.
 - Still missing: TCP for PwnSlopSy itself, and connections from outside to a guest, which QEMU has to be told about.
+
+## Desktop, step 1: VirtualBox
+
+`os/virtualbox.py` makes a PC in VirtualBox that PwnSlopSy starts in. The system itself needed no change for that.
+
+- A script instead of a list of settings, because two of them matter and are easy to miss: the graphics card has to
+  be VBoxVGA, and the network card an 82540EM. With VirtualBox's newer card, VMSVGA, a drawing program stayed black.
+- It marks the PCs it makes and refuses to change any other. A PC named PwnSlopSy could be somebody's own.
+- VirtualBox hides nested paging from its PCs, also with nested AMD-V turned on. So virtual PCs inside
+  PwnSlopSy don't work there. `start` used to say that AMD-V is missing, which was wrong, and now names what is.
+- Doing without nested paging would mean keeping a second set of page tables for each guest and following every
+  change to its own. That is a project for itself.
+- The test gives VirtualBox its own folder for settings and its own socket, so the list of PCs starts empty.

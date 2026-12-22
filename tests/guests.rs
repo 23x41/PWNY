@@ -194,6 +194,11 @@ fn says_what_is_missing() {
     let mut pc = start("missing_amd", &["-cpu", "qemu64,-svm"], &packed);
     pc.send("start inner\r");
     pc.wait("this processor has no AMD-V, or it is turned off");
+    drop(pc);
+    // As in VirtualBox.
+    let mut pc = start("missing_paging", &["-cpu", "max,-npt"], &packed);
+    pc.send("start inner\r");
+    pc.wait("nested paging is missing");
 }
 
 /// A guest draws on the real card while it has the screen. Its picture comes back after a while away.

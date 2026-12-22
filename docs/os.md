@@ -28,6 +28,7 @@ You can type in the window or in the terminal. Everything it prints appears in b
 | `bios.pwny` | its BIOS |
 | `guests.pwny` | why it stopped, whose turn it is, and who has the screen |
 | `pack.py` | packs the guests' disks into one image |
+| `virtualbox.py` | makes a PC for it in VirtualBox |
 | `shell.pwny` | the prompt and its commands |
 
 ## Interrupts
@@ -117,4 +118,5 @@ What a guest can expect is in [hypervisor.md](hypervisor.md). How it works here:
 ## Tests
 `tests/os.rs` starts it, types on its keyboard and serial port, and reads both screen and serial port.
 `tests/pc/mod.rs` has the virtual PC for that. `tests/guests.rs` runs guests.
-`tests/network.rs` is the other end of the network cable, with `tests/pc/net.rs`.
+`tests/network.rs` is the other end of the network cable, with `tests/pc/net.rs`. `tests/virtualbox.rs` starts it in
+VirtualBox, which gets a folder of its own for its settings, so your own PCs don't matter and aren't touched.
