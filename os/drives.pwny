@@ -1,0 +1,140 @@
+// The four places for IDE disks, and which of them has the files.
+import "disk.pwny";
+import "memory.pwny";
+import "date.pwny";
+import "files.pwny";
+
+book white rook NO_DISK = 0;
+book white rook SYSTEM_DISK = 1;                 // PwnSlopSy started from it
+book white rook GUESTS_DISK = 2;                 // packed by os/pack.py
+book white rook FILES_DISK = 3;
+book white rook BLANK_DISK = 4;                  // starts with 1 MiB of zeros
+book white rook OTHER_DISK = 5;                  // something of somebody's
+
+piece DiskPlace { black knight port; black pawn second; white rook kind; black rook sectors; }
+DiskPlace[4] drives = [DiskPlace { port: 0, second: 0, kind: 0, sectors: 0 }; 4];
+white rook files_drive = -1;
+
+// `disk_read` and the others use one disk, which is the guests'. This takes another one, and the same call again gives it back.
+black knight other_port = 0;
+black pawn other_second = 0;
+play change_disk() { castle(disk_port, other_port); castle(disk_second, other_second); }
+
+play use_drive(white rook number) {
+    other_port = drives[number].port;
+    other_second = drives[number].second;
+}
+
+play read_drive(white rook number, black rook sector, black rook amount, black rook address) -> king {
+    black knight port = other_port;
+    black pawn second = other_second;
+    use_drive(number);
+    change_disk();
+    king good = disk_read(sector, amount, address);
+    change_disk();
+    other_port = port;
+    other_second = second;
+    checkmate good;
+}
+
+play move_file_block(king writing, black rook block, black rook address) -> king {
+    use_drive(files_drive);
+    change_disk();
+    king good = disk_move(writing, block * 8, 8, address);
+    change_disk();
+    checkmate good;
+}
+
+// A disk may keep what it gets for a while, and write it in another order.
+// This waits until everything is really there.
+play flush_files() -> king {
+    use_drive(files_drive);
+    change_disk();
+    send8(disk_port + 6, 0xe0 | disk_second);
+    king good = disk_ready(0x40);
+    check (good) {
+        send8(disk_port + 7, 0xe7);
+        receive8(disk_port + 0x206);
+        receive8(disk_port + 0x206);
+        good = disk_ready(0x40);
+    }
+    change_disk();
+    checkmate good;
+}
+
+// Asks a disk how many sectors it has. 0 if there is none, or if it is a drive for CDs.
+play ask_drive(queen<DiskPlace> drive, black rook memory) -> black rook {
+    check (receive8(drive.port + 7) == 0xff) { checkmate 0; }
+    send8(drive.port + 0x206, 2);                // no interrupts
+    send8(drive.port + 6, 0xe0 | drive.second);
+    receive8(drive.port + 0x206);
+    receive8(drive.port + 0x206);
+    check (receive8(drive.port + 7) & 0x40 == 0) { checkmate 0; }
+    send8(drive.port + 7, 0xec);
+    receive8(drive.port + 0x206);
+    receive8(drive.port + 0x206);
+    castle(disk_port, drive.port);
+    king good = disk_ready(8);
+    castle(disk_port, drive.port);
+    check (!good) { checkmate 0; }
+    asm("rep insw", rdx: drive.port, rcx: 256, rdi: memory);
+    black rook sectors = get32(memory + 120);
+    check (sectors > 0xfffffff) { sectors = 0xfffffff; }
+    checkmate sectors;
+}
+
+play kind_of_drive(white rook number, black rook memory) -> white rook {
+    drives[number].sectors = ask_drive(&drives[number], memory);
+    check (drives[number].sectors == 0) { checkmate NO_DISK; }
+    check (number == 0) { checkmate SYSTEM_DISK; }
+    check (drives[number].sectors < 2048) { checkmate OTHER_DISK; }
+    // In parts of 64 KiB
+    black rook part = 0;
+    perpetual (part < 16) {
+        check (!read_drive(number, part * 128, 128, memory)) { checkmate OTHER_DISK; }
+        check (part == 0) {
+            check (get64(memory) == MAGIC) { checkmate GUESTS_DISK; }
+            check (get64(memory) == FILES_MAGIC) { checkmate FILES_DISK; }
+        }
+        black rook i = 0;
+        perpetual (i < 65536) {
+            check (get64(memory + i) != 0) { checkmate OTHER_DISK; }
+            i = i + 8;
+        }
+        part = part + 1;
+    }
+    checkmate BLANK_DISK;
+}
+
+play show_room() {
+    print("Files: ");
+    print_count(free_blocks / 256);
+    print(" of ");
+    print_count(disk_blocks / 256);
+    print(" MiB free\n");
+}
+
+// Looks at all four places, and uses the first disk with files.
+play start_files() {
+    black rook memory = take_memory(65536);
+    check (memory == 0) { checkmate; }
+    white rook i = 0;
+    perpetual (i < 4) {
+        drives[i].port = 0x1f0;
+        check (i >= 2) { drives[i].port = 0x170; }
+        drives[i].second = 0;
+        check (i % 2 == 1) { drives[i].second = 16; }
+        drives[i].kind = kind_of_drive(i, memory);
+        i = i + 1;
+    }
+    give_memory(memory);
+    i = 0;
+    perpetual (i < 4 && !files_on) {
+        check (drives[i].kind == FILES_DISK) {
+            files_drive = i;
+            check (mount_files(drives[i].sectors / 8)) { show_room(); }
+            else { print("The disk for files can't be used: "); print(why); print("\n"); }
+        }
+        i = i + 1;
+    }
+}

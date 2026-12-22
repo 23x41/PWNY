@@ -25,6 +25,9 @@ You can type in the window or in the terminal. Everything it prints appears in b
 | `calls.pwny`, `system.pwny` | the system calls, and functions for programs that use them |
 | `programs.pwny`, `programs/` | the programs it brings along |
 | `disk.pwny` | the real IDE disks, and the packed one with all guests |
+| `drives.pwny` | what is on each of the four IDE disks, and which one has the files |
+| `files.pwny` | files and folders on a disk |
+| `files.py` | makes, reads and checks such disks on other systems |
 | `vm.pwny` | what a virtual PC consists of, and running its processor |
 | `display.pwny` | graphics: the real card and the guests' |
 | `paint.pwny` | drawing: rectangles, letters, and pictures into other pictures |
@@ -132,6 +135,31 @@ time, so they say nothing about earlier ones. What goes in:
 `fill_random` gives back false if the processor has no source and there were fewer than 256 keys and mouse movements so far. Then the numbers must not be used for
 keys. Frames don't count for that, because somebody else may know when they were sent. `random` shows 32 bytes and where they came from.
 
+## Files
+Files are on a disk of their own, up to 4 GiB of it. `start_files` looks at all four places for IDE disks and takes the first one that starts with
+`PWNYFILE`. It's divided into blocks of 4 KiB:
+
+| Blocks | Use |
+|---|---|
+| 0 | the start: how many blocks there are, and a hash of that. The rest of the layout follows from it |
+| 1 | the state: up to 16 files that are being written |
+| 2, and up to 64 more | the journal |
+| after that | boards: a square on a board is a free block |
+| after that | nodes of 128 bytes, 32 in a block. The one for the folder `/` is number 1 |
+| the rest | data |
+
+- A node is a file or a folder: its kind, size and date, and where its blocks are. It has the numbers of the first 12 blocks itself, the next
+  1024 are in a block of numbers, and for more there is a block with the numbers of such blocks.
+- A folder has entries of 64 bytes: the number of a node, and a name of up to 59 bytes.
+- Everything except the data of files goes through a cache of 96 blocks. `commit` writes the changed ones into the journal, together with a SHA-256,
+  and waits until they are really on the disk (`flush_files`). Only then it writes them to their places. After a crash, `mount_files` does the rest, or
+  ignores a journal whose hash is wrong, because then nothing had happened yet.
+- Data goes straight to free blocks. Blocks that a change frees are only used again after its `commit`, so the old contents are there until the new ones are.
+- A new file has a node, but no name. `finish_writing` gives it the name, in place of an older file with the same one. So nobody ever finds
+  half a file. If the PC stops before that, the node is in the state, and `mount_files` frees it.
+- Every number that comes from the disk is checked before use. If one can't be right, `undo` forgets what was changed so far, and `why` says what happened.
+- `files.pwny` doesn't know which disk it is on. `drives.pwny` has `move_file_block` and `flush_files` for the real one.
+
 ## Network
 `start_network` looks for an Intel 82540EM, which QEMU and VirtualBox give their PCs, and turns it on. Without one,
 `net` stays 0 and everything else works as before. `net` in the shell shows the card.
@@ -234,5 +262,7 @@ What a guest can expect is in [hypervisor.md](hypervisor.md). How it works here:
 `tests/os.rs` starts it, types on its keyboard and serial port, and reads both screen and serial port.
 `tests/pc/mod.rs` has the virtual PC for that. `tests/opponent.rs` runs the chess opponent on Linux. `tests/desktop.rs` uses the desktop. It learns the letters
 from the text screen, and then reads what the desktop shows in pictures of it. `tests/guests.rs` runs guests.
+`tests/files.rs` uses the files on Linux, with a disk in memory (`tests/files/disk.pwny`). It stops after every single write and looks at
+what is left, also with some of the last writes missing, and it tries disks with wrong bytes.
 `tests/network.rs` is the other end of the network cable, with `tests/pc/net.rs`. `tests/virtualbox.rs` starts it in
 VirtualBox, which gets a folder of its own for its settings, so your own PCs don't matter and aren't touched.

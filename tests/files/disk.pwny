@@ -1,0 +1,474 @@
+// A disk in memory for `os/files.pwny`, on Linux. It writes down every write, so that a test can stop in the middle.
+//
+// The first line of the input says what to do:
+//   crash SEED     random changes, and after each of them every way in which the PC could have stopped
+//   damage SEED    disks with wrong bytes in them: nothing may be read or written outside the disk, and nothing may hang
+//   image          makes a disk with all kinds of files, and gives it back
+//   read           a disk follows: shows what is on it
+import "../../os/files.pwny";
+
+play linux(black rook number, black rook a, black rook b, black rook c) -> black rook {
+    checkmate asm("push r10" "mov r10, 0x22" "mov r8, -1" "xor r9, r9" "syscall" "pop r10", rax: number, rdi: a, rsi: b, rdx: c) to black rook;
+}
+play take_memory(black rook bytes) -> black rook { checkmate linux(9, 0, bytes, 3); }
+play seconds_now() -> black rook { checkmate 1798000000; }
+
+black rook size = 256;                           // blocks of the disk
+black rook disk = 0;
+black rook writes = 0;                           // written down so far
+black rook log_blocks = 0;                       // for each write its block, or FLUSH
+black rook log_data = 0;
+king logging = false;
+book black rook FLUSH = ~0;
+book black rook MOST_LOGGED = 4096;
+
+play move_file_block(king writing, black rook block, black rook address) -> king {
+    check (block >= size) { resign "outside the disk"; }
+    check (!writing) { copy(address, disk + block * BLOCK, BLOCK); checkmate true; }
+    check (logging) {
+        check (writes == MOST_LOGGED) { resign "too many writes"; }
+        set64(log_blocks + writes * 8, block);
+        copy(log_data + writes * BLOCK, address, BLOCK);
+        writes = writes + 1;
+    }
+    copy(disk + block * BLOCK, address, BLOCK);
+    checkmate true;
+}
+play flush_files() -> king {
+    check (logging) { set64(log_blocks + writes * 8, FLUSH); writes = writes + 1; }
+    checkmate true;
+}
+
+black rook luck = 1;
+play random(black rook below) -> black rook {
+    luck = luck * 0x5851f42d4c957f2d + 0x14057b7ef767814f;
+    checkmate (luck >> 33) % below;
+}
+
+play need(king fine, queen<black pawn> what) {
+    check (!fine) { print(what); print(": "); print(why); print("\n"); resign "that should have worked"; }
+}
+
+// ---- Files whose contents follow from a seed ----
+
+black pawn[70000] part = [0; 70000];
+play part_at() -> black rook { checkmate underpromote &part[0] to black rook; }
+
+play make_part(black rook seed, black rook from, black rook bytes) {
+    black rook i = 0;
+    perpetual (i < bytes) {
+        set8(part_at() + i, ((from + i) * 167 ^ (from + i) >> 8) + seed);
+        i = i + 1;
+    }
+}
+
+play write_it(queen<black pawn> path, black rook seed, black rook bytes) -> king {
+    Writer writer = Writer { node: 0, place: 0, era: 0, size: 0, waiting: 0, buffer: [0; 4096] };
+    check (!start_writing(&writer)) { checkmate false; }
+    black rook done = 0;
+    perpetual (done < bytes) {
+        black rook now = 1 + random(9000);
+        check (bytes > 1000000) { now = 65536; }
+        check (now > bytes - done) { now = bytes - done; }
+        make_part(seed, done, now);
+        check (!add_to_file(&writer, part_at(), now)) { stop_writing(&writer); checkmate false; }
+        done = done + now;
+    }
+    checkmate finish_writing(&writer, path);
+}
+
+// ---- What should be there ----
+
+book white rook NAMES = 12;
+piece Model { king there; black rook seed; black rook bytes; }
+Model[12] now_there = [Model { there: false, seed: 0, bytes: 0 }; 12];
+Model[12] before = [Model { there: false, seed: 0, bytes: 0 }; 12];
+
+play path_of(white rook i) -> queen<black pawn> {
+    check (i == 0) { checkmate "/one"; }
+    check (i == 1) { checkmate "/two"; }
+    check (i == 2) { checkmate "/a name with spaces and 59 letters, which is the most of all"; }
+    check (i == 3) { checkmate "/folder/one"; }
+    check (i == 4) { checkmate "/folder/two"; }
+    check (i == 5) { checkmate "/folder/three"; }
+    check (i == 6) { checkmate "/folder/inside/one"; }
+    check (i == 7) { checkmate "//folder//inside/two"; }
+    check (i == 8) { checkmate "/folder/inside/three"; }
+    check (i == 9) { checkmate "/ends"; }
+    check (i == 10) { checkmate "/END"; }
+    checkmate "/end";
+}
+
+play agrees(queen<Model> model) -> king {
+    white rook i = 0;
+    perpetual (i < NAMES) {
+        Place place = Place { folder: 0, node: 0, kind: 0, size: 0, birth: 0, name: [0; 60] };
+        check (!walk(path_of(i), &place, 0)) { checkmate false; }
+        check (model[i].there != (place.node != 0)) { checkmate false; }
+        check (model[i].there) {
+            check (place.size != model[i].bytes || place.kind != A_FILE) { checkmate false; }
+            // The whole file, but only some of its bytes, so that it is quick
+            check (read_file(place.node, place.birth, 0, part_at(), 70000) != place.size) { checkmate false; }
+            black rook at = 0;
+            perpetual (at < place.size) {
+                check (get8(part_at() + at) != ((at * 167 ^ at >> 8) + model[i].seed & 255)) { checkmate false; }
+                at = at + 61;
+            }
+        }
+        i = i + 1;
+    }
+    checkmate true;
+}
+
+// ---- Does everything on the disk fit together? ----
+
+black pawn[8192] used = [0; 8192];
+black rook used_blocks = 0;
+black rook used_nodes = 0;
+
+play use_block(black rook block) {
+    check (!is_data(block)) { resign "a block outside the data"; }
+    check (used[block] != 0) { resign "a block is used twice"; }
+    used[block] = 1;
+    used_blocks = used_blocks + 1;
+}
+
+play use_node(black rook number, white rook depth) {
+    queen<Node> node = node_at(number);
+    black rook amount = blocks_of(node);
+    black rook kind = node.kind;
+    used_nodes = used_nodes + 1;
+    black rook i = 0;
+    perpetual (i < amount) { use_block(block_of(node_at(number), i)); i = i + 1; }
+    check (amount > 12) { use_block(promote node_at(number).single to black rook); }
+    check (amount > 1036) {
+        i = 0;
+        perpetual (i < (amount - 1036 + 1023) / 1024) {
+            use_block(get32(table_at(underpromote &node_at(number).double to black rook, false) + i * 4));
+            i = i + 1;
+        }
+        use_block(promote node_at(number).double to black rook);
+    }
+    check (kind == A_FOLDER) {
+        check (depth > 10) { resign "too deep"; }
+        Listed inside = Listed { node: 0, kind: 0, size: 0, changed: 0, name: [0; 60] };
+        black rook place = 0;
+        perpetual (next_in_folder(number, &place, &inside)) { use_node(inside.node, depth + 1); }
+        check (why[0] != 0) { print(why); resign "a folder can't be read"; }
+    }
+}
+
+play check_disk() {
+    white rook i = 0;
+    perpetual (i < 8192) { used[i] = 0; i = i + 1; }
+    used_blocks = 0;
+    used_nodes = 0;
+    use_node(ROOT, 0);
+    check (used_blocks + free_blocks + first_data != disk_blocks) { resign "blocks are lost"; }
+    black rook n = 1;
+    perpetual (n < node_count) {
+        check (node_at(n).kind != FREE_NODE) { used_nodes = used_nodes - 1; }
+        n = n + 1;
+    }
+    check (used_nodes != 0) { resign "nodes are lost"; }
+    black rook place = 0;
+    perpetual (place < 16) {
+        check (get32(state_writing(place)) != 0) { resign "a file that isn't finished is left"; }
+        place = place + 1;
+    }
+}
+
+// ---- Stopping after every write ----
+
+black rook old_disk = 0;
+black rook trials = 0;
+black rook went_back = 0;
+
+// The PC stops after `end` of the writes. Since the last flush, any of them may be missing.
+play try_crash(black rook end, king lose) {
+    copy(old_disk + size * BLOCK, old_disk, size * BLOCK);
+    disk = old_disk + size * BLOCK;
+    black rook flushed = end;
+    perpetual (flushed > 0 && get64(log_blocks + flushed * 8 - 8) != FLUSH) { flushed = flushed - 1; }
+    black rook i = 0;
+    perpetual (i < end) {
+        black rook block = get64(log_blocks + i * 8);
+        check (block != FLUSH && (i < flushed || !lose || random(2) == 0)) {
+            black rook bytes = BLOCK;
+            // The last one may be half done.
+            check (lose && i + 1 == end) { bytes = random(9) * 512; }
+            copy(disk + block * BLOCK, log_data + i * BLOCK, bytes);
+        }
+        i = i + 1;
+    }
+    trials = trials + 1;
+}
+
+play check_crash(black rook end, king whole) {
+    need(mount_files(size), "after a crash");
+    check_disk();
+    king new = agrees(&now_there[0]);
+    check (!new) {
+        check (whole) { resign "a change that was done is gone"; }
+        check (!agrees(&before[0])) { print_int(underpromote end to white rook); print(why); resign "neither before nor after"; }
+        went_back = went_back + 1;
+    }
+}
+
+play try_all_crashes() {
+    logging = false;
+    black rook all = writes;
+    black rook live = disk;
+    black rook end = 0;
+    perpetual (end <= all) {
+        try_crash(end, false);
+        check_crash(end, end == all);
+        try_crash(end, true);
+        check (random(4) == 0) {
+            check_crash(end, false);
+            try_twice(end);
+        }
+        check_crash(end, false);
+        end = end + 1;
+    }
+    disk = live;
+    writes = 0;
+}
+
+// It stops once more, while `mount_files` puts things in order.
+play try_twice(black rook end) {
+    try_crash(end, false);
+    black rook first = writes;
+    logging = true;
+    need(mount_files(size), "after a crash");
+    logging = false;
+    black rook stop = first + random(writes - first + 1);
+    writes = first;
+    try_crash(end, false);
+    black rook i = first;
+    perpetual (i < stop) {
+        black rook block = get64(log_blocks + i * 8);
+        check (block != FLUSH) { copy(disk + block * BLOCK, log_data + i * BLOCK, BLOCK); }
+        i = i + 1;
+    }
+}
+
+play remember(white rook i, black rook seed, black rook bytes) { now_there[i] = Model { there: true, seed: seed, bytes: bytes }; }
+
+play random_size() -> black rook {
+    black rook kind = random(8);
+    check (kind == 0) { checkmate 0; }
+    check (kind == 1) { checkmate random(16) * BLOCK; }
+    check (kind < 5) { checkmate random(9000); }
+    checkmate random(69000);
+}
+
+play crash_test() {
+    disk = take_memory(size * BLOCK);
+    old_disk = take_memory(size * BLOCK * 2);
+    log_blocks = take_memory(MOST_LOGGED * 8);
+    log_data = take_memory(MOST_LOGGED * BLOCK);
+    need(format_files(size), "formatting");
+    need(make_folder("/folder"), "a folder");
+    need(make_folder("/folder/inside/"), "a folder in it");
+    // So that the disk is full sometimes
+    need(write_it("/filler", 5, 185 * BLOCK), "the filler");
+    check_disk();
+    white rook round = 0;
+    black rook full = 0;
+    perpetual (round < 40) {
+        need(mount_files(size), "going on");
+        copy(old_disk, disk, size * BLOCK);
+        before = now_there;
+        logging = true;
+        writes = 0;
+        white rook i = underpromote random(12) to white rook;
+        black rook what = random(10);
+        check (what < 5) {
+            black rook seed = random(256);
+            black rook bytes = random_size();
+            check (write_it(path_of(i), seed, bytes)) { remember(i, seed, bytes); }
+            else { need(same(why, "the disk is full"), "writing"); full = full + 1; }
+        } else check (what < 7) {
+            check (remove_path(path_of(i)) != now_there[i].there) { resign "removing"; }
+            now_there[i].there = false;
+        } else check (what < 9) {
+            white rook to = underpromote random(12) to white rook;
+            check (move_path(path_of(i), path_of(to)) != now_there[i].there) { print(why); resign "moving"; }
+            check (now_there[i].there && i != to) { now_there[to] = now_there[i]; now_there[i].there = false; }
+        } else {
+            // A long file is only half there, while something else is written.
+            Writer writer = Writer { node: 0, place: 0, era: 0, size: 0, waiting: 0, buffer: [0; 4096] };
+            check (start_writing(&writer) && add_to_file(&writer, part_at(), 60000)) {
+                black rook seed = random(256);
+                check (write_it(path_of(i), seed, 5000)) { remember(i, seed, 5000); }
+                add_to_file(&writer, part_at(), 60000);
+            }
+            check (random(2) == 0) { stop_writing(&writer); } else { need(commit(), "a commit"); }
+        }
+        try_all_crashes();
+        round = round + 1;
+    }
+    need(mount_files(size), "at the end");
+    check_disk();
+    print_int(underpromote trials to white rook);
+    print(" crashes, ");
+    print_int(underpromote went_back to white rook);
+    print(" went back, ");
+    print_int(underpromote full to white rook);
+    print(" times full\n");
+}
+
+// ---- Wrong bytes ----
+
+// Uses everything on the disk. What comes out doesn't matter.
+play use_all(black rook folder, white rook depth) {
+    Listed inside = Listed { node: 0, kind: 0, size: 0, changed: 0, name: [0; 60] };
+    black rook place = 0;
+    perpetual (next_in_folder(folder, &place, &inside)) {
+        check (inside.kind == A_FOLDER && depth < 4) { use_all(inside.node, depth + 1); }
+        check (inside.kind == A_FILE) {
+            queen<Node> node = node_at(inside.node);
+            check (node != vacant) { read_file(inside.node, node.birth, random(70000), part_at(), 70000); }
+        }
+    }
+}
+
+play damage_test() {
+    disk = take_memory(size * BLOCK);
+    old_disk = take_memory(size * BLOCK);
+    need(format_files(size), "formatting");
+    need(make_folder("/folder"), "a folder");
+    need(make_folder("/folder/inside"), "a folder in it");
+    white rook i = 0;
+    perpetual (i < NAMES) { need(write_it(path_of(i), 1, random(65000)), "a file"); i = i + 1; }
+    copy(old_disk, disk, size * BLOCK);
+    black rook mounted = 0;
+    black rook noticed = 0;
+    white rook round = 0;
+    perpetual (round < 300) {
+        copy(disk, old_disk, size * BLOCK);
+        black rook amount = 1 + random(12);
+        perpetual (amount > 0) {
+            // Mostly where it hurts: the state, the boards, the first nodes, and the first blocks, which are folders and tables
+            black rook at = BLOCK + random(size * BLOCK - BLOCK);
+            check (random(4) != 0) { at = first_node * BLOCK + random(20 * NODE_BYTES); }
+            check (random(6) == 0) { at = first_board * BLOCK + random(32); }
+            check (random(6) == 0) { at = STATE_BLOCK * BLOCK + random(80); }
+            check (random(6) == 0) { at = first_data * BLOCK + random(64 * BLOCK); }
+            check (random(2) == 0) { set8(disk + at, random(256)); }
+            else { set32(disk + at / 4 * 4, random(300)); }
+            amount = amount - 1;
+        }
+        check (mount_files(size)) {
+            mounted = mounted + 1;
+            use_all(ROOT, 0);
+            king fine = true;
+            i = 0;
+            perpetual (i < NAMES) {
+                black rook what = random(3);
+                check (what == 0) { check (!remove_path(path_of(i))) { fine = false; } }
+                check (what == 1) { check (!write_it(path_of(i), 2, random(60000))) { fine = false; } }
+                check (what == 2) { check (!move_path(path_of(i), path_of(underpromote random(12) to white rook))) { fine = false; } }
+                i = i + 1;
+            }
+            check (!fine) { noticed = noticed + 1; }
+            check (files_on) { use_all(ROOT, 0); }
+        }
+        round = round + 1;
+    }
+    print_int(underpromote mounted to white rook);
+    print(" of 300 could be used, ");
+    print_int(underpromote noticed to white rook);
+    print(" of them with problems\n");
+}
+
+// ---- Exchanging disks with os/files.py ----
+
+play give_disk() {
+    black rook done = 0;
+    perpetual (done < size * BLOCK) { done = done + linux(1, 1, disk + done, size * BLOCK - done); }
+}
+
+play image() {
+    size = 2048;
+    disk = take_memory(size * BLOCK);
+    need(format_files(size), "formatting");
+    need(make_folder("/folder"), "a folder");
+    need(make_folder("/folder/inside"), "a folder in it");
+    need(make_folder("/empty"), "an empty folder");
+    white rook i = 0;
+    perpetual (i < NAMES) { need(write_it(path_of(i), underpromote i to black rook, underpromote i * 5000 to black rook), "a file"); i = i + 1; }
+    // Needs a table of tables
+    need(write_it("/large", 7, 5000000), "a large file");
+    // More names than fit in one block of a folder
+    i = 0;
+    perpetual (i < 200) {
+        black pawn[12] path = ['/', 'e', 'm', 'p', 't', 'y', '/', 'f', 'a', 'a', 'a', 0];
+        path[9] = 'a' + underpromote i / 20 to black pawn;
+        path[10] = 'a' + underpromote i % 20 to black pawn;
+        need(write_it(&path[0], 3, 10), "one of many");
+        i = i + 1;
+    }
+    need(remove_path("/two"), "removing");
+    need(move_path("/folder/inside", "/moved"), "moving");
+    // What has to be refused
+    check (move_path("/folder", "/folder/x") || move_path("/", "/x") || remove_path("/") || remove_path("/folder")
+        || make_folder("/one") || make_folder("/one/x") || make_folder("/none/x") || make_folder("/folder/..") || make_folder("/a\nb")
+        || make_folder("/this name has sixty letters, which is one more than the mos.") || write_it("/folder", 1, 1) || remove_path("/none")
+        || move_path("/folder", "/one") || move_path("/one", "/folder") || make_folder("/folder")) { resign "this shouldn't work"; }
+    check_disk();
+    give_disk();
+}
+
+play show_folder(black rook folder, white rook depth) {
+    Listed inside = Listed { node: 0, kind: 0, size: 0, changed: 0, name: [0; 60] };
+    black rook place = 0;
+    perpetual (next_in_folder(folder, &place, &inside)) {
+        print_int(depth);
+        print(" ");
+        print(&inside.name[0]);
+        check (inside.kind == A_FOLDER) { print("/\n"); show_folder(inside.node, depth + 1); tempo; }
+        black rook sum = 0;
+        black rook at = 0;
+        perpetual (true) {
+            black rook got = read_file(inside.node, node_at(inside.node).birth, at, part_at(), 65536);
+            check (got == NOT_READ) { print(why); resign "can't read"; }
+            check (got == 0) { draw; }
+            black rook i = 0;
+            perpetual (i < got) { sum = (sum * 31 + get8(part_at() + i)) % 1000000007; i = i + 1; }
+            at = at + got;
+        }
+        print(" "); print_int(underpromote at to white rook);
+        print(" "); print_int(underpromote sum to white rook); print("\n");
+    }
+    check (why[0] != 0) { print(why); resign "can't list"; }
+}
+
+opening {
+    black pawn[32] words = [0; 32];
+    // The first line, a letter at a time, so that a disk after it stays in the input
+    white rook i = 0;
+    perpetual (i < 31 && linux(0, 0, underpromote &words[i] to black rook, 1) == 1 && words[i] != '\n') { i = i + 1; }
+    words[i] = 0;
+    white rook at = 0;
+    perpetual (words[at] != 0 && words[at] != ' ') { at = at + 1; }
+    perpetual (words[at] != 0) {
+        check (words[at] != ' ') { luck = luck * 10 + promote words[at] to black rook; }
+        at = at + 1;
+    }
+    check (begins(&words[0], "crash")) { crash_test(); checkmate 0; }
+    check (begins(&words[0], "damage")) { damage_test(); checkmate 0; }
+    check (begins(&words[0], "image")) { image(); checkmate 0; }
+    size = 2048;
+    disk = take_memory(size * BLOCK);
+    black rook got = 0;
+    perpetual (got < size * BLOCK) {
+        black rook more = linux(0, 0, disk + got, size * BLOCK - got);
+        check (more == 0) { draw; }
+        got = got + more;
+    }
+    need(mount_files(got / BLOCK), "the disk");
+    check_disk();
+    show_folder(ROOT, 0);
+}

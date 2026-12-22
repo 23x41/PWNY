@@ -139,11 +139,15 @@ fn starts_in_virtualbox() {
     let image = build("virtualbox", "os/pwnslopsy.pwny");
     let Some(here) = VirtualBox::start(&image) else { return };
     worked(here.setup(&image));
-    // The second time, the same PC gets a new disk.
+    let files = image.parent().unwrap().join("machines/PwnSlopSy/files.vdi");
+    let before = fs::read(&files).unwrap();
+    // The second time, the same PC gets a new disk. The one with the files stays.
     worked(here.setup(&image));
+    assert!(fs::read(&files).unwrap() == before);
     assert_eq!(here.manage(&["list", "vms"]).lines().count(), 1);
 
     here.manage(&["startvm", "PwnSlopSy", "--type", "headless"]);
+    here.wait("Files: 63 of 64 MiB free");
     here.wait("pwny> ");
     let out = here.setup(&image);
     assert!(String::from_utf8_lossy(&out.stderr).contains("turn it off first"));

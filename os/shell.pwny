@@ -3,6 +3,7 @@ import "interrupts.pwny";
 import "memory.pwny";
 import "guests.pwny";
 import "programs.pwny";
+import "drives.pwny";
 
 book white rook LONGEST = 77;
 black pawn[80] line = [0; 80];

@@ -94,6 +94,7 @@ unchanged and online: CATG64 and InvisOS at the same time, with their desktops, 
   - [x] Memory for pieces of any size
   - [x] Every task has memory of its own, and only the system may touch the hardware
   - [x] The date, and random numbers that are good enough for keys
+  - [x] Files and folders on a disk of their own, which a crash can't damage
 
 ## Quick start
 
@@ -105,7 +106,7 @@ if it is installed.
 cargo run -- examples/01_mate.pwny -o mate
 ./mate; echo $?        # 42
 cargo test                 # everything
-cargo test --test compile  # or one part: compile, bare, os, desktop, network, guests,
+cargo test --test compile  # or one part: compile, bare, os, desktop, network, guests, files,
                            # virtualbox, fuzz or manual
 ```
 
@@ -201,6 +202,21 @@ QEMU gives the PC a network card without being asked, and through it an address.
 itself, `ping example.com` somebody far away, and `host example.com` only looks for the address. Linux has to
 allow QEMU to ping: `cat /proc/sys/net/ipv4/ping_group_range` should show a range with your group in it.
 
+### Files
+
+PwnSlopSy keeps files on a second disk. `os/files.py` makes one, here with 64 MiB. If you name a folder after the size, everything
+in it is copied to the disk:
+
+```
+python3 os/files.py make files.img 64
+qemu-system-x86_64 -cpu max -m 256M -serial stdio \
+    -drive format=raw,file=pwnslopsy.img -drive format=raw,index=2,file=files.img
+```
+
+It says `Files: 63 of 64 MiB free` while it starts. So far it only finds the disk and puts it in order after a crash. The commands for
+files come next. With the PC off, `python3 os/files.py list files.img` shows what is on the disk, `get files.img / FOLDER` copies everything from it,
+and `check` looks for mistakes.
+
 ### In VirtualBox
 
 This makes a PC named PwnSlopSy in VirtualBox, with the right settings, and starts it:
@@ -211,7 +227,7 @@ VBoxManage startvm PwnSlopSy
 ```
 
 After building a new image, turn the PC off and run the first line again: the same PC gets the new disk. PCs that
-it didn't make are never changed. This was tried with VirtualBox 7.2.
+it didn't make are never changed. It also has a disk of 64 MiB for files, which stays when the image is new. This was tried with VirtualBox 7.2.
 
 Everything works there except virtual PCs inside PwnSlopSy. VirtualBox doesn't give its PCs nested paging, even
 if nested AMD-V is turned on, so those need QEMU.

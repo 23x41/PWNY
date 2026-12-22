@@ -153,6 +153,29 @@ opening {
 
 `crash` makes the system itself do something wrong. The king can't be captured, so this is the end of the game: a red screen says what happened and where.
 
+## Files
+
+{ix:files}{ix:disk, for files}Files are on a second disk. This makes one with 64 MiB and starts a PC with it:
+
+```sh norun
+$ python3 os/files.py make files.img 64
+$ qemu-system-x86_64 -cpu max -drive format=raw,file=pwnslopsy.img \
+    -drive format=raw,index=2,file=files.img
+```
+
+PwnSlopSy says `Files: 63 of 64 MiB free` while it starts. So far it only looks after the disk; the commands for files come next. Without such a disk, everything else works as before.
+
+A disk is like memory: blocks of 4 KiB, and one square on a board for each. But memory is empty after a crash, and a disk isn't. If the PC stops while a file is being saved, a block could be used and free at the same time.
+
+{ix:journal}So each change is written into a *journal* first, all of it. Only then the blocks themselves change. If the PC stops in the middle, one of two things is true: the journal is complete, and the change is finished at the next start, or it isn't, and nothing has happened yet. It's like writing down a move before playing it.
+
+A disk also likes to write things in another order than it was told to. This function waits until everything so far is really there:
+
+```pwny file=os/drives.pwny take=flush_files
+```
+
+A test stops the PC after every single write, thousands of times, and checks that nothing is broken or lost.
+
 ## The network
 
 {ix:networking}{ix:DHCP}{ix:DNS}QEMU gives every PC a network card, and answers for a small network behind it. PwnSlopSy asks that network for an address while it starts. After that it can ask others, here QEMU itself at `10.0.2.2`:
@@ -419,7 +442,7 @@ The timer stops every guest 1000 times a second, even one that has turned interr
 
 ## What it doesn't have
 
-- Files on disk and sound.
+- Sound.
 - Connections with TCP, which web pages need. Its guests have them.
 - More than one processor core.
 - Starting through UEFI, the newer replacement for BIOS.

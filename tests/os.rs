@@ -229,6 +229,35 @@ fn knows_the_date_and_random_numbers() {
     pc.wait("moments of keys and the mouse\npwny>");
 }
 
+/// The disk with files can be in any place, and others are left alone.
+#[test]
+fn finds_the_disk_with_files() {
+    let image = build("os_files_disk", OS);
+    let dir = image.parent().unwrap();
+    let make = |name: &str, size: &str| {
+        let path = dir.join(name);
+        let tool = concat!(env!("CARGO_MANIFEST_DIR"), "/os/files.py");
+        let out = std::process::Command::new("python3").arg(tool).arg("make").arg(&path).arg(size).output().unwrap();
+        assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
+        path
+    };
+    let (files, damaged) = (make("files.img", "64"), make("damaged.img", "8"));
+    let mut bytes = std::fs::read(&damaged).unwrap();
+    bytes[16] ^= 1;
+    std::fs::write(&damaged, &bytes).unwrap();
+    let drive = |index: u8, path: &std::path::Path| format!("format=raw,index={index},file={}", path.display());
+    for index in 1..4 {
+        let mut pc = Pc::start(&image, &[TEXT_ONLY, &["-drive", &drive(index, &files)]].concat());
+        pc.wait("Files: 63 of 64 MiB free\n");
+        pc.wait("pwny> ");
+    }
+    let mut pc = Pc::start(&image, &[TEXT_ONLY, &["-drive", &drive(1, &damaged), "-drive", &drive(3, &files)]].concat());
+    pc.wait("The disk for files can't be used: this isn't a disk with files\n");
+    pc.wait("Files: 63 of 64 MiB free\n");
+    drop(pc);
+    assert!(std::fs::read(&damaged).unwrap() == bytes);
+}
+
 #[test]
 fn a_blunder_costs_one_piece() {
     let mut pc = Pc::start(&build("os_blunder", OS), TEXT_ONLY);

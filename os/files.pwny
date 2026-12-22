@@ -1,0 +1,1016 @@
+// Files and folders on a disk of their own.
+//
+// The disk is divided into blocks of 4 KiB, in this order: the start, the state, the journal, the boards, the nodes, and then
+// the data. A square on a board is a free block, as for memory. A node is a file or a folder: how large it is and where its
+// blocks are. A folder's blocks are a list of names and nodes. `os/files.py` reads and writes the same disks on other systems.
+//
+// A crash never leaves half a change behind. Everything except what is inside files goes through a cache. `commit` writes
+// all changed blocks into the journal first, then to their places. If the PC stops in between, `mount_files` finds the
+// journal and does the rest. What is inside a file goes straight to free blocks, which nothing refers to until `commit`.
+//
+// Whoever imports this has four functions for it: `move_file_block`, `flush_files`, `take_memory` and `seconds_now`. So the
+// tests can use a disk in memory, and stop after every single write.
+import "crypto/sha256.pwny";
+
+book black rook BLOCK = 4096;
+book black rook FEWEST_BLOCKS = 256;             // 1 MiB
+book black rook MOST_BLOCKS = 0x100000;          // 4 GiB
+book black rook FILES_MAGIC = 0x454c4946594e5750;    // "PWNYFILE"
+book black rook STATE_MAGIC = 0x45544154594e5750;    // "PWNYTATE"
+book black rook JOURNAL_MAGIC = 0x4c4e524a594e5750;  // "PWNYJRNL"
+
+piece Start {
+    black rook magic;
+    black rook version;
+    black rook blocks;                           // Everything else about the layout follows from this
+    black pawn[32] hash;                         // of the three numbers above
+}
+
+book white rook WRITERS = 16;
+piece State {
+    black rook magic;
+    black rook births;                           // how many nodes there ever were
+    black bishop[16] writing;                    // nodes of files that aren't finished, to clean up after a crash
+}
+
+// The start of the journal. After it come the numbers of the blocks, and in the next blocks what belongs there.
+piece Journal {
+    black rook magic;
+    black rook amount;
+    black pawn[32] hash;                         // of the amount, the numbers and the blocks
+}
+
+book black rook FREE_NODE = 0;
+book black rook A_FILE = 1;
+book black rook A_FOLDER = 2;
+book black rook UNFINISHED = 3;
+book black rook ROOT = 1;                        // the node of the folder `/`. There is no node 0
+
+book black rook NODE_BYTES = 128;
+piece Node {
+    black rook kind;
+    black rook size;                             // in bytes. A folder's is always whole blocks
+    black rook changed;                          // seconds since the start of 1970
+    black rook birth;                            // different for every node there ever was
+    black bishop[12] direct;                     // the first 12 blocks
+    black bishop single;                         // a block with the numbers of the next 1024
+    black bishop double;                         // a block with the numbers of 1024 such blocks
+    black pawn[40] _rest;
+}
+
+book black rook ENTRY_BYTES = 64;
+book white rook LONGEST_NAME = 59;
+piece Name {
+    black bishop node;                           // 0 for a free place in the folder
+    black pawn[60] name;                         // ends with 0
+}
+
+// ---- What the last problem was ----
+
+queen<black pawn> why = "";
+king damaged = false;                            // the last problem was that the disk doesn't make sense
+king files_on = false;                           // is there a disk with files?
+
+play fail(queen<black pawn> reason) -> king {
+    why = reason;
+    checkmate false;
+}
+
+play damage() -> king {
+    damaged = true;
+    checkmate fail("the disk is damaged here");
+}
+
+// ---- The layout ----
+
+black rook disk_blocks = 0;
+black rook journal_most = 0;                     // how many blocks one change can have
+black rook first_board = 0;
+black rook board_blocks = 0;
+black rook first_node = 0;
+black rook node_count = 0;
+black rook first_data = 0;
+book black rook STATE_BLOCK = 1;
+book black rook JOURNAL_BLOCK = 2;
+
+play plan_layout(black rook blocks) {
+    disk_blocks = blocks;
+    journal_most = blocks / 16;
+    check (journal_most > 64) { journal_most = 64; }
+    first_board = JOURNAL_BLOCK + 1 + journal_most;
+    board_blocks = (blocks + 32767) / 32768;
+    first_node = first_board + board_blocks;
+    node_count = blocks / 8 / 32 * 32;
+    check (node_count < 64) { node_count = 64; }
+    check (node_count > 65536) { node_count = 65536; }
+    first_data = first_node + node_count / 32;
+}
+
+// ---- The cache ----
+
+book white rook SLOTS = 96;                      // at most 64 are changed, so 32 are always there for reading
+piece Slot { black rook block; black rook used; king full; king changed; }
+Slot[96] slots = [Slot { block: 0, used: 0, full: false, changed: false }; 96];
+black rook cache = 0;
+black rook uses = 0;
+black rook changed_blocks = 0;
+black rook free_blocks = 0;
+black rook next_free = 0;                        // where to look first
+black rook next_node = 0;
+black rook era = 0;                              // counts what was undone. Files being written then can't go on
+
+play slot_place(white rook slot) -> black rook { checkmate cache + underpromote slot to black rook * BLOCK; }
+
+play empty_cache() {
+    white rook i = 0;
+    perpetual (i < SLOTS) { slots[i].full = false; slots[i].changed = false; i = i + 1; }
+    changed_blocks = 0;
+}
+
+// Where a block is in memory, or 0 if it can't be read. It stays there while 31 others are looked at. A new block isn't read,
+// but starts with zeros.
+play cached(black rook block, king new) -> black rook {
+    uses = uses + 1;
+    white rook oldest = -1;
+    white rook i = 0;
+    perpetual (i < SLOTS) {
+        check (slots[i].full && slots[i].block == block) { draw; }
+        check (!slots[i].changed && (oldest < 0 || !slots[i].full || slots[oldest].full && slots[i].used < slots[oldest].used)) {
+            oldest = i;
+        }
+        i = i + 1;
+    }
+    check (i == SLOTS) {
+        check (oldest < 0) { resign "too many changed blocks"; }
+        i = oldest;
+        slots[i].full = false;
+        check (!new && !move_file_block(false, block, slot_place(i))) { fail("the disk can't be read"); checkmate 0; }
+        slots[i].full = true;
+        slots[i].block = block;
+    }
+    slots[i].used = uses;
+    check (new) { fill(slot_place(i), BLOCK, 0); change(slot_place(i)); }
+    checkmate slot_place(i);
+}
+
+// Something at this address in the cache was changed.
+play change(black rook address) {
+    white rook slot = underpromote (address - cache) / BLOCK to white rook;
+    check (!slots[slot].changed) {
+        slots[slot].changed = true;
+        changed_blocks = changed_blocks + 1;
+    }
+}
+
+// This block doesn't belong to anything any more.
+play forget(black rook block) {
+    white rook i = 0;
+    perpetual (i < SLOTS) {
+        check (slots[i].full && slots[i].block == block) {
+            check (slots[i].changed) { changed_blocks = changed_blocks - 1; }
+            slots[i].changed = false;
+            slots[i].full = false;
+        }
+        i = i + 1;
+    }
+}
+
+// ---- The journal ----
+
+black rook journal_page = 0;                     // memory for the start of the journal
+black rook journal_block = 0;                    // and for one of its blocks
+Sha256 journal_sha = Sha256 { state: [0; 8], block: [0; 64], bytes: 0 };
+
+play start_journal_hash() {
+    queen<Journal> journal = underpromote journal_page to queen<Journal>;
+    sha256_start(&journal_sha);
+    sha256_add(&journal_sha, underpromote &journal.amount to black rook, 8);
+    sha256_add(&journal_sha, journal_page + 48, journal.amount * 4);
+}
+
+play disk_failed() -> king {
+    files_on = false;
+    checkmate fail("the disk can't be written");
+}
+
+// Makes all changes last. Either all of them are on the disk afterwards, or none.
+play commit() -> king {
+    check (changed_blocks == 0) { checkmate true; }
+    check (changed_blocks > journal_most) { resign "too many changes at once"; }
+    fill(journal_page, BLOCK, 0);
+    queen<Journal> journal = underpromote journal_page to queen<Journal>;
+    journal.magic = JOURNAL_MAGIC;
+    journal.amount = changed_blocks;
+    black rook n = 0;
+    white rook i = 0;
+    perpetual (i < SLOTS) {
+        check (slots[i].changed) { set32(journal_page + 48 + n * 4, slots[i].block); n = n + 1; }
+        i = i + 1;
+    }
+    start_journal_hash();
+    n = 0;
+    i = 0;
+    perpetual (i < SLOTS) {
+        check (slots[i].changed) {
+            sha256_add(&journal_sha, slot_place(i), BLOCK);
+            n = n + 1;
+            check (!move_file_block(true, JOURNAL_BLOCK + n, slot_place(i))) { checkmate disk_failed(); }
+        }
+        i = i + 1;
+    }
+    sha256_end(&journal_sha, underpromote &journal.hash[0] to black rook);
+    check (!flush_files() || !move_file_block(true, JOURNAL_BLOCK, journal_page) || !flush_files()) { checkmate disk_failed(); }
+    // From here on, the change has happened, whatever comes next.
+    i = 0;
+    perpetual (i < SLOTS) {
+        check (slots[i].changed) {
+            check (!move_file_block(true, slots[i].block, slot_place(i))) { checkmate disk_failed(); }
+            slots[i].changed = false;
+        }
+        i = i + 1;
+    }
+    changed_blocks = 0;
+    fill(journal_page, BLOCK, 0);
+    check (!flush_files() || !move_file_block(true, JOURNAL_BLOCK, journal_page)) { checkmate disk_failed(); }
+    checkmate true;
+}
+
+// Does the rest of a change that a crash has interrupted.
+play replay_journal() -> king {
+    check (!move_file_block(false, JOURNAL_BLOCK, journal_page)) { checkmate fail("the disk can't be read"); }
+    queen<Journal> journal = underpromote journal_page to queen<Journal>;
+    check (journal.magic != JOURNAL_MAGIC || journal.amount == 0 || journal.amount > journal_most) { checkmate true; }
+    start_journal_hash();
+    black rook i = 0;
+    perpetual (i < journal.amount) {
+        black rook block = get32(journal_page + 48 + i * 4);
+        // Never the start or the journal itself
+        check (block >= disk_blocks || block != STATE_BLOCK && block < first_board) { checkmate true; }
+        check (!move_file_block(false, JOURNAL_BLOCK + 1 + i, journal_block)) { checkmate fail("the disk can't be read"); }
+        sha256_add(&journal_sha, journal_block, BLOCK);
+        i = i + 1;
+    }
+    black rook[4] hash = [0; 4];
+    sha256_end(&journal_sha, underpromote &hash[0] to black rook);
+    i = 0;
+    perpetual (i < 4) {
+        // The PC stopped while the journal was written. Then nothing has happened yet.
+        check (hash[i] != get64(underpromote &journal.hash[0] to black rook + i * 8)) { checkmate true; }
+        i = i + 1;
+    }
+    i = 0;
+    perpetual (i < journal.amount) {
+        check (!move_file_block(false, JOURNAL_BLOCK + 1 + i, journal_block)) { checkmate fail("the disk can't be read"); }
+        check (!move_file_block(true, get32(journal_page + 48 + i * 4), journal_block)) { checkmate disk_failed(); }
+        i = i + 1;
+    }
+    fill(journal_page, BLOCK, 0);
+    check (!flush_files() || !move_file_block(true, JOURNAL_BLOCK, journal_page)) { checkmate disk_failed(); }
+    checkmate true;
+}
+
+// Forgets all changes since the last `commit`.
+play undo() {
+    queen<black pawn> reason = why;
+    white rook i = 0;
+    perpetual (i < SLOTS) {
+        check (slots[i].changed) { slots[i].changed = false; slots[i].full = false; }
+        i = i + 1;
+    }
+    changed_blocks = 0;
+    era = era + 1;
+    check (!count_free()) { files_on = false; }
+    why = reason;
+}
+
+// Before a change that has at most this many blocks
+play make_room(black rook blocks) -> king {
+    check (!files_on) { checkmate fail("there is no disk for files"); }
+    damaged = false;
+    check (changed_blocks + blocks > journal_most) { checkmate commit(); }
+    checkmate true;
+}
+
+// ---- Free blocks ----
+
+// The address of the board with this block, in the cache
+play board_with(black rook block) -> black rook {
+    black rook boards = cached(first_board + block / 32768, false);
+    check (boards == 0) { checkmate 0; }
+    checkmate boards + block % 32768 / 64 * 8;
+}
+
+play count_free() -> king {
+    free_blocks = 0;
+    black rook block = 0;
+    perpetual (block < disk_blocks) {
+        black rook at = board_with(block);
+        check (at == 0) { checkmate false; }
+        free_blocks = free_blocks + promote count(*(underpromote at to queen<board>)) to black rook;
+        block = block + 64;
+    }
+    checkmate true;
+}
+
+// Takes a free block, or gives back 0.
+play take_block() -> black rook {
+    black rook looked = 0;
+    check (next_free < first_data || next_free >= disk_blocks) { next_free = first_data; }
+    black rook block = next_free / 64 * 64;
+    perpetual (looked <= disk_blocks + 64) {
+        black rook at = board_with(block);
+        check (at == 0) { checkmate 0; }
+        queen<board> free = underpromote at to queen<board>;
+        check (*free != {}) {
+            black pawn square = first(*free);
+            black rook found = block + promote square to black rook;
+            check (found < first_data || found >= disk_blocks) { damage(); checkmate 0; }
+            *free = *free & ~{square};
+            change(at);
+            free_blocks = free_blocks - 1;
+            next_free = found;
+            checkmate found;
+        }
+        looked = looked + 64;
+        block = block + 64;
+        check (block >= disk_blocks) { block = first_data / 64 * 64; }
+    }
+    damage();
+    checkmate 0;
+}
+
+play is_data(black rook block) -> king { checkmate block >= first_data && block < disk_blocks; }
+
+play give_block(black rook block) -> king {
+    check (!is_data(block)) { checkmate damage(); }
+    black rook at = board_with(block);
+    check (at == 0) { checkmate false; }
+    queen<board> free = underpromote at to queen<board>;
+    black pawn square = underpromote block % 64 to black pawn;
+    check (square in *free) { checkmate damage(); }
+    *free = *free | {square};
+    change(at);
+    free_blocks = free_blocks + 1;
+    forget(block);
+    checkmate true;
+}
+
+// ---- Nodes ----
+
+// A node in the cache, or vacant
+play node_at(black rook number) -> queen<Node> {
+    check (number == 0 || number >= node_count) { damage(); checkmate vacant; }
+    black rook block = cached(first_node + number / 32, false);
+    check (block == 0) { checkmate vacant; }
+    checkmate underpromote block + number % 32 * NODE_BYTES to queen<Node>;
+}
+
+play node_address(queen<Node> node) -> black rook { checkmate underpromote node to black rook; }
+
+// Finds the next table of block numbers, whose own number is at `at`. With `make`, there is a new one if there was none.
+play table_at(black rook at, king make) -> black rook {
+    black rook block = get32(at);
+    check (block == 0 && make) {
+        block = take_block();
+        check (block == 0) { checkmate 0; }
+        set32(at, block);
+        change(at);
+        checkmate cached(block, true);
+    }
+    check (!is_data(block)) { damage(); checkmate 0; }
+    checkmate cached(block, false);
+}
+
+// Where in the cache the number of a node's block is, or 0
+play number_at(queen<Node> node, black rook index, king make) -> black rook {
+    check (index < 12) { checkmate underpromote &node.direct[index] to black rook; }
+    black rook left = index - 12;
+    check (left < 1024) {
+        black rook table = table_at(underpromote &node.single to black rook, make);
+        check (table == 0) { checkmate 0; }
+        checkmate table + left * 4;
+    }
+    left = left - 1024;
+    check (left >= 0x100000) { damage(); checkmate 0; }
+    black rook tables = table_at(underpromote &node.double to black rook, make);
+    check (tables == 0) { checkmate 0; }
+    black rook table = table_at(tables + left / 1024 * 4, make);
+    check (table == 0) { checkmate 0; }
+    checkmate table + left % 1024 * 4;
+}
+
+// The number of a node's block on the disk, or 0
+play block_of(queen<Node> node, black rook index) -> black rook {
+    black rook at = number_at(node, index, false);
+    check (at == 0) { checkmate 0; }
+    black rook block = get32(at);
+    check (!is_data(block)) { damage(); checkmate 0; }
+    checkmate block;
+}
+
+play blocks_of(queen<Node> node) -> black rook { checkmate node.size / BLOCK + (node.size % BLOCK + BLOCK - 1) / BLOCK; }
+
+// Takes a node that nobody uses, or gives back 0.
+play take_node(black rook kind) -> black rook {
+    black rook looked = 0;
+    perpetual (looked < node_count) {
+        next_node = next_node % node_count;
+        check (next_node <= ROOT) { next_node = ROOT + 1; }
+        queen<Node> node = node_at(next_node);
+        check (node == vacant) { checkmate 0; }
+        check (node.kind == FREE_NODE) {
+            black rook state = cached(STATE_BLOCK, false);
+            check (state == 0) { checkmate 0; }
+            queen<State> known = underpromote state to queen<State>;
+            known.births = known.births + 1;
+            change(state);
+            fill(node_address(node), NODE_BYTES, 0);
+            node.kind = kind;
+            node.changed = seconds_now();
+            node.birth = known.births;
+            change(node_address(node));
+            next_node = next_node + 1;
+            checkmate next_node - 1;
+        }
+        next_node = next_node + 1;
+        looked = looked + 1;
+    }
+    fail("the disk has no room for more files");
+    checkmate 0;
+}
+
+// Frees a node and all of its blocks.
+play give_node(black rook number) -> king {
+    queen<Node> node = node_at(number);
+    check (node == vacant) { checkmate false; }
+    black rook amount = blocks_of(node);
+    check (amount > disk_blocks) { checkmate damage(); }
+    black rook i = 0;
+    perpetual (i < amount) {
+        node = node_at(number);
+        check (node == vacant) { checkmate false; }
+        black rook block = block_of(node, i);
+        check (block == 0 || !give_block(block)) { checkmate false; }
+        i = i + 1;
+    }
+    check (amount > 12) {
+        node = node_at(number);
+        check (node == vacant || !give_block(promote node.single to black rook)) { checkmate false; }
+    }
+    check (amount > 12 + 1024) {
+        i = 0;
+        perpetual (i < (amount - 12 - 1024 + 1023) / 1024) {
+            node = node_at(number);
+            check (node == vacant) { checkmate false; }
+            black rook tables = table_at(underpromote &node.double to black rook, false);
+            check (tables == 0 || !give_block(get32(tables + i * 4))) { checkmate false; }
+            i = i + 1;
+        }
+        node = node_at(number);
+        check (node == vacant || !give_block(promote node.double to black rook)) { checkmate false; }
+    }
+    node = node_at(number);
+    check (node == vacant) { checkmate false; }
+    fill(node_address(node), NODE_BYTES, 0);
+    change(node_address(node));
+    checkmate true;
+}
+
+// ---- Folders ----
+
+play folder_at(black rook number) -> queen<Node> {
+    queen<Node> node = node_at(number);
+    check (node == vacant) { checkmate vacant; }
+    check (node.kind != A_FOLDER || node.size % BLOCK != 0 || node.size > disk_blocks * BLOCK) { damage(); checkmate vacant; }
+    checkmate node;
+}
+
+// The entry at a place of a folder, in the cache. Vacant after the last one, or if there is a problem: then `damaged` or `why` say so.
+play entry_at(black rook folder, black rook place) -> queen<Name> {
+    queen<Node> node = folder_at(folder);
+    check (node == vacant || place >= node.size / ENTRY_BYTES) { checkmate vacant; }
+    black rook block = block_of(node, place / 64);
+    check (block == 0) { checkmate vacant; }
+    black rook at = cached(block, false);
+    check (at == 0) { checkmate vacant; }
+    queen<Name> entry = underpromote at + place % 64 * ENTRY_BYTES to queen<Name>;
+    check (entry.node != 0 && !good_name(&entry.name[0])) { damage(); checkmate vacant; }
+    checkmate entry;
+}
+
+// 1 to 59 letters, none of them invisible or a `/`, and not `.` or `..`
+play good_name(queen<black pawn> name) -> king {
+    white rook i = 0;
+    perpetual (i <= LONGEST_NAME && name[i] != 0) {
+        check (name[i] < ' ' || name[i] == 127 || name[i] == '/') { checkmate false; }
+        i = i + 1;
+    }
+    checkmate i > 0 && i <= LONGEST_NAME && !same(name, ".") && !same(name, "..");
+}
+
+// Vacant if there is no such name. If something else went wrong, `why` isn't empty.
+play entry_named(black rook folder, queen<black pawn> name) -> queen<Name> {
+    why = "";
+    black rook place = 0;
+    perpetual (true) {
+        queen<Name> entry = entry_at(folder, place);
+        check (entry == vacant) { checkmate vacant; }
+        check (entry.node != 0 && same(&entry.name[0], name)) { checkmate entry; }
+        place = place + 1;
+    }
+}
+
+play add_entry(black rook folder, queen<black pawn> name, black rook number) -> king {
+    why = "";
+    black rook place = 0;
+    queen<Name> entry = vacant;
+    perpetual (true) {
+        entry = entry_at(folder, place);
+        check (entry == vacant) {
+            check (why[0] != 0) { checkmate false; }
+            draw;
+        }
+        check (entry.node == 0) { draw; }
+        place = place + 1;
+    }
+    queen<Node> node = folder_at(folder);
+    check (node == vacant) { checkmate false; }
+    check (entry == vacant) {
+        check (free_blocks < 4) { checkmate fail("the disk is full"); }
+        black rook block = take_block();
+        check (block == 0) { checkmate false; }
+        black rook at = cached(block, true);
+        black rook number_place = number_at(node, node.size / BLOCK, true);
+        check (number_place == 0) { checkmate false; }
+        set32(number_place, block);
+        change(number_place);
+        node.size = node.size + BLOCK;
+        entry = underpromote at to queen<Name>;
+    }
+    black rook address = underpromote entry to black rook;
+    fill(address, ENTRY_BYTES, 0);
+    entry.node = underpromote number to black bishop;
+    copy(address + 4, underpromote name to black rook, length_of_name(name));
+    change(address);
+    node.changed = seconds_now();
+    change(node_address(node));
+    checkmate true;
+}
+
+play length_of_name(queen<black pawn> name) -> black rook {
+    black rook i = 0;
+    perpetual (name[i] != 0) { i = i + 1; }
+    checkmate i;
+}
+
+play remove_entry(black rook folder, queen<black pawn> name) -> king {
+    queen<Name> entry = entry_named(folder, name);
+    check (entry == vacant) { checkmate damage(); }
+    fill(underpromote entry to black rook, ENTRY_BYTES, 0);
+    change(underpromote entry to black rook);
+    queen<Node> node = folder_at(folder);
+    check (node == vacant) { checkmate false; }
+    node.changed = seconds_now();
+    change(node_address(node));
+    checkmate true;
+}
+
+// ---- Paths ----
+
+// Where a path leads. If the last name in it isn't there yet, `node` is 0. For `/` itself, `folder` is 0.
+piece Place { black rook folder; black rook node; black rook kind; black rook size; black rook birth; black pawn[60] name; }
+
+// Follows a path from `/`. False if it can't be followed. `not_through` is a node that must not be on the way, or 0.
+play walk(queen<black pawn> path, queen<Place> place, black rook not_through) -> king {
+    check (!files_on) { checkmate fail("there is no disk for files"); }
+    damaged = false;
+    place.folder = 0;
+    place.node = ROOT;
+    place.name[0] = 0;
+    white rook at = 0;
+    perpetual (true) {
+        perpetual (path[at] == '/') { at = at + 1; }
+        check (path[at] == 0) { draw; }
+        check (place.node == 0) { checkmate fail("there is no such folder"); }
+        queen<Node> node = node_at(place.node);
+        check (node == vacant) { checkmate false; }
+        check (node.kind != A_FOLDER) { checkmate fail("there is a file in the way, not a folder"); }
+        check (place.node == not_through) { checkmate fail("a folder can't be inside itself"); }
+        white rook length = 0;
+        perpetual (path[at] != 0 && path[at] != '/') {
+            check (length == LONGEST_NAME) { checkmate fail("the name is too long"); }
+            place.name[length] = path[at];
+            length = length + 1;
+            at = at + 1;
+        }
+        place.name[length] = 0;
+        check (!good_name(&place.name[0])) { checkmate fail("this can't be a name"); }
+        place.folder = place.node;
+        queen<Name> entry = entry_named(place.folder, &place.name[0]);
+        check (entry == vacant) {
+            check (why[0] != 0) { checkmate false; }
+            place.node = 0;
+        } else { place.node = promote entry.node to black rook; }
+    }
+    place.kind = FREE_NODE;
+    place.size = 0;
+    place.birth = 0;
+    check (place.node != 0) {
+        queen<Node> node = node_at(place.node);
+        check (node == vacant) { checkmate false; }
+        check (node.kind != A_FILE && node.kind != A_FOLDER) { checkmate damage(); }
+        place.kind = node.kind;
+        place.size = node.size;
+        place.birth = node.birth;
+    }
+    checkmate true;
+}
+
+// As `walk`, but the path has to lead to something.
+play find(queen<black pawn> path, queen<Place> place) -> king {
+    check (!walk(path, place, 0)) { checkmate false; }
+    check (place.node == 0) { checkmate fail("there is nothing with this name"); }
+    checkmate true;
+}
+
+piece Listed { black rook node; black rook kind; black rook size; black rook changed; black pawn[60] name; }
+
+// The next thing in a folder. `place` starts with 0 and is only for this function. False after the last one, and also if there is
+// a problem. Then `why` isn't empty.
+play next_in_folder(black rook folder, queen<black rook> place, queen<Listed> to) -> king {
+    check (!files_on) { checkmate fail("there is no disk for files"); }
+    why = "";
+    damaged = false;
+    perpetual (true) {
+        queen<Name> entry = entry_at(folder, *place);
+        check (entry == vacant) { checkmate false; }
+        *place = *place + 1;
+        check (entry.node != 0) {
+            to.node = promote entry.node to black rook;
+            to.name = entry.name;
+            queen<Node> node = node_at(to.node);
+            check (node == vacant) { checkmate false; }
+            check (node.kind != A_FILE && node.kind != A_FOLDER) { checkmate damage(); }
+            to.kind = node.kind;
+            to.size = node.size;
+            to.changed = node.changed;
+            checkmate true;
+        }
+    }
+}
+
+// ---- Reading ----
+
+book black rook NOT_READ = ~0;
+
+// Reads a part of a file, and gives back how many bytes there were: fewer at its end. NOT_READ if there is a problem. `birth` is from the
+// `Place`, so that a file that is gone by now isn't mistaken for another.
+play read_file(black rook number, black rook birth, black rook from, black rook address, black rook bytes) -> black rook {
+    check (!files_on) { fail("there is no disk for files"); checkmate NOT_READ; }
+    damaged = false;
+    queen<Node> node = node_at(number);
+    check (node == vacant) { checkmate NOT_READ; }
+    check (node.birth != birth || node.kind != A_FILE) { fail("the file is gone"); checkmate NOT_READ; }
+    check (from >= node.size) { checkmate 0; }
+    black rook wanted = bytes;
+    check (wanted > node.size - from) { wanted = node.size - from; }
+    black rook done = 0;
+    perpetual (done < wanted) {
+        node = node_at(number);
+        check (node == vacant) { checkmate NOT_READ; }
+        black rook block = block_of(node, (from + done) / BLOCK);
+        check (block == 0) { checkmate NOT_READ; }
+        black rook skip = (from + done) % BLOCK;
+        black rook part = BLOCK - skip;
+        check (part > wanted - done) { part = wanted - done; }
+        check (part == BLOCK) {
+            check (!move_file_block(false, block, address + done)) { fail("the disk can't be read"); checkmate NOT_READ; }
+        } else {
+            check (!move_file_block(false, block, journal_block)) { fail("the disk can't be read"); checkmate NOT_READ; }
+            copy(address + done, journal_block + skip, part);
+        }
+        done = done + part;
+    }
+    checkmate done;
+}
+
+// ---- Writing ----
+
+// A file that is being written. Nobody else sees it before `finish_writing`, and until then a file with the same name stays as it is.
+piece Writer {
+    black rook node;                             // 0 if it is over
+    black rook place;                            // in the State
+    black rook era;
+    black rook size;
+    black rook waiting;                          // bytes in `buffer`
+    black pawn[4096] buffer;
+}
+
+play state_writing(black rook place) -> black rook {
+    black rook state = cached(STATE_BLOCK, false);
+    check (state == 0) { checkmate 0; }
+    checkmate state + 16 + place * 4;
+}
+
+play start_writing(queen<Writer> writer) -> king {
+    writer.node = 0;
+    writer.size = 0;
+    writer.waiting = 0;
+    writer.place = 0;
+    check (!make_room(4)) { checkmate false; }
+    writer.era = era;
+    perpetual (true) {
+        check (writer.place == underpromote WRITERS to black rook) { checkmate fail("too many files are being written"); }
+        black rook at = state_writing(writer.place);
+        check (at == 0) { checkmate false; }
+        check (get32(at) == 0) { draw; }
+        writer.place = writer.place + 1;
+    }
+    black rook number = take_node(UNFINISHED);
+    check (number == 0) { checkmate false; }
+    black rook at = state_writing(writer.place);
+    check (at == 0) { undo(); checkmate false; }
+    set32(at, number);
+    change(at);
+    writer.node = number;
+    checkmate true;
+}
+
+play can_write(queen<Writer> writer) -> king {
+    check (writer.node == 0) { checkmate fail("this file isn't being written"); }
+    check (writer.era != era) { writer.node = 0; checkmate fail("writing was interrupted by a problem with the disk"); }
+    checkmate true;
+}
+
+// Writes one block of a file: all of it, or what there is at the end.
+play write_block(queen<Writer> writer, black rook address, black rook bytes) -> king {
+    check (!make_room(8)) { checkmate false; }
+    check (free_blocks < 4) { checkmate fail("the disk is full"); }
+    check (writer.size / BLOCK >= 12 + 1024 + 0x100000) { checkmate fail("the file is too large"); }
+    black rook block = take_block();
+    check (block == 0) { undo(); checkmate false; }
+    check (!move_file_block(true, block, address)) { undo(); checkmate disk_failed(); }
+    queen<Node> node = node_at(writer.node);
+    check (node == vacant) { undo(); checkmate false; }
+    black rook at = number_at(node, writer.size / BLOCK, true);
+    check (at == 0) { undo(); checkmate false; }
+    set32(at, block);
+    change(at);
+    writer.size = writer.size + bytes;
+    node.size = writer.size;
+    change(node_address(node));
+    checkmate true;
+}
+
+// Adds bytes to the end. If this is false, only `stop_writing` is left to do.
+play add_to_file(queen<Writer> writer, black rook address, black rook bytes) -> king {
+    check (!can_write(writer)) { checkmate false; }
+    black rook buffer = underpromote &writer.buffer[0] to black rook;
+    black rook done = 0;
+    perpetual (done < bytes) {
+        black rook part = BLOCK - writer.waiting;
+        check (part > bytes - done) { part = bytes - done; }
+        check (part == BLOCK) {
+            check (!write_block(writer, address + done, BLOCK)) { checkmate false; }
+        } else {
+            copy(buffer + writer.waiting, address + done, part);
+            writer.waiting = writer.waiting + part;
+            check (writer.waiting == BLOCK) {
+                check (!write_block(writer, buffer, BLOCK)) { checkmate false; }
+                writer.waiting = 0;
+            }
+        }
+        done = done + part;
+    }
+    checkmate true;
+}
+
+// Gives up a file, and frees what it already had. Keeps `why`.
+play stop_writing(queen<Writer> writer) {
+    queen<black pawn> reason = why;
+    check (files_on && writer.node != 0 && writer.era == era && make_room(board_blocks + 4)) {
+        black rook at = state_writing(writer.place);
+        check (at != 0) { set32(at, 0); change(at); }
+        check (at == 0 || !give_node(writer.node)) { undo(); } else { commit(); }
+    }
+    writer.node = 0;
+    why = reason;
+}
+
+// Gives the file its name, in place of a file that had it before. It is on the disk after this. In any case, writing is over.
+play finish_writing(queen<Writer> writer, queen<black pawn> path) -> king {
+    check (!can_write(writer)) { checkmate false; }
+    check (finish(writer, path)) { writer.node = 0; checkmate true; }
+    stop_writing(writer);
+    checkmate false;
+}
+
+play finish(queen<Writer> writer, queen<black pawn> path) -> king {
+    check (writer.waiting > 0) {
+        black rook buffer = underpromote &writer.buffer[0] to black rook;
+        fill(buffer + writer.waiting, BLOCK - writer.waiting, 0);
+        check (!write_block(writer, buffer, writer.waiting)) { checkmate false; }
+        writer.waiting = 0;
+    }
+    check (!make_room(board_blocks + 8)) { checkmate false; }
+    Place place = Place { folder: 0, node: 0, kind: 0, size: 0, birth: 0, name: [0; 60] };
+    check (!walk(path, &place, 0)) { checkmate false; }
+    check (place.kind == A_FOLDER) { checkmate fail("there is a folder with this name"); }
+    check (place.node == 0 && free_blocks < 4) { checkmate fail("the disk is full"); }
+    check (put_in_folder(writer.node, &place)) {
+        queen<Node> node = node_at(writer.node);
+        black rook at = state_writing(writer.place);
+        check (node != vacant && at != 0) {
+            node.kind = A_FILE;
+            node.changed = seconds_now();
+            change(node_address(node));
+            set32(at, 0);
+            change(at);
+            checkmate commit();
+        }
+    }
+    undo();
+    checkmate false;
+}
+
+// Gives a node the name of `place`. A file that was there before is gone then.
+play put_in_folder(black rook number, queen<Place> place) -> king {
+    check (place.node == 0) { checkmate add_entry(place.folder, &place.name[0], number); }
+    queen<Name> entry = entry_named(place.folder, &place.name[0]);
+    check (entry == vacant) { checkmate false; }
+    entry.node = underpromote number to black bishop;
+    change(underpromote entry to black rook);
+    checkmate give_node(place.node);
+}
+
+// ---- Other changes ----
+
+play make_folder(queen<black pawn> path) -> king {
+    check (!make_room(10)) { checkmate false; }
+    Place place = Place { folder: 0, node: 0, kind: 0, size: 0, birth: 0, name: [0; 60] };
+    check (!walk(path, &place, 0)) { checkmate false; }
+    check (place.kind == A_FOLDER) { checkmate fail("this folder is already there"); }
+    check (place.node != 0) { checkmate fail("there is a file with this name"); }
+    check (free_blocks < 4) { checkmate fail("the disk is full"); }
+    black rook number = take_node(A_FOLDER);
+    check (number == 0) { checkmate false; }
+    check (!add_entry(place.folder, &place.name[0], number)) { undo(); checkmate false; }
+    checkmate commit();
+}
+
+// Removes a file or an empty folder.
+play remove_path(queen<black pawn> path) -> king {
+    check (!make_room(board_blocks + 4)) { checkmate false; }
+    Place place = Place { folder: 0, node: 0, kind: 0, size: 0, birth: 0, name: [0; 60] };
+    check (!find(path, &place)) { checkmate false; }
+    check (place.folder == 0) { checkmate fail("this folder has to stay"); }
+    check (place.kind == A_FOLDER) {
+        Listed inside = Listed { node: 0, kind: 0, size: 0, changed: 0, name: [0; 60] };
+        black rook at = 0;
+        check (next_in_folder(place.node, &at, &inside)) { checkmate fail("the folder isn't empty"); }
+        check (why[0] != 0) { checkmate false; }
+    }
+    check (!remove_entry(place.folder, &place.name[0]) || !give_node(place.node)) { undo(); checkmate false; }
+    checkmate commit();
+}
+
+// Gives something another name or another folder. A file can take the place of a file.
+play move_path(queen<black pawn> from, queen<black pawn> to) -> king {
+    check (!make_room(board_blocks + 10)) { checkmate false; }
+    Place old = Place { folder: 0, node: 0, kind: 0, size: 0, birth: 0, name: [0; 60] };
+    Place new = Place { folder: 0, node: 0, kind: 0, size: 0, birth: 0, name: [0; 60] };
+    check (!find(from, &old)) { checkmate false; }
+    check (old.folder == 0) { checkmate fail("this folder has to stay"); }
+    check (!walk(to, &new, old.node)) { checkmate false; }
+    check (new.node == old.node) { checkmate true; }
+    check (new.kind == A_FOLDER) { checkmate fail("there is a folder with this name"); }
+    check (new.kind == A_FILE && old.kind == A_FOLDER) { checkmate fail("there is a file with this name"); }
+    check (new.node == 0 && free_blocks < 4) { checkmate fail("the disk is full"); }
+    check (!put_in_folder(old.node, &new) || !remove_entry(old.folder, &old.name[0])) { undo(); checkmate false; }
+    checkmate commit();
+}
+
+// ---- Starting ----
+
+play files_memory() -> king {
+    check (cache == 0) { cache = take_memory(underpromote SLOTS to black rook * BLOCK); }
+    check (journal_page == 0) { journal_page = take_memory(BLOCK); }
+    check (journal_block == 0) { journal_block = take_memory(BLOCK); }
+    check (cache == 0 || journal_page == 0 || journal_block == 0) { checkmate fail("there isn't enough memory for files"); }
+    empty_cache();
+    checkmate true;
+}
+
+play hash_start(black rook start, black rook to) {
+    Sha256 sha = Sha256 { state: [0; 8], block: [0; 64], bytes: 0 };
+    sha256_start(&sha);
+    sha256_add(&sha, start, 24);
+    sha256_end(&sha, to);
+}
+
+// Does this block begin a disk with files?
+play is_files_start(black rook address) -> king {
+    black rook[4] hash = [0; 4];
+    queen<Start> start = underpromote address to queen<Start>;
+    check (start.magic != FILES_MAGIC || start.version != 1) { checkmate false; }
+    hash_start(address, underpromote &hash[0] to black rook);
+    white rook i = 0;
+    perpetual (i < 4) {
+        check (hash[i] != get64(address + 24 + underpromote i to black rook * 8)) { checkmate false; }
+        i = i + 1;
+    }
+    checkmate start.blocks >= FEWEST_BLOCKS && start.blocks <= MOST_BLOCKS;
+}
+
+// Uses the disk, which has this many blocks. If the PC stopped in the middle of something, that is put in order first.
+play mount_files(black rook blocks) -> king {
+    files_on = false;
+    damaged = false;
+    era = era + 1;
+    check (!files_memory()) { checkmate false; }
+    check (!move_file_block(false, 0, journal_page)) { checkmate fail("the disk can't be read"); }
+    check (!is_files_start(journal_page)) { checkmate fail("this isn't a disk with files"); }
+    black rook has = (underpromote journal_page to queen<Start>).blocks;
+    check (has > blocks) { checkmate fail("a part of the disk is missing"); }
+    plan_layout(has);
+    next_free = 0;
+    next_node = 0;
+    check (!replay_journal()) { checkmate false; }
+    black rook state = cached(STATE_BLOCK, false);
+    check (state == 0) { checkmate false; }
+    check ((underpromote state to queen<State>).magic != STATE_MAGIC) { checkmate damage(); }
+    check (folder_at(ROOT) == vacant || !count_free()) { checkmate false; }
+    files_on = true;
+    // Files that weren't finished when the PC stopped
+    black rook place = 0;
+    perpetual (place < underpromote WRITERS to black rook) {
+        black rook at = state_writing(place);
+        check (at == 0) { files_on = false; checkmate false; }
+        black rook number = get32(at);
+        check (number != 0) {
+            queen<Node> node = node_at(number);
+            // If this is damaged, only some room is lost.
+            check (node == vacant || node.kind != UNFINISHED || !give_node(number)) { undo(); }
+            at = state_writing(place);
+            check (at == 0) { files_on = false; checkmate false; }
+            set32(at, 0);
+            change(at);
+            check (!commit()) { checkmate false; }
+        }
+        place = place + 1;
+    }
+    checkmate true;
+}
+
+// Makes an empty disk for files. Everything that was on it is gone.
+play format_files(black rook blocks) -> king {
+    files_on = false;
+    era = era + 1;
+    check (!files_memory()) { checkmate false; }
+    black rook use = blocks;
+    check (use > MOST_BLOCKS) { use = MOST_BLOCKS; }
+    check (use < FEWEST_BLOCKS) { checkmate fail("the disk is too small: 1 MiB is the least"); }
+    plan_layout(use);
+    // Until the last write, this isn't a disk with files. So a crash can't leave half of one.
+    fill(journal_page, BLOCK, 0);
+    check (!move_file_block(true, 0, journal_page) || !flush_files()) { checkmate disk_failed(); }
+    check (!move_file_block(true, JOURNAL_BLOCK, journal_page)) { checkmate disk_failed(); }
+    black rook i = first_node;
+    perpetual (i < first_data) {
+        fill(journal_page, BLOCK, 0);
+        check (i == first_node) {
+            queen<Node> root = underpromote journal_page + ROOT * NODE_BYTES to queen<Node>;
+            root.kind = A_FOLDER;
+            root.changed = seconds_now();
+            root.birth = 1;
+        }
+        check (!move_file_block(true, i, journal_page)) { checkmate disk_failed(); }
+        i = i + 1;
+    }
+    i = 0;
+    perpetual (i < board_blocks) {
+        fill(journal_page, BLOCK, 0);
+        black rook bit = 0;
+        perpetual (bit < 32768) {
+            black rook block = i * 32768 + bit;
+            check (is_data(block)) {
+                queen<board> free = underpromote journal_page + bit / 64 * 8 to queen<board>;
+                *free = *free | {underpromote bit % 64 to black pawn};
+            }
+            bit = bit + 1;
+        }
+        check (!move_file_block(true, first_board + i, journal_page)) { checkmate disk_failed(); }
+        i = i + 1;
+    }
+    fill(journal_page, BLOCK, 0);
+    set64(journal_page, STATE_MAGIC);
+    set64(journal_page + 8, 1);
+    check (!move_file_block(true, STATE_BLOCK, journal_page) || !flush_files()) { checkmate disk_failed(); }
+    fill(journal_page, BLOCK, 0);
+    set64(journal_page, FILES_MAGIC);
+    set64(journal_page + 8, 1);
+    set64(journal_page + 16, use);
+    hash_start(journal_page, journal_page + 24);
+    check (!move_file_block(true, 0, journal_page) || !flush_files()) { checkmate disk_failed(); }
+    checkmate mount_files(use);
+}

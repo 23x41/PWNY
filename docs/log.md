@@ -551,3 +551,19 @@ TLS needs both: a certificate has an end, and a key is only as good as the luck 
 - Without a source, `fill_random` says so instead of doing its best quietly. TLS will refuse to start then.
 - The clock is read twice until both are the same, because it can move on in the middle. A clock with twelve hours works as well.
 - `tests/crypto.rs` compares the hashes and 500 years of dates with Python's.
+
+## Online, step 6: files and folders
+
+A file system on a second disk, up to 4 GiB. `os/files.py` makes and reads such disks elsewhere.
+
+- It is a format of its own. FAT would work with other systems, but it has nothing against crashes, and names are complicated in it. `files.py` is the
+  way in and out.
+- Changes go through a journal. The other way is to never write over anything, as newer systems do. That needs no journal, but every change then
+  moves a whole tree of blocks, which is much harder to read.
+- What is inside files doesn't go through the journal, since it would have to be written twice. It goes to free blocks, and the file gets its name at the
+  very end. That also means that a program that saves can never leave half a file.
+- The layout follows from the size alone, so there are fewer numbers on the disk that could be wrong.
+- `files.pwny` gets its disk from whoever imports it. On Linux it is a piece of memory, and the test keeps a list of all writes. It
+  plays them back up to each point, leaves out some of those that no flush has made sure of, and then looks at everything. To see that this
+  finds mistakes, I built six on purpose, such as a missing flush. It found all of them.
+- A PC in VirtualBox gets a disk for files from the start, and keeps it when the image is new.

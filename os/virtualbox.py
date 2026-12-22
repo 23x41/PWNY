@@ -6,6 +6,8 @@
 
 `--name` is the PC's name in VirtualBox, PwnSlopSy by default. `--serial` names a file that gets everything
 PwnSlopSy prints. PCs that this program didn't make are never changed.
+
+The PC also gets a disk of 64 MiB for files. That one stays the same when there is a new image.
 """
 import argparse
 import os
@@ -14,9 +16,12 @@ import subprocess
 import sys
 import tempfile
 
+import files
+
 # Marks the PCs that are ours to change.
 MARK = "PwnSlopSy/made-by"
 MEMORY = 256
+FILES = 64
 MIB = 1 << 20
 
 
@@ -62,6 +67,18 @@ def put_disk(name, image, folder):
     box(*place, "--type", "hdd", "--medium", disk)
 
 
+def put_files(name, folder):
+    """A disk for files, unless the PC has one: whatever is on it belongs to the user."""
+    disk = os.path.join(folder, "files.vdi")
+    if os.path.exists(disk):
+        return
+    with tempfile.TemporaryDirectory() as temporary:
+        empty = os.path.join(temporary, "files.img")
+        files.make(empty, FILES, None)
+        box("convertfromraw", empty, disk, "--format", "VDI")
+    box("storageattach", name, "--storagectl", "IDE", "--port", 1, "--device", 0, "--type", "hdd", "--medium", disk)
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawTextHelpFormatter)
     parser.add_argument("image")
@@ -83,7 +100,9 @@ def main():
         sys.exit(f"there is a PC named {options.name} already, and it isn't from here. Try --name")
     if known["VMState"] not in ("poweroff", "aborted"):
         sys.exit(f"{options.name} is {known['VMState']}, turn it off first")
-    put_disk(options.name, options.image, os.path.dirname(known["CfgFile"]))
+    folder = os.path.dirname(known["CfgFile"])
+    put_disk(options.name, options.image, folder)
+    put_files(options.name, folder)
     if options.serial:
         serial = os.path.abspath(options.serial)
         box("modifyvm", options.name, "--uart1", "0x3f8", 4, "--uartmode1", "file", serial)

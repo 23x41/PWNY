@@ -13,6 +13,7 @@ opening {
     set_date();
     start_random();
     start_disk();
+    start_files();
     start_display();
     start_network();
     print("Type `help` for the commands.\n");
