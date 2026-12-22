@@ -1,6 +1,7 @@
 //! A virtual PC for tests: starts a disk image, types, and reads the screen and the serial port.
 #![allow(dead_code)]
 
+pub mod line;
 pub mod net;
 
 use std::collections::HashMap;

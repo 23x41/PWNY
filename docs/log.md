@@ -684,3 +684,17 @@ Names have a file of their own now: a cache, up to three servers, aliases, and a
 - `tests/names.rs` tries right and damaged answers, each right before memory that nobody may read. While writing it, I found a hole: until `run_names` had sent the question, its port
   and number were 0, so anybody could have answered it. Now nothing counts before the question is out.
 - `address_in` for programs is gone, since `address_of` reads addresses as well as names.
+
+## Online, step 16: a bad line between two PCs
+
+Two PwnSlopSys, and a line in the test between them that loses, doubles, damages and mixes up frames. 10 MB arrive undamaged. Phase 3 of the plan is done.
+
+- `tests/tcp/line.pwny` tried TCP alone, with time that is only counted. Here everything is real: the card, the timer, tasks, system calls, ARP and DHCP, with a server and a client
+  that know nothing about the line. No new code was needed in the system.
+- The line gives the addresses too, so those questions and answers can also get lost.
+- It damages only what a checksum covers. On a real cable, the card throws away frames with a wrong bit, so the system would never see a damaged ARP question, which
+  has no checksum of its own.
+- 2 MB go the other way at the same time, so each side sends data and answers at once.
+- With 2 of 100 frames lost, 10 MB took 13 to 16 seconds with imitated processors, and all seeds that I tried arrived. With 8 of 100 lost, 10 doubled and 40 late by up to
+  20 ms, it took 64 seconds.
+- The test counts what the line has really done, and fails if that was too little. Otherwise a line that does nothing would pass as well.

@@ -392,6 +392,8 @@ The commands for files are in `tests/os.rs`, and also a PC that is turned off ag
 what is left, also with some of the last writes missing, and it tries disks with wrong bytes.
 `tests/tcp.rs` has two connections on Linux with a bad line in between (`tests/tcp/line.pwny`). Time is only counted there, so hundreds of transfers on
 lines that lose, double, mix and only take small packets take seconds, and each can be repeated. Some of them forge headers, and on some one side listens, also during a flood of others who call. It also checks how long transfers take.
+`tests/line.rs` starts two PCs with a bad line in between (`tests/pc/line.rs`). The line loses, doubles, damages and mixes up their frames, and also gives them addresses. One
+gets 10 MB from the other, while 2 MB go the other way. `PWNY_LINE_SEED=5` makes the line decide in another way.
 `tests/names.rs` gives `names.pwny` right answers, whose result it knows, and damaged ones (`tests/names/answers.pwny`). Each lies right before memory that nobody may read. More
 seeds: `PWNY_NAME_SEEDS=500 cargo test --test names`.
 `tests/network.rs` is the other end of the network cable, with `tests/pc/net.rs`. `Peer` in there is the other side of a TCP connection, and decides about every

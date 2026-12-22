@@ -104,6 +104,7 @@ unchanged and online: CATG64 and InvisOS at the same time, with their desktops, 
   - [x] Others can connect to PwnSlopSy, and a flood of callers doesn't stop it
   - [x] Programs can use connections: `web`, a small web server, and `fetch`
   - [x] Names are remembered, and work with several servers, aliases and long answers
+  - [x] 10 MB arrive undamaged through a line that loses, doubles, damages and mixes up frames
 
 ## Quick start
 
@@ -115,8 +116,8 @@ if it is installed.
 cargo run -- examples/01_mate.pwny -o mate
 ./mate; echo $?        # 42
 cargo test                 # everything
-cargo test --test compile  # or one part: compile, bare, os, desktop, network, tcp, names, guests,
-                           # files, virtualbox, fuzz or manual
+cargo test --test compile  # or one part: compile, bare, os, desktop, network, line, tcp, names,
+                           # guests, files, virtualbox, fuzz or manual
 ```
 
 For the 1337 demo, a Mandelbrot set drawn with whole numbers only:

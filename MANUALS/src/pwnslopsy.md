@@ -297,6 +297,16 @@ PwnSlopSy has two such programs. `web` is a small web server, and `fetch` gets s
 ```pwny file=os/pwnslopsy.pwny hide bare noserial ready="pwny> " keys=s,t,a,r,t,spc,w,e,b,ret,p,i,n,g,spc,1,0,dot,0,dot,2,dot,2,ret,s,t,a,r,t,spc,f,e,t,c,h,spc,1,0,dot,0,dot,2,dot,1,5,spc,8,0,spc,slash,ret until="fetch is done" shot=1 caption="A bishop gets a page from a rook. The long number is its SHA-256."
 ```
 
+### A bad line
+
+How do you know that all this works, if a good line hardly ever loses anything? You build a bad one. A test starts two PCs and carries every frame from one to the other itself. Of 1000 frames it loses 20 and sends 20 twice. In 5 it turns a bit around, and 100 come late, so that others overtake them. Then one PC gets 10 MB from the other:
+
+```sh norun
+$ cargo test --test line -- --nocapture
+```
+
+{ix:checksum}At the end, both SHA-256 have to be the same. A wrong bit is found by the *checksum* in each message: all its numbers added up. If the sum is wrong, PwnSlopSy throws the message away, as if it had never come, and the other side sends it again.
+
 ### Complaints and parts
 
 {ix:ICMP}A router that can't pass a packet on sends its beginning back, with a number for the reason. `ping`, `host` and `nc` show it in words:

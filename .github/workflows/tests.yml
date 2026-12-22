@@ -20,7 +20,7 @@ jobs:
             run: cargo test --locked --lib --bins --test compile --test fuzz --test opponent --test crypto --test files --test tcp --test names
           - name: small PCs
             # A runner has few processors, and each test starts a PC.
-            run: cargo test --locked --no-fail-fast --test bare --test os --test network --test desktop --test guests -- --test-threads 2
+            run: cargo test --locked --no-fail-fast --test bare --test os --test network --test line --test desktop --test guests -- --test-threads 2
           - name: manual
             run: cargo test --locked --test manual -- --nocapture
     name: ${{ matrix.name }}

@@ -766,7 +766,11 @@ fn answers_callers() {
     pc.wait("10.9.8.1:6100 says: still here\n");
     calls[100].0.send(RESET, &[]);
     pc.wait("10.9.8.1:6100: the other side has ended it\n");
-    late.send_at(5000, ANSWER, b"me too\n");
+    // Its place is only free a moment after that text. So we repeat it, as any caller does.
+    for _ in 0..5 {
+        late.send_at(5000, ANSWER, b"me too\n");
+        std::thread::sleep(std::time::Duration::from_millis(100));
+    }
     pc.wait("10.9.8.1:6199 calls\n10.9.8.1:6199 says: me too\n");
     assert!(!pc.got.contains(":7000"));
     pc.send("\x1b");
