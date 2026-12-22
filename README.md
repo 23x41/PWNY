@@ -71,7 +71,7 @@ unchanged: CATG64 and InvisOS at the same time, with their desktops, and itself.
 - [ ] 12. Networking for PwnSlopSy and its guests
   - [x] PwnSlopSy finds the network card, and receives frames
   - [x] An address by DHCP, `ping`, and names
-  - [ ] A network card for each guest
+  - [x] A network card for each guest, which reaches PwnSlopSy
   - [ ] Guests reach each other
   - [ ] CATG64 downloads a file as a guest
   - [ ] InvisOS too, both at once

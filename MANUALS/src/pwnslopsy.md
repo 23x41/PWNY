@@ -305,6 +305,11 @@ This is what happens during a guest's turn:
 ```pwny file=os/guests.pwny take=take_turn
 ```
 
+{ix:network card, imitated}Each guest has a network card, too. Its registers are ordinary memory that the guest can use without being stopped, and `run_card` looks at them once per stop. An address in there can be anything, so this function decides what the card may touch:
+
+```pwny file=os/card.pwny take=guest_place
+```
+
 The timer stops every guest 1000 times a second, even one that has turned interrupts off. After 4 of those, the next one gets the processor. `docs/hypervisor.md` lists everything a guest can expect.
 
 ## What it doesn't have

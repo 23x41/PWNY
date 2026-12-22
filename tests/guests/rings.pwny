@@ -1,0 +1,132 @@
+// A guest that uses its network card, first as it should be and then with every kind of nonsense in the rings.
+book black rook SIZE = 0x2000000;            // the memory it has
+book black rook RECEIVE_RING = 0x1000000;
+book black rook SEND_RING = 0x1001000;
+book black rook RECEIVED = 0x1010000;
+book black rook SENT = 0x1020000;
+book black rook NONE = 0xffffffff;
+
+black rook card = 0;
+
+play out32(black knight port, black bishop value) { asm("out dx, eax", rdx: port, rax: value); }
+play in32(black knight port) -> black rook { checkmate asm("xor eax, eax" "in eax, dx", rdx: port) to black rook; }
+play get(black rook at) -> black rook { checkmate promote *(underpromote at to queen<black bishop>) to black rook; }
+play set(black rook at, black rook value) { *(underpromote at to queen<black bishop>) = underpromote value to black bishop; }
+play set64(black rook at, black rook value) { *(underpromote at to queen<black rook>) = value; }
+play set_text(black rook at, black rook value) { *(underpromote at to queen<black pawn>) = underpromote value to black pawn; }
+
+// Every port stops us, and then the card gets its turn.
+play stop_a_while(white rook times) {
+    white rook i = 0;
+    perpetual (i < times) { asm("in al, 0x61"); i = i + 1; }
+}
+
+play set_ring(black rook ring, black rook address, black rook bytes, black rook place, black rook driver) {
+    set(card + ring, address);
+    set(card + ring + 4, address >> 32);
+    set(card + ring + 8, bytes);
+    set(card + ring + 0x10, place);
+    set(card + ring + 0x18, driver);
+}
+
+play set_up() {
+    set(card, 1 << 26);
+    stop_a_while(1);
+    check (get(card) != 0) { print("no reset\n"); }
+    black rook i = 0;
+    perpetual (i < 8) {
+        set64(RECEIVE_RING + i * 16, RECEIVED + i * 2048);
+        set64(RECEIVE_RING + i * 16 + 8, 0);
+        i = i + 1;
+    }
+    set_ring(0x2800, RECEIVE_RING, 128, 0, 7);
+    set_ring(0x3800, SEND_RING, 128, 0, 0);
+    set(card + 0x100, 0x04008002);
+    set(card + 0x400, 0x0004010a);
+}
+
+// Asks who has 10.0.2.15, until there is an answer.
+play ask() {
+    black pawn[42] question = [
+        0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 2, 0, 0, 0, 0, 7, 8, 6, 0, 1, 8, 0, 6, 4, 0, 1,
+        2, 0, 0, 0, 0, 7, 10, 0, 2, 99, 0, 0, 0, 0, 0, 0, 10, 0, 2, 15,
+    ];
+    black rook mac = get(card + 0x5400) | get(card + 0x5404) << 32;
+    white rook tries = 0;
+    perpetual (tries < 100000) {
+        set_up();
+        black rook i = 0;
+        perpetual (i < 42) { set_text(SENT + i, promote question[i] to black rook); i = i + 1; }
+        i = 0;
+        perpetual (i < 6) {
+            set_text(SENT + 6 + i, mac >> i * 8);
+            set_text(SENT + 22 + i, mac >> i * 8);
+            i = i + 1;
+        }
+        set64(SEND_RING, SENT);
+        set64(SEND_RING + 8, 42 | 0x0b << 24);
+        set(card + 0x3818, 1);
+        stop_a_while(10);
+        check (get(SEND_RING + 12) & 1 == 0) { print("not sent\n"); }
+        check (get(RECEIVE_RING + 12) & 3 == 3 && get(RECEIVED + 12) == 0x01000608 && get(RECEIVED + 28) == 0x0f02000a) {
+            print("10.0.2.15 answers\n");
+            checkmate;
+        }
+        tries = tries + 1;
+    }
+    print("nobody answers\n");
+}
+
+// Tells the card to use this ring, with this frame.
+play try(black rook ring, black rook address, black rook bytes, black rook place, black rook driver,
+         black rook frame, black rook state) {
+    set_up();
+    black rook i = 0;
+    perpetual (i < 8) {
+        set64(SEND_RING + i * 16, frame);
+        set64(SEND_RING + i * 16 + 8, state);
+        check (ring == 0x2800) { set64(RECEIVE_RING + i * 16, frame); }
+        i = i + 1;
+    }
+    set_ring(ring, address, bytes, place, driver);
+    // A question to everyone comes back as an answer, into our ring.
+    check (ring == 0x2800) {
+        set64(SEND_RING, SENT);
+        set64(SEND_RING + 8, 42 | 0x0b << 24);
+        set(card + 0x3818, 1);
+    }
+    stop_a_while(20);
+}
+
+opening {
+    out32(0xcf8, 0x80001800);
+    check (in32(0xcfc) != 0x100e8086) { print("no card\n"); checkmate 1; }
+    out32(0xcf8, 0x80001810);
+    card = in32(0xcfc) & ~15;
+    ask();
+    black rook good = 60 | 0x0b << 24;
+    black rook[6] far = [SIZE - 8, SIZE, 0x40000000, 0xf0000000, ~0 - 7, 1 << 63];
+    white rook i = 0;
+    perpetual (i < 6) {
+        try(0x3800, far[i], 128, 0, 5, SENT, good);
+        try(0x3800, SEND_RING, 128, 0, 5, far[i], 1514 | 0x0b << 24);
+        try(0x2800, far[i], 128, 0, 5, RECEIVED, good);
+        try(0x2800, RECEIVE_RING, 128, 0, 5, far[i], good);
+        i = i + 1;
+    }
+    try(0x3800, SEND_RING, 0, 0, 1, SENT, good);
+    try(0x3800, SEND_RING, NONE, NONE - 1, 3, SENT, good);
+    try(0x3800, SEND_RING, NONE, 0, NONE, SENT, good);
+    try(0x3800, SEND_RING, 128, 9, 5, SENT, good);
+    try(0x3800, SEND_RING, 128, 0, 5, SENT, 0xffff | 0x0b << 24);
+    try(0x3800, SEND_RING, 128, 0, 5, SENT, 3 | 0x0b << 24);
+    try(0x3800, SEND_RING, 128, 0, 5, SENT, ~0);
+    try(0x2800, RECEIVE_RING, 0, 0, 1, RECEIVED, good);
+    try(0x2800, RECEIVE_RING, NONE, NONE - 1, 3, RECEIVED, good);
+    // What arrives is written over the ring itself.
+    try(0x2800, RECEIVE_RING, 128, 0, 5, SEND_RING, good);
+    print("nonsense is over\n");
+    ask();
+    print("done\n");
+    perpetual (true) { asm("in al, 0x61"); }
+}

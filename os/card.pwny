@@ -1,0 +1,144 @@
+// The network card of a virtual PC, and the switch that connects all of them.
+//
+// It is an 82540EM, like the real one. Its registers are memory that the guest can use without being stopped,
+// and `run_card` looks at them whenever the guest stops anyway, at least 1000 times a second while it runs.
+// So no instruction of a guest has to be taken apart. This works for drivers that look for frames themselves
+// and send each one in one piece. The card never interrupts.
+import "internet.pwny";
+
+book black rook NIC_ADDRESS = 0xf0000000;        // where a guest finds the registers
+
+// ---- What a guest asked for ----
+
+// Where a guest's address really is, or 0 if not all of the `bytes` there are its own.
+play guest_place(queen<Vm> vm, black rook address, black rook bytes) -> black rook {
+    check (address >= vm.size || bytes > vm.size - address) { checkmate 0; }
+    checkmate vm.memory + address;
+}
+
+// Where the entry of a ring is that the card uses next. 0 if there is none, or the ring makes no sense.
+play next_entry(queen<Vm> vm, black rook ring) -> black rook {
+    black rook place = get32(ring + RING_CARD);
+    black rook driver = get32(ring + RING_DRIVER);
+    black rook entries = get32(ring + RING_BYTES) / 16;
+    check (place == driver || place >= entries || driver >= entries) { checkmate 0; }
+    checkmate guest_place(vm, get64(ring) + place * 16, 16);
+}
+
+play entry_done(black rook ring) {
+    set32(ring + RING_CARD, (get32(ring + RING_CARD) + 1) % (get32(ring + RING_BYTES) / 16));
+}
+
+// ---- The card ----
+
+play has_card(queen<Vm> vm) -> king { checkmate vm.nic != 0 && is_on(vm); }
+
+// As it is when the PC is switched on.
+play reset_card(queen<Vm> vm) {
+    check (vm.nic == 0) { checkmate; }
+    fill(vm.nic, 0x20000, 0);
+    set32(vm.nic + NET_STATUS, 0x80080783);      // the cable is in, at full speed
+    set48(vm.nic + NET_ADDRESS, vm.nic_mac);
+    set16(vm.nic + NET_ADDRESS + 6, 0x8000);     // this address counts
+}
+
+play add_card(queen<Vm> vm) {
+    vm.nic = take_big_pages(1);
+    check (vm.nic == 0) { checkmate; }
+    // The real card's address with one other bit, or a made-up one.
+    black rook like = own_mac;
+    check (like == 0) { like = 0x00594e575052; }
+    vm.nic_mac = (like | 2) ^ vm.number << 30;
+    vm.nic_sent = 0;
+    vm.nic_received = 0;
+    set64(vm.nested + 5 * PAGE + NIC_ADDRESS / BIG_PAGE % 512 * 8, vm.nic | 0x87);
+}
+
+play remove_card(queen<Vm> vm) {
+    check (vm.nic != 0) { give_big_pages(vm.nic, 1); }
+    vm.nic = 0;
+}
+
+// Sends what the guest has left for its card.
+play run_card(queen<Vm> vm) {
+    check (vm.nic == 0) { checkmate; }
+    check (get32(vm.nic + NET_CONTROL) & NET_RESET != 0) { reset_card(vm); checkmate; }
+    check (get32(vm.nic + NET_SEND) & 2 == 0) { checkmate; }
+    black rook ring = vm.nic + NET_SEND_RING;
+    black rook most = 64;                        // not endlessly many at once
+    perpetual (most > 0) {
+        most = most - 1;
+        black rook entry = next_entry(vm, ring);
+        check (entry == 0) { checkmate; }
+        black rook state = get64(entry + 8);
+        black rook bytes = state & 0xffff;
+        // Only a whole frame, in the simple kind of entry.
+        check (state >> 24 & 0x21 == 1 && bytes >= 14 && bytes <= LONGEST_FRAME) {
+            black rook frame = guest_place(vm, get64(entry), bytes);
+            check (frame != 0) {
+                vm.nic_sent = vm.nic_sent + 1;
+                pass_frame(vm.number, frame, bytes);
+            }
+        }
+        set8(entry + 12, get8(entry + 12) | 1);
+        entry_done(ring);
+    }
+}
+
+// Puts a frame into the guest's memory. It is lost if there is no room.
+play fill_card(queen<Vm> vm, black rook frame, black rook bytes) {
+    black rook control = get32(vm.nic + NET_RECEIVE);
+    black rook ring = vm.nic + NET_RECEIVE_RING;
+    check (control & 2 == 0) { checkmate; }
+    black rook entry = next_entry(vm, ring);
+    check (entry == 0) { checkmate; }
+    black rook room = 2048 >> (control >> 16 & 3);
+    check (control >> 25 & 1 == 1) { room = room * 16; }
+    black rook length = bytes;
+    check (length < SHORTEST) { length = SHORTEST; }
+    // Some drivers want the four bytes of the checksum too. They are zeros.
+    black rook all = length;
+    check (control >> 26 & 1 == 0) { all = length + 4; }
+    black rook place = guest_place(vm, get64(entry), all);
+    check (all > room || place == 0) { checkmate; }
+    copy(place, frame, bytes);
+    fill(place + bytes, all - bytes, 0);
+    set64(entry + 8, all | 3 << 32);             // it is there, and whole
+    entry_done(ring);
+    vm.nic_received = vm.nic_received + 1;
+}
+
+// ---- The switch ----
+
+// Brings a frame to whom it is for. `from` is a guest's number, or 0 for ourselves.
+play pass_frame(black rook from, black rook frame, black rook bytes) {
+    black rook to = get48(frame);
+    king to_all = to & 1 == 1;
+    king found = false;
+    white rook i = 0;
+    perpetual (i < 2) {
+        queen<Vm> vm = &vms[i];
+        i = i + 1;
+        check (!has_card(vm) || vm.number == from || !to_all && to != vm.nic_mac) { tempo; }
+        fill_card(vm, frame, bytes);
+        found = !to_all;
+    }
+    check (from == 0 && !found) { send_frame(frame, bytes); }
+    check (from != 0 && (to_all || to == own_mac)) { receive_frame(frame, bytes); }
+}
+
+play show_cards() {
+    white rook i = 0;
+    perpetual (i < 2) {
+        queen<Vm> vm = &vms[i];
+        i = i + 1;
+        check (!has_card(vm)) { tempo; }
+        say(vm);
+        print_mac(vm.nic_mac);
+        print(", ");
+        print_count(vm.nic_sent);
+        print(" frames sent, ");
+        print_count(vm.nic_received);
+        print(" received\n");
+    }
+}

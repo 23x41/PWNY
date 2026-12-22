@@ -23,6 +23,7 @@ You can type in the window or in the terminal. Everything it prints appears in b
 | `display.pwny` | graphics: the real card and the guests' |
 | `network.pwny` | the real network card |
 | `internet.pwny` | ARP, IP, ping, UDP, DHCP and names |
+| `card.pwny` | its network card, and the switch that connects all of them |
 | `devices.pwny` | its devices |
 | `bios.pwny` | its BIOS |
 | `guests.pwny` | why it stopped, whose turn it is, and who has the screen |
@@ -103,6 +104,12 @@ What a guest can expect is in [hypervisor.md](hypervisor.md). How it works here:
 - A guest's text screen is compared with what is shown 50 times a second, and only changes are copied.
 - For graphics, `show_graphics` and `hide_graphics` move the guest's pixels between the real card and its own
   memory, by changing eight entries in its nested page tables.
+
+- A guest's network card is a page of 2 MiB that it writes to without being stopped. `run_card` looks at it each
+  time the guest stops, sends what is in the ring, and does the reset if the guest asked for one.
+- `pass_frame` is the switch: it brings a frame to a guest, to PwnSlopSy itself, or to all.
+- Every address in a guest's rings goes through `guest_place`, which only knows the guest's own memory. The
+  registers are read again for each frame, because an answer may already have changed them.
 
 ## Tests
 `tests/os.rs` starts it, types on its keyboard and serial port, and reads both screen and serial port.

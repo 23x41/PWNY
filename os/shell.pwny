@@ -155,6 +155,7 @@ play do_command() {
         show_memory();
     } else check (same(text, "net")) {
         show_network();
+        show_cards();
     } else check (same(text, "time")) {
         show_time();
     } else check (same(text, "clear")) {

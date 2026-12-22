@@ -1,5 +1,5 @@
 // The devices of a virtual PC. Each is only as complete as its guests need.
-import "internet.pwny";
+import "card.pwny";
 
 // ---- Interrupt controllers ----
 

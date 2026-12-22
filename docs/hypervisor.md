@@ -46,7 +46,7 @@ Interrupts of 16-bit mode lead to `0xf0000`, where each has a `vmmcall` and an `
 | `0x1f0`, `0x170` | four IDE disks on lines 14 and 15, by port, with 28-bit and 48-bit numbers |
 | `0x3d4`, `0x3da` | cursor of the text screen at `0xb8000` |
 | `0x1ce`, `0x1cf` | graphics: the registers of Bochs, QEMU and VirtualBox, with 16 MiB for pixels |
-| `0xcf8`, `0xcfc` | PCI, with the graphics card as its only card. It says that it is VirtualBox's, and its pixels are at `0xe0000000` |
+| `0xcf8`, `0xcfc` | PCI. Card 2 is graphics. It says that it is VirtualBox's, and its pixels are at `0xe0000000`. Card 3 is the network, with its registers at `0xf0000000` |
 | `0x3f8` | serial port, without interrupts |
 | `0x92`, or `0xfe` to `0x64` | restart |
 | `0x4004`, `0x604` | `0x3400` and `0x2000` turn the PC off, as in VirtualBox and QEMU |
@@ -55,6 +55,18 @@ Everything else reads as ones, and writing to it does nothing. `rdrand` goes to 
 
 The host prints a guest's serial text line by line, as `[name] ` and the line. Lines longer than 80
 letters are split, `\r` is left out, and a line without an end appears after a tenth of a second.
+
+## The network card
+An Intel 82540EM, as QEMU and VirtualBox have. Its registers are memory. The host looks at them when the guest
+stops, so at least 1000 times a second while it runs, and at every port it uses.
+
+- **Works:** reset, the address in the first receive address, both rings, and turning each direction on and off.
+  Buffers of every size, and frames of 14 to 1514 bytes with the checksum left out or as four zeros.
+- **Doesn't:** interrupts, the EEPROM, the registers of the cable's chip, frames in several entries, and counters.
+  The card always listens to its own address and to what is for all, whatever its filters say.
+- A driver has to look for frames by itself, and wait for the bit in the entry that says a frame was sent. Those
+  of CATG64, InvisOS and PwnSlopSy do. Linux's needs the EEPROM and interrupts.
+- A frame for a full ring is lost. An entry that makes no sense is skipped, and a ring that makes none stands still.
 
 ## Taking turns
 - The host's own timer stops a guest 1000 times a second, even one that has turned interrupts off.
@@ -81,6 +93,7 @@ letters are split, `\r` is left out, and a line without an end appears after a t
 | While a guest has the screen | everything goes on | the kernel and its windows wait, the other guest goes on |
 | A guest in text mode | on the real text screen | drawn with the console's font, at 640 x 400 |
 | When a guest ends | says so on the screen and the serial port | on the serial port, and in the list of `vm` |
+| Network card | yes | not yet |
 | Its own clock | 1000 a second | 1000 a second while there are guests, and it still counts 100 |
 | Commands | `guests` `start` `show` `capture` `log` | `vm` `vm start` `vm show` `vm stop` `vm log` |
 | Memory of the host | a few MiB, page by page | the first 386 MiB, for its desktop and browser |
@@ -95,7 +108,7 @@ Both read the same packed disk, made by `os/pack.py`.
 
 ## Tests
 `tests/guests.rs` runs PwnSlopSy inside PwnSlopSy, a guest that never rests, one that leaves its memory,
-one that draws, and CATG64 and InvisOS, also both at once, if `guests.img` is there. `tests/bare.rs` has the small guests for the examples.
+one that draws, one that fills its network card's rings with nonsense, and CATG64 and InvisOS, also both at once, if `guests.img` is there. `tests/bare.rs` has the small guests for the examples.
 
 CATG64's `tests/hvtest.py` does the same for the other host, with small guests of its own. PwnSlopSy and InvisOS
 are added if `HV_GUESTS` names a packed disk that has them.

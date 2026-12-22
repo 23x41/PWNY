@@ -152,9 +152,17 @@ play guest_card_write(queen<Vm> vm, black rook value) {
     check (has_screen(vm)) { show_graphics(vm); }
 }
 
-// The only card in a guest's PC. It looks like VirtualBox's, which more systems know.
+// The cards in a guest's PC: graphics, which look like VirtualBox's, because more systems know that, and
+// the network.
 play guest_pci_read(queen<Vm> vm) -> black rook {
     black rook place = vm.pci & 0xfc;
+    check (vm.nic != 0 && vm.pci & 0x80ffff00 == 0x80001800) {
+        check (place == 0) { checkmate 0x100e8086; }
+        check (place == 4) { checkmate 7; }
+        check (place == 8) { checkmate 0x02000002; }
+        check (place == 0x10) { checkmate NIC_ADDRESS; }
+        checkmate 0;
+    }
     check (vm.picture == 0 || vm.pci & 0x80ffff00 != 0x80001000) { checkmate 0xffffffff; }
     check (place == 0) { checkmate 0xbeef80ee; }
     check (place == 4) { checkmate 3; }

@@ -86,6 +86,11 @@ piece Vm {
     black rook live;             // 1 while its pixels are the real screen's
     black rook card_number;
     black rook[11] card;         // the registers of its graphics card
+    // The network card.
+    black rook nic;              // its registers, or 0 if it has none
+    black rook nic_mac;
+    black rook nic_sent;
+    black rook nic_received;
     Channel[2] channels;
     Drive[4] drives;
 }
@@ -377,6 +382,7 @@ Vm[2] vms = [Vm {
     serial: [0; 8], speed: [0; 2], typed: [0; 256], first_typed: 0, last_typed: 0,
     line: [0; 82], length: 0, last_letter: 0,
     crt_number: 0, crt: [0; 32], retrace: 0, picture: 0, live: 0, card_number: 0, card: [0; 11],
+    nic: 0, nic_mac: 0, nic_sent: 0, nic_received: 0,
     channels: [Channel {
         register: [0; 8], before: [0; 8], status: 0, error: 0, control: 0, sector: 0, left: 0,
         place: 0, writes: 0, data: [0; 512],

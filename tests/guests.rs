@@ -111,6 +111,38 @@ fn ends_a_guest_that_leaves_its_memory() {
     pc.wait("rude, 32 MiB: ended");
 }
 
+/// A guest's network card, used well and badly. Whatever is in the rings, it only reaches its own memory.
+#[test]
+fn has_a_network_card() {
+    if !real_amd_v() {
+        return;
+    }
+    let packed = pack("rings", &[("rings", 32, "tests/guests/rings.pwny")]);
+    let mut pc = start("rings", REAL, &packed);
+    pc.send("start rings\r");
+    pc.wait("[rings] 10.0.2.15 answers");
+    pc.wait("[rings] nonsense is over");
+    pc.wait("[rings] 10.0.2.15 answers");
+    pc.wait("[rings] done");
+    pc.press("alt-f1");
+    pc.type_line("net");
+    pc.wait("[rings] 52:54:00:52:34:56, ");
+    pc.type_line("test");
+    pc.wait("taken and given back");
+    let free = |pc: &mut Pc| {
+        pc.type_line("memory");
+        pc.wait(" MiB free of 2048");
+        pc.got.rsplit_once(" MiB free").unwrap().0.rsplit('\n').next().unwrap().to_string()
+    };
+    pc.type_line("capture rings");
+    let before = free(&mut pc);
+    pc.type_line("start rings");
+    pc.wait("[rings] 10.0.2.15 answers");
+    pc.press("alt-f1");
+    pc.type_line("capture rings");
+    assert_eq!(free(&mut pc), before);
+}
+
 #[test]
 fn says_what_is_missing() {
     let packed = pack("missing", &[("inner", 64, OS)]);

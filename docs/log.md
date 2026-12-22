@@ -289,3 +289,16 @@ PwnSlopSy gets an address by DHCP, answers pings, and has the commands `ping` an
   already followed them.
 - The tests have a small network of their own, with DHCP and DNS. It loses the first question, sends answers with the wrong
   number, and lengths that lead out of the packet. Another test sends 4000 damaged frames.
+
+## Networking, step 3: a card for each guest
+
+Every guest has an 82540EM, connected to PwnSlopSy and to the other guest.
+
+- The usual way is to stop the guest at each access to a register, and work out what the instruction wanted. That needs a
+  decoder for x86. Here the registers are plain memory that is looked at 1000 times a second. The drivers of
+  all three systems only poll, so they can't tell the difference. The idea is from CATG64's work on the same card.
+- The price is time: a guest that waits until each frame is gone sends about 1000 a second.
+- The card is number 3 on PCI at `0xf0000000`, so that both hosts can give their guests the same PC.
+- Its address is the real card's with one bit changed, so two PCs with PwnSlopSy in one network don't clash.
+- A test guest puts nonsense into the rings: addresses outside its memory, lengths of 0 and of 4 GiB, places
+  behind the end, and a ring that its own frames are written over.
