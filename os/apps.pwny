@@ -1,0 +1,108 @@
+// What is inside the desktop's windows. Every window has a number, and this file knows for each its name, its size,
+// what it shows, and what a click does.
+import "desktop.pwny";
+import "shell.pwny";
+
+book white rook HELP = 0;
+book white rook MEMORY = 1;
+book white rook APPS = 2;
+
+play app_name(white rook number) -> queen<black pawn> {
+    check (number == HELP) { checkmate "Help"; }
+    checkmate "Memory";
+}
+
+play app_width(white rook number) -> white rook {
+    check (number == HELP) { checkmate 440; }
+    checkmate 416;
+}
+
+play app_height(white rook number) -> white rook {
+    check (number == HELP) { checkmate 216; }
+    checkmate 300;
+}
+
+// The window has just been opened.
+play open_app(white rook number) {
+    queen<Picture> picture = &windows[number].picture;
+    fill_box(picture, 0, 0, picture.width, picture.height, PAPER);
+    check (number == HELP) { draw_help(picture); }
+}
+
+// Its time has come. `next` says when it wants to be asked again.
+play update_app(white rook number) {
+    queen<Window> window = &windows[number];
+    window.next = ticks + 250;
+    check (number == MEMORY) { draw_memory(&window.picture); window_changed(number); }
+}
+
+// The button went down inside the window.
+play click_app(white rook _number, white rook _x, white rook _y) { }
+
+// ---- Numbers as text ----
+
+black pawn[24] number_text = [0; 24];
+
+play text_of(black rook value) -> queen<black pawn> {
+    white rook i = 22;
+    black rook left = value;
+    number_text[i] = '0' + underpromote left % 10 to black pawn;
+    perpetual (left >= 10) {
+        left = left / 10;
+        i = i - 1;
+        number_text[i] = '0' + underpromote left % 10 to black pawn;
+    }
+    checkmate &number_text[i];
+}
+
+// Draws a number and gives back where it ends.
+play draw_number(queen<Picture> to, white rook x, white rook y, black rook value, black bishop paint) -> white rook {
+    queen<black pawn> text = text_of(value);
+    draw_text(to, x, y, text, paint);
+    checkmate x + length_of(text) * LETTER_WIDTH;
+}
+
+// ---- Help ----
+
+play draw_help(queen<Picture> to) {
+    draw_large_text(to, 20, 14, "PwnSlopSy", GOLD_PAINT, 2);
+    draw_text(to, 20, 60, "Drag a window by its title, and close it with x.", INK);
+    draw_text(to, 20, 82, "The buttons at the bottom open windows, or bring", INK);
+    draw_text(to, 20, 98, "them to the front.", INK);
+    draw_text(to, 20, 120, "Text leads back to the text screen. There, type", INK);
+    draw_text(to, 20, 136, "desktop to come here again.", INK);
+    draw_text(to, 20, 174, "In VirtualBox, the right Ctrl key", GRAY_INK);
+    draw_text(to, 20, 190, "lets go of the mouse.", GRAY_INK);
+}
+
+// ---- Memory ----
+
+// 32 x 16 fields for all of the memory. The more of a field is in use, the darker it is.
+play draw_memory(queen<Picture> to) {
+    fill_box(to, 0, 0, to.width, 80, PAPER);
+    white rook x = draw_number(to, 16, 14, free_count * PAGE / 0x100000, INK);
+    draw_text(to, x + 8, 14, "MiB are free, of", INK);
+    draw_number(to, x + 144, 14, memory_end / 0x100000, INK);
+    fill_box(to, 16, 45, 12, 12, FREE_PAINT);
+    draw_text(to, 34, 43, "free", GRAY_INK);
+    fill_box(to, 90, 45, 12, 12, USED_PAINT);
+    draw_text(to, 108, 43, "in use", GRAY_INK);
+    black rook boards = memory_end / PAGE / 64;
+    black rook i = 0;
+    perpetual (i < 512) {
+        black rook from = i * boards / 512;
+        black rook end = (i + 1) * boards / 512;
+        check (end == from) { end = from + 1; }
+        black rook free = 0;
+        black rook all = (end - from) * 64;
+        perpetual (from < end) { free = free + promote count(free_pages[from]) to black rook; from = from + 1; }
+        black bishop paint = FREE_PAINT;
+        check (free * 4 < all * 3) { paint = 0x8fb59b; }
+        check (free * 4 < all) { paint = USED_PAINT; }
+        fill_box(to, 16 + underpromote i % 32 * 12 to white rook, 80 + underpromote i / 32 * 12 to white rook,
+            11, 11, paint);
+        i = i + 1;
+    }
+}
+book black bishop FREE_PAINT = 0xd8dfc8;
+book black bishop USED_PAINT = 0x2f7a4a;

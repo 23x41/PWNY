@@ -111,6 +111,20 @@ fn starts_in_virtualbox() {
     assert!(String::from_utf8_lossy(&out.stderr).contains("turn it off first"));
     here.type_line("ping 10.0.2.2");
     here.wait("10.0.2.2 answers after");
+    // The desktop fills the screen that VirtualBox shows.
+    here.type_line("desktop");
+    let shot = here.home.join("screen.png");
+    let start = Instant::now();
+    loop {
+        here.manage(&["controlvm", "PwnSlopSy", "screenshotpng", shot.to_str().unwrap()]);
+        // A PNG has its width and height right after its first 16 bytes.
+        let bytes = fs::read(&shot).unwrap();
+        if bytes[16..24] == [0, 0, 4, 0, 0, 0, 3, 0] && bytes.len() > 7_000 {
+            break;
+        }
+        assert!(start.elapsed() < Duration::from_secs(20), "{} bytes", bytes.len());
+        thread::sleep(Duration::from_millis(100));
+    }
 }
 
 #[test]

@@ -22,7 +22,8 @@ You can type in the window or in the terminal. Everything it prints appears in b
 | `vm.pwny` | what a virtual PC consists of, and running its processor |
 | `display.pwny` | graphics: the real card and the guests' |
 | `paint.pwny` | drawing: rectangles, letters, and pictures into other pictures |
-| `desktop.pwny` | the desktop |
+| `desktop.pwny` | the desktop: windows, taskbar, pointer |
+| `apps.pwny` | what is inside each window |
 | `network.pwny` | the real network card |
 | `internet.pwny` | ARP, IP, ping, UDP, DHCP and names |
 | `card.pwny` | its network card, and the switch that connects all of them |
@@ -100,6 +101,11 @@ What it doesn't have: TCP, IPv6, packets in several parts, and answers of DNS th
   again, up to 16, and `update_screen` draws those and copies them to the card.
 - Every drawing function cuts off what is outside the picture's `clip`. Drawing an area again means setting
   `clip` to it and drawing everything.
+- Each window in `windows` has a picture of its own, so a program only draws when something in it changes. `order` has
+  the open ones from back to front.
+- `apps.pwny` knows by a window's number what it is called, how large it is, what it shows and what a click does.
+  `update_app` is called when a window's `next` tick has come.
+- The mouse's moves wait in the line that `keyboard.pwny` has for the system, and `follow_mouse` takes them.
 - The letters are those of the text screen, saved before the first change to graphics.
 - `idle` calls `run_desktop`, as it does for the network and the guests. So it goes on while a command waits.
 - The text that the system prints goes to `own_screen` meanwhile, and `text` shows it again.

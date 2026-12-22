@@ -122,7 +122,7 @@ opening {
 | `host example.com` | finds the address of a name |
 | `memory` | shows how much memory is free |
 | `time` | shows the time since the start, and the clock |
-| `desktop`, `text` | turn graphics on, and go back to text |
+| `desktop`, `text` | show the desktop, and go back to text |
 | `clear`, `restart` | empty the screen, start the PC again |
 | `test`, `crash`, `log` | try out the memory, show the crash screen, watch the virtual PCs |
 
@@ -149,7 +149,14 @@ A frame can come from anyone and say anything. So every length in it is compared
 
 ## The desktop
 
-{ix:desktop}{ix:graphics}`desktop` turns graphics on. The screen is then 1024 dots wide and 768 high, and each dot is a `black bishop` with a color. So far only the background is there, and the windows come next.
+{ix:desktop}{ix:graphics}`desktop` shows a desktop with windows:
+
+```pwny file=os/pwnslopsy.pwny hide bare noserial ready="pwny> " keys=d,e,s,k,t,o,p,ret until="desktop\npwny> " shot=1 caption="The desktop. A click on Memory at the bottom opens a map of the memory."
+```
+
+Drag a window by its title, close it with the x, and click on another one to bring it to the front. `Text` at the bottom right leads back to the text screen.
+
+The screen is 1024 dots wide and 768 high, and each dot is a `black bishop` with a color.
 
 Drawing directly on the screen would flicker. So PwnSlopSy draws into a picture in memory and copies it to the graphics card when it's done. A rectangle is one instruction for each of its rows:
 
@@ -158,9 +165,11 @@ Drawing directly on the screen would flicker. So PwnSlopSy draws into a picture 
 
 `cut` makes the rectangle smaller where it would leave the picture. `rep stosd` writes `rax` into memory `rcx` times.
 
+{ix:windows}Every window has a picture of its own. When something changes, only that part of the screen is put together again, from the back to the front: the background, the windows, the taskbar, and the pointer last.
+
 ## What comes next
 
-Windows for the desktop. The move generator from {ref:perft} as a program, followed by a chess game for two players.
+The shell in a window, and more programs for the desktop. The move generator from {ref:perft} as a program, followed by a chess game for two players.
 
 ## A hypervisor for CATG64 and InvisOS
 

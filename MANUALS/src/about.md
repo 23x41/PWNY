@@ -41,6 +41,7 @@ Please report it at `https://github.com/23x41/PWNY/issues`. The page number and 
 | 17 | December 2026 | InvisOS is online too, at the same time ({ref:pwnslopsy}) |
 | 18 | December 2026 | PwnSlopSy starts in VirtualBox ({ref:pwnslopsy}) |
 | 19 | December 2026 | PwnSlopSy draws the background of a desktop ({ref:pwnslopsy}) |
+| 20 | December 2026 | The desktop has windows, a taskbar and a pointer ({ref:pwnslopsy}) |
 
 ## Type and tools
 

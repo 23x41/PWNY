@@ -360,3 +360,18 @@ InvisOS is online too, at the same time as CATG64, and they reach each other. It
 - The letters are the card's own. A font of ours would be 4 KiB more, and look different from the text screen.
 - The tests read the desktop like a person would: they learn each letter's shape from the text screen and look for it.
   Comparing whole pictures would fail with every small change of the design.
+
+## Desktop, step 3: windows
+
+The desktop has windows to move, close and bring to the front, a taskbar with a clock, and a pointer. The first two
+windows are a page of help and a map of the memory.
+
+- A window's content is a picture of its own. That costs up to a MiB for each, but moving a window then doesn't need its
+  program, and no program can draw outside its window.
+- There is one window of each kind. A list of numbers is enough for that, and nobody needs a second map of memory.
+- The language has no pointers to functions, so `apps.pwny` asks for the window's number in each place. With
+  a handful of windows that is short, and everything about a window is in one file.
+- VirtualBox and QEMU both give the mouse's moves, not its place. So the window of the PC has to catch the mouse,
+  and a key lets go of it. Help says which one.
+- QEMU keeps only a few moves for a PC that hasn't read them. The tests move the mouse in steps of 100 dots, as a hand
+  would.

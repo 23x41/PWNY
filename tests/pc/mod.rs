@@ -325,3 +325,47 @@ impl Pc {
         }
     }
 }
+
+/// The mouse on PwnSlopSy's desktop.
+impl Pc {
+    pub fn point(&mut self, x: usize, y: usize) {
+        // First into the corner, so that it doesn't matter where the pointer was.
+        self.slide(-1100, -800);
+        self.slide(x as i32, y as i32);
+    }
+
+    /// In small steps, because QEMU keeps only a few moves for a PC that hasn't read them yet.
+    pub fn slide(&mut self, right: i32, down: i32) {
+        let steps = right.abs().max(down.abs()) / 100 + 1;
+        for i in 0..steps {
+            let part = |all: i32| all * (i + 1) / steps - all * i / steps;
+            self.order(&format!("mouse_move {} {}", part(right), part(down)));
+            thread::sleep(Duration::from_millis(10));
+        }
+        thread::sleep(Duration::from_millis(30));
+    }
+
+    pub fn button(&mut self, down: bool) {
+        self.order(if down { "mouse_button 1" } else { "mouse_button 0" });
+        thread::sleep(Duration::from_millis(40));
+    }
+
+    pub fn click(&mut self, x: usize, y: usize) {
+        self.point(x, y);
+        self.button(true);
+        self.button(false);
+    }
+
+    pub fn click_text(&mut self, letters: &Letters, text: &str) {
+        let (x, y) = self.wait_text(letters, text);
+        self.click(x + 4, y + 8);
+    }
+
+    pub fn wait_no_text(&mut self, letters: &Letters, text: &str) {
+        let start = Instant::now();
+        while letters.find(&self.picture(), text).is_some() {
+            assert!(start.elapsed() < Duration::from_secs(20), "{text:?} is still there");
+            thread::sleep(Duration::from_millis(100));
+        }
+    }
+}
