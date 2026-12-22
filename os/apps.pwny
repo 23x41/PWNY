@@ -1,0 +1,374 @@
+// What is inside the desktop's windows. Every window has a number, and this file knows for each its name, its size,
+// what it shows, and what a click does.
+import "desktop.pwny";
+import "shell.pwny";
+import "chess.pwny";
+import "guest_window.pwny";
+
+book white rook TERMINAL = 0;
+book white rook TASKS = 1;
+book white rook CHESS = 2;
+book white rook MEMORY = 3;
+book white rook NETWORK = 4;
+book white rook GUESTS = 5;
+book white rook HELP = 6;
+book white rook GUEST_1 = 7;                     // the screens of the virtual PCs
+book white rook GUEST_2 = 8;
+book white rook APPS = 9;
+
+play app_name(white rook number) -> queen<black pawn> {
+    check (is_guest(number)) { checkmate &guest_in(number).name[0]; }
+    check (number == GUESTS) { checkmate "Guests"; }
+    check (number == TERMINAL) { checkmate "Terminal"; }
+    check (number == TASKS) { checkmate "Tasks"; }
+    check (number == CHESS) { checkmate "Chess"; }
+    check (number == MEMORY) { checkmate "Memory"; }
+    check (number == NETWORK) { checkmate "Network"; }
+    checkmate "Help";
+}
+
+// Can it be opened now?
+play has_app(white rook number) -> king { checkmate !is_guest(number) || guest_in(number).state != OFF; }
+
+// The largest size it can have.
+play app_width(white rook number) -> white rook {
+    check (is_guest(number)) { checkmate GUEST_WIDTH; }
+    check (number == TERMINAL) { checkmate 652; }          // 80 letters, and 6 dots on each side
+    check (number == TASKS || number == CHESS) { checkmate 624; }
+    check (number == MEMORY || number == NETWORK || number == GUESTS) { checkmate 416; }
+    checkmate 440;
+}
+
+play app_height(white rook number) -> white rook {
+    check (is_guest(number)) { checkmate GUEST_HEIGHT; }
+    check (number == TERMINAL) { checkmate 412; }          // 25 lines
+    check (number == TASKS || number == CHESS) { checkmate 418; }
+    check (number == MEMORY || number == NETWORK || number == GUESTS) { checkmate 300; }
+    checkmate 216;
+}
+
+// Where it is when it is opened for the first time.
+play app_x(white rook number) -> white rook {
+    check (number == GUEST_1) { checkmate 20; }
+    check (number == GUEST_2) { checkmate 300; }
+    check (number == TERMINAL) { checkmate 40; }
+    check (number == TASKS) { checkmate 340; }
+    check (number == CHESS) { checkmate 200; }
+    check (number == MEMORY) { checkmate 580; }
+    checkmate 552;
+}
+
+play app_y(white rook number) -> white rook {
+    check (number == GUEST_1) { checkmate 20; }
+    check (number == GUEST_2) { checkmate 180; }
+    check (number == GUESTS) { checkmate 60; }
+    check (number == TERMINAL) { checkmate 30; }
+    check (number == TASKS) { checkmate 240; }
+    check (number == CHESS) { checkmate 130; }
+    check (number == MEMORY) { checkmate 90; }
+    check (number == NETWORK) { checkmate 380; }
+    checkmate 470;
+}
+
+// The window has just been opened.
+play open_app(white rook number) {
+    queen<Picture> picture = &windows[number].picture;
+    fill_box(picture, 0, 0, picture.width, picture.height, PAPER);
+    check (number == HELP) { draw_help(picture); }
+    check (number == TERMINAL) { forget_cells(0); }
+    check (is_guest(number)) { forget_cells(number - GUEST_1 + 1); }
+    check (number == NETWORK) { frames_seen = frames_received + frames_sent; }
+    check (number == CHESS) {
+        check (played_count == 0) { new_game(); }
+        draw_chess(picture);
+    }
+}
+
+// Its time has come. `next` says when it wants to be asked again.
+play update_app(white rook number) {
+    queen<Window> window = &windows[number];
+    check (number == TERMINAL) {
+        window.next = ticks + 20;
+        draw_cells(TERMINAL, 0, &own_screen[0], row * COLUMNS + column);
+        checkmate;
+    }
+    check (is_guest(number)) { draw_guest(number); checkmate; }
+    window.next = ticks + 250;
+    check (number == MEMORY) { draw_memory(&window.picture); }
+    else check (number == TASKS) { draw_tasks(&window.picture); }
+    else check (number == GUESTS) { draw_guest_list(&window.picture); }
+    else check (number == NETWORK) { window.next = ticks + 1000; draw_network(&window.picture); }
+    else { checkmate; }
+    window_changed(number);
+}
+
+// The button went down inside the window.
+play click_app(white rook number, white rook x, white rook y) {
+    check (number == CHESS) { click_chess(x, y); draw_chess(&windows[CHESS].picture); window_changed(CHESS); }
+    check (is_guest(number)) { catch_mouse(number); }
+    check (number == GUESTS) { click_guest_list(x, y); windows[GUESTS].next = 0; }
+    check (number == TASKS) { click_tasks(x, y); windows[TASKS].next = 0; }
+    check (number == NETWORK && gateway != 0 && hits(x, y, 16, 260, 136)) { order_command("ping ", "gateway"); }
+}
+
+// A key was pressed while the window was in front. The shell takes the terminal's keys itself.
+play key_app(white rook _number, black pawn _letter) { }
+
+// ---- Buttons ----
+
+book white rook BUTTON_HEIGHT = 28;
+
+play draw_button(queen<Picture> to, white rook x, white rook y, white rook width, queen<black pawn> text) {
+    fill_box(to, x, y, width, BUTTON_HEIGHT, SHADE);
+    draw_frame(to, x, y, width, BUTTON_HEIGHT, 0xbdb594);
+    draw_text(to, x + (width - length_of(text) * LETTER_WIDTH) / 2, y + 6, text, INK);
+}
+
+play hits(white rook x, white rook y, white rook left, white rook top, white rook width) -> king {
+    checkmate x >= left && x < left + width && y >= top && y < top + BUTTON_HEIGHT;
+}
+
+// ---- The terminal ----
+
+// The text screen's 16 colors.
+book black bishop[16] COLORS = [
+    0x10130f, 0x3465a4, 0x4e9a06, 0x06989a, 0xcc0000, 0x75507b, 0xc4a000, 0xd3d7cf,
+    0x555753, 0x729fcf, 0x6fbf4a, 0x34e2e2, 0xef2929, 0xad7fa8, 0xf0c838, 0xffffff,
+];
+book white rook EDGE = 6;
+// What the terminal and both guests' windows show now, and where their cursors are.
+Cell[3][2000] in_window = [[Cell { letter: 0, color: 0 }; 2000]; 3];
+white rook[3] cursors = [-1; 3];
+
+// Makes `draw_cells` draw everything again.
+play forget_cells(white rook place) {
+    white rook i = 0;
+    perpetual (i < 2000) { in_window[place][i] = Cell { letter: 0, color: 0xff }; i = i + 1; }
+    cursors[place] = -1;
+}
+
+play draw_cell(queen<Picture> to, white rook at, queen<Cell> cell) {
+    white rook x = EDGE + at % COLUMNS * LETTER_WIDTH;
+    white rook y = EDGE + at / COLUMNS * LETTER_HEIGHT;
+    fill_box(to, x, y, LETTER_WIDTH, LETTER_HEIGHT, COLORS[cell.color >> 4]);
+    check (cell.letter != ' ' && cell.letter != 0) { draw_letter(to, x, y, cell.letter, COLORS[cell.color & 15], 1); }
+}
+
+play cells_changed(white rook number, white rook at, white rook amount) {
+    part_changed(number, EDGE + at % COLUMNS * LETTER_WIDTH, EDGE + at / COLUMNS * LETTER_HEIGHT,
+        amount * LETTER_WIDTH, LETTER_HEIGHT);
+}
+
+// Shows a text screen in a window, and draws only what has changed since the last time.
+play draw_cells(white rook number, white rook place, queen<Cell> from, white rook cursor) {
+    queen<Picture> to = &windows[number].picture;
+    queen<Cell> now = &in_window[place][0];
+    check (now[0].color == 0xff) {
+        fill_box(to, 0, 0, to.width, to.height, COLORS[0]);
+        window_changed(number);
+    }
+    white rook at = 0;
+    perpetual (at < 2000) {
+        // Letters next to each other are one change.
+        white rook start = at;
+        perpetual (at < 2000 && at / COLUMNS == start / COLUMNS
+            && (from[at].letter != now[at].letter || from[at].color != now[at].color)) {
+            now[at] = from[at];
+            draw_cell(to, at, &now[at]);
+            at = at + 1;
+        }
+        check (at == start) { at = at + 1; tempo; }
+        cells_changed(number, start, at - start);
+    }
+    white rook before = cursors[place];
+    check (before != cursor && before >= 0) { draw_cell(to, before, &now[before]); cells_changed(number, before, 1); }
+    cursors[place] = -1;
+    check (cursor < 0 || cursor >= 2000) { checkmate; }
+    cursors[place] = cursor;
+    fill_box(to, EDGE + cursor % COLUMNS * LETTER_WIDTH, EDGE + cursor / COLUMNS * LETTER_HEIGHT + 14,
+        LETTER_WIDTH, 2, GOLD_LINE);
+    cells_changed(number, cursor, 1);
+}
+
+// ---- Numbers as text ----
+
+black pawn[24] number_text = [0; 24];
+
+play text_of(black rook value) -> queen<black pawn> {
+    white rook i = 22;
+    black rook left = value;
+    number_text[i] = '0' + underpromote left % 10 to black pawn;
+    perpetual (left >= 10) {
+        left = left / 10;
+        i = i - 1;
+        number_text[i] = '0' + underpromote left % 10 to black pawn;
+    }
+    checkmate &number_text[i];
+}
+
+// Draws a number and gives back where it ends.
+play draw_number(queen<Picture> to, white rook x, white rook y, black rook value, black bishop paint) -> white rook {
+    queen<black pawn> text = text_of(value);
+    draw_text(to, x, y, text, paint);
+    checkmate x + length_of(text) * LETTER_WIDTH;
+}
+
+// ---- Help ----
+
+play draw_help(queen<Picture> to) {
+    draw_large_text(to, 20, 14, "PwnSlopSy", GOLD_PAINT, 2);
+    draw_text(to, 20, 60, "Drag a window by its title, and close it with x.", INK);
+    draw_text(to, 20, 82, "The buttons at the bottom open windows, or bring", INK);
+    draw_text(to, 20, 98, "them to the front.", INK);
+    draw_text(to, 20, 120, "The terminal has all commands. Type help in it.", INK);
+    draw_text(to, 20, 136, "Text leads to the text screen, desktop back here.", INK);
+    draw_text(to, 20, 158, "Click on a guest's screen to use the mouse there.", INK);
+    draw_text(to, 20, 174, "Alt+F1 brings it back.", INK);
+    draw_text(to, 20, 194, "Out of QEMU: Ctrl+Alt+G. VirtualBox: right Ctrl.", GRAY_INK);
+}
+
+// ---- Tasks ----
+
+white rook selected = 4;                         // the square whose task is described
+book white rook PROGRAMS = 8;
+
+play program_name(white rook number) -> queen<black pawn> {
+    check (number == 0) { checkmate "count"; }
+    check (number == 1) { checkmate "tour"; }
+    check (number == 2) { checkmate "primes"; }
+    check (number == 3) { checkmate "queens"; }
+    check (number == 4) { checkmate "perft"; }
+    check (number == 5) { checkmate "circles"; }
+    check (number == 6) { checkmate "blunder"; }
+    checkmate "lost";
+}
+
+play draw_tasks(queen<Picture> to) {
+    fill_box(to, 0, 0, to.width, to.height, PAPER);
+    draw_edge(to);
+    white rook square = 0;
+    perpetual (square < 64) {
+        draw_field(to, square, {underpromote selected to black pawn});
+        check (tasks[square].kind != NOBODY) {
+            draw_piece(to, field_x(square) + 4, field_y(square) + 4, tasks[square].kind, WHITE);
+        }
+        square = square + 1;
+    }
+    queen<Task> task = &tasks[selected];
+    check (task.kind == NOBODY) {
+        draw_text(to, SIDE, 14, "Nobody is here.", GRAY_INK);
+    } else {
+        draw_text(to, SIDE, 14, task.name, GOLD_PAINT);
+        check (task.guest > 0) { draw_text(to, SIDE, 34, "a virtual PC", INK); }
+        else {
+            draw_text(to, SIDE, 34, kind_name(task.kind), INK);
+            white rook x = draw_number(to, SIDE, 52, task.used, INK);
+            draw_text(to, x + 8, 52, "ms played", INK);
+        }
+        check (task.kind != KING) { draw_button(to, SIDE, 78, 88, "Capture"); }
+    }
+    draw_text(to, SIDE, 128, "Start a program", GRAY_INK);
+    white rook i = 0;
+    perpetual (i < PROGRAMS) {
+        draw_button(to, SIDE + i % 2 * 96, 150 + i / 2 * 36, 88, program_name(i));
+        i = i + 1;
+    }
+}
+
+play click_tasks(white rook x, white rook y) {
+    white rook square = field_at(x, y);
+    check (square >= 0) { selected = square; checkmate; }
+    check (tasks[selected].kind != NOBODY && tasks[selected].kind != KING && hits(x, y, SIDE, 78, 88)) {
+        black pawn[3] place = [
+            'a' + underpromote selected % 8 to black pawn, '1' + underpromote selected / 8 to black pawn, 0,
+        ];
+        order_command("capture ", &place[0]);
+        checkmate;
+    }
+    white rook i = 0;
+    perpetual (i < PROGRAMS) {
+        check (hits(x, y, SIDE + i % 2 * 96, 150 + i / 2 * 36, 88)) { order_command("start ", program_name(i)); }
+        i = i + 1;
+    }
+}
+
+// ---- Network ----
+
+black rook[64] frames_before = [0; 64];          // in each of the last seconds
+black rook seconds_seen = 0;
+black rook frames_seen = 0;
+
+play draw_address(queen<Picture> to, white rook y, queen<black pawn> name, black rook address) {
+    draw_text(to, 16, y, name, GRAY_INK);
+    white rook x = 128;
+    black rook i = 4;
+    perpetual (i > 0) {
+        i = i - 1;
+        x = draw_number(to, x, y, address >> i * 8 & 0xff, INK);
+        check (i > 0) { draw_text(to, x, y, ".", INK); x = x + LETTER_WIDTH; }
+    }
+}
+
+play draw_network(queen<Picture> to) {
+    fill_box(to, 0, 0, to.width, to.height, PAPER);
+    check (net == 0) { draw_text(to, 16, 14, "There is no network card that I know.", INK); checkmate; }
+    check (own_address == 0) { draw_text(to, 16, 14, "No address yet.", INK); }
+    else {
+        draw_address(to, 14, "Our address", own_address);
+        draw_address(to, 32, "Gateway", gateway);
+        draw_address(to, 50, "Names from", name_server);
+        draw_button(to, 16, 260, 136, "Ping gateway");
+    }
+    draw_text(to, 16, 76, "Received", GRAY_INK);
+    draw_number(to, 128, 76, frames_received, INK);
+    draw_text(to, 216, 76, "Sent", GRAY_INK);
+    draw_number(to, 264, 76, frames_sent, INK);
+    // Frames in each second, the newest on the right.
+    frames_before[seconds_seen % 64] = frames_received + frames_sent - frames_seen;
+    frames_seen = frames_received + frames_sent;
+    seconds_seen = seconds_seen + 1;
+    black rook most = 10;
+    black rook i = 0;
+    perpetual (i < 64) { check (frames_before[i] > most) { most = frames_before[i]; } i = i + 1; }
+    fill_box(to, 16, 104, 384, 140, 0xebe7d5);
+    i = 0;
+    perpetual (i < 64) {
+        white rook height = underpromote frames_before[(seconds_seen + i) % 64] * 116 / most to white rook;
+        fill_box(to, 16 + underpromote i * 6 to white rook, 244 - height, 5, height, MOVE_PAINT);
+        i = i + 1;
+    }
+    white rook x = draw_number(to, 22, 108, most, GRAY_INK);
+    draw_text(to, x + 8, 108, "frames a second", GRAY_INK);
+}
+
+// ---- Memory ----
+
+// 32 x 16 fields for all of the memory. The more of a field is in use, the darker it is.
+play draw_memory(queen<Picture> to) {
+    fill_box(to, 0, 0, to.width, 80, PAPER);
+    white rook x = draw_number(to, 16, 14, free_count * PAGE / 0x100000, INK);
+    draw_text(to, x + 8, 14, "MiB are free, of", INK);
+    draw_number(to, x + 144, 14, memory_end / 0x100000, INK);
+    fill_box(to, 16, 45, 12, 12, FREE_PAINT);
+    draw_text(to, 34, 43, "free", GRAY_INK);
+    fill_box(to, 90, 45, 12, 12, USED_PAINT);
+    draw_text(to, 108, 43, "in use", GRAY_INK);
+    black rook boards = memory_end / PAGE / 64;
+    black rook i = 0;
+    perpetual (i < 512) {
+        black rook from = i * boards / 512;
+        black rook end = (i + 1) * boards / 512;
+        check (end == from) { end = from + 1; }
+        black rook free = 0;
+        black rook all = (end - from) * 64;
+        perpetual (from < end) { free = free + promote count(free_pages[from]) to black rook; from = from + 1; }
+        black bishop paint = FREE_PAINT;
+        check (free * 4 < all * 3) { paint = 0x8fb59b; }
+        check (free * 4 < all) { paint = USED_PAINT; }
+        fill_box(to, 16 + underpromote i % 32 * 12 to white rook, 80 + underpromote i / 32 * 12 to white rook,
+            11, 11, paint);
+        i = i + 1;
+    }
+}
+book black bishop FREE_PAINT = 0xd8dfc8;
+book black bishop USED_PAINT = 0x2f7a4a;

@@ -1,0 +1,321 @@
+// The rules of chess: which moves are legal, and what they do. The game on the desktop uses them.
+//
+// This is the move generator of examples/13_perft.pwny, with the kinds of pieces that tasks have, and with
+// `legal_targets` for one piece. `perft` counts with that, so the published counts check the game's rules too.
+import "tasks.pwny";
+
+book board FILE_A = {a1, a2, a3, a4, a5, a6, a7, a8};
+book board FILE_H = FILE_A << 7;
+book board RANK_1 = {a1, b1, c1, d1, e1, f1, g1, h1};
+book board RANK_3 = RANK_1 << 16;
+book board RANK_6 = RANK_1 << 40;
+book board LAST_RANKS = RANK_1 | (RANK_1 << 56);
+
+// Colors, also used as indexes.
+book black pawn WHITE = 0;
+book black pawn BLACK = 1;
+
+piece Position {
+    board[2] colors;     // squares held by each color
+    board[7] kinds;      // squares held by each kind of piece, from PAWN to KING
+    board castling;      // rooks that may still castle
+    board passant;       // the square a pawn just jumped over, if any
+    black pawn turn;
+}
+
+// ---- Attacks. A set of squares in, every square attacked from any of them out. ----
+
+play knight_attacks(board from) -> board {
+    board left1 = (from >> 1) & ~FILE_H;
+    board right1 = (from << 1) & ~FILE_A;
+    board left2 = (left1 >> 1) & ~FILE_H;
+    board right2 = (right1 << 1) & ~FILE_A;
+    board near = left1 | right1;
+    board far = left2 | right2;
+    checkmate (near << 16) | (near >> 16) | (far << 8) | (far >> 8);
+}
+
+play king_attacks(board from) -> board {
+    board row = from | ((from >> 1) & ~FILE_H)
+                     | ((from << 1) & ~FILE_A);
+    checkmate (row | (row << 8) | (row >> 8)) & ~from;
+}
+
+play pawn_attacks(board from, black pawn color) -> board {
+    check (color == WHITE) {
+        checkmate ((from << 7) & ~FILE_H)
+                | ((from << 9) & ~FILE_A);
+    }
+    checkmate ((from >> 9) & ~FILE_H)
+            | ((from >> 7) & ~FILE_A);
+}
+
+// Slides toward h8 until blocked. `open` leaves out the file a slide would wrap around to.
+play slide_up(board from, board empty, black pawn step, board open) -> board {
+    board reached = {};
+    board next = (from << step) & open;
+    perpetual (next != {}) {
+        reached = reached | next;
+        next = ((next & empty) << step) & open;
+    }
+    checkmate reached;
+}
+
+play slide_down(board from, board empty, black pawn step, board open) -> board {
+    board reached = {};
+    board next = (from >> step) & open;
+    perpetual (next != {}) {
+        reached = reached | next;
+        next = ((next & empty) >> step) & open;
+    }
+    checkmate reached;
+}
+
+play rook_attacks(board from, board empty) -> board {
+    checkmate slide_up(from, empty, 8, ~{})
+            | slide_down(from, empty, 8, ~{})
+            | slide_up(from, empty, 1, ~FILE_A)
+            | slide_down(from, empty, 1, ~FILE_H);
+}
+
+play bishop_attacks(board from, board empty) -> board {
+    checkmate slide_up(from, empty, 9, ~FILE_A)
+            | slide_down(from, empty, 7, ~FILE_A)
+            | slide_up(from, empty, 7, ~FILE_H)
+            | slide_down(from, empty, 9, ~FILE_H);
+}
+
+// Is `target` attacked by `color`? Looks outward from the target for each kind of attacker.
+play is_attacked(queen<Position> p, board target, black pawn color) -> king {
+    board them = p.colors[color];
+    check ((knight_attacks(target) & them & p.kinds[KNIGHT]) != {}) { checkmate true; }
+    check ((pawn_attacks(target, 1 - color) & them & p.kinds[PAWN]) != {}) { checkmate true; }
+    check ((king_attacks(target) & them & p.kinds[KING]) != {}) { checkmate true; }
+    board empty = ~(p.colors[WHITE] | p.colors[BLACK]);
+    board straight = them & (p.kinds[ROOK] | p.kinds[QUEEN]);
+    check (straight != {} && (rook_attacks(target, empty) & straight) != {}) { checkmate true; }
+    board diagonal = them & (p.kinds[BISHOP] | p.kinds[QUEEN]);
+    checkmate diagonal != {} && (bishop_attacks(target, empty) & diagonal) != {};
+}
+
+// ---- Moves ----
+
+// Makes the move on `p`. `promotion` is the new kind of a promoted pawn, or 0.
+play make_move(queen<Position> p, board from, board to, black pawn kind, black pawn promotion) {
+    black pawn us = p.turn;
+    black pawn them = 1 - us;
+    board captured = to & p.colors[them];
+    check (kind == PAWN && to == p.passant) {
+        check (us == WHITE) { captured = to >> 8; }
+        else { captured = to << 8; }
+    }
+    check (captured != {}) {
+        p.colors[them] = p.colors[them] & ~captured;
+        black pawn k = PAWN;
+        perpetual (k <= KING) {
+            p.kinds[k] = p.kinds[k] & ~captured;
+            k = k + 1;
+        }
+    }
+    p.colors[us] = p.colors[us] ^ (from | to);
+    p.kinds[kind] = p.kinds[kind] ^ (from | to);
+    check (promotion != 0) {
+        p.kinds[PAWN] = p.kinds[PAWN] ^ to;
+        p.kinds[promotion] = p.kinds[promotion] | to;
+    }
+
+    p.passant = {};
+    check (kind == PAWN) {
+        check (to == from << 16) { p.passant = from << 8; }
+        check (to == from >> 16) { p.passant = from >> 8; }
+    }
+    check (kind == KING) {
+        // A king moving two squares is castling, so the rook moves too.
+        board rook_move = {};
+        check (to == from << 2) { rook_move = (from << 3) | (from << 1); }
+        check (to == from >> 2) { rook_move = (from >> 4) | (from >> 1); }
+        p.colors[us] = p.colors[us] ^ rook_move;
+        p.kinds[ROOK] = p.kinds[ROOK] ^ rook_move;
+        check (us == WHITE) { p.castling = p.castling & ~{a1, h1}; }
+        else { p.castling = p.castling & ~{a8, h8}; }
+    }
+    p.castling = p.castling & ~(from | to);
+    p.turn = them;
+}
+
+// Would the king be safe after this move? Tries it on a copy.
+play is_safe(queen<Position> p, board from, board to, black pawn kind) -> king {
+    Position next = *p;
+    make_move(&next, from, to, kind, 0);
+    checkmate !is_attacked(&next, next.kinds[KING] & next.colors[p.turn], next.turn);
+}
+
+play in_check(queen<Position> p) -> king {
+    checkmate is_attacked(p, p.kinds[KING] & p.colors[p.turn], 1 - p.turn);
+}
+
+// Where the king can go by castling. Only the square where he ends still has to be checked.
+play castling_targets(queen<Position> p) -> board {
+    board home = p.kinds[KING] & p.colors[p.turn];
+    board taken = p.colors[WHITE] | p.colors[BLACK];
+    black pawn them = 1 - p.turn;
+    board right = p.castling & {h1};
+    board left = p.castling & {a1};
+    check (p.turn == BLACK) {
+        right = p.castling & {h8};
+        left = p.castling & {a8};
+    }
+    board reached = {};
+    check ((left | right) == {} || is_attacked(p, home, them)) { checkmate reached; }
+    check (right != {} && (((home << 1) | (home << 2)) & taken) == {}
+           && !is_attacked(p, home << 1, them)) {
+        reached = home << 2;
+    }
+    check (left != {} && (((home >> 1) | (home >> 2) | (home >> 3)) & taken) == {}
+           && !is_attacked(p, home >> 1, them)) {
+        reached = reached | (home >> 2);
+    }
+    checkmate reached;
+}
+
+play pawn_targets(queen<Position> p, board from) -> board {
+    board empty = ~(p.colors[WHITE] | p.colors[BLACK]);
+    board captures = pawn_attacks(from, p.turn) & (p.colors[1 - p.turn] | p.passant);
+    check (p.turn == WHITE) {
+        board one = (from << 8) & empty;
+        board two = ((one & RANK_3) << 8) & empty;
+        checkmate captures | one | two;
+    }
+    board one = (from >> 8) & empty;
+    board two = ((one & RANK_6) >> 8) & empty;
+    checkmate captures | one | two;
+}
+
+play targets(queen<Position> p, board from, black pawn kind) -> board {
+    check (kind == PAWN) { checkmate pawn_targets(p, from); }
+    board free = ~p.colors[p.turn];
+    check (kind == KNIGHT) { checkmate knight_attacks(from) & free; }
+    check (kind == KING) { checkmate king_attacks(from) & free; }
+    board empty = ~(p.colors[WHITE] | p.colors[BLACK]);
+    board reached = {};
+    check (kind != ROOK) { reached = bishop_attacks(from, empty); }
+    check (kind != BISHOP) { reached = reached | rook_attacks(from, empty); }
+    checkmate reached & free;
+}
+
+// Every square where the piece on `from` may really go.
+play legal_targets(queen<Position> p, board from, black pawn kind) -> board {
+    board rest = targets(p, from, kind);
+    check (kind == KING) { rest = rest | castling_targets(p); }
+    board legal = {};
+    perpetual (rest != {}) {
+        board to = {first(rest)};
+        rest = rest & ~to;
+        check (is_safe(p, from, to, kind)) { legal = legal | to; }
+    }
+    checkmate legal;
+}
+
+// The number of positions after exactly `depth` moves.
+play perft(queen<Position> p, white rook depth) -> white rook {
+    check (depth == 0) { checkmate 1; }
+    white rook total = 0;
+    black pawn kind = PAWN;
+    perpetual (kind <= KING) {
+        board movers = p.kinds[kind] & p.colors[p.turn];
+        perpetual (movers != {}) {
+            board from = {first(movers)};
+            movers = movers & ~from;
+            board rest = legal_targets(p, from, kind);
+            perpetual (rest != {}) {
+                board to = {first(rest)};
+                rest = rest & ~to;
+                black pawn promotion = 0;
+                black pawn last = 0;
+                check (kind == PAWN && (to & LAST_RANKS) != {}) { promotion = KNIGHT; last = QUEEN; }
+                perpetual (promotion <= last) {
+                    Position next = *p;
+                    make_move(&next, from, to, kind, promotion);
+                    total = total + perft(&next, depth - 1);
+                    promotion = promotion + 1;
+                }
+            }
+        }
+        kind = kind + 1;
+    }
+    checkmate total;
+}
+
+// ---- Setting up and checking positions ----
+
+play index_of(queen<black pawn> text, black pawn letter) -> white bishop {
+    white bishop i = 0;
+    perpetual (text[i] != 0) {
+        check (text[i] == letter) { checkmate i; }
+        i = i + 1;
+    }
+    checkmate -1;
+}
+
+// Reads a position in FEN, the standard notation. The move counters at the end are ignored.
+play load(queen<Position> p, queen<black pawn> fen) {
+    queen<black pawn> letters = "PNBRQKpnbrqk";
+    *p = Position { colors: [{}; 2], kinds: [{}; 7], castling: {}, passant: {}, turn: WHITE };
+    white bishop i = 0;
+    white bishop rank = 7;
+    white bishop file = 0;
+    perpetual (fen[i] != ' ') {
+        white bishop letter = index_of(letters, fen[i]);
+        check (fen[i] == '/') {
+            rank = rank - 1;
+            file = 0;
+        } else check (letter < 0) { // digit: that many empty squares
+            file = file + promote fen[i] - '0' to white bishop;
+        } else {
+            board square = {underpromote rank * 8 + file to black pawn};
+            p.colors[letter / 6] = p.colors[letter / 6] | square;
+            p.kinds[letter % 6 + 1] = p.kinds[letter % 6 + 1] | square;
+            file = file + 1;
+        }
+        i = i + 1;
+    }
+    check (fen[i + 1] == 'b') { p.turn = BLACK; }
+    i = i + 3;
+    perpetual (fen[i] != ' ') {
+        white bishop letter = index_of("KQkq", fen[i]);
+        check (letter == 0) { p.castling = p.castling | {h1}; }
+        check (letter == 1) { p.castling = p.castling | {a1}; }
+        check (letter == 2) { p.castling = p.castling | {h8}; }
+        check (letter == 3) { p.castling = p.castling | {a8}; }
+        i = i + 1;
+    }
+    check (fen[i + 1] != '-') {
+        p.passant = {(fen[i + 2] - '1') * 8 + fen[i + 1] - 'a'};
+    }
+}
+
+book queen<black pawn> START = "rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1";
+
+play verify(queen<black pawn> name, queen<black pawn> fen, white rook depth, white rook wanted) {
+    Position p = Position { colors: [{}; 2], kinds: [{}; 7], castling: {}, passant: {}, turn: WHITE };
+    load(&p, fen);
+    white rook found = perft(&p, depth);
+    print(name);
+    print(", depth ");
+    print_int(depth);
+    print(": ");
+    print_int(found);
+    print("\n");
+    check (found != wanted) { resign "wrong count"; }
+}
+
+// Counts positions, and compares with the published numbers. These were chosen by chess programmers to trip up
+// castling, en passant, promotion and pins.
+play perft_program() {
+    verify("start", START, 3, 8902);
+    verify("castling", "r3k2r/p1ppqpb1/bn2pnp1/3PN3/1p2P3/2N2Q1p/PPPBBPPP/R3K2R w KQkq - 0 1", 2, 2039);
+    verify("en passant", "8/2p5/3p4/KP5r/1R3p1k/8/4P1P1/8 w - - 0 1", 3, 2812);
+    verify("promotion", "r3k2r/Pppp1ppp/1b3nbN/nP6/BBP1P3/q4N2/Pp1P2PP/R2Q1RK1 w kq - 0 1", 3, 9467);
+    verify("pins", "rnbq1k1r/pp1Pbppp/2p5/8/2B5/8/PPP1NnPP/RNBQK2R w KQ - 1 8", 2, 1486);
+    verify("start", START, 4, 197281);
+}

@@ -6,7 +6,7 @@ PwnSlopSy is an operating system written in Pwny. This chapter shows how to use 
 
 You can start it and type on it. It's in the folder `os`, in several files:
 
-```pwny file=os/pwnslopsy.pwny bare noserial ready="pwny> " keys=h,e,l,p,ret,m,e,m,o,r,y,ret until="free of 128\npwny" shot=1 caption="PwnSlopSy, photographed while the build typed help and memory."
+```pwny file=os/pwnslopsy.pwny bare noserial ready="pwny> " keys=h,e,l,p,ret,m,e,m,o,r,y,ret until="free of 128\npwny" shot=1 caption="PwnSlopSy, photographed after the build typed help and memory."
 ```
 
 ```sh norun
@@ -14,9 +14,22 @@ $ pwnyc --bare os/pwnslopsy.pwny -o pwnslopsy.img
 $ qemu-system-x86_64 -cpu max -drive format=raw,file=pwnslopsy.img
 ```
 
+It starts with a desktop, and you can type in its terminal right away. On a PC with a graphics card that PwnSlopSy doesn't know, or with less than about 32 MiB of memory, there is only text.
+
 {ix:PwnSlopSy}`help` lists the commands. `docs/os.md` in the project explains each file of the source.
 
 It's meant for learning and for fun. It's small enough to read completely, and everything in it is written in Pwny with a little `asm`.
+
+### In VirtualBox
+
+{ix:VirtualBox}VirtualBox works too. This makes a PC with the right settings and starts it:
+
+```sh norun
+$ python3 os/virtualbox.py pwnslopsy.img
+$ VBoxManage startvm PwnSlopSy
+```
+
+Run the first line again after you've built a new image, while the PC is off. Only one part of this chapter doesn't work there: VirtualBox doesn't offer *nested paging*, which PwnSlopSy needs to run other systems. Use QEMU for those.
 
 ## Tasks are pieces on squares
 
@@ -65,6 +78,8 @@ Here a program counts to ten, once a second, while another one looks for a way f
 ```pwny file=os/pwnslopsy.pwny hide bare noserial ready="pwny> " keys=s,t,a,r,t,spc,c,o,u,n,t,ret,s,t,a,r,t,spc,t,o,u,r,ret,b,o,a,r,d,ret until="2 2" shot=1 caption="A pawn counts on a2, while a knight on b1 has found its way."
 ```
 
+`start perft` counts chess positions with the move generator from {ref:perft}, and compares them with the published numbers. The chess game uses the same rules.
+
 Tasks go wrong sometimes. If one resigns, or the processor finds a mistake, only that piece is captured. `start blunder` and `start lost` show both. All tasks share one memory, though, so a broken task can still damage the others.
 
 ## Memory is boards, too
@@ -111,6 +126,7 @@ opening {
 | `host example.com` | finds the address of a name |
 | `memory` | shows how much memory is free |
 | `time` | shows the time since the start, and the clock |
+| `desktop`, `text` | show the desktop, and go back to text |
 | `clear`, `restart` | empty the screen, start the PC again |
 | `test`, `crash`, `log` | try out the memory, show the crash screen, watch the virtual PCs |
 
@@ -135,16 +151,52 @@ Each kind of question has its own layer inside the frame, like boxes in boxes. A
 
 A frame can come from anyone and say anything. So every length in it is compared with what really arrived before it is used.
 
+## The desktop
+
+{ix:desktop}{ix:graphics}The buttons at the bottom open windows. This one is a chess game for two players at one PC:
+
+```pwny file=os/pwnslopsy.pwny hide bare noserial ready="pwny> " keys=@198:751,@441:478,@441:382,@441:238,@441:334,@537:526,@489:430,@297:190,@345:286,@489:526,@297:334,@249:238,@249:286,@441:526 until="pwny> " shot=1 caption="The build has played three moves with the mouse. The green marks show where the king can go."
+```
+
+{ix:chess game}Click on a piece and then on a marked square. Every rule is there: castling, en passant, choosing a new piece for a pawn, stalemate, and draws after 50 moves or by repetition. `Take back` undoes moves, as many as you like.
+
+| Window | What it shows |
+|---|---|
+| Terminal | the shell |
+| Tasks | the tasks as pieces, with buttons to start and capture them |
+| Chess | the game |
+| Memory | which parts are free |
+| Network | the addresses, and how many frames come and go |
+| Guests | the virtual PCs, with buttons to start, show and capture them |
+| Help | the most important things about the desktop |
+
+A button in Tasks or Network types a command in the terminal, so you can see what it does.
+
+Drag a window by its title, close it with the x, and click on another one to bring it to the front. `Text` at the bottom right leads to the text screen, and the command `desktop` back.
+
+{ix:terminal}The terminal is the same shell as before, and what you type goes to the window in front. A command such as `ping` doesn't hold up the desktop: while it waits, you can use the other windows.
+
+The screen is 1024 dots wide and 768 high, and each dot is a `black bishop` with a color.
+
+Drawing directly on the screen would flicker. So PwnSlopSy draws into a picture in memory and copies it to the graphics card when it's done. A rectangle is one instruction for each of its rows:
+
+```pwny file=os/paint.pwny take=fill_box
+```
+
+`cut` makes the rectangle smaller where it would leave the picture. `rep stosd` writes `rax` into memory `rcx` times.
+
+{ix:windows}Every window has a picture of its own. When something changes, only that part of the screen is put together again, from the back to the front: the background, the windows, the taskbar, and the pointer last.
+
 ## What comes next
 
-The move generator from {ref:perft} as a program, followed by a chess game for two players.
+The rest of this chapter is about virtual PCs. It ends with a list of what PwnSlopSy doesn't have yet.
 
 ## A hypervisor for CATG64 and InvisOS
 
 {ix:hypervisor}{ix:CATG64}{ix:InvisOS}A *hypervisor* is a system that runs other operating systems, each in its own virtual PC. PwnSlopSy runs two finished ones side by side: CATG64, whose programs can be written as DNA, and InvisOS, whose source is invisible characters. Neither needs changes.
 
 !!! good "Three directions"
-    PwnSlopSy runs CATG64 and InvisOS, unchanged and at the same time. CATG64 runs InvisOS and PwnSlopSy the same way. So does InvisOS with the other two, without a network for them.
+    PwnSlopSy runs CATG64 and InvisOS, unchanged and at the same time. CATG64 runs InvisOS and PwnSlopSy the same way. So does InvisOS with the other two.
 
 ### Why they fit
 
@@ -185,7 +237,7 @@ This uses {ix:AMD-V}AMD-V, also called SVM. Intel's processors do the same with 
 - **BIOS:** both use it to start. Each of its calls is a `vmmcall`, which stops the guest, and Pwny does the work.
 - **Devices that write to memory:** a real network card given to a virtual PC could write anywhere, unless the IOMMU stops it. So the card is always imitated.
 - **Size:** a bare Pwny program can be 512 KiB at most today, and use one processor core.
-- **Real PCs** need drivers for their own disk, network and USB. Until then this runs in QEMU.
+- **Real PCs** need drivers for their own disk, network and USB. Until then this runs in QEMU, and without virtual PCs of its own also in VirtualBox.
 
 ### The steps
 
@@ -295,13 +347,15 @@ $ qemu-system-x86_64 -enable-kvm -cpu host -m 2G \
 | `capture inner` | ends it and takes its memory back |
 | `log` | prints everything the guests ask for, to the serial port |
 
+{ix:virtual PC, in a window}On the desktop, every guest has a window of its own. Keys go to the window in front. A click on the guest's screen gives it the mouse, too, and Alt+F1 brings it back. A screen that is too large for a window is shown smaller, and Alt+F2 or Alt+F3 gives the guest the whole screen. Without the desktop it always has that.
+
 With the folders of the other two projects, one command starts nine systems in three windows, each system once as the host of the other two:
 
 ```sh norun
 $ python3 os/nine.py ../CATG64 ../InvisOS
 ```
 
-It needs 6 GB of free memory, and InvisOS on its branch `guest-network`. The three PCs are joined by a cable, so all nine are in one network and can ping each other. Only CATG64 as the host can't reach its own two guests, because they wait while its command runs. With `--test 10` it opens no windows, lets each system ping the others, and asks all nine for answers for 10 minutes.
+It needs 6 GB of free memory, and both projects on their branch `main`. The three PCs are joined by a cable, so all nine are in one network and can ping each other. Only CATG64 as the host can't reach its own two guests, because they wait while its command runs. With `--test 10` it opens no windows, lets each system ping the others, and asks all nine for answers for 10 minutes.
 
 Alt+F1 always leads back to PwnSlopSy. The keyboard's interrupt looks for it first, so no guest can prevent it.
 

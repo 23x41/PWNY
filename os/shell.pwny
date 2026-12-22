@@ -8,15 +8,45 @@ book white rook LONGEST = 77;
 black pawn[80] line = [0; 80];
 white rook length = 0;
 
-// The next letter from the keyboard or the serial port, or 0 if there is none.
+// Buttons on the desktop don't do their work themselves: they type a command. So it runs like any other, after the
+// one that is running now, and everybody can see what it was.
+book black pawn EMPTY_LINE = 21;                 // Ctrl+U
+black pawn[256] ordered = [0; 256];
+white rook first_ordered = 0;
+white rook last_ordered = 0;
+
+play order_letter(black pawn letter) {
+    white rook next = (last_ordered + 1) % 256;
+    check (next == first_ordered) { checkmate; }
+    ordered[last_ordered] = letter;
+    last_ordered = next;
+}
+
+play order_command(queen<black pawn> command, queen<black pawn> about) {
+    // Not half of it, if somebody clicks very fast.
+    check ((first_ordered - last_ordered + 255) % 256 < 64) { checkmate; }
+    order_letter(EMPTY_LINE);
+    white rook i = 0;
+    perpetual (command[i] != 0) { order_letter(command[i]); i = i + 1; }
+    i = 0;
+    perpetual (about[i] != 0) { order_letter(about[i]); i = i + 1; }
+    order_letter('\n');
+}
+
+// The next letter from a button, the keyboard or the serial port, or 0 if there is none.
 play next_letter() -> black pawn {
-    check (focus == 0 && receive8(0x3fd) & 1 != 0) {
+    check (first_ordered != last_ordered) {
+        black pawn letter = ordered[first_ordered];
+        first_ordered = (first_ordered + 1) % 256;
+        checkmate letter;
+    }
+    check (focus == 0 && serial_waits()) {
         black pawn letter = receive8(0x3f8);
         check (letter == 13) { checkmate '\n'; }
         check (letter == 127) { checkmate BACKSPACE; }
         checkmate letter;
     }
-    check (key_waits(0)) { checkmate letter_of(take_key(0)); }
+    check (shell_has_keys() && key_waits(0)) { checkmate letter_of(take_key(0)); }
     checkmate 0;
 }
 
@@ -79,6 +109,10 @@ play read_line() {
         black pawn letter = next_letter();
         check (letter == 0) { show_output(); idle(); tempo; }
         check (letter == '\n') { draw; }
+        check (letter == EMPTY_LINE) {
+            perpetual (length > 0) { length = length - 1; console(BACKSPACE); console(' '); console(BACKSPACE); }
+            tempo;
+        }
         check (letter == BACKSPACE) {
             check (length > 0) {
                 length = length - 1;
@@ -129,6 +163,12 @@ play test_memory() {
     print("100 pages and 4 big ones taken and given back\n");
 }
 
+// Opens a guest's window, or gives it the whole screen if there is no desktop.
+play show_screen(queen<Vm> vm) {
+    check (desktop_on) { open_window(window_of(vm)); checkmate; }
+    wanted_focus = underpromote vm.number to white rook;
+}
+
 play do_command() {
     queen<black pawn> text = &line[0];
     check (length == 0) { checkmate; }
@@ -146,6 +186,7 @@ play do_command() {
         print("host      the address of a name: host NAME\n");
         print("memory    how much is free\n");
         print("time      since the start, and on the clock\n");
+        print("desktop   with graphics, and text leads back\n");
         print("clear     empty the screen\n");
         print("test      try out the memory\n");
         print("log       print everything the virtual PCs ask of us, or stop that\n");
@@ -160,6 +201,10 @@ play do_command() {
         show_time();
     } else check (same(text, "clear")) {
         clear_screen();
+    } else check (same(text, "desktop")) {
+        start_desktop();
+    } else check (same(text, "text")) {
+        stop_desktop();
     } else check (same(text, "test")) {
         test_memory();
     } else check (same(text, "crash")) {
@@ -177,11 +222,11 @@ play do_command() {
     } else check (begins(text, "start ")) {
         check (start_program(&line[6])) { checkmate; }
         white rook number = start_guest(&line[6]);
-        check (number > 0) { wanted_focus = number; }
+        check (number > 0) { show_screen(&vms[number - 1]); }
     } else check (begins(text, "show ")) {
         queen<Vm> vm = guest_named(&line[5]);
         check (underpromote vm to black rook == 0) { print("it isn't running\n"); checkmate; }
-        wanted_focus = underpromote vm.number to white rook;
+        show_screen(vm);
     } else check (begins(text, "capture ")) {
         capture(&line[8]);
     } else check (begins(text, "ping ")) {

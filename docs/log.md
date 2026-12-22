@@ -335,6 +335,98 @@ InvisOS is online too, at the same time as CATG64, and they reach each other. It
 - While one guest downloads without a pause, the other answers within about 4 ms, which is one turn.
 - Still missing: TCP for PwnSlopSy itself, and connections from outside to a guest, which QEMU has to be told about.
 
+## Desktop, step 1: VirtualBox
+
+`os/virtualbox.py` makes a PC in VirtualBox that PwnSlopSy starts in. The system itself needed no change for that.
+
+- A script instead of a list of settings, because two of them matter and are easy to miss: the graphics card has to
+  be VBoxVGA, and the network card an 82540EM. With VirtualBox's newer card, VMSVGA, a drawing program stayed black.
+- It marks the PCs it makes and refuses to change any other. A PC named PwnSlopSy could be somebody's own.
+- VirtualBox hides nested paging from its PCs, also with nested AMD-V turned on. So virtual PCs inside
+  PwnSlopSy don't work there. `start` used to say that AMD-V is missing, which was wrong, and now names what is.
+- Doing without nested paging would mean keeping a second set of page tables for each guest and following every
+  change to its own. That is a project for itself.
+- The test gives VirtualBox its own folder for settings and its own socket, so the list of PCs starts empty.
+
+## Desktop, step 2: drawing
+
+`desktop` shows a background with graphics, and `text` leads back.
+
+- Everything is drawn in memory first. Reading from the card is slow, and seeing a window being drawn over
+  the background would flicker.
+- Only areas that changed are drawn, and in each of them everything that is there, from back to front. That is simpler
+  than working out what is visible, and fast enough: rows of dots are moved by one instruction.
+- 1024 x 768 is a size that every card of this kind has, and it leaves room around a window with 80 x 25 letters.
+- The letters are the card's own. A font of ours would be 4 KiB more, and look different from the text screen.
+- The tests read the desktop like a person would: they learn each letter's shape from the text screen and look for it.
+  Comparing whole pictures would fail with every small change of the design.
+
+## Desktop, step 3: windows
+
+The desktop has windows to move, close and bring to the front, a taskbar with a clock, and a pointer. The first two
+windows are a page of help and a map of the memory.
+
+- A window's content is a picture of its own. That costs up to a MiB for each, but moving a window then doesn't need its
+  program, and no program can draw outside its window.
+- There is one window of each kind. A list of numbers is enough for that, and nobody needs a second map of memory.
+- The language has no pointers to functions, so `apps.pwny` asks for the window's number in each place. With
+  a handful of windows that is short, and everything about a window is in one file.
+- VirtualBox and QEMU both give the mouse's moves, not its place. So the window of the PC has to catch the mouse,
+  and a key lets go of it. Help says which one.
+- QEMU keeps only a few moves for a PC that hasn't read them. The tests move the mouse in steps of 100 dots, as a hand
+  would.
+
+## Desktop, step 4: the terminal
+
+The shell runs in a window, with the same commands, colors and text as on the text screen.
+
+- There is still only one shell and one text. The text screen already had a copy for the time when a guest has the
+  real one, so the window only has to show that. No command had to change.
+- Looking for changes 50 times a second is simpler than drawing in `console`, and a command that prints a lot is not
+  slowed down by drawing lines that are gone before anybody could read them.
+- The serial port always reaches the shell, whichever window is in front. It is a terminal of its own.
+- After a crash there is only the text screen. The crash screen has to work when nothing else does.
+
+## Desktop, step 5: programs
+
+New windows: the tasks as pieces, a chess game for two players, and the network. The move generator is a program, too.
+PwnSlopSy starts with the desktop.
+
+- `rules.pwny` repeats the move generator from the examples, about 200 lines. Importing it would have been nicer, but
+  all files share one set of names, and tasks have a `PAWN` and a `KING` of their own. `start perft` checks the copy
+  against the published counts.
+- The game asks for all legal moves of one piece, where the example counted them right away. `perft` now does the same
+  as the game, and is a little slower for it.
+- Moves are listed as `Ng1-f3` with both squares. The short form needs to know which other knight could go there.
+- The pieces are pictures made from a font by a script, with 2 bits for each dot. Without half-covered dots at the
+  edges they looked torn. At first, mixing two of the three colors in one number left blue edges.
+- Buttons type commands instead of calling functions. A click can come while a command is running, and starting a
+  program in the middle of it would have mixed up what both print.
+- `gateway` is a name now, for the button that pings it.
+- The desktop needs memory for each window, so a small PC starts with text. The tests for the text screen use a graphics
+  card that PwnSlopSy doesn't know.
+
+## Desktop, step 6: virtual PCs in windows
+
+`start catg64` opens a window with its screen, next to InvisOS and everything else. `Guests` lists, starts and captures
+them.
+
+- Little was missing: a guest that doesn't have the screen already draws into memory. The window copies that.
+- Both systems use screens that are larger than a window should be. Half the size, with each dot the middle of four,
+  can still be read. Leaving out every other dot couldn't. That one loop is in assembly, because it touches a million
+  dots 25 times a second.
+- The mouse of a PS/2 port only says how far it moved. A guest's pointer can't follow ours, so the guest gets the mouse
+  completely after a click. Alt+F1 brings it back, since that key leads back from a guest already.
+- The click that catches the mouse is not passed on. At first the guest got the end of it, a button that came
+  up without having gone down.
+- PwnSlopSy in PwnSlopSy had a desktop without letters. It saved them from the card's memory, where a virtual card has
+  none. A real BIOS keeps the address of its letters at the place of interrupt 0x43, and now ours does, too.
+- In VirtualBox this part doesn't work, because the virtual PCs don't.
+- The test that downloads with CATG64 failed once while many others were running. No letter was wrong: on a busy PC, a
+  tenth of a second can pass within a line, and then it is printed in two parts. The test compares letters now.
+- The PC that `virtualbox.py` makes has no serial port, and there the desktop stood still. A missing port reads as `0xff`, so
+  the shell saw letters without end. All tests had a serial port, since they listen to it. Now two have none.
+
 ## InvisOS as a host (plan steps 15 to 18)
 
 InvisOS runs CATG64 and PwnSlopSy, alone and together. The code is in its own project; this one has the contract.
@@ -382,3 +474,5 @@ InvisOS's guests have a network card now, and `os/nine.py` joins its three PCs w
   tried three times. CATG64 as the host doesn't ping its two guests, which wait while its command runs.
 - The PCs wait for each other after the last pings. Before that, the first one to finish was turned off while others still
   asked it.
+- PwnSlopSy starts with its desktop now, where keys go to the window in front, which may be a guest's. So the script types at the
+  text screen, and turns the desktop on when somebody is there to use it.

@@ -1,5 +1,6 @@
 // The programs that PwnSlopSy brings along. Each runs as a task, next to all others.
 import "tasks.pwny";
+import "rules.pwny";
 
 // Counts to ten, once a second.
 play count_program() {
@@ -147,6 +148,7 @@ play show_programs() {
     print("tour      a knight visits every square (knight)\n");
     print("primes    below a million (bishop)\n");
     print("queens    the ways to place eight of them (rook)\n");
+    print("perft     counts chess positions (rook)\n");
     print("circles   never ends (pawn)\n");
     print("blunder   has a mistake in it (pawn)\n");
     print("lost      reaches for memory that isn't there (pawn)\n");
@@ -172,6 +174,10 @@ play start_program(queen<black pawn> name) -> king {
         full = "queens";
         kind = ROOK;
         entry = asm("lea rax, [fn_queens_program]") to black rook;
+    } else check (same(name, "perft")) {
+        full = "perft";
+        kind = ROOK;
+        entry = asm("lea rax, [fn_perft_program]") to black rook;
     } else check (same(name, "circles")) {
         full = "circles";
         entry = asm("lea rax, [fn_circles_program]") to black rook;

@@ -1,0 +1,314 @@
+// A chess game for two players at one PC, in a window of the desktop.
+import "rules.pwny";
+import "pieces.pwny";
+import "paint.pwny";
+
+book white rook FIELD = 48;                      // dots for each side of a square
+book white rook BOARD_LEFT = 24;
+book white rook BOARD_TOP = 10;
+book white rook SIDE = 424;                      // where the texts next to the board start
+book black bishop FIELD_LIGHT = 0xf0ecd8;
+book black bishop FIELD_DARK = 0x6a9a76;
+
+// Every position of the game, so that moves can be taken back, and repetitions found.
+book white rook LONGEST_GAME = 1000;
+Position[1001] game = [Position { colors: [{}; 2], kinds: [{}; 7], castling: {}, passant: {}, turn: 0 }; 1001];
+piece Played {
+    black pawn kind;
+    black pawn from;
+    black pawn to;
+    black pawn promotion;
+    king captures;
+}
+Played[1001] played = [Played { kind: 0, from: 0, to: 0, promotion: 0, captures: false }; 1001];
+white rook played_count = 0;
+
+board chosen = {};                               // the piece that was clicked, and where it can go
+board can_reach = {};
+board promotes_on = {};                          // where a pawn waits to become something else
+
+book black pawn GOING_ON = 0;
+book black pawn MATE = 1;
+book black pawn STALEMATE = 2;
+book black pawn FIFTY = 3;
+book black pawn THREE_TIMES = 4;
+book black pawn TOO_FEW = 5;
+black pawn result = GOING_ON;
+
+play kind_on(queen<Position> p, board square) -> black pawn {
+    black pawn kind = PAWN;
+    perpetual (kind <= KING) {
+        check ((p.kinds[kind] & square) != {}) { checkmate kind; }
+        kind = kind + 1;
+    }
+    checkmate NOBODY;
+}
+
+play has_moves(queen<Position> p) -> king {
+    board movers = p.colors[p.turn];
+    perpetual (movers != {}) {
+        board from = {first(movers)};
+        movers = movers & ~from;
+        check (legal_targets(p, from, kind_on(p, from)) != {}) { checkmate true; }
+    }
+    checkmate false;
+}
+
+play same_position(queen<Position> a, queen<Position> b) -> king {
+    check (a.turn != b.turn || a.castling != b.castling || a.passant != b.passant) { checkmate false; }
+    check (a.colors[0] != b.colors[0] || a.colors[1] != b.colors[1]) { checkmate false; }
+    black pawn kind = PAWN;
+    perpetual (kind <= KING) {
+        check (a.kinds[kind] != b.kinds[kind]) { checkmate false; }
+        kind = kind + 1;
+    }
+    checkmate true;
+}
+
+// Is the game over, and why?
+play find_result() -> black pawn {
+    queen<Position> p = &game[played_count];
+    check (!has_moves(p)) {
+        check (in_check(p)) { checkmate MATE; }
+        checkmate STALEMATE;
+    }
+    // Nobody can win with a king, and at most one knight or bishop.
+    check ((p.kinds[PAWN] | p.kinds[ROOK] | p.kinds[QUEEN]) == {} && count(p.colors[0] | p.colors[1]) <= 3) {
+        checkmate TOO_FEW;
+    }
+    // Back to the last move that can't be undone: 50 moves of each side, or the same position three times.
+    white rook times = 1;
+    white rook at = played_count;
+    perpetual (at > 0 && !played[at].captures && played[at].kind != PAWN) {
+        at = at - 1;
+        check (same_position(p, &game[at])) { times = times + 1; }
+    }
+    check (times >= 3) { checkmate THREE_TIMES; }
+    check (played_count - at >= 100) { checkmate FIFTY; }
+    checkmate GOING_ON;
+}
+
+play forget_choice() { chosen = {}; can_reach = {}; promotes_on = {}; }
+
+play new_game() {
+    load(&game[0], START);
+    played_count = 0;
+    result = GOING_ON;
+    forget_choice();
+}
+
+play take_back() {
+    forget_choice();
+    check (played_count == 0) { checkmate; }
+    played_count = played_count - 1;
+    result = find_result();
+}
+
+play play_move(board to, black pawn promotion) {
+    check (played_count == LONGEST_GAME) { checkmate; }
+    queen<Position> p = &game[played_count];
+    black pawn kind = kind_on(p, chosen);
+    king captures = (p.colors[1 - p.turn] & to) != {} || kind == PAWN && to == p.passant;
+    played_count = played_count + 1;
+    game[played_count] = *p;
+    make_move(&game[played_count], chosen, to, kind, promotion);
+    played[played_count] = Played {
+        kind: kind, from: first(chosen), to: first(to), promotion: promotion, captures: captures,
+    };
+    forget_choice();
+    result = find_result();
+}
+
+// ---- Drawing ----
+
+// One of the three parts of a color: `covered` thirds of the new one, and the rest of what was there.
+play mix(black bishop paint, black bishop behind, black bishop covered, black bishop place) -> black bishop {
+    checkmate ((paint >> place & 0xff) * covered + (behind >> place & 0xff) * (3 - covered)) / 3 << place;
+}
+
+// Dots of a shape are covered by 0 to 3 thirds of the color.
+play draw_shape(queen<Picture> to, white rook x, white rook y, white rook number, black bishop paint) {
+    white rook line = 0;
+    perpetual (line < 40) {
+        queen<black bishop> dot = &to.dots[(y + line) * to.width + x];
+        black rook bits = SHAPES[number * 80 + line * 2];
+        white rook i = 0;
+        perpetual (i < 40) {
+            check (i == 32) { bits = SHAPES[number * 80 + line * 2 + 1]; }
+            black bishop covered = underpromote bits & 3 to black bishop;
+            check (covered == 3) { dot[i] = paint; }
+            else check (covered != 0) {
+                black bishop behind = dot[i];
+                dot[i] = mix(paint, behind, covered, 16) | mix(paint, behind, covered, 8)
+                    | mix(paint, behind, covered, 0);
+            }
+            bits = bits >> 2;
+            i = i + 1;
+        }
+        line = line + 1;
+    }
+}
+
+play draw_piece(queen<Picture> to, white rook x, white rook y, black pawn kind, black pawn side) {
+    white rook number = promote kind - PAWN to white rook * 2;
+    check (side == WHITE) {
+        draw_shape(to, x, y, number, 0xfffdf4);
+        draw_shape(to, x, y, number + 1, 0x20241f);
+        checkmate;
+    }
+    draw_shape(to, x, y, number, 0x20241f);
+    draw_shape(to, x, y, number + 1, 0x8b9086);
+}
+
+play field_x(white rook square) -> white rook { checkmate BOARD_LEFT + square % 8 * FIELD; }
+play field_y(white rook square) -> white rook { checkmate BOARD_TOP + (7 - square / 8) * FIELD; }
+
+// An empty square. The ones in `gold` are special.
+play draw_field(queen<Picture> to, white rook square, board gold) {
+    black bishop paint = FIELD_LIGHT;
+    check ((square % 8 + square / 8) % 2 == 0) { paint = FIELD_DARK; }
+    check (underpromote square to black pawn in gold) { paint = 0xe3c65a; }
+    fill_box(to, field_x(square), field_y(square), FIELD, FIELD, paint);
+}
+
+// Letters and numbers at the edge of the board.
+play draw_edge(queen<Picture> to) {
+    white rook i = 0;
+    perpetual (i < 8) {
+        black pawn step = underpromote i to black pawn;
+        draw_letter(to, 8, field_y(i * 8) + 16, '1' + step, GRAY_INK, 1);
+        draw_letter(to, field_x(i) + 20, BOARD_TOP + 8 * FIELD + 4, 'a' + step, GRAY_INK, 1);
+        i = i + 1;
+    }
+}
+
+// The square at this place, or -1.
+play field_at(white rook x, white rook y) -> white rook {
+    check (x < BOARD_LEFT || y < BOARD_TOP) { checkmate -1; }
+    white rook file = (x - BOARD_LEFT) / FIELD;
+    white rook down = (y - BOARD_TOP) / FIELD;
+    check (file > 7 || down > 7) { checkmate -1; }
+    checkmate (7 - down) * 8 + file;
+}
+
+// A move as in Ng1-f3, e4xd5, e7-e8=Q or O-O.
+play draw_played(queen<Picture> to, white rook x, white rook y, white rook number) {
+    queen<Played> move_made = &played[number];
+    black pawn from = move_made.from;
+    black pawn target = move_made.to;
+    check (move_made.kind == KING && from % 8 == 4 && (target % 8 == 6 || target % 8 == 2)) {
+        check (target % 8 == 6) { draw_text(to, x, y, "O-O", INK); } else { draw_text(to, x, y, "O-O-O", INK); }
+        checkmate;
+    }
+    black pawn[10] text = [0; 10];
+    white rook i = 0;
+    check (move_made.kind != PAWN) { text[0] = " PNBRQK"[move_made.kind]; i = 1; }
+    text[i] = 'a' + from % 8;
+    text[i + 1] = '1' + from / 8;
+    text[i + 2] = '-';
+    check (move_made.captures) { text[i + 2] = 'x'; }
+    text[i + 3] = 'a' + target % 8;
+    text[i + 4] = '1' + target / 8;
+    check (move_made.promotion != 0) { text[i + 5] = '='; text[i + 6] = " PNBRQK"[move_made.promotion]; }
+    draw_text(to, x, y, &text[0], INK);
+}
+
+play state_text(queen<Position> p) -> queen<black pawn> {
+    check (result == MATE) {
+        check (p.turn == WHITE) { checkmate "Checkmate, Black wins"; }
+        checkmate "Checkmate, White wins";
+    }
+    check (result == STALEMATE) { checkmate "Draw by stalemate"; }
+    check (result == FIFTY) { checkmate "Draw after 50 moves"; }
+    check (result == THREE_TIMES) { checkmate "Draw by repetition"; }
+    check (result == TOO_FEW) { checkmate "Draw, nobody can win"; }
+    check (promotes_on != {}) { checkmate "Choose a piece"; }
+    check (in_check(p)) {
+        check (p.turn == WHITE) { checkmate "White is in check"; }
+        checkmate "Black is in check";
+    }
+    check (p.turn == WHITE) { checkmate "White to move"; }
+    checkmate "Black to move";
+}
+
+play draw_chess(queen<Picture> to) {
+    fill_box(to, 0, 0, to.width, to.height, PAPER);
+    draw_edge(to);
+    queen<Position> p = &game[played_count];
+    board gold = chosen;
+    check (chosen == {} && played_count > 0) { gold = {played[played_count].from, played[played_count].to}; }
+    board threatened = {};
+    check (in_check(p)) { threatened = p.kinds[KING] & p.colors[p.turn]; }
+    white rook square = 0;
+    perpetual (square < 64) {
+        black pawn small = underpromote square to black pawn;
+        white rook x = field_x(square);
+        white rook y = field_y(square);
+        draw_field(to, square, gold);
+        check (small in threatened) { fill_box(to, x, y, FIELD, FIELD, 0xd9705f); }
+        black pawn kind = kind_on(p, {small});
+        check (kind != NOBODY) {
+            black pawn side = WHITE;
+            check (small in p.colors[BLACK]) { side = BLACK; }
+            draw_piece(to, x + 4, y + 4, kind, side);
+        }
+        check (small in can_reach) {
+            check (kind == NOBODY) { fill_box(to, x + 19, y + 19, 10, 10, MOVE_PAINT); }
+            else {
+                draw_frame(to, x, y, FIELD, FIELD, MOVE_PAINT);
+                draw_frame(to, x + 1, y + 1, FIELD - 2, FIELD - 2, MOVE_PAINT);
+                draw_frame(to, x + 2, y + 2, FIELD - 4, FIELD - 4, MOVE_PAINT);
+            }
+        }
+        square = square + 1;
+    }
+    draw_text(to, SIDE, 14, state_text(p), GOLD_PAINT);
+    check (promotes_on != {}) {
+        black pawn kind = KNIGHT;
+        perpetual (kind <= QUEEN) {
+            white rook x = SIDE + promote kind - KNIGHT to white rook * 46;
+            fill_box(to, x, 40, 44, 44, SHADE);
+            draw_piece(to, x + 2, 42, kind, p.turn);
+            kind = kind + 1;
+        }
+    }
+    // The last moves, White's and Black's on one line.
+    white rook line = larger((played_count + 1) / 2 - 14, 0);
+    white rook y = 96;
+    perpetual (line * 2 < played_count) {
+        draw_number(to, SIDE, y, underpromote line + 1 to black rook, GRAY_INK);
+        draw_played(to, SIDE + 32, y, line * 2 + 1);
+        check (line * 2 + 2 <= played_count) { draw_played(to, SIDE + 108, y, line * 2 + 2); }
+        line = line + 1;
+        y = y + 17;
+    }
+    draw_button(to, SIDE, 372, 88, "New game");
+    draw_button(to, SIDE + 96, 372, 88, "Take back");
+}
+
+// ---- Clicks ----
+
+play click_chess(white rook x, white rook y) {
+    queen<Position> p = &game[played_count];
+    check (hits(x, y, SIDE, 372, 88)) { new_game(); checkmate; }
+    check (hits(x, y, SIDE + 96, 372, 88)) { take_back(); checkmate; }
+    check (promotes_on != {} && y >= 40 && y < 84 && x >= SIDE && x < SIDE + 4 * 46) {
+        play_move(promotes_on, KNIGHT + underpromote (x - SIDE) / 46 to black pawn);
+        checkmate;
+    }
+    white rook square = field_at(x, y);
+    check (square < 0 || result != GOING_ON) { checkmate; }
+    board here = {underpromote square to black pawn};
+    promotes_on = {};
+    check ((here & can_reach) != {}) {
+        check (kind_on(p, chosen) == PAWN && (here & LAST_RANKS) != {}) { promotes_on = here; checkmate; }
+        play_move(here, 0);
+        checkmate;
+    }
+    king again = here == chosen;
+    forget_choice();
+    check (!again && (here & p.colors[p.turn]) != {}) {
+        chosen = here;
+        can_reach = legal_targets(p, here, kind_on(p, here));
+    }
+}

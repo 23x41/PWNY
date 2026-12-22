@@ -50,7 +50,7 @@ No running copy can host its own host, so every stack uses its own copies and it
 13. Write the devices in `.aa` from the shared contract. **Done.**
 14. Test: InvisOS reaches its login, PwnSlopSy reaches its shell, then both together. **Done**, all three.
 
-The code is in the CATG64 project, on its branch `hypervisor`: `lib/svm.*`, `lib/hv*.aa` and `tests/hvtest.py`.
+The code is in the CATG64 project: `lib/svm.*`, `lib/hv*.aa` and `tests/hvtest.py`.
 
 ## Phase 3: InvisOS as host
 15. Define a "run VM" device in `docs/ISA.md`: create a guest, map its memory, run it, report the exit. **Done.**
@@ -59,7 +59,7 @@ The code is in the CATG64 project, on its branch `hypervisor`: `lib/svm.*`, `lib
 18. Measure exits per second. If it's too slow, move only the timer and interrupt controller into `invis-box`. **Done.** It is fast enough, so nothing moved.
 19. Test: CATG64 reaches `catg>`, PwnSlopSy reaches its shell, then both together. **Done**, all three, in its `scripts/systems_test.py`.
 
-The code is in the InvisOS project, on its branch `hypervisor`: `crates/invis-box/src/guest.rs`, `modules/vessel.veil`, and `possess` with its three libraries.
+The code is in the InvisOS project: `crates/invis-box/src/guest.rs`, `modules/vessel.veil`, and `possess` with its three libraries.
 
 The Rust part conflicts with InvisOS's goal that all code be invisible, so it's temporary, like the rest of the Rust there.
 

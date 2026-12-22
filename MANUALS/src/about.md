@@ -39,10 +39,16 @@ Please report it at `https://github.com/23x41/PWNY/issues`. The page number and 
 | 15 | December 2026 | Virtual PCs reach each other and the network outside ({ref:pwnslopsy}) |
 | 16 | December 2026 | CATG64 is online in PwnSlopSy, and downloads web pages ({ref:pwnslopsy}) |
 | 17 | December 2026 | InvisOS is online too, at the same time ({ref:pwnslopsy}) |
-| 18 | December 2026 | InvisOS runs CATG64 and PwnSlopSy ({ref:pwnslopsy}) |
-| 19 | December 2026 | InvisOS as a host is tested with both ({ref:pwnslopsy}) |
-| 20 | December 2026 | One command starts nine systems at once ({ref:pwnslopsy}) |
-| 21 | December 2026 | The nine systems are in one network ({ref:pwnslopsy}) |
+| 18 | December 2026 | PwnSlopSy starts in VirtualBox ({ref:pwnslopsy}) |
+| 19 | December 2026 | PwnSlopSy draws the background of a desktop ({ref:pwnslopsy}) |
+| 20 | December 2026 | The desktop has windows, a taskbar and a pointer ({ref:pwnslopsy}) |
+| 21 | December 2026 | The shell runs in a window of the desktop ({ref:pwnslopsy}) |
+| 22 | December 2026 | PwnSlopSy starts with its desktop, and has a chess game for two players ({ref:pwnslopsy}) |
+| 23 | December 2026 | Virtual PCs have windows on the desktop ({ref:pwnslopsy}) |
+| 24 | December 2026 | InvisOS runs CATG64 and PwnSlopSy ({ref:pwnslopsy}) |
+| 25 | December 2026 | InvisOS as a host is tested with both ({ref:pwnslopsy}) |
+| 26 | December 2026 | One command starts nine systems at once ({ref:pwnslopsy}) |
+| 27 | December 2026 | The nine systems are in one network ({ref:pwnslopsy}) |
 
 ## Type and tools
 

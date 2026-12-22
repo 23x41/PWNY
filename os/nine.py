@@ -303,6 +303,10 @@ class Stack:
         self.show(0)
         return count
 
+    def leave_to_person(self):
+        """All have started, and somebody can use the window now."""
+        self.show(0)
+
     def round(self):
         """Asks all three, and says how many seconds each took."""
         took = {}
@@ -320,11 +324,17 @@ class A(Stack):
 
     def begin(self):
         self.hear(self.host, "pwny> ")
+        # On its desktop, keys go to the window in front, which may be a guest's.
+        self.ask(self.host, "text", "text\npwny> ")
         for place, who in enumerate(self.guests, 1):
             self.show(0)
             self.ask(self.host, f"start {who}", "start")
             self.shown = place
             self.greet(who)
+
+    def leave_to_person(self):
+        super().leave_to_person()
+        self.ask(self.host, "desktop", "desktop\npwny> ")
 
 
 class B(Stack):
@@ -403,7 +413,7 @@ def main():
             stack.begin()
             tell(stack, f"{stack.host} runs {' and '.join(stack.guests)}")
             if given.test is None:
-                stack.show(0)
+                stack.leave_to_person()
                 stack.process.wait()
                 return True
             stack.find_addresses()

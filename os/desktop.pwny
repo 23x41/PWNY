@@ -1,0 +1,435 @@
+// The desktop: windows, a taskbar and a pointer. It is put together in memory, and only the parts that
+// changed are copied to the card, so nothing flickers.
+//
+// Each window has a picture of its own for what is inside. What that shows is up to `apps.pwny`.
+import "paint.pwny";
+import "keyboard.pwny";
+import "apps.pwny";
+
+book white rook SCREEN_WIDTH = 1024;
+book white rook SCREEN_HEIGHT = 768;
+book black rook SCREEN_PAGES = 2;                // big ones: 3 MiB
+
+book black bishop DARK_SQUARE = 0x1d3b2a;
+book black bishop LIGHT_SQUARE = 0x21432f;
+book black bishop TITLE = 0x2f5c41;
+book black bishop WHITE_PAINT = 0xffffff;
+book black bishop INK = 0x23291f;                // text on PAPER
+book black bishop PAPER = 0xf6f3e7;
+book black bishop SHADE = 0xe2dcc6;              // buttons, and what isn't important
+book black bishop GRAY_INK = 0x77786a;
+book black bishop GOLD_PAINT = 0x8a6a10;         // the window in front
+book black bishop BACK_PAINT = 0x5d6158;         // the others
+book black bishop BAR_PAINT = 0x12231a;
+book black bishop BAR_BUTTON = 0x274a36;
+book black bishop GOLD_LINE = 0xe0b530;
+book black bishop MOVE_PAINT = 0x3f8f5a;         // green, for what matters
+book black bishop LIGHT_PAINT = 0xf3e3ae;         // text on GOLD_PAINT
+book black bishop RED_PAINT = 0xb03a2e;
+
+king desktop_on = false;
+Picture screen = Picture {
+    dots: underpromote 0 to queen<black bishop>, width: 0, height: 0,
+    clip: Area { left: 0, top: 0, right: 0, bottom: 0 },
+};
+
+// ---- What changed ----
+
+book white rook CHANGES = 16;
+Area[16] changes = [Area { left: 0, top: 0, right: 0, bottom: 0 }; 16];
+white rook change_count = 0;
+
+// Remembers that this part of the screen has to be drawn again.
+play changed(white rook x, white rook y, white rook width, white rook height) {
+    Area area = Area { left: x, top: y, right: x + width, bottom: y + height };
+    Area whole = Area { left: 0, top: 0, right: SCREEN_WIDTH, bottom: SCREEN_HEIGHT };
+    cut(&area, &whole);
+    check (is_empty(&area)) { checkmate; }
+    white rook i = 0;
+    perpetual (i < change_count) {
+        check (touches(&changes[i], &area)) { join(&changes[i], &area); checkmate; }
+        i = i + 1;
+    }
+    check (change_count == CHANGES) { join(&changes[0], &area); checkmate; }
+    changes[change_count] = area;
+    change_count = change_count + 1;
+}
+
+play all_changed() {
+    change_count = 0;
+    changed(0, 0, SCREEN_WIDTH, SCREEN_HEIGHT);
+}
+
+// ---- Windows ----
+
+book white rook TITLE_HEIGHT = 26;
+book white rook SHADOW_SIZE = 6;
+book white rook BAR_HEIGHT = 34;
+book white rook BAR_TOP = 734;                   // SCREEN_HEIGHT - BAR_HEIGHT
+
+piece Window {
+    king open;
+    white rook x;                                // of its frame's corner
+    white rook y;
+    black rook next;                             // the tick when its program wants to look at it again
+    Picture picture;                             // what is inside
+}
+Window[9] windows = [Window {
+    open: false, x: 0, y: 0, next: 0,
+    picture: Picture {
+        dots: underpromote 0 to queen<black bishop>, width: 0, height: 0,
+        clip: Area { left: 0, top: 0, right: 0, bottom: 0 },
+    },
+}; 9];
+
+// The open ones by number, from back to front.
+white rook[9] order = [0; 9];
+white rook open_count = 0;
+
+play in_front(white rook number) -> king { checkmate open_count > 0 && order[open_count - 1] == number; }
+
+play window_changed(white rook number) {
+    queen<Window> window = &windows[number];
+    check (!window.open) { checkmate; }
+    changed(window.x, window.y, window.picture.width + 2 + SHADOW_SIZE,
+        window.picture.height + TITLE_HEIGHT + 1 + SHADOW_SIZE);
+}
+
+// Only a part of what is inside.
+play part_changed(white rook number, white rook x, white rook y, white rook width, white rook height) {
+    queen<Window> window = &windows[number];
+    check (!window.open) { checkmate; }
+    changed(window.x + 1 + x, window.y + TITLE_HEIGHT + y, width, height);
+}
+
+play bar_changed() { changed(0, BAR_TOP, SCREEN_WIDTH, BAR_HEIGHT); }
+
+play take_from_order(white rook number) {
+    white rook i = 0;
+    white rook kept = 0;
+    perpetual (i < open_count) {
+        check (order[i] != number) { order[kept] = order[i]; kept = kept + 1; }
+        i = i + 1;
+    }
+    open_count = kept;
+}
+
+play bring_to_front(white rook number) {
+    check (in_front(number)) { checkmate; }
+    // The title of the one that was in front gets another color.
+    check (open_count > 0) { window_changed(order[open_count - 1]); }
+    take_from_order(number);
+    order[open_count] = number;
+    open_count = open_count + 1;
+    window_changed(number);
+    bar_changed();
+}
+
+// Opens a window, or brings it to the front.
+play open_window(white rook number) {
+    queen<Window> window = &windows[number];
+    check (!window.open) {
+        check (underpromote window.picture.dots to black rook == 0) {
+            // Its memory is kept when it is closed, since it will be the same size again.
+            white rook width = app_width(number);
+            white rook height = app_height(number);
+            black rook memory = take_row(underpromote (width * height * 4 + 4095) / 4096 to black rook);
+            check (memory == 0) { print("not enough memory for a window\n"); checkmate; }
+            set_picture(&window.picture, memory, width, height);
+            window.x = app_x(number);
+            window.y = app_y(number);
+        }
+        window.open = true;
+        window.next = 0;
+        open_app(number);
+    }
+    bring_to_front(number);
+}
+
+play close_window(white rook number) {
+    check (!windows[number].open) { checkmate; }
+    window_changed(number);
+    windows[number].open = false;
+    take_from_order(number);
+    check (open_count > 0) { window_changed(order[open_count - 1]); }
+    bar_changed();
+}
+
+play draw_window(white rook number) {
+    queen<Window> window = &windows[number];
+    white rook width = window.picture.width + 2;
+    white rook height = window.picture.height + TITLE_HEIGHT + 1;
+    Area all = Area {
+        left: window.x, top: window.y,
+        right: window.x + width + SHADOW_SIZE, bottom: window.y + height + SHADOW_SIZE,
+    };
+    check (!touches(&all, &screen.clip)) { checkmate; }
+    darken_box(&screen, window.x + width, window.y + SHADOW_SIZE, SHADOW_SIZE, height);
+    darken_box(&screen, window.x + SHADOW_SIZE, window.y + height, width - SHADOW_SIZE, SHADOW_SIZE);
+    black bishop paint = BACK_PAINT;
+    check (in_front(number)) { paint = GOLD_PAINT; }
+    fill_box(&screen, window.x, window.y, width, TITLE_HEIGHT, paint);
+    draw_frame(&screen, window.x, window.y, width, height, paint);
+    draw_text(&screen, window.x + 10, window.y + 5, app_name(number), WHITE_PAINT);
+    check (number == caught) {
+        draw_text(&screen, window.x + 26 + length_of(app_name(number)) * LETTER_WIDTH, window.y + 5,
+            "Alt+F1 brings the mouse back", LIGHT_PAINT);
+    }
+    draw_text(&screen, window.x + width - 18, window.y + 4, "x", WHITE_PAINT);
+    draw_picture(&screen, window.x + 1, window.y + TITLE_HEIGHT, &window.picture);
+}
+
+// ---- The taskbar ----
+
+black rook next_clock = 0;
+white rook bar_minute = -1;                      // what the clock shows
+black pawn[6] bar_clock = [0; 6];
+
+play button_width(white rook number) -> white rook {
+    checkmate length_of(app_name(number)) * LETTER_WIDTH + 24;
+}
+
+play update_clock() {
+    white rook minute = promote clock(2) to white rook;
+    check (minute == bar_minute) { checkmate; }
+    bar_minute = minute;
+    black pawn hours = clock(4);
+    bar_clock[0] = '0' + hours / 10;
+    bar_clock[1] = '0' + hours % 10;
+    bar_clock[2] = ':';
+    bar_clock[3] = '0' + underpromote minute / 10 to black pawn;
+    bar_clock[4] = '0' + underpromote minute % 10 to black pawn;
+    bar_changed();
+}
+
+play draw_bar() {
+    check (screen.clip.bottom <= BAR_TOP) { checkmate; }
+    fill_box(&screen, 0, BAR_TOP, SCREEN_WIDTH, BAR_HEIGHT, BAR_PAINT);
+    white rook x = 6;
+    white rook number = 0;
+    perpetual (number < APPS) {
+        check (!has_app(number)) { number = number + 1; tempo; }
+        white rook width = button_width(number);
+        check (in_front(number)) { fill_box(&screen, x, BAR_TOP + 4, width, 26, BAR_BUTTON); }
+        check (windows[number].open) { fill_box(&screen, x, BAR_TOP + 30, width, 2, GOLD_LINE); }
+        draw_text(&screen, x + 12, BAR_TOP + 9, app_name(number), WHITE_PAINT);
+        x = x + width + 4;
+        number = number + 1;
+    }
+    draw_text(&screen, SCREEN_WIDTH - 116, BAR_TOP + 9, "Text", GOLD_LINE);
+    draw_text(&screen, SCREEN_WIDTH - 54, BAR_TOP + 9, &bar_clock[0], WHITE_PAINT);
+}
+
+play click_bar(white rook at) {
+    white rook x = 6;
+    white rook number = 0;
+    perpetual (number < APPS) {
+        check (!has_app(number)) { number = number + 1; tempo; }
+        white rook width = button_width(number);
+        check (at >= x && at < x + width) { open_window(number); checkmate; }
+        x = x + width + 4;
+        number = number + 1;
+    }
+    check (at >= SCREEN_WIDTH - 128 && at < SCREEN_WIDTH - 72) { stop_desktop(); }
+}
+
+// ---- The pointer ----
+
+white rook pointer_x = 512;
+white rook pointer_y = 384;
+king button_down = false;
+white rook dragged = -1;                         // the window that is being moved
+white rook drag_x = 0;                           // where it is held
+white rook drag_y = 0;
+
+book white rook POINTER_WIDTH = 12;
+book white rook POINTER_HEIGHT = 19;
+// A bit for each dot, the left one lowest: first the whole arrow, then only what is white.
+book black knight[19] ARROW = [
+    0x001, 0x003, 0x007, 0x00f, 0x01f, 0x03f, 0x07f, 0x0ff, 0x1ff, 0x3ff, 0x7ff, 0xfff,
+    0x07f, 0x0f7, 0x0f3, 0x1e1, 0x1e0, 0x3c0, 0x180,
+];
+book black knight[19] ARROW_INSIDE = [
+    0x000, 0x000, 0x002, 0x006, 0x00e, 0x01e, 0x03e, 0x07e, 0x0fe, 0x1fe, 0x3fe, 0x03e,
+    0x036, 0x062, 0x060, 0x0c0, 0x0c0, 0x180, 0x000,
+];
+
+play draw_pointer() {
+    check (caught >= 0) { checkmate; }           // a guest has it, and draws its own
+    Area all = Area {
+        left: pointer_x, top: pointer_y,
+        right: pointer_x + POINTER_WIDTH, bottom: pointer_y + POINTER_HEIGHT,
+    };
+    check (!touches(&all, &screen.clip)) { checkmate; }
+    white rook y = 0;
+    perpetual (y < POINTER_HEIGHT) {
+        white rook x = 0;
+        perpetual (x < POINTER_WIDTH) {
+            black knight bit = 1 << underpromote x to black knight;
+            check (ARROW[y] & bit != 0) {
+                black bishop paint = 0;
+                check (ARROW_INSIDE[y] & bit != 0) { paint = WHITE_PAINT; }
+                fill_box(&screen, pointer_x + x, pointer_y + y, 1, 1, paint);
+            }
+            x = x + 1;
+        }
+        y = y + 1;
+    }
+}
+
+play pointer_changed() { changed(pointer_x, pointer_y, POINTER_WIDTH, POINTER_HEIGHT); }
+
+// The button went down here.
+play press() {
+    check (pointer_y >= BAR_TOP) { click_bar(pointer_x); checkmate; }
+    // The first window that is hit, from the front.
+    white rook i = open_count - 1;
+    perpetual (i >= 0) {
+        white rook number = order[i];
+        queen<Window> window = &windows[number];
+        white rook x = pointer_x - window.x;
+        white rook y = pointer_y - window.y;
+        white rook width = window.picture.width + 2;
+        i = i - 1;
+        check (x < 0 || y < 0 || x >= width || y > window.picture.height + TITLE_HEIGHT) { tempo; }
+        bring_to_front(number);
+        check (y >= TITLE_HEIGHT) { click_app(number, x - 1, y - TITLE_HEIGHT); checkmate; }
+        check (x >= width - 26) { close_window(number); checkmate; }
+        dragged = number;
+        drag_x = x;
+        drag_y = y;
+        checkmate;
+    }
+}
+
+play drag() {
+    queen<Window> window = &windows[dragged];
+    window_changed(dragged);
+    // Enough of the title stays where it can be reached.
+    window.x = larger(smaller(pointer_x - drag_x, SCREEN_WIDTH - 60), 60 - window.picture.width);
+    window.y = larger(smaller(pointer_y - drag_y, BAR_TOP - TITLE_HEIGHT), 0);
+    window_changed(dragged);
+}
+
+// One move of the mouse: buttons and signs, how far right, how far up.
+play follow_mouse(black bishop moved) {
+    white rook right = promote moved >> 8 & 0xff to white rook;
+    white rook up = promote moved >> 16 & 0xff to white rook;
+    check (moved & 0x10 != 0) { right = right - 256; }
+    check (moved & 0x20 != 0) { up = up - 256; }
+    check (right != 0 || up != 0) {
+        pointer_changed();
+        pointer_x = larger(smaller(pointer_x + right, SCREEN_WIDTH - 1), 0);
+        pointer_y = larger(smaller(pointer_y - up, SCREEN_HEIGHT - 1), 0);
+        pointer_changed();
+        check (dragged >= 0) { drag(); }
+    }
+    king down = moved & 1 != 0;
+    check (down && !button_down) { press(); }
+    check (!down) { dragged = -1; }
+    button_down = down;
+}
+
+// ---- Putting it together ----
+
+play draw_background() {
+    white rook size = 64;
+    white rook y = screen.clip.top / size;
+    perpetual (y * size < screen.clip.bottom) {
+        white rook x = screen.clip.left / size;
+        perpetual (x * size < screen.clip.right) {
+            black bishop paint = LIGHT_SQUARE;
+            check ((x + y) % 2 == 1) { paint = DARK_SQUARE; }
+            fill_box(&screen, x * size, y * size, size, size, paint);
+            x = x + 1;
+        }
+        y = y + 1;
+    }
+    draw_large_text(&screen, (SCREEN_WIDTH - 9 * 64) / 2, 300, "PwnSlopSy", TITLE, 8);
+}
+
+// Draws what changed, and copies it to the card.
+play update_screen() {
+    white rook i = 0;
+    perpetual (i < change_count) {
+        Area area = changes[i];
+        screen.clip = area;
+        draw_background();
+        white rook k = 0;
+        perpetual (k < open_count) { draw_window(order[k]); k = k + 1; }
+        draw_bar();
+        draw_pointer();
+        white rook y = area.top;
+        perpetual (y < area.bottom) {
+            white rook at = y * SCREEN_WIDTH + area.left;
+            asm("rep movsd", rdi: pixels + underpromote at * 4 to black rook, rsi: &screen.dots[at],
+                rcx: area.right - area.left);
+            y = y + 1;
+        }
+        i = i + 1;
+    }
+    change_count = 0;
+}
+
+// ---- On and off ----
+
+// Gives the real screen to the desktop.
+play show_desktop() {
+    turn_card_on(underpromote SCREEN_WIDTH to black rook, underpromote SCREEN_HEIGHT to black rook, 32);
+    all_changed();
+    update_screen();
+}
+
+play start_desktop() {
+    check (desktop_on) { checkmate; }
+    check (pixels == 0) { print("there is no graphics card that I know\n"); checkmate; }
+    check (!has_letters()) { print("the graphics card has no letters\n"); checkmate; }
+    check (underpromote screen.dots to black rook == 0) {
+        black rook memory = take_big_pages(SCREEN_PAGES);
+        check (memory == 0) { print("not enough memory for the desktop\n"); checkmate; }
+        set_picture(&screen, memory, SCREEN_WIDTH, SCREEN_HEIGHT);
+    }
+    // What the mouse did before doesn't count.
+    perpetual (move_waits(0)) { take_move(0); }
+    check (open_count == 0) { open_window(HELP); open_window(TERMINAL); }
+    desktop_on = true;
+    hide_own_screen();
+    check (focus == 0) { show_desktop(); }
+}
+
+play stop_desktop() {
+    check (!desktop_on) { print("this is the text screen already\n"); checkmate; }
+    desktop_on = false;
+    let_mouse_go();
+    check (focus == 0) { leave_graphics(); show_own_screen(); }
+}
+
+// The shell reads the keyboard itself, in its window or on the text screen.
+play shell_has_keys() -> king { checkmate !desktop_on || in_front(TERMINAL); }
+
+// Called again and again while the system waits for something.
+play run_desktop() {
+    check (!desktop_on || focus != 0) { checkmate; }
+    // A click can end the desktop.
+    perpetual (desktop_on && move_waits(0)) {
+        black bishop moved = take_move(0);
+        check (caught < 0) { follow_mouse(moved); tempo; }
+        // The click that caught the mouse was ours, until its button comes up.
+        check (button_down) { button_down = moved & 1 != 0; tempo; }
+        add_move(caught - GUEST_1 + 1, moved);
+    }
+    check (!desktop_on) { checkmate; }
+    pass_keys();
+    // Keys are for the window in front.
+    perpetual (!shell_has_keys() && key_waits(0)) {
+        black pawn letter = letter_of(take_key(0));
+        check (letter != 0 && open_count > 0) { key_app(order[open_count - 1], letter); }
+    }
+    check (ticks >= next_clock) { next_clock = ticks + TICKS_PER_SECOND; update_clock(); }
+    white rook i = 0;
+    perpetual (i < APPS) {
+        check (windows[i].open && ticks >= windows[i].next) { update_app(i); }
+        i = i + 1;
+    }
+    update_screen();
+}

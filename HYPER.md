@@ -1,6 +1,6 @@
 # Hypervisor plan: three hosts, nine systems
 
-**Status:** PwnSlopSy runs CATG64 and InvisOS at the same time (`os/`, see `docs/hypervisor.md`), CATG64 runs InvisOS and PwnSlopSy, and InvisOS runs CATG64 and PwnSlopSy (its branch `hypervisor`). `os/nine.py` starts all nine. PLANHYPER.md says which step is next. It builds on chapter 25 of the manual (`MANUALS/src/pwnslopsy.md`).
+**Status:** PwnSlopSy runs CATG64 and InvisOS at the same time (`os/`, see `docs/hypervisor.md`), CATG64 runs InvisOS and PwnSlopSy, and InvisOS runs CATG64 and PwnSlopSy. `os/nine.py` starts all nine, in one network. PLANHYPER.md says which step is next. It builds on chapter 25 of the manual (`MANUALS/src/pwnslopsy.md`).
 
 **Goal:** three separate stacks under Linux/KVM, each one a host with two guests. No running copy hosts its own host.
 - PwnSlopSy runs CATG64 and InvisOS
