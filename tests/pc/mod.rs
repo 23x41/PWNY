@@ -61,6 +61,15 @@ pub struct Pc {
 impl Pc {
     /// `more` are further options for QEMU, such as `REAL` and disks.
     pub fn start(image: &Path, more: &[&str]) -> Pc {
+        Pc::start_with(image, more, true)
+    }
+
+    /// Without a serial port, which many PCs don't have. Then only the screen says anything.
+    pub fn start_without_serial(image: &Path, more: &[&str]) -> Pc {
+        Pc::start_with(image, more, false)
+    }
+
+    fn start_with(image: &Path, more: &[&str], has_serial: bool) -> Pc {
         let dir = image.parent().unwrap();
         // The path of a socket has to be short, so name it from its own folder.
         for name in ["serial", "monitor"] {
@@ -70,7 +79,8 @@ impl Pc {
             .current_dir(dir)
             .args(["-display", "none", "-no-reboot", "-drive"])
             .arg(format!("format=raw,index=0,file={}", image.display()))
-            .args(["-serial", "unix:serial,server,nowait", "-monitor", "unix:monitor,server,nowait"])
+            .args(["-serial", if has_serial { "unix:serial,server,nowait" } else { "none" }])
+            .args(["-monitor", "unix:monitor,server,nowait"])
             .args(more)
             .stdin(Stdio::null())
             .spawn()
@@ -87,7 +97,8 @@ impl Pc {
                 }
             }
         };
-        let (serial, monitor) = (connect("serial"), connect("monitor"));
+        let serial = if has_serial { connect("serial") } else { UnixStream::pair().unwrap().0 };
+        let monitor = connect("monitor");
         serial.set_read_timeout(Some(Duration::from_millis(20))).unwrap();
         monitor.set_read_timeout(Some(Duration::from_secs(5))).unwrap();
         let mut pc = Pc { child, serial, monitor, pictures: dir.join("picture.ppm"), got: String::new(), seen: 0, pointer: None };

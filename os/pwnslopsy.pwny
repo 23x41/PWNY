@@ -14,6 +14,6 @@ opening {
     start_network();
     print("Type `help` for the commands.\n");
     // With a graphics card and enough memory, the desktop is there from the start.
-    check (pixels != 0 && free_count * PAGE >= 0x1800000) { start_desktop(); }
+    check (pixels != 0 && has_letters() && free_count * PAGE >= 0x1800000) { start_desktop(); }
     shell();
 }

@@ -24,6 +24,7 @@ You can type in the window or in the terminal. Everything it prints appears in b
 | `paint.pwny` | drawing: rectangles, letters, and pictures into other pictures |
 | `desktop.pwny` | the desktop: windows, taskbar, pointer |
 | `apps.pwny` | what is inside each window |
+| `guest_window.pwny` | virtual PCs in windows, and the list of them |
 | `chess.pwny` | the chess game, and drawing pieces and boards |
 | `rules.pwny` | the rules of chess, and `perft` to check them |
 | `pieces.pwny` | what the pieces look like, written by `pieces.py` |
@@ -110,7 +111,8 @@ command `desktop` starts it too.
 - `apps.pwny` knows by a window's number what it is called, how large it is, what it shows and what a click does.
   `update_app` is called when a window's `next` tick has come.
 - The mouse's moves wait in the line that `keyboard.pwny` has for the system, and `follow_mouse` takes them.
-- The letters are those of the text screen, saved before the first change to graphics.
+- The letters are those of the text screen, saved before the first change to graphics. In a virtual PC there are none, so
+  they come from the BIOS. Without any, there is no desktop.
 - `idle` calls `run_desktop`, as it does for the network and the guests. So it goes on while a command waits.
 - The text that the system prints goes to `own_screen` meanwhile, and `text` shows it again. The terminal is a
   window that compares `own_screen` with what it shows 50 times a second, and draws the letters that changed.
@@ -142,6 +144,13 @@ What a guest can expect is in [hypervisor.md](hypervisor.md). How it works here:
 - For graphics, `show_graphics` and `hide_graphics` move the guest's pixels between the real card and its own
   memory, by changing eight entries in its nested page tables.
 
+- On the desktop, `draw_guest` shows a guest in a window 25 times a second. A guest without the whole screen
+  draws into a picture in memory anyway, so this only has to be copied. If it is larger than 800 x 600, it is made
+  smaller by a whole number, and each dot is the middle of four if that number is 2.
+- `pass_keys` gives the keys' numbers to the guest whose window is in front. After a click into it, `caught` is its
+  window and the mouse's moves go to it, too. Alt+F1 sets `let_go`, again in the keyboard's interrupt.
+- A guest chooses the size and place of its picture itself, so `draw_guest_picture` checks that all of it is inside
+  the guest's 16 MiB.
 - A guest's network card is a page of 2 MiB that it writes to without being stopped. `run_card` looks at it each
   time the guest stops, sends what is in the ring, and does the reset if the guest asked for one.
 - `pass_frame` is the switch: it brings a frame to a guest, to PwnSlopSy itself, to the real card, or to all.

@@ -413,6 +413,7 @@ play capture_guest(queen<Vm> vm) {
     check (vm.picture != 0) { give_big_pages(vm.picture, PICTURE_PAGES); }
     vm.state = OFF;
     remove_guest(underpromote vm.number to white rook);
+    close_window(window_of(vm));
     check (focus == underpromote vm.number to white rook) { wanted_focus = 0; }
 }
 
@@ -513,7 +514,7 @@ play idle() {
         queen<Vm> vm = &vms[focus - 1];
         check (ticks - last_picture >= PICTURE && !has_graphics(vm)) { last_picture = ticks; show_guest(vm); }
         // What comes from the serial port is typed for the guest. Ctrl+] leads back to us.
-        perpetual (receive8(0x3fd) & 1 != 0) {
+        perpetual (serial_waits()) {
             black pawn letter = receive8(0x3f8);
             check (letter == 29) { wanted_focus = 0; draw; }
             black rook next = (vm.last_typed + 1) % 256;

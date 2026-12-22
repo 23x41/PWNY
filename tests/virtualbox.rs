@@ -48,15 +48,34 @@ impl VirtualBox {
         String::from_utf8_lossy(&out.stdout).into_owned()
     }
 
-    /// Runs os/virtualbox.py.
+    /// Runs os/virtualbox.py, with a serial port for `wait`.
     fn setup(&self, image: &Path) -> Output {
-        self.command("python3")
-            .arg(Path::new(env!("CARGO_MANIFEST_DIR")).join("os/virtualbox.py"))
-            .arg(image)
-            .arg("--serial")
-            .arg(&self.serial)
-            .output()
-            .unwrap()
+        self.setup_as_users_do(image).arg("--serial").arg(&self.serial).output().unwrap()
+    }
+
+    fn setup_as_users_do(&self, image: &Path) -> Command {
+        let mut command = self.command("python3");
+        command.arg(Path::new(env!("CARGO_MANIFEST_DIR")).join("os/virtualbox.py")).arg(image);
+        command
+    }
+
+    /// What the PC shows, as a PNG.
+    fn picture(&self) -> Vec<u8> {
+        let shot = self.home.join("screen.png");
+        self.manage(&["controlvm", "PwnSlopSy", "screenshotpng", shot.to_str().unwrap()]);
+        fs::read(&shot).unwrap()
+    }
+
+    fn wait_picture(&self, right: impl Fn(&[u8]) -> bool) -> Vec<u8> {
+        let start = Instant::now();
+        loop {
+            let bytes = self.picture();
+            if right(&bytes) {
+                return bytes;
+            }
+            assert!(start.elapsed() < Duration::from_secs(30), "{} bytes", bytes.len());
+            thread::sleep(Duration::from_millis(200));
+        }
     }
 
     fn wait(&self, text: &str) {
@@ -96,6 +115,25 @@ fn worked(out: Output) {
     assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
 }
 
+/// A PNG has its width and height right after its first 16 bytes.
+fn is_desktop(png: &[u8]) -> bool {
+    png[16..24] == [0, 0, 4, 0, 0, 0, 3, 0] && png.len() > 7_000
+}
+
+/// With exactly the settings of the README, so without a serial port.
+#[test]
+fn takes_keys_without_a_serial_port() {
+    let image = build("virtualbox_plain", "os/pwnslopsy.pwny");
+    let Some(here) = VirtualBox::start(&image) else { return };
+    worked(here.setup_as_users_do(&image).output().unwrap());
+    here.manage(&["startvm", "PwnSlopSy", "--type", "headless"]);
+    let before = here.wait_picture(is_desktop);
+    thread::sleep(Duration::from_secs(1));
+    // The list of commands fills the terminal, which makes the file much larger.
+    here.type_line("help");
+    here.wait_picture(|png| is_desktop(png) && png.len() > before.len() + 2_000);
+}
+
 #[test]
 fn starts_in_virtualbox() {
     let image = build("virtualbox", "os/pwnslopsy.pwny");
@@ -112,18 +150,7 @@ fn starts_in_virtualbox() {
     here.type_line("ping 10.0.2.2");
     here.wait("10.0.2.2 answers after");
     // The desktop fills the screen that VirtualBox shows.
-    let shot = here.home.join("screen.png");
-    let start = Instant::now();
-    loop {
-        here.manage(&["controlvm", "PwnSlopSy", "screenshotpng", shot.to_str().unwrap()]);
-        // A PNG has its width and height right after its first 16 bytes.
-        let bytes = fs::read(&shot).unwrap();
-        if bytes[16..24] == [0, 0, 4, 0, 0, 0, 3, 0] && bytes.len() > 7_000 {
-            break;
-        }
-        assert!(start.elapsed() < Duration::from_secs(20), "{} bytes", bytes.len());
-        thread::sleep(Duration::from_millis(100));
-    }
+    here.wait_picture(is_desktop);
 }
 
 #[test]

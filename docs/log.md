@@ -405,3 +405,24 @@ PwnSlopSy starts with the desktop.
 - `gateway` is a name now, for the button that pings it.
 - The desktop needs memory for each window, so a small PC starts with text. The tests for the text screen use a graphics
   card that PwnSlopSy doesn't know.
+
+## Desktop, step 6: virtual PCs in windows
+
+`start catg64` opens a window with its screen, next to InvisOS and everything else. `Guests` lists, starts and captures
+them.
+
+- Little was missing: a guest that doesn't have the screen already draws into memory. The window copies that.
+- Both systems use screens that are larger than a window should be. Half the size, with each dot the middle of four,
+  can still be read. Leaving out every other dot couldn't. That one loop is in assembly, because it touches a million
+  dots 25 times a second.
+- The mouse of a PS/2 port only says how far it moved. A guest's pointer can't follow ours, so the guest gets the mouse
+  completely after a click. Alt+F1 brings it back, since that key leads back from a guest already.
+- The click that catches the mouse is not passed on. At first the guest got the end of it, a button that came
+  up without having gone down.
+- PwnSlopSy in PwnSlopSy had a desktop without letters. It saved them from the card's memory, where a virtual card has
+  none. A real BIOS keeps the address of its letters at the place of interrupt 0x43, and now ours does, too.
+- In VirtualBox this part doesn't work, because the virtual PCs don't.
+- The test that downloads with CATG64 failed once while many others were running. No letter was wrong: on a busy PC, a
+  tenth of a second can pass within a line, and then it is printed in two parts. The test compares letters now.
+- The PC that `virtualbox.py` makes has no serial port, and there the desktop stood still. A missing port reads as `0xff`, so
+  the shell saw letters without end. All tests had a serial port, since they listen to it. Now two have none.

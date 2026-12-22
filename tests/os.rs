@@ -179,3 +179,12 @@ fn counts_chess_positions() {
         pc.wait_all(line);
     }
 }
+
+/// A port that isn't there answers with all bits on, which must not look like letters.
+#[test]
+fn works_without_a_serial_port() {
+    let mut pc = Pc::start_without_serial(&build("os_no_serial", OS), TEXT_ONLY);
+    pc.wait_screen("pwny>", 20);
+    pc.type_line("ping 10.0.2.2");
+    pc.wait_screen("10.0.2.2 answers after", 20);
+}

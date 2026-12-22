@@ -29,6 +29,17 @@ play save_letters() {
         letters[i] = underpromote get8(saved_text + (i / 16 * 32 + i % 16) * 4 + 2) to black pawn;
         i = i + 1;
     }
+    check (has_letters()) { checkmate; }
+    // The card of a virtual PC keeps none there. The BIOS has some, and says where at the place of interrupt
+    // 0x43: an offset and a segment.
+    copy(underpromote &letters[0] to black rook, get16(0x43 * 4 + 2) * 16 + get16(0x43 * 4), 4096);
+}
+
+play has_letters() -> king {
+    white rook i = 65 * 16;                      // the letter A
+    black pawn dots = 0;
+    perpetual (i < 66 * 16) { dots = dots | letters[i]; i = i + 1; }
+    checkmate dots != 0;
 }
 
 play pci_read(black rook device, black rook place) -> black rook {

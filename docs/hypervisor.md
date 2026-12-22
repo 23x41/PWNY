@@ -35,6 +35,9 @@ Interrupts of 16-bit mode lead to `0xf0000`, where each has a `vmmcall` and an `
 | `0x15` system | memory map (`0xe820`, `0xe801`, `0x88`), address line 20 |
 | `0x1a` | ticks since the start |
 
+The place of interrupt `0x43` holds the address of the 256 letters, 8 x 16 dots each, as in a real PC. PwnSlopSy has
+that, and needs it for its own desktop as a guest. Without it, PwnSlopSy stays with text.
+
 ## Devices
 
 | Ports | Device |
@@ -79,6 +82,8 @@ stops, so at least 1000 times a second while it runs, and at every port it uses.
 
 ## The screen
 - One guest, or the host, has the real screen, the keyboard and the mouse. Everyone else goes on running.
+- On PwnSlopSy's desktop, a guest can have a window instead. It gets keys while that is in front, and the mouse after a
+  click into it, until Alt+F1. The guest can't tell the difference.
 - Text is copied to the real screen 50 times a second.
 - Graphics are drawn directly: the guest's pixels are those of the real card. When it loses the screen, they
   are copied to a picture in memory, and it draws there. It doesn't notice.

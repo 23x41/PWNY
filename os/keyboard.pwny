@@ -24,6 +24,7 @@ white rook wanted_focus = 0;
 king shift = false;
 king control = false;
 king alt = false;
+king let_go = false;            // Alt+F1: the desktop takes the mouse back from a guest
 king extended = false;          // the last number was 0xe0: an arrow or another extra key
 
 play add_key(white rook who, black pawn key) {
@@ -48,6 +49,7 @@ play key_arrived(black pawn code) {
     check (code == 0xb8) { alt = false; }
     check (alt && code >= 0x3b && code <= 0x3d) {
         wanted_focus = promote code - 0x3b to white rook;
+        check (code == 0x3b) { let_go = true; }
         checkmate;
     }
     add_key(focus, code);
@@ -61,17 +63,20 @@ black bishop move = 0;                  // the one that is arriving
 black bishop move_bytes = 0;
 black bishop move_length = 3;           // 4 if the mouse has a wheel
 
+play add_move(white rook who, black bishop all) {
+    white rook next = (last_move[who] + 1) % 64;
+    check (next == first_move[who]) { checkmate; }
+    moves[who][last_move[who]] = all;
+    last_move[who] = next;
+}
+
 play mouse_arrived(black pawn value) {
     // The first byte always has this bit. Without it, we're in the middle of a move.
     check (move_bytes == 0 && value & 8 == 0) { checkmate; }
     move = move | promote value to black bishop << move_bytes * 8;
     move_bytes = move_bytes + 1;
     check (move_bytes < move_length) { checkmate; }
-    white rook next = (last_move[focus] + 1) % 64;
-    check (next != first_move[focus]) {
-        moves[focus][last_move[focus]] = move;
-        last_move[focus] = next;
-    }
+    add_move(focus, move);
     move = 0;
     move_bytes = 0;
 }

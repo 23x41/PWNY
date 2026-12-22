@@ -40,7 +40,7 @@ play next_letter() -> black pawn {
         first_ordered = (first_ordered + 1) % 256;
         checkmate letter;
     }
-    check (focus == 0 && receive8(0x3fd) & 1 != 0) {
+    check (focus == 0 && serial_waits()) {
         black pawn letter = receive8(0x3f8);
         check (letter == 13) { checkmate '\n'; }
         check (letter == 127) { checkmate BACKSPACE; }
@@ -163,6 +163,12 @@ play test_memory() {
     print("100 pages and 4 big ones taken and given back\n");
 }
 
+// Opens a guest's window, or gives it the whole screen if there is no desktop.
+play show_screen(queen<Vm> vm) {
+    check (desktop_on) { open_window(window_of(vm)); checkmate; }
+    wanted_focus = underpromote vm.number to white rook;
+}
+
 play do_command() {
     queen<black pawn> text = &line[0];
     check (length == 0) { checkmate; }
@@ -216,11 +222,11 @@ play do_command() {
     } else check (begins(text, "start ")) {
         check (start_program(&line[6])) { checkmate; }
         white rook number = start_guest(&line[6]);
-        check (number > 0) { wanted_focus = number; }
+        check (number > 0) { show_screen(&vms[number - 1]); }
     } else check (begins(text, "show ")) {
         queen<Vm> vm = guest_named(&line[5]);
         check (underpromote vm to black rook == 0) { print("it isn't running\n"); checkmate; }
-        wanted_focus = underpromote vm.number to white rook;
+        show_screen(vm);
     } else check (begins(text, "capture ")) {
         capture(&line[8]);
     } else check (begins(text, "ping ")) {

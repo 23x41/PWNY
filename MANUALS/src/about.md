@@ -44,6 +44,7 @@ Please report it at `https://github.com/23x41/PWNY/issues`. The page number and 
 | 20 | December 2026 | The desktop has windows, a taskbar and a pointer ({ref:pwnslopsy}) |
 | 21 | December 2026 | The shell runs in a window of the desktop ({ref:pwnslopsy}) |
 | 22 | December 2026 | PwnSlopSy starts with its desktop, and has a chess game for two players ({ref:pwnslopsy}) |
+| 23 | December 2026 | Virtual PCs have windows on the desktop ({ref:pwnslopsy}) |
 
 ## Type and tools
 

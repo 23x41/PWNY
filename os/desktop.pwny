@@ -24,6 +24,7 @@ book black bishop BAR_PAINT = 0x12231a;
 book black bishop BAR_BUTTON = 0x274a36;
 book black bishop GOLD_LINE = 0xe0b530;
 book black bishop MOVE_PAINT = 0x3f8f5a;         // green, for what matters
+book black bishop LIGHT_PAINT = 0xf3e3ae;         // text on GOLD_PAINT
 book black bishop RED_PAINT = 0xb03a2e;
 
 king desktop_on = false;
@@ -73,16 +74,16 @@ piece Window {
     black rook next;                             // the tick when its program wants to look at it again
     Picture picture;                             // what is inside
 }
-Window[8] windows = [Window {
+Window[9] windows = [Window {
     open: false, x: 0, y: 0, next: 0,
     picture: Picture {
         dots: underpromote 0 to queen<black bishop>, width: 0, height: 0,
         clip: Area { left: 0, top: 0, right: 0, bottom: 0 },
     },
-}; 8];
+}; 9];
 
 // The open ones by number, from back to front.
-white rook[8] order = [0; 8];
+white rook[9] order = [0; 9];
 white rook open_count = 0;
 
 play in_front(white rook number) -> king { checkmate open_count > 0 && order[open_count - 1] == number; }
@@ -170,6 +171,10 @@ play draw_window(white rook number) {
     fill_box(&screen, window.x, window.y, width, TITLE_HEIGHT, paint);
     draw_frame(&screen, window.x, window.y, width, height, paint);
     draw_text(&screen, window.x + 10, window.y + 5, app_name(number), WHITE_PAINT);
+    check (number == caught) {
+        draw_text(&screen, window.x + 26 + length_of(app_name(number)) * LETTER_WIDTH, window.y + 5,
+            "Alt+F1 brings the mouse back", LIGHT_PAINT);
+    }
     draw_text(&screen, window.x + width - 18, window.y + 4, "x", WHITE_PAINT);
     draw_picture(&screen, window.x + 1, window.y + TITLE_HEIGHT, &window.picture);
 }
@@ -203,6 +208,7 @@ play draw_bar() {
     white rook x = 6;
     white rook number = 0;
     perpetual (number < APPS) {
+        check (!has_app(number)) { number = number + 1; tempo; }
         white rook width = button_width(number);
         check (in_front(number)) { fill_box(&screen, x, BAR_TOP + 4, width, 26, BAR_BUTTON); }
         check (windows[number].open) { fill_box(&screen, x, BAR_TOP + 30, width, 2, GOLD_LINE); }
@@ -218,6 +224,7 @@ play click_bar(white rook at) {
     white rook x = 6;
     white rook number = 0;
     perpetual (number < APPS) {
+        check (!has_app(number)) { number = number + 1; tempo; }
         white rook width = button_width(number);
         check (at >= x && at < x + width) { open_window(number); checkmate; }
         x = x + width + 4;
@@ -248,6 +255,7 @@ book black knight[19] ARROW_INSIDE = [
 ];
 
 play draw_pointer() {
+    check (caught >= 0) { checkmate; }           // a guest has it, and draws its own
     Area all = Area {
         left: pointer_x, top: pointer_y,
         right: pointer_x + POINTER_WIDTH, bottom: pointer_y + POINTER_HEIGHT,
@@ -375,6 +383,7 @@ play show_desktop() {
 play start_desktop() {
     check (desktop_on) { checkmate; }
     check (pixels == 0) { print("there is no graphics card that I know\n"); checkmate; }
+    check (!has_letters()) { print("the graphics card has no letters\n"); checkmate; }
     check (underpromote screen.dots to black rook == 0) {
         black rook memory = take_big_pages(SCREEN_PAGES);
         check (memory == 0) { print("not enough memory for the desktop\n"); checkmate; }
@@ -391,6 +400,7 @@ play start_desktop() {
 play stop_desktop() {
     check (!desktop_on) { print("this is the text screen already\n"); checkmate; }
     desktop_on = false;
+    let_mouse_go();
     check (focus == 0) { leave_graphics(); show_own_screen(); }
 }
 
@@ -401,8 +411,15 @@ play shell_has_keys() -> king { checkmate !desktop_on || in_front(TERMINAL); }
 play run_desktop() {
     check (!desktop_on || focus != 0) { checkmate; }
     // A click can end the desktop.
-    perpetual (desktop_on && move_waits(0)) { follow_mouse(take_move(0)); }
+    perpetual (desktop_on && move_waits(0)) {
+        black bishop moved = take_move(0);
+        check (caught < 0) { follow_mouse(moved); tempo; }
+        // The click that caught the mouse was ours, until its button comes up.
+        check (button_down) { button_down = moved & 1 != 0; tempo; }
+        add_move(caught - GUEST_1 + 1, moved);
+    }
     check (!desktop_on) { checkmate; }
+    pass_keys();
     // Keys are for the window in front.
     perpetual (!shell_has_keys() && key_waits(0)) {
         black pawn letter = letter_of(take_key(0));

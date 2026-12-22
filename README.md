@@ -76,13 +76,13 @@ unchanged and online: CATG64 and InvisOS at the same time, with their desktops, 
   - [x] Guests reach each other, and the network outside
   - [x] CATG64 downloads a file as a guest
   - [x] InvisOS too, both at once
-- [ ] 13. A desktop for PwnSlopSy, in QEMU and VirtualBox
+- [x] 13. A desktop for PwnSlopSy, in QEMU and VirtualBox
   - [x] PwnSlopSy starts in VirtualBox
   - [x] Drawing: rectangles, pictures and text
   - [x] A pointer, windows and a taskbar
   - [x] The shell in a window
   - [x] Programs with windows, and chess for two players
-  - [ ] Virtual PCs in windows
+  - [x] Virtual PCs in windows, in QEMU
 
 ## Quick start
 
@@ -213,7 +213,11 @@ qemu-system-x86_64 -enable-kvm -cpu host -m 2G -serial stdio \
     -drive format=raw,file=pwnslopsy.img -drive format=raw,file=guests.img
 ```
 
-Type `start inner`. The guest has a network card of its own and gets its own address, so `net` and `ping` work in
+Type `start inner`. The guest gets a window on the desktop, and `Guests` at the bottom lists all of them. Keys go to
+the window in front. A click on the guest's screen gives it the mouse, and Alt+F1 brings that back. Alt+F2 gives
+the guest the whole screen, and from the text screen it always has that.
+
+The guest has a network card of its own and gets its own address, so `net` and `ping` work in
 both, also to each other. Alt+F1 leads back to the outer one, and Alt+F2 to the guest. In the terminal, Ctrl+]
 leads back.
 
@@ -224,8 +228,8 @@ CATG64 and InvisOS need no changes for this. With the images that their own proj
 python3 os/pack.py guests.img catg64:512=os.img,apps.img invisos:128=invisos.img.boot,invisos.img
 ```
 
-Start it with the command above. Then `start catg64`, Alt+F1, `start invisos`, and Alt with F1, F2 and F3 switches
-between all three. CATG64 has a network without any setup: try `ping example.com` or `wget https://example.com/ -`
+Start it with the command above. `Guests` starts both, each in a window, and Alt with F1, F2 and F3 switches
+between the desktop and the whole screen for one of them. CATG64 has a network without any setup: try `ping example.com` or `wget https://example.com/ -`
 in it. In InvisOS, `ping`, `lookup` and `get` do the same. If
 `guests.img` has them, `cargo test --test guests` tests them too. While a PC is using `guests.img`, name
 a copy: `PWNY_GUESTS=/path/to/copy.img cargo test --test guests`. A guest

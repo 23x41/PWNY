@@ -167,6 +167,7 @@ A frame can come from anyone and say anything. So every length in it is compared
 | Chess | the game |
 | Memory | which parts are free |
 | Network | the addresses, and how many frames come and go |
+| Guests | the virtual PCs, with buttons to start, show and capture them |
 | Help | the most important things about the desktop |
 
 A button in Tasks or Network types a command in the terminal, so you can see what it does.
@@ -188,7 +189,7 @@ Drawing directly on the screen would flicker. So PwnSlopSy draws into a picture 
 
 ## What comes next
 
-Virtual PCs in windows of the desktop. The next part explains what a virtual PC is.
+The rest of this chapter is about virtual PCs. It ends with a list of what PwnSlopSy doesn't have yet.
 
 ## A hypervisor for CATG64 and InvisOS
 
@@ -343,6 +344,8 @@ $ qemu-system-x86_64 -enable-kvm -cpu host -m 2G \
 | `show inner` | shows it again; so does Alt+F2, or Alt+F3 for a second one |
 | `capture inner` | ends it and takes its memory back |
 | `log` | prints everything the guests ask for, to the serial port |
+
+{ix:virtual PC, in a window}On the desktop, every guest has a window of its own. Keys go to the window in front. A click on the guest's screen gives it the mouse, too, and Alt+F1 brings it back. A screen that is too large for a window is shown smaller, and Alt+F2 or Alt+F3 gives the guest the whole screen. Without the desktop it always has that.
 
 Alt+F1 always leads back to PwnSlopSy. The keyboard's interrupt looks for it first, so no guest can prevent it.
 
