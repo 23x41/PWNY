@@ -88,6 +88,24 @@ pub fn packet(to: [u8; 6], address: [u8; 4], kind: u8, data: &[u8]) -> Vec<u8> {
     [&to[..], &US, &[8, 0], &ip, data].concat()
 }
 
+/// The same packet from another address nearby. UDP loses its checksum, which it doesn't need.
+pub fn packet_from(address: [u8; 4], mut frame: Vec<u8>) -> Vec<u8> {
+    frame[26..30].copy_from_slice(&address);
+    frame[24..26].fill(0);
+    let sum = checksum(&frame[14..34]).to_be_bytes();
+    frame[24..26].copy_from_slice(&sum);
+    frame[40..42].fill(0);
+    frame
+}
+
+/// The answer to a question for a name: what its header says, how many records, and those.
+pub fn names_answer(asked: &[u8], flags: u16, count: u16, records: &[u8]) -> Vec<u8> {
+    let mut data = asked.to_vec();
+    data[2..4].copy_from_slice(&flags.to_be_bytes());
+    data[6..8].copy_from_slice(&count.to_be_bytes());
+    [&data, records].concat()
+}
+
 /// Puts the right checksum into an ICMP message.
 pub fn icmp(mut data: Vec<u8>) -> Vec<u8> {
     data[2..4].fill(0);
@@ -113,6 +131,11 @@ pub fn udp(to: [u8; 6], address: [u8; 4], ports: (u16, u16), data: &[u8]) -> Vec
 impl Net {
     /// Gives the PC its address, as a DHCP server does.
     pub fn give_address(&self, pc: &mut Pc) {
+        self.give_address_and(pc, &[OUR_ADDRESS]);
+    }
+
+    /// The same, with these servers for names.
+    pub fn give_address_and(&self, pc: &mut Pc, servers: &[[u8; 4]]) {
         let question = |kind: u8| {
             move |f: &[u8]| f.len() > 300 && f[12..14] == [8, 0] && f[23] == 17 && f[36..38] == [0, 67] && f[284] == kind
         };
@@ -129,7 +152,9 @@ impl Net {
             data[0] = 2;
             data[16..20].copy_from_slice(&PC_ADDRESS);
             data.extend([53, 1, answer, 54, 4, 10, 9, 8, 1, 51, 4, 0, 0, 14, 16]);
-            data.extend([1, 4, 255, 255, 255, 0, 3, 4, 10, 9, 8, 1, 6, 4, 10, 9, 8, 1, 255]);
+            data.extend([1, 4, 255, 255, 255, 0, 3, 4, 10, 9, 8, 1, 6, 4 * servers.len() as u8]);
+            data.extend(servers.concat());
+            data.push(255);
             self.send(&udp(ALL, [255; 4], (67, 68), &data));
         }
     }

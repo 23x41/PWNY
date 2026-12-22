@@ -5,6 +5,7 @@
 import "network.pwny";
 import "tcp.pwny";
 import "parts.pwny";
+import "names.pwny";
 
 // Where things are in a frame: Ethernet has 14 bytes, IP 20, and then comes what it carries, at INSIDE.
 book black rook IP = 14;
@@ -15,7 +16,6 @@ book black rook UDP = 17;
 black rook own_address = 0;                      // 0 until DHCP has given us one
 black rook network_mask = 0;
 black rook gateway = 0;
-black rook name_server = 0;
 
 // Frames on their way out. Answers have a place of their own, so that they never disturb a command.
 black pawn[1536] question = [0; 1536];
@@ -265,7 +265,7 @@ play receive_icmp(black rook mac, black rook ip, black rook at, black rook bytes
 
 // ---- Complaints ----
 
-black rook complaint_from = 0;                   // who complained about the last ping or question for a name, or 0
+black rook complaint_from = 0;                   // who complained about the last ping, or 0
 queen<black pawn> complaint = vacant;
 black rook complained_at = 0;
 
@@ -295,7 +295,7 @@ play receive_complaint(black rook from, black rook at, black rook bytes) {
         connection_complaint(to, get16b(inside + 2), get16b(inside), get32b(inside + 4), code, get16b(at + 6), text);
     }
     king known = kind == ICMP && get8(inside) == 8 && get16b(inside + 4) == ping_number && get16b(inside + 6) == ping_turn;
-    check (kind == UDP && name_port != 0 && get16b(inside) == name_port && to == name_server) { known = true; }
+    check (kind == UDP && get16b(inside + 2) == 53) { name_complaint(to, get16b(inside), from, text); }
     check (known) { complaint_from = from; complaint = text; }
 }
 
@@ -370,18 +370,14 @@ play receive_udp(black rook ip, black rook at, black rook bytes) -> king {
     black rook from_port = get16b(at);
     black rook port = get16b(at + 2);
     check (port == 68) { check (from_port == 67) { receive_dhcp(at + 8, length - 8); } checkmate true; }
-    check (port == name_port && from_port == 53 && get32b(ip + 12) == name_server) {
-        names_length = lower_of(length - 8, 1536);
-        copy(underpromote &names[0] to black rook, at + 8, names_length);
-        checkmate true;
-    }
+    check (from_port == 53 && receive_name(get32b(ip + 12), port, at + 8, length - 8)) { checkmate true; }
     // Answers that come too late are nothing to complain about.
     checkmate port >= 49152;
 }
 
 // ---- DHCP: an address from the network ----
 
-book black rook ASKING = 1;                      // for an offer
+book black rook WANTS_OFFER = 1;
 book black rook TAKING = 2;                      // the offer that came
 book black rook SETTLED = 3;
 
@@ -422,21 +418,22 @@ play send_dhcp(black rook address, black rook server) {
 play run_dhcp() {
     check (net == 0 || ticks < dhcp_next) { checkmate; }
     check (dhcp_state == SETTLED || dhcp_state == 0) { dhcp_wait = 1000; dhcp_number = cycles() & 0xffffffff; }
-    dhcp_state = ASKING;
+    dhcp_state = WANTS_OFFER;
     dhcp_next = ticks + dhcp_wait;
     check (dhcp_wait < 16000) { dhcp_wait = dhcp_wait * 2; }
     send_dhcp(0, 0);
 }
 
 play receive_dhcp(black rook at, black rook bytes) {
-    check (dhcp_state != ASKING && dhcp_state != TAKING || bytes < 240) { checkmate; }
+    check (dhcp_state != WANTS_OFFER && dhcp_state != TAKING || bytes < 240) { checkmate; }
     check (get8(at) != 2 || get32b(at + 4) != dhcp_number || get48(at + 28) != own_mac) { checkmate; }
     check (get32b(at + 236) != 0x63825363) { checkmate; }
     black rook kind = 0;
     black rook server = 0;
     black rook mask = 0xffffff00;
     black rook way = 0;
-    black rook knows_names = 0;
+    black rook[3] knows_names = [0; 3];
+    black rook how_many = 0;
     black rook seconds = 3600;
     black rook i = 240;
     perpetual (i + 1 < bytes && get8(at + i) != 0xff) {
@@ -450,22 +447,28 @@ play receive_dhcp(black rook at, black rook bytes) {
         check (length < 4) { tempo; }
         check (option == 1) { mask = get32b(value); }
         check (option == 3) { way = get32b(value); }
-        check (option == 6) { knows_names = get32b(value); }
+        check (option == 6) {
+            how_many = lower_of(length / 4, 3);
+            black rook k = 0;
+            perpetual (k < how_many) { knows_names[k] = get32b(value + k * 4); k = k + 1; }
+        }
         check (option == 51) { seconds = get32b(value); }
         check (option == 54) { server = get32b(value); }
     }
     black rook address = get32b(at + 16);
-    check (kind == 2 && dhcp_state == ASKING && address != 0) {
+    check (kind == 2 && dhcp_state == WANTS_OFFER && address != 0) {
         dhcp_state = TAKING;
         dhcp_next = ticks + 2000;
         send_dhcp(address, server);
     }
     check (kind == 5 && dhcp_state == TAKING && address != 0) {
-        check (address != own_address) { break_all_connections("our address has changed"); }
+        check (address != own_address) { break_all_connections("our address has changed"); forget_names(); }
         own_address = address;
         network_mask = mask;
         gateway = way;
-        name_server = knows_names;
+        check (how_many != server_count || knows_names[0] != name_servers[0] || knows_names[1] != name_servers[1] || knows_names[2] != name_servers[2]) { forget_names(); }
+        name_servers = knows_names;
+        server_count = how_many;
         neighbors = [Neighbor { address: 0, mac: 0 }; 8];
         dhcp_state = SETTLED;
         check (seconds < 60) { seconds = 60; }
@@ -484,10 +487,6 @@ play has_address() -> king {
 }
 
 // ---- Names ----
-
-black rook name_port = 0;                        // where we wait for an answer, or 0
-black pawn[1536] names = [0; 1536];              // the answer
-black rook names_length = 0;
 
 // Reads four numbers with dots. 0 if `text` is something else.
 play read_address(queen<black pawn> text) -> black rook {
@@ -513,101 +512,26 @@ play read_address(queen<black pawn> text) -> black rook {
     checkmate address;
 }
 
-// Writes a name as DNS wants it: each part with its length in front. Gives back how long that is, or 0.
-play write_name(black rook at, queen<black pawn> name) -> black rook {
-    black rook end = 1;                          // the length of the first part comes later
-    black rook part = 0;
-    white rook i = 0;
-    perpetual (true) {
-        black pawn letter = name[i];
-        i = i + 1;
-        check (letter == '.' || letter == 0) {
-            black rook length = end - part - 1;
-            check (length == 0 || length > 63) { checkmate 0; }
-            set8(at + part, length);
-            part = end;
-            end = end + 1;
-            check (letter == 0 || name[i] == 0) { set8(at + part, 0); checkmate end; }
-            tempo;
-        }
-        set8(at + end, promote letter to black rook);
-        end = end + 1;
-    }
-}
-
-// Where the name at `from` in the answer ends. Behind the answer's end if the name is broken.
-play skip_name(black rook from) -> black rook {
-    black rook at = from;
-    perpetual (at < names_length) {
-        black rook length = promote names[at] to black rook;
-        check (length == 0) { checkmate at + 1; }
-        check (length >= 0xc0) { checkmate at + 2; }         // the rest is somewhere else
-        at = at + 1 + length;
-    }
-    checkmate names_length + 1;
-}
-
-// The first address in the answer to our question, or 0.
-play first_address() -> black rook {
-    black rook start = underpromote &names[0] to black rook;
-    black rook questions = get16b(start + 4);
-    black rook answers = get16b(start + 6);
-    black rook at = 12;
-    perpetual (questions > 0 && at < names_length) { at = skip_name(at) + 4; questions = questions - 1; }
-    perpetual (answers > 0) {
-        at = skip_name(at);
-        check (at + 10 > names_length) { checkmate 0; }
-        black rook length = get16b(start + at + 8);
-        check (at + 10 + length > names_length) { checkmate 0; }
-        check (get32b(start + at) == 0x00010001 && length == 4) { checkmate get32b(start + at + 10); }
-        at = at + 10 + length;
-        answers = answers - 1;
-    }
-    checkmate 0;
+// The address that somebody means without asking anybody, or 0.
+play plain_address(queen<black pawn> name) -> black rook {
+    check (gateway != 0 && same(name, "gateway")) { checkmate gateway; }
+    check (same(name, "localhost")) { checkmate own_address; }
+    checkmate read_address(name);
 }
 
 // The address of a name, or one written as numbers. 0, with a message, if there is none.
-play find_address(queen<black pawn> name) -> black rook {
+play find_address(queen<black pawn> text) -> black rook {
     check (!has_address()) { checkmate 0; }
-    check (gateway != 0 && same(name, "gateway")) { checkmate gateway; }
-    black rook address = read_address(name);
+    black rook address = plain_address(text);
     check (address != 0) { checkmate address; }
-    black rook out = underpromote &question[0] to black rook;
-    black rook mac = 0;
-    check (name_server != 0) { mac = find_mac(name_server); }
-    check (mac == 0) { print("nobody here knows names\n"); checkmate 0; }
-    black rook at = out + INSIDE + 8;
-    black rook length = write_name(at + 12, name);
-    check (length == 0) { print("this isn't a name\n"); checkmate 0; }
-    black rook number = cycles() & 0xffff;
-    set16b(at, number);
-    set16b(at + 2, 0x0100);                      // ask others if you don't know it
-    set32b(at + 4, 0x00010000);                  // one question
-    set32b(at + 8, 0);
-    set32b(at + 12 + length, 0x00010001);        // for an address
-    black rook tries = 0;
-    perpetual (tries < 3) {
-        names_length = 0;
-        complaint_from = 0;
-        name_port = 49152 + (cycles() >> 4) % 16384;
-        send_udp(out, mac, name_server, name_port, 53, 16 + length);
-        black rook start = ticks;
-        perpetual (ticks - start < 2000) {
-            idle();
-            black rook got = underpromote &names[0] to black rook;
-            check (complaint_from != 0) { name_port = 0; print_complaint(); checkmate 0; }
-            check (names_length < 12) { tempo; }
-            check (get16b(got) != number || get8(got + 2) & 0x80 == 0) { names_length = 0; tempo; }
-            name_port = 0;
-            address = first_address();
-            check (address == 0) { print("there is no address for this name\n"); }
-            checkmate address;
-        }
-        tries = tries + 1;
+    perpetual (true) {
+        queen<KnownName> name = name_of_host(text);
+        check (name == vacant) { print("this isn't a name\n"); checkmate 0; }
+        check (name.state == KNOWN) { checkmate name.address; }
+        check (name.state == UNKNOWN) { print("there is no address for this name\n"); checkmate 0; }
+        check (name.state == FAILED) { print_why(name); checkmate 0; }
+        idle();
     }
-    name_port = 0;
-    print("nobody answers questions about names\n");
-    checkmate 0;
 }
 
 play show_address(queen<black pawn> name) {
@@ -636,7 +560,8 @@ play show_network() {
     print_address(network_mask);
     print("\ngateway ");
     print_address(gateway);
-    print(", names from ");
-    print_address(name_server);
+    check (server_count > 0) { print(", names from "); }
+    black rook i = 0;
+    perpetual (i < server_count) { check (i > 0) { print(" and "); } print_address(name_servers[i]); i = i + 1; }
     print("\n");
 }

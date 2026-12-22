@@ -10,7 +10,7 @@ book black rook AT_ONCE = 16384;                 // bytes that a command takes o
 play help_network() {
     print("net       the network card, and our address\n");
     print("ping      see if somebody answers: ping NAME, or ping 10.0.2.2\n");
-    print("host      the address of a name: host NAME\n");
+    print("host      the address of a name: host NAME. Alone, it shows the ones we know\n");
     print("nc        send words to a port and see what comes back: nc HOST PORT WORDS\n");
     print("          Escape ends it. nc --hash only counts what comes\n");
     print("          nc --listen PORT WORDS answers everybody who connects to us\n");

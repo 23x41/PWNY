@@ -23,6 +23,7 @@ book black rook CALL_LEAVE = 17;                 // number: the connection isn't
 book black rook CALL_WHO = 18;                   // number: the other side's address, times 65536, and its port
 book black rook CALL_WHY = 19;                   // number, address, most: text about what went wrong. Gives back how long it is
 book black rook CALL_MOVES = 20;                 // tick: waits until something has happened on any connection, or a message came
+book black rook CALL_ADDRESS = 21;               // address, bytes, tick: the address of a name. 0 if it has none, NO_CONNECTION if nobody can tell
 
 book black rook NOTHING_YET = ~0;
 book black rook NO_CONNECTION = ~1;              // it broke, or never was this task's

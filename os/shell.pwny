@@ -303,6 +303,8 @@ play do_command() {
         capture(&line[8]);
     } else check (begins(text, "ping ")) {
         ping(&line[5]);
+    } else check (same(text, "host")) {
+        show_names();
     } else check (begins(text, "host ")) {
         show_address(&line[5]);
     } else check (same(text, "restart")) {

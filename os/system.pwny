@@ -43,6 +43,13 @@ play leave_connection(black rook number) { call(CALL_LEAVE, number, 0, 0); }
 play why(black rook number, black rook address, black rook most) -> black rook { checkmate call(CALL_WHY, number, address, most); }
 play wait_moves(black rook until) { call(CALL_MOVES, until, 0, 0); }
 
+// The address of a name such as `example.com` or `10.0.2.2`. 0 if it has none, NO_CONNECTION if nobody can tell now.
+play address_of(queen<black pawn> name) -> black rook {
+    white rook i = 0;
+    perpetual (name[i] != 0) { i = i + 1; }
+    checkmate call(CALL_ADDRESS, underpromote name to black rook, underpromote i to black rook, FOREVER);
+}
+
 // Sends all of it, however long that takes. False if the connection breaks.
 play put_all(black rook number, black rook address, black rook bytes) -> king {
     black rook done = 0;

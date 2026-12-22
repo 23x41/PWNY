@@ -29,7 +29,7 @@ play describe(queen<Known> to, white rook number) {
     check (number == 7) { *to = Known { name: "lost", kind: PAWN, file: LOST, about: "reaches for memory that isn't there" }; checkmate; }
     check (number == 8) { *to = Known { name: "lucky", kind: KNIGHT, file: LUCKY, about: "a square for today" }; checkmate; }
     check (number == 9) { *to = Known { name: "web", kind: ROOK, file: WEB, about: "a web server with one page: web PORT" }; checkmate; }
-    check (number == 10) { *to = Known { name: "fetch", kind: BISHOP, file: FETCH, about: "gets a page and counts it: fetch ADDRESS PORT /PATH" }; checkmate; }
+    check (number == 10) { *to = Known { name: "fetch", kind: BISHOP, file: FETCH, about: "gets a page and counts it: fetch HOST PORT /PATH" }; checkmate; }
     *to = Known { name: "vandal", kind: PAWN, file: VANDAL, about: "tries to do harm: vandal 0 to vandal 27" };
 }
 

@@ -1,0 +1,391 @@
+// Names: which address belongs to `example.com`? DNS servers know, or know whom to ask.
+//
+// Every name that somebody asks for gets a place in `known_names`. It stays there as long as its server allows, so the next one who asks
+// has it at once. Nothing here waits: `run_names` asks again when it's time, and whoever needs a name looks until it has an answer.
+import "bytes.pwny";
+import "tcp.pwny";
+
+book white rook KNOWN_NAMES = 32;
+book black rook LONGEST_HOST = 253;
+book black rook LARGEST_ANSWER = 0xff00;         // over TCP. It has to fit into the smallest buffer of a connection
+
+// The states of a name
+book black rook ASKING = 1;
+book black rook KNOWN = 2;
+book black rook UNKNOWN = 3;                     // there is no such name, or it has no address
+book black rook FAILED = 4;                      // nobody could tell, and `why` says why
+
+piece KnownName {
+    black rook state;                            // 0 if this place is free
+    black pawn[256] text;
+    black rook address;
+    black rook until;                            // the tick until which all this is right
+    black pawn[256] asks;                        // the name that we ask for, as DNS writes it. It changes if the first one is an alias
+    black rook aliases;                          // how often it did
+    black rook lifetime;                         // the shortest of all answers so far, in seconds
+    black rook number;                           // these two come back in the answer, and nobody can guess them
+    black rook port;
+    black rook server;                           // the place in `name_servers`
+    black rook tries;
+    black rook failures;                         // servers that couldn't help
+    black rook next_try;
+    king starts;                                 // `run_names` hasn't seen it yet
+    king needs_card;                             // we don't know yet to which card the question goes
+    black rook connection;                       // for answers that are too long for one packet, or 0
+    queen<black pawn> why;
+    black rook complained_by;                    // whose words these are. 0 for our own
+}
+KnownName[32] known_names = [KnownName {
+    state: 0, text: [0; 256], address: 0, until: 0, asks: [0; 256], aliases: 0, lifetime: 0, number: 0, port: 0, server: 0, tries: 0,
+    failures: 0, next_try: 0, starts: false, needs_card: false, connection: 0, why: underpromote 0 to queen<black pawn>, complained_by: 0,
+}; 32];
+
+black rook[3] name_servers = [0; 3];
+black rook server_count = 0;
+black rook good_server = 0;                      // the one that answered the last time
+black pawn[512] name_frame = [0; 512];
+
+// ---- Names as DNS writes them: each part with its length in front, and a 0 at the end ----
+
+play lower_case(black rook letter) -> black rook {
+    check (letter >= promote 'A' to black rook && letter <= promote 'Z' to black rook) { checkmate letter + 32; }
+    checkmate letter;
+}
+
+// Writes `text` to `to`, which has room for 256 bytes. Gives back how long it is, or 0 if it isn't a name.
+play write_name(black rook to, queen<black pawn> text) -> black rook {
+    fill(to, 256, 0);
+    black rook part = 0;
+    black rook end = 1;
+    white rook i = 0;
+    perpetual (true) {
+        black pawn letter = text[i];
+        i = i + 1;
+        check (letter == '.' || letter == 0) {
+            black rook length = end - part - 1;
+            check (length == 0 || length > 63) { checkmate 0; }
+            set8(to + part, length);
+            part = end;
+            end = end + 1;
+            check (letter == 0 || text[i] == 0) { checkmate end; }
+            tempo;
+        }
+        check (letter <= ' ' || letter >= 127 || end > LONGEST_HOST) { checkmate 0; }
+        set8(to + end, lower_case(promote letter to black rook));
+        end = end + 1;
+    }
+}
+
+// Reads the name at `from` in an answer, and gives back where it ends, or 0 if it's broken.
+// The rest of a name can be somewhere else, but only further in front. So this always comes to an end.
+play read_name(black rook start, black rook length, black rook from, black rook to) -> black rook {
+    fill(to, 256, 0);
+    black rook at = from;
+    black rook lowest = from;
+    black rook behind = 0;
+    black rook out = 0;
+    perpetual (at < length) {
+        black rook part = get8(start + at);
+        check (part >= 0xc0) {
+            check (at + 1 >= length) { checkmate 0; }
+            check (behind == 0) { behind = at + 2; }
+            at = get16b(start + at) & 0x3fff;
+            check (at >= lowest) { checkmate 0; }
+            lowest = at;
+            tempo;
+        }
+        check (part > 63 || at + 1 + part > length || out + 1 + part > 255) { checkmate 0; }
+        set8(to + out, part);
+        black rook i = 1;
+        perpetual (i <= part) { set8(to + out + i, lower_case(get8(start + at + i))); i = i + 1; }
+        at = at + 1 + part;
+        out = out + 1 + part;
+        check (part == 0) { check (behind == 0) { behind = at; } checkmate behind; }
+    }
+    checkmate 0;
+}
+
+play same_name(black rook a, black rook b) -> king {
+    black rook i = 0;
+    perpetual (i < 256) { check (get64(a + i) != get64(b + i)) { checkmate false; } i = i + 8; }
+    checkmate true;
+}
+
+// ---- Asking ----
+
+play next_server(queen<KnownName> name) {
+    name.tries = name.tries + 1;
+    check (name.tries >= higher_of(2 * server_count, 3)) { name_failed(name); checkmate; }
+    name.server = (name.server + 1) % server_count;
+    ask_server(name);
+}
+
+// This server is no help. If the others aren't either, that's it.
+play server_failed(queen<KnownName> name, queen<black pawn> why, black rook complained_by) {
+    name.why = why;
+    name.complained_by = complained_by;
+    name.failures = name.failures + 1;
+    check (name.failures >= server_count) { name_failed(name); checkmate; }
+    next_server(name);
+}
+
+play end_asking(queen<KnownName> name, black rook state, black rook seconds) {
+    check (name.connection != 0) { drop_name_connection(name); }
+    name.state = state;
+    name.until = ticks + lower_of(higher_of(seconds, 2), 86400) * 1000;
+    wake_for_names();
+}
+
+// Not for long, since it could be better soon.
+play name_failed(queen<KnownName> name) { end_asking(name, FAILED, 2); }
+
+play drop_name_connection(queen<KnownName> name) {
+    queen<Connection> c = connection_named(name.connection);
+    check (c != vacant) { leave_connection(c); }
+    name.connection = 0;
+}
+
+play ask_server(queen<KnownName> name) {
+    check (name.connection != 0) { drop_name_connection(name); }
+    // Whoever wants to answer in the server's place has to guess both.
+    black rook wild = 0;
+    fill_random(underpromote &wild to black rook, 4);
+    name.number = wild & 0xffff;
+    name.port = 49152 + (wild >> 16) % 16384;
+    name.needs_card = known_mac(name_servers[name.server]) == 0;
+    check (name.needs_card) { ask_for_mac(name_servers[name.server]); name.next_try = ticks + 1000; checkmate; }
+    send_question(name);
+}
+
+// Writes the question, and gives back how long it is.
+play write_question(queen<KnownName> name, black rook at) -> black rook {
+    set16b(at, name.number);
+    set16b(at + 2, 0x0100);                      // ask others if you don't know it
+    set32b(at + 4, 0x00010000);                  // one question
+    set32b(at + 8, 0);
+    black rook length = 0;
+    perpetual (name.asks[length] != 0) { length = length + 1 + promote name.asks[length] to black rook; }
+    length = length + 1;
+    copy(at + 12, underpromote &name.asks[0] to black rook, length);
+    set32b(at + 12 + length, 0x00010001);        // for an address
+    checkmate length + 16;
+}
+
+play send_question(queen<KnownName> name) {
+    black rook frame = underpromote &name_frame[0] to black rook;
+    black rook bytes = write_question(name, frame + INSIDE + 8);
+    name.needs_card = false;
+    name.next_try = ticks + 2000;
+    check (server_count > 1) { name.next_try = ticks + 1000; }
+    black rook server = name_servers[name.server];
+    send_udp(frame, known_mac(server), server, name.port, 53, bytes);
+}
+
+// The answer was too long for a packet. Over a connection, there is room for all of it.
+play ask_with_connection(queen<KnownName> name) {
+    name.connection = connect(name_servers[name.server], 53);
+    name.next_try = ticks + 5000;
+    check (name.connection == 0) { server_failed(name, "there is no room for another connection", 0); checkmate; }
+    black pawn[300] question_text = [0; 300];
+    black rook at = underpromote &question_text[0] to black rook;
+    black rook bytes = write_question(name, at + 2);
+    set16b(at, bytes);
+    put_bytes(connection_named(name.connection), at, bytes + 2);
+}
+
+// Has the whole answer come? It has its length in front.
+play hear_connection(queen<KnownName> name) {
+    queen<Connection> c = connection_named(name.connection);
+    check (c == vacant || c.state == BROKEN) { server_failed(name, "its server doesn't take connections", 0); checkmate; }
+    check (c.in_used < 2) { check (c.in_ended) { server_failed(name, "the answer makes no sense", 0); } checkmate; }
+    black rook length = promote *(underpromote c.into + c.in_start to queen<black pawn>) to black rook << 8
+        | promote *(underpromote c.into + (c.in_start + 1) % c.in_room to queen<black pawn>) to black rook;
+    check (c.in_used < length + 2) {
+        check (c.in_ended || length > LARGEST_ANSWER) { server_failed(name, "the answer makes no sense", 0); }
+        checkmate;
+    }
+    black rook memory = take_memory(length + 2);
+    check (memory == 0) { server_failed(name, "not enough memory", 0); checkmate; }
+    take_bytes(c, memory, length + 2);
+    check (!read_answer(name, memory + 2, length)) { server_failed(name, "the answer makes no sense", 0); }
+    give_memory(memory);
+}
+
+play run_names() {
+    white rook i = 0;
+    perpetual (i < KNOWN_NAMES) {
+        queen<KnownName> name = &known_names[i];
+        i = i + 1;
+        check (name.state != ASKING) { tempo; }
+        check (name.starts) { name.starts = false; ask_server(name); tempo; }
+        check (name.connection != 0) { hear_connection(name); }
+        else check (name.needs_card && known_mac(name_servers[name.server]) != 0) { send_question(name); }
+        check (name.state == ASKING && ticks >= name.next_try) { next_server(name); }
+    }
+}
+
+// ---- What arrives ----
+
+// False if nobody waits at this port.
+play receive_name(black rook from, black rook port, black rook at, black rook bytes) -> king {
+    white rook i = 0;
+    perpetual (i < KNOWN_NAMES) {
+        queen<KnownName> name = &known_names[i];
+        i = i + 1;
+        // Before the question is out, its number is still 0, and anybody can guess that.
+        check (name.state != ASKING || name.starts || name.needs_card || name.port != port || name.connection != 0) { tempo; }
+        check (from == name_servers[name.server]) { read_answer(name, at, bytes); }
+        checkmate true;
+    }
+    checkmate false;
+}
+
+play name_complaint(black rook to, black rook port, black rook from, queen<black pawn> text) {
+    white rook i = 0;
+    perpetual (i < KNOWN_NAMES) {
+        queen<KnownName> name = &known_names[i];
+        i = i + 1;
+        check (name.state == ASKING && !name.starts && name.port == port && name.connection == 0 && name_servers[name.server] == to) { server_failed(name, text, from); }
+    }
+}
+
+// Reads an answer. False if it isn't one to our question, which then may still come.
+play read_answer(queen<KnownName> name, black rook start, black rook length) -> king {
+    check (length < 12 || get16b(start) != name.number || get8(start + 2) & 0x80 == 0 || get16b(start + 4) != 1) { checkmate false; }
+    black pawn[256] owner_text = [0; 256];
+    black pawn[256] wanted_text = [0; 256];
+    black rook owner = underpromote &owner_text[0] to black rook;
+    black rook wanted = underpromote &wanted_text[0] to black rook;
+    black rook asks = underpromote &name.asks[0] to black rook;
+    black rook answers = read_name(start, length, 12, wanted);
+    check (answers == 0 || answers + 4 > length || get32b(start + answers) != 0x00010001 || !same_name(wanted, asks)) { checkmate false; }
+    answers = answers + 4;
+    black rook result = get8(start + 3) & 15;
+    check (get8(start + 2) & 2 != 0 && name.connection == 0) { ask_with_connection(name); checkmate true; }
+    check (result == 3) { good_server = name.server; end_asking(name, UNKNOWN, 60); checkmate true; }
+    check (result == 5) { server_failed(name, "its server doesn't want to answer", 0); checkmate true; }
+    check (result != 0) { server_failed(name, "its server has a problem", 0); checkmate true; }
+
+    // An alias leads to another name, and the answer often has that one too. They can come in any order.
+    black rook steps = 0;
+    king goes_on = true;
+    perpetual (goes_on) {
+        goes_on = false;
+        black rook left = get16b(start + 6);
+        black rook at = answers;
+        perpetual (left > 0 && !goes_on) {
+            left = left - 1;
+            at = read_name(start, length, at, owner);
+            check (at == 0 || at + 10 > length || at + 10 + get16b(start + at + 8) > length) {
+                server_failed(name, "the answer makes no sense", 0);
+                checkmate true;
+            }
+            black rook kind = get16b(start + at);
+            black rook bytes = get16b(start + at + 8);
+            black rook seconds = get32b(start + at + 4);
+            black rook inside = at + 10;
+            at = inside + bytes;
+            check (get16b(start + inside - 8) != 1 || !same_name(owner, wanted)) { tempo; }
+            check (seconds > 0x7fffffff) { seconds = 0; }
+            check (kind == 1 && bytes == 4) {
+                name.address = get32b(start + inside);
+                good_server = name.server;
+                end_asking(name, KNOWN, lower_of(name.lifetime, seconds));
+                checkmate true;
+            }
+            check (kind == 5) {
+                steps = steps + 1;
+                check (steps + name.aliases > 8 || read_name(start, length, inside, wanted) == 0) {
+                    server_failed(name, "its aliases lead nowhere", 0);
+                    checkmate true;
+                }
+                name.lifetime = lower_of(name.lifetime, seconds);
+                goes_on = true;
+            }
+        }
+    }
+    check (steps == 0) { good_server = name.server; end_asking(name, UNKNOWN, 60); checkmate true; }
+    // The last name isn't in there, so ask for it.
+    name.aliases = name.aliases + steps;
+    copy(asks, wanted, 256);
+    name.tries = 0;
+    ask_server(name);
+    checkmate true;
+}
+
+// ---- For whoever needs an address ----
+
+// The place of a name. If nobody has asked for it lately, this begins to. Vacant if it isn't a name, or everything is busy.
+play name_of_host(queen<black pawn> text) -> queen<KnownName> {
+    black pawn[256] written = [0; 256];
+    black rook wire = underpromote &written[0] to black rook;
+    check (write_name(wire, text) == 0) { checkmate vacant; }
+    dont_switch = dont_switch + 1;
+    // The name as text again, in small letters and without a point at the end.
+    black pawn[256] plain = [0; 256];
+    white rook i = 0;
+    perpetual (text[i] != 0 && !(text[i] == '.' && text[i + 1] == 0)) { plain[i] = underpromote lower_case(promote text[i] to black rook) to black pawn; i = i + 1; }
+    queen<KnownName> place = vacant;
+    queen<KnownName> found = vacant;
+    i = 0;
+    perpetual (i < KNOWN_NAMES) {
+        queen<KnownName> name = &known_names[i];
+        i = i + 1;
+        check (name.state != 0 && name.state != ASKING && ticks >= name.until) { name.state = 0; }
+        check (name.state != 0 && same_name(underpromote &name.text[0] to black rook, underpromote &plain[0] to black rook)) { found = name; }
+        // Otherwise it takes the place of the one that is right for the shortest time.
+        check (name.state != ASKING && (place == vacant || place.state != 0 && (name.state == 0 || name.until < place.until))) { place = name; }
+    }
+    check (found == vacant && place != vacant) {
+        found = place;
+        black rook at = underpromote place to black rook;
+        fill(at, underpromote &known_names[1] to black rook - underpromote &known_names[0] to black rook, 0);
+        copy(underpromote &place.text[0] to black rook, underpromote &plain[0] to black rook, 256);
+        copy(underpromote &place.asks[0] to black rook, wire, 256);
+        place.lifetime = 86400;
+        place.state = ASKING;
+        place.why = "nobody answers questions about names";
+        // `run_names` asks for it, because this can be a system call.
+        place.starts = true;
+        place.server = good_server;
+        check (server_count == 0) { place.why = "nobody here knows names"; place.state = FAILED; place.until = ticks + 1000; }
+    }
+    dont_switch = dont_switch - 1;
+    checkmate found;
+}
+
+// Everything we know could be wrong in another network.
+play forget_names() {
+    white rook i = 0;
+    perpetual (i < KNOWN_NAMES) {
+        check (known_names[i].connection != 0) { drop_name_connection(&known_names[i]); }
+        known_names[i].state = 0;
+        i = i + 1;
+    }
+    good_server = 0;
+}
+
+play print_why(queen<KnownName> name) {
+    check (name.complained_by != 0) { print_address(name.complained_by); print(" says: "); }
+    print(name.why);
+    print("\n");
+}
+
+play show_names() {
+    white rook i = 0;
+    white rook amount = 0;
+    perpetual (i < KNOWN_NAMES) {
+        queen<KnownName> name = &known_names[i];
+        i = i + 1;
+        check (name.state == 0 || name.state != ASKING && ticks >= name.until) { tempo; }
+        amount = amount + 1;
+        print(&name.text[0]);
+        check (name.state == ASKING) { print(": asking\n"); tempo; }
+        print(" ");
+        check (name.state == KNOWN) { print_address(name.address); } else check (name.state == UNKNOWN) { print("has no address"); } else { print("can't be found"); }
+        print(", for ");
+        print_count((name.until - ticks) / 1000);
+        print(" s\n");
+    }
+    check (amount == 0) { print("nobody has asked for a name lately\n"); }
+}

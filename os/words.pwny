@@ -1,4 +1,4 @@
-// Words, numbers and addresses in the text that a program was started with.
+// Words and numbers in the text that a program was started with.
 
 // Where the next word begins. Every word but the last gets a 0 behind it.
 play next_word(queen<black pawn> text) -> queen<black pawn> {
@@ -20,24 +20,6 @@ play number_in(queen<black pawn> text) -> black rook {
     perpetual (text[i] >= '0' && text[i] <= '9' && i < 18) { number = number * 10 + promote text[i] - '0' to black rook; i = i + 1; }
     check (text[i] != 0) { checkmate 0; }
     checkmate number;
-}
-
-// An address such as 10.0.2.2, with the first number highest. 0 if it's something else.
-play address_in(queen<black pawn> text) -> black rook {
-    black rook address = 0;
-    white rook numbers = 0;
-    white rook i = 0;
-    perpetual (numbers < 4) {
-        black rook number = 0;
-        white rook start = i;
-        perpetual (text[i] >= '0' && text[i] <= '9' && i - start < 3) { number = number * 10 + promote text[i] - '0' to black rook; i = i + 1; }
-        check (i == start || number > 255) { checkmate 0; }
-        address = address << 8 | number;
-        numbers = numbers + 1;
-        check (numbers < 4) { check (text[i] != '.') { checkmate 0; } i = i + 1; }
-    }
-    check (text[i] != 0) { checkmate 0; }
-    checkmate address;
 }
 
 play print_count(black rook value) { print_int(underpromote value to white rook); }

@@ -103,6 +103,7 @@ unchanged and online: CATG64 and InvisOS at the same time, with their desktops, 
   - [x] IP packets in several parts, and complaints from routers
   - [x] Others can connect to PwnSlopSy, and a flood of callers doesn't stop it
   - [x] Programs can use connections: `web`, a small web server, and `fetch`
+  - [x] Names are remembered, and work with several servers, aliases and long answers
 
 ## Quick start
 
@@ -114,8 +115,8 @@ if it is installed.
 cargo run -- examples/01_mate.pwny -o mate
 ./mate; echo $?        # 42
 cargo test                 # everything
-cargo test --test compile  # or one part: compile, bare, os, desktop, network, tcp, guests, files,
-                           # virtualbox, fuzz or manual
+cargo test --test compile  # or one part: compile, bare, os, desktop, network, tcp, names, guests,
+                           # files, virtualbox, fuzz or manual
 ```
 
 For the 1337 demo, a Mandelbrot set drawn with whole numbers only:
@@ -213,6 +214,8 @@ QEMU gives the PC a network card without being asked, and through it an address.
 itself, `ping example.com` somebody far away, and `host example.com` only looks for the address. Linux has to
 allow QEMU to ping: `cat /proc/sys/net/ipv4/ping_group_range` should show a range with your group in it.
 If a router can't pass something on, `ping`, `host` and `nc` say which one and why.
+
+`host example.com` finds the address of a name. Names are remembered for as long as their servers allow, and `host` alone shows them.
 
 `nc HOST PORT WORDS` connects to a port, sends the words, and shows what comes back. In the words, `\n` starts a new line. This asks for a web page:
 

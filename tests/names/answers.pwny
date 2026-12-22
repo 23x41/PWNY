@@ -1,0 +1,325 @@
+// Answers about names on Linux: right ones, whose result we know, and damaged ones, which may do no harm. Each lies right before a page
+// that nobody may touch, so reading one byte too many ends the program. The input is a seed.
+import "../../os/names.pwny";
+
+black rook ticks = 1000;
+black rook dont_switch = 0;
+black rook own_address = 0x0a090801;
+black rook pieces_out = 0;                       // of memory
+
+play linux(black rook number, black rook a, black rook b, black rook c) -> black rook {
+    checkmate asm("push r10" "mov r10, 0x22" "mov r8, -1" "xor r9, r9" "syscall" "pop r10", rax: number, rdi: a, rsi: b, rdx: c) to black rook;
+}
+// The last byte is right before the forbidden page.
+play take_memory(black rook bytes) -> black rook {
+    black rook whole = (bytes + 4095) / 4096 * 4096;
+    black rook at = linux(9, 0, whole + 8192, 3);
+    linux(10, at + 4096 + whole, 4096, 0);
+    pieces_out = pieces_out + 1;
+    black rook start = at + 4096 + whole - bytes;
+    // The page in front of it remembers how much it is.
+    set64(at, whole + 8192);
+    checkmate start;
+}
+play give_memory(black rook at) {
+    black rook first_page = at / 4096 * 4096 - 4096;
+    pieces_out = pieces_out - 1;
+    linux(11, first_page, get64(first_page), 0);
+}
+
+black rook luck = 1;
+play random(black rook below) -> black rook {
+    luck = luck * 0x5851f42d4c957f2d + 0x14057b7ef767814f;
+    checkmate (luck >> 33) % below;
+}
+play fill_random(black rook at, black rook bytes) -> king {
+    black rook i = 0;
+    perpetual (i < bytes) { set8(at + i, random(256)); i = i + 1; }
+    checkmate true;
+}
+
+play known_mac(black rook _address) -> black rook { check (random(6) == 0) { checkmate 0; } checkmate 1; }
+play ask_for_mac(black rook _address) { }
+play wake_owner(black rook _owner) { }
+play wake_for_names() { }
+play much_memory() -> king { checkmate false; }
+play print_address(black rook address) { print_int(underpromote address to white rook); }
+play print_count(black rook value) { print_int(underpromote value to white rook); }
+// Nobody looks at the frames here.
+play add_up(black rook _at, black rook _bytes, black rook _sum) -> black rook { checkmate 0; }
+play send_packet(black rook _frame, black rook _mac, black rook _address, black rook _kind, black rook _bytes) { }
+play send_udp(black rook _frame, black rook _to_mac, black rook _to_address, black rook _from_port, black rook port, black rook bytes) {
+    check (port != 53 || bytes < 17 || bytes > 12 + 255 + 4) { resign "a strange question"; }
+}
+
+// ---- Making an answer ----
+
+black pawn[65536] answer = [0; 65536];
+black rook end = 0;
+black rook suffix = 0;                           // where the question's name goes on after its first part
+black rook[6] places = [0; 6];                   // where each name of the chain is written already
+black pawn[1536] chain = [0; 1536];              // six names as DNS writes them. The first is the one we were asked for
+black rook[16] order = [0; 16];
+
+play chain_name(black rook i) -> black rook { checkmate underpromote &chain[0] to black rook + i * 256; }
+play length_of(black rook name) -> black rook {
+    black rook length = 0;
+    perpetual (get8(name + length) != 0) { length = length + 1 + get8(name + length); }
+    checkmate length + 1;
+}
+
+// Name `i` of the chain at the end of the answer: all of it with letters of any size, or a hint to where it is already.
+play add_name(black rook i) {
+    black rook at = underpromote &answer[0] to black rook;
+    check (places[i] != 0 && random(2) == 0) { set16b(at + end, 0xc000 | places[i]); end = end + 2; checkmate; }
+    black rook name = chain_name(i);
+    black rook length = length_of(name);
+    black rook first_part = 1 + get8(name);
+    // The empty name has no first part.
+    king short = get8(name) != 0 && random(2) == 0;
+    check (end < 0x4000) { places[i] = end; }
+    check (short) { length = first_part; }
+    black rook k = 0;
+    perpetual (k < length) {
+        black rook letter = get8(name + k);
+        check (letter >= 97 && letter <= 122 && random(2) == 0) { letter = letter - 32; }
+        set8(at + end + k, letter);
+        k = k + 1;
+    }
+    end = end + length;
+    check (short) { set16b(at + end, 0xc000 | suffix); end = end + 2; }
+}
+
+play add_head(black rook kind, black rook class, black rook seconds) {
+    black rook at = underpromote &answer[0] to black rook + end;
+    set16b(at, kind);
+    set16b(at + 2, class);
+    set32b(at + 4, seconds);
+    set16b(at + 8, 0);
+    end = end + 10;
+}
+
+// Nothing in it is for us.
+play add_other() {
+    black rook at = underpromote &answer[0] to black rook;
+    black rook kind = random(3);
+    black rook bytes = random(300);
+    // The right name with another kind or class, or an address of a strange name.
+    check (kind == 0) { add_name(0); add_head(16, 1, 1); }
+    else check (kind == 1) { add_name(0); add_head(1, 3, 1); bytes = 4; }
+    else { set8(at + end, 1); set8(at + end + 1, 122); set8(at + end + 2, 0); end = end + 3; add_head(1, 1, 1); bytes = 4; }
+    set16b(at + end - 2, bytes);
+    fill(at + end, bytes, 66);
+    end = end + bytes;
+}
+
+black rook aliases = 0;                          // what the answer has: this many of them, and
+king has_address = false;                        // an address for the last one
+black rook right_address = 0;
+black rook right_seconds = 0;
+
+play make_answer(queen<KnownName> name) {
+    black rook at = underpromote &answer[0] to black rook;
+    end = write_question(name, at);
+    set16b(at + 2, 0x8180);
+    fill(underpromote &places[0] to black rook, 48, 0);
+    copy(chain_name(0), underpromote &name.asks[0] to black rook, 256);
+    places[0] = 12;
+    suffix = 13 + get8(at + 12);
+    aliases = random(2) * random(6);
+    has_address = random(4) > 0;
+    right_address = random(0xffffffff) + 1;
+    right_seconds = name.lifetime;
+    black rook i = 1;
+    perpetual (i <= aliases) {
+        // The same end as the question, with another first part.
+        black rook to = chain_name(i);
+        fill(to, 256, 0);
+        set8(to, 6);
+        set8(to + 1, 97 + i);
+        // Long enough that no name comes twice.
+        black rook k = 2;
+        perpetual (k < 7) { set8(to + k, 97 + random(26)); k = k + 1; }
+        copy(to + 7, at + suffix, length_of(at + suffix));
+        i = i + 1;
+    }
+    // Everything in any order: first the aliases, then the address, then what isn't for us.
+    black rook records = aliases + 1 + random(4);
+    i = 0;
+    perpetual (i < records) { order[i] = i; i = i + 1; }
+    i = 0;
+    perpetual (i < records) { black rook k = random(records); black rook was = order[i]; order[i] = order[k]; order[k] = was; i = i + 1; }
+    i = 0;
+    black rook amount = 0;
+    perpetual (i < records) {
+        black rook which = order[i];
+        i = i + 1;
+        check (which > aliases) { add_other(); amount = amount + 1; tempo; }
+        check (which == aliases && !has_address) { tempo; }
+        amount = amount + 1;
+        black rook seconds = random(100000);
+        right_seconds = lower_of(right_seconds, seconds);
+        add_name(which);
+        check (which == aliases) { add_head(1, 1, seconds); set16b(at + end - 2, 4); set32b(at + end, right_address); end = end + 4; tempo; }
+        add_head(5, 1, seconds);
+        black rook inside = end;
+        add_name(which + 1);
+        set16b(at + inside - 2, end - inside);
+    }
+    set16b(at + 6, amount);
+}
+
+play damage() {
+    black rook at = underpromote &answer[0] to black rook;
+    black rook times = random(5);
+    // The first bytes say which question it is, so without them hardly anything would be read.
+    perpetual (times > 0) {
+        black rook place = 2 + random(end - 2);
+        check (random(3) == 0) { place = 2 + random(10); }
+        check (random(3) == 0) { set8(at + place, 0xc0); } else check (random(2) == 0) { set8(at + place, random(256)); } else { set8(at + place, get8(at + place) ^ 1 << random(8)); }
+        // A hint that leads to itself, or a bit further.
+        check (random(3) == 0 && place + 1 < end) { set16b(at + place, 0xc000 | place + random(2) * random(20)); }
+        times = times - 1;
+    }
+    check (random(2) == 0) { end = random(end + 1); }
+}
+
+// ---- What has to be true ----
+
+play look_at(queen<KnownName> name) {
+    check (name.state > FAILED || name.server >= server_count || name.aliases > 8) { resign "a number is wrong"; }
+    check (name.state == 0) { checkmate; }
+    black rook asks = underpromote &name.asks[0] to black rook;
+    black rook at = 0;
+    perpetual (at < 256 && get8(asks + at) != 0) { check (get8(asks + at) > 63) { resign "a part is too long"; } at = at + 1 + get8(asks + at); }
+    check (at > 254) { resign "a name has no end"; }
+}
+
+// After an answer that wasn't damaged. `before` is how many aliases there were.
+play look_at_result(queen<KnownName> name, black rook before) {
+    check (before + aliases > 8) { check (name.state == KNOWN || name.state == UNKNOWN) { resign "too many aliases"; } checkmate; }
+    check (has_address) {
+        check (name.state != KNOWN || name.address != right_address) { resign "the wrong address"; }
+        check (name.until != ticks + lower_of(higher_of(right_seconds, 2), 86400) * 1000) { resign "right for the wrong time"; }
+        checkmate;
+    }
+    check (aliases == 0) { check (name.state != UNKNOWN) { resign "found something"; } checkmate; }
+    check (name.state != ASKING || !same_name(underpromote &name.asks[0] to black rook, chain_name(aliases)) || name.lifetime != right_seconds) { resign "asks for the wrong name"; }
+}
+
+black rook found = 0;
+black rook none = 0;
+black rook failed = 0;
+black rook by_connection = 0;
+
+// Gives the answer as a packet of its own.
+play deliver(queen<KnownName> name) {
+    black rook at = take_memory(end);
+    copy(at, underpromote &answer[0] to black rook, end);
+    receive_name(name_servers[name.server], name.port, at, end);
+    give_memory(at);
+}
+
+// Over a connection: with its length in front, in pieces, and anywhere in the ring.
+play answer_connection(queen<KnownName> name) {
+    queen<Connection> c = connection_named(name.connection);
+    check (c == vacant) { resign "there is no connection"; }
+    black rook before = name.aliases;
+    make_answer(name);
+    king right = random(2) == 0;
+    check (!right) { damage(); }
+    black rook says = end;
+    check (!right && random(4) == 0) { says = random(65536); }
+    c.in_start = random(c.in_room);
+    c.in_used = 0;
+    black rook i = 0;
+    perpetual (i < end + 2) {
+        black rook next = lower_of(end + 2, i + 1 + random(2) * random(end + 2));
+        perpetual (i < next) {
+            black rook byte = says >> 8;
+            check (i == 1) { byte = says; }
+            check (i > 1) { byte = get8(underpromote &answer[0] to black rook + i - 2); }
+            set8(c.into + (c.in_start + i) % c.in_room, byte);
+            i = i + 1;
+        }
+        c.in_used = i;
+        c.in_ended = i == end + 2 && random(2) == 0;
+        hear_connection(name);
+        look_at(name);
+        // It may have been read already if its length was wrong, and then the connection is gone.
+        check (connection_named(name.connection) != c) { draw; }
+    }
+    check (right) { by_connection = by_connection + 1; look_at_result(name, before); }
+}
+
+play answer_one(queen<KnownName> name) {
+    check (name.connection != 0) { answer_connection(name); checkmate; }
+    make_answer(name);
+    black rook at = underpromote &answer[0] to black rook;
+    black rook kind = random(10);
+    check (name.starts || name.needs_card) {
+        // Nobody can have answered yet, whatever they guess.
+        deliver(name);
+        check (name.state != ASKING) { resign "believes an answer without a question"; }
+        checkmate;
+    }
+    check (kind == 0) {
+        // Another number, another name, or from somebody else.
+        black rook which = random(3);
+        check (which == 0) { set8(at + random(2), random(256)); check (get16b(at) == name.number) { checkmate; } }
+        check (which == 1) { set8(at + 13, 95); }
+        check (which == 2) { receive_name(0x01020304, name.port, at, end); } else { deliver(name); }
+        check (name.state != ASKING || name.connection != 0) { resign "believes a stranger"; }
+        checkmate;
+    }
+    check (kind == 1) { set8(at + 2, 0x83); end = 12 + random(end - 11); deliver(name); checkmate; }
+    check (kind == 2) { set8(at + 3, 0x80 | random(16)); deliver(name); checkmate; }
+    check (kind < 7) { damage(); deliver(name); checkmate; }
+    // The same port for two is possible. Then the first one gets it, and the other asks again.
+    white rook i = 0;
+    perpetual (i < KNOWN_NAMES) { check (&known_names[i] != name && known_names[i].state == ASKING && known_names[i].port == name.port) { checkmate; } i = i + 1; }
+    black rook before = name.aliases;
+    deliver(name);
+    look_at_result(name, before);
+}
+
+black pawn[32] input = [0; 32];
+black pawn[24] host = [0; 24];
+
+opening {
+    linux(0, 0, underpromote &input[0] to black rook, 31);
+    white rook i = 0;
+    perpetual (input[i] >= '0' && input[i] <= '9') { luck = luck * 10 + promote input[i] to black rook; i = i + 1; }
+    luck = luck * 977 + 1;
+    server_count = 1 + random(3);
+    name_servers = [0x0a090801, 0x0a090802, 0x0a090803];
+    black rook round = 0;
+    perpetual (round < 20000) {
+        round = round + 1;
+        // More names than there are places.
+        copy(underpromote &host[0] to black rook, underpromote "aa.rook.example" to black rook, 16);
+        host[0] = 'a' + underpromote random(8) to black pawn;
+        host[1] = 'A' + underpromote random(8) to black pawn;
+        check (random(3) == 0) { name_of_host(&host[0]); }
+        check (random(4) > 0) { run_names(); }
+        queen<KnownName> name = &known_names[random(32)];
+        check (name.state == ASKING) {
+            answer_one(name);
+            check (name.state == KNOWN) { found = found + 1; }
+            check (name.state == UNKNOWN) { none = none + 1; }
+            check (name.state == FAILED) { failed = failed + 1; }
+        }
+        i = 0;
+        perpetual (i < KNOWN_NAMES) { look_at(&known_names[i]); i = i + 1; }
+        run_tcp();
+        ticks = ticks + random(2) * random(400);
+        check (random(3000) == 0) { forget_names(); }
+    }
+    forget_names();
+    i = 0;
+    perpetual (i < 200000 && taken_connections != {}) { run_tcp(); ticks = ticks + 1; i = i + 1; }
+    check (pieces_out != 0) { resign "some memory is left"; }
+    check (found < 100 || none < 100 || failed < 10 || by_connection < 20) { resign "too little happened"; }
+    print("found "); print_count(found); print(", none "); print_count(none); print(", failed "); print_count(failed);
+    print(", by connection "); print_count(by_connection); print("\n");
+}

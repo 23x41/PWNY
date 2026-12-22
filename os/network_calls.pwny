@@ -56,6 +56,28 @@ play try_on_move(queen<Frame> frame, black rook tick) -> queen<Frame> {
 
 play answer_with(queen<Frame> frame, black rook answer) -> queen<Frame> { frame.rax = answer; checkmate frame; }
 
+// Some name has an answer now. We don't remember who waits for it, so everybody who waits looks again.
+play wake_for_names() {
+    white rook i = 0;
+    perpetual (i < 64) { check (tasks[i].hears) { tasks[i].wakes = 0; } i = i + 1; }
+}
+
+play address_call(queen<Frame> frame) -> queen<Frame> {
+    black pawn[256] text = [0; 256];
+    check (frame.rsi > 255) { checkmate answer_with(frame, 0); }
+    check (!copy_for_task(current, frame.rdi, underpromote &text[0] to black rook, frame.rsi, false)) { checkmate end_task(frame, "gave a wrong address"); }
+    black rook address = plain_address(&text[0]);
+    check (address != 0) { checkmate answer_with(frame, address); }
+    // Our own address may take a moment after the start, and before that nobody knows whom to ask.
+    check (own_address == 0 && ticks < 10000) { checkmate try_again(frame, ticks + 100); }
+    queen<KnownName> name = name_of_host(&text[0]);
+    check (name == vacant || name.state == UNKNOWN) { checkmate answer_with(frame, 0); }
+    check (name.state == KNOWN) { checkmate answer_with(frame, name.address); }
+    check (name.state == FAILED) { checkmate answer_with(frame, NO_CONNECTION); }
+    check (frame.rdx > ticks) { checkmate try_on_move(frame, frame.rdx); }
+    checkmate answer_with(frame, NOTHING_YET);
+}
+
 // Called by `system_call`. The numbers are in calls.pwny.
 play network_call(queen<Frame> frame) -> queen<Frame> {
     black rook number = frame.rax;
@@ -90,6 +112,7 @@ play network_call(queen<Frame> frame) -> queen<Frame> {
         task.moved = false;
         checkmate frame;
     }
+    check (number == CALL_ADDRESS) { checkmate address_call(frame); }
     queen<Connection> c = owned(frame.rdi);
     check (c == vacant) { checkmate answer_with(frame, NO_CONNECTION); }
     check (number == CALL_FINISH) { end_sending(c); checkmate frame; }

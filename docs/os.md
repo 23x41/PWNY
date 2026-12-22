@@ -47,7 +47,8 @@ You can type in the window or in the terminal. Everything it prints appears in b
 | `rules.pwny` | the rules of chess, and `perft` to check them |
 | `pieces.pwny` | what the pieces look like, written by `pieces.py` |
 | `network.pwny` | the real network card |
-| `internet.pwny` | ARP, IP, ping, UDP, DHCP and names |
+| `internet.pwny` | ARP, IP, ping, UDP and DHCP |
+| `names.pwny` | the addresses of names (DNS) |
 | `parts.pwny` | IP packets that come in several parts |
 | `tcp.pwny` | connections |
 | `listening.pwny` | ports where others can call us |
@@ -204,7 +205,30 @@ The commands are in `file_commands.pwny`:
   who complained and why. Anybody could send such a message, so it only counts if it fits something that we sent just now.
 - If somebody asks for a UDP port where nobody listens, PwnSlopSy complains too, at most ten times a second.
 
-What it doesn't have: IPv6, and answers of DNS that need TCP.
+What it doesn't have: IPv6.
+
+### Names
+`names.pwny` asks DNS servers which address a name has. `name_of_host` gives back the place of a name in `known_names`, and never waits. If the name is new, `run_names` asks
+for it in the next `poll_network`. Whoever needs it looks at its state until that is no longer `ASKING`:
+
+| State | Meaning |
+|---|---|
+| `ASKING` | a question is on its way |
+| `KNOWN` | `address` is right until the tick `until` |
+| `UNKNOWN` | there is no such name, or it has no address. This is remembered for a minute |
+| `FAILED` | nobody could tell, and `why` says why. After two seconds, somebody can ask again |
+
+- There are 32 places. A name stays for as long as its server allows, but from two seconds to one day. If all places are taken, the name that is right for the shortest time goes.
+  All are forgotten when our address or the servers change.
+- DHCP names up to three servers. The one that answered last is asked first. If it says nothing for a second, or has a problem, it's the next one's turn, and everybody gets
+  two tries.
+- An answer can say that a name is only another name for something else (CNAME). `read_answer` follows such aliases inside the answer, in any order. If the last one has no
+  address there, it asks for that name. After eight aliases it gives up, because they could lead in a circle.
+- An answer that is too long for a packet comes back cut off, with a mark. Then `ask_with_connection` asks the same server over TCP.
+- Anybody could send an answer. It only counts if it comes from the server that was asked, to the right port, with the right number, and repeats the question. Port and number are
+  random for every question.
+- Names in an answer can lead to an earlier place in it, to save room. `read_name` only follows them further to the front, so it always comes to an end.
+- Tasks ask with `CALL_ADDRESS`, or `address_of` in `system.pwny`. They sleep until `wake_for_names`.
 
 ### Connections
 `tcp.pwny` has up to 64 connections. `connect` starts one and gives back its number, and `connection_named` finds it again. Its user only uses its two
@@ -247,7 +271,7 @@ buffers, with `put_bytes` and `take_bytes`. Nobody waits in there:
 the longest, or 0, and never waits itself. `stop_listening(port)` ends it, and whoever was taken before stays connected.
 
 ### Tasks with connections
-Tasks use connections with the calls from `CALL_CONNECT` to `CALL_MOVES` (`network_calls.pwny`). `programs/web.pwny` and `programs/fetch.pwny` are a server and a client.
+Tasks use connections with the calls from `CALL_CONNECT` to `CALL_ADDRESS` (`network_calls.pwny`). `programs/web.pwny` and `programs/fetch.pwny` are a server and a client.
 
 - A call can come while the system is in the middle of something, such as a guest's network card. So it never sends anything. It moves bytes between the task and the buffers, or
   leaves a note such as `leaves`, and `run_tcp` does the rest within a thousandth of a second. What we send to our own address waits in a ring for the same reason.
@@ -368,6 +392,8 @@ The commands for files are in `tests/os.rs`, and also a PC that is turned off ag
 what is left, also with some of the last writes missing, and it tries disks with wrong bytes.
 `tests/tcp.rs` has two connections on Linux with a bad line in between (`tests/tcp/line.pwny`). Time is only counted there, so hundreds of transfers on
 lines that lose, double, mix and only take small packets take seconds, and each can be repeated. Some of them forge headers, and on some one side listens, also during a flood of others who call. It also checks how long transfers take.
+`tests/names.rs` gives `names.pwny` right answers, whose result it knows, and damaged ones (`tests/names/answers.pwny`). Each lies right before memory that nobody may read. More
+seeds: `PWNY_NAME_SEEDS=500 cargo test --test names`.
 `tests/network.rs` is the other end of the network cable, with `tests/pc/net.rs`. `Peer` in there is the other side of a TCP connection, and decides about every
 single message. `tests/virtualbox.rs` starts it in
 VirtualBox, which gets a folder of its own for its settings, so your own PCs don't matter and aren't touched.

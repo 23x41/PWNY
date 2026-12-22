@@ -1,6 +1,6 @@
 # PwnSlopSy goes online: TCP, TLS 1.3, tools and a web browser
 
-**Status:** steps 1 to 14 are done. `[x]` marks finished steps, and `docs/log.md` says how each was built.
+**Status:** steps 1 to 15 are done. `[x]` marks finished steps, and `docs/log.md` says how each was built.
 
 **Goal:** PwnSlopSy opens `https://` pages in its own browser, checks who the server is, and has a full set of network tools. All of it in Pwny.
 
@@ -32,7 +32,7 @@
 12. [x] (S) IP packets in several parts, and "unreachable" messages from routers.
 13. [x] (M) TCP as a server: listen, several connections at once, limits against floods.
 14. [x] (M) System calls for connections, so tasks can use the network without stopping the desktop.
-15. [ ] (S) Names: a cache, several name servers, aliases, and answers over TCP.
+15. [x] (S) Names: a cache, several name servers, aliases, and answers over TCP.
 16. [ ] (M) A test network that loses, doubles and reorders frames. **Done when** a 10 MB download arrives undamaged through it.
 
 ## Phase 4: Network tools

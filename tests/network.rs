@@ -2,7 +2,7 @@
 
 mod pc;
 
-use pc::net::{checksum, icmp, packet, serve, udp, Net, Peer, ALL, ANSWER, CABLE, END, OUR_ADDRESS, PC, PC_ADDRESS, RESET, START, US};
+use pc::net::{checksum, icmp, names_answer, packet, packet_from, serve, udp, Net, Peer, ALL, ANSWER, CABLE, END, OUR_ADDRESS, PC, PC_ADDRESS, RESET, START, US};
 use pc::{build, Pc, IMITATED};
 
 const OS: &str = "os/pwnslopsy.pwny";
@@ -77,34 +77,179 @@ fn talks_to_the_network() {
 
     // Names: one that has another name first, one that doesn't exist, and broken answers.
     let other = [&[0xc0, 12, 0, 5, 0, 1, 0, 0, 0, 9, 0, 4, 1, b'x', 0xc0, 12][..]].concat();
-    let found = [&[0xc0, 12, 0, 1, 0, 1, 0, 0, 0, 9, 0, 4, 93, 184, 7, 9][..]].concat();
+    let found = [&[0xc0, 48, 0, 1, 0, 1, 0, 0, 0, 9, 0, 4, 93, 184, 7, 9][..]].concat();
     let long = [&[0xc0, 12, 0, 1, 0, 1, 0, 0, 0, 9, 0xff, 0xff, 1, 2, 3, 4][..]].concat();
-    for (count, answers, says) in [
-        (2, [other, found].concat(), "93.184.7.9\n"),
-        (0, vec![], "there is no address for this name"),
-        (9, long, "there is no address for this name"),
-        (0xffff, vec![0xff; 1000], "there is no address for this name"),
-        (1, vec![0xc0], "there is no address for this name"),
+    let circle = [0xc0, 36, 0, 1, 0, 1, 0, 0, 0, 9, 0, 4, 1, 2, 3, 4];
+    let ask_name = |pc: &mut Pc, letter: char| {
+        pc.send(&format!("host {letter}night.example.com\r"));
+        let ask = net.wait(pc, |f| f[12..14] == [8, 0] && f[23] == 17 && f[36..38] == [0, 53]);
+        assert_eq!(ask[54..78], *format!("\x06{letter}night\x07example\x03com\0\0\x01\0\x01").as_bytes());
+        (u16::from_be_bytes([ask[34], ask[35]]), ask[42..78].to_vec())
+    };
+    let nonsense = "the answer makes no sense";
+    for (letter, count, answers, says) in [
+        ('k', 2, [other, found].concat(), "93.184.7.9\n"),
+        ('n', 0, vec![], "there is no address for this name"),
+        ('b', 9, long, nonsense),
+        ('r', 0xffff, vec![0xff; 1000], nonsense),
+        ('q', 1, vec![0xc0], nonsense),
+        ('p', 1, circle.to_vec(), nonsense),
     ] {
-        pc.send("host knight.example.com\r");
-        let ask = net.wait(&mut pc, |f| f[12..14] == [8, 0] && f[23] == 17 && f[36..38] == [0, 53]);
-        assert_eq!(ask[54..78], *b"\x06knight\x07example\x03com\0\0\x01\0\x01");
-        let mut data = ask[42..78].to_vec();
-        data[2] = 0x81;
-        data[6..8].copy_from_slice(&(count as u16).to_be_bytes());
-        data.extend(answers);
-        let port = u16::from_be_bytes([ask[34], ask[35]]);
-        // One with a wrong number and one from a wrong port don't count.
-        let mut wrong = data.clone();
-        wrong[0] ^= 1;
-        net.send(&udp(PC, PC_ADDRESS, (53, port), &wrong));
+        let (port, asked) = ask_name(&mut pc, letter);
+        let data = names_answer(&asked, 0x8180, count, &answers);
+        // One with a wrong number, one from a wrong port and one about another name don't count.
+        for at in [0, 14] {
+            let mut wrong = names_answer(&asked, 0x8180, 1, &[0xc0, 12, 0, 1, 0, 1, 0, 0, 0, 9, 0, 4, 6, 6, 6, 6]);
+            wrong[at] ^= 1;
+            net.send(&udp(PC, PC_ADDRESS, (53, port), &wrong));
+        }
         net.send(&udp(PC, PC_ADDRESS, (54, port), &data));
         net.send(&udp(PC, PC_ADDRESS, (53, port), &data));
         pc.wait(says);
         pc.wait("pwny> ");
     }
+    assert!(!pc.got.contains("6.6.6.6"));
+
+    // Too long for a packet, so it asks again over a connection. The answer comes in two pieces.
+    let (port, asked) = ask_name(&mut pc, 'l');
+    net.send(&udp(PC, PC_ADDRESS, (53, port), &names_answer(&asked, 0x8380, 0, &[])));
+    let mut peer = Peer::accept(&net, &mut pc, 53, 1);
+    let heard = loop {
+        let heard = peer.hear(&mut pc);
+        if !heard.data.is_empty() {
+            break heard;
+        }
+    };
+    assert_eq!((heard.data[..2].to_vec(), heard.data.len()), (vec![0, 36], 38));
+    peer.wanted = peer.wanted.wrapping_add(38);
+    let text = [&[0xc0, 12, 0, 16, 0, 1, 0, 0, 0, 9, 0, 8][..], b"\x07padding"].concat();
+    let records = [text.repeat(60), vec![0xc0, 12, 0, 1, 0, 1, 0, 0, 0, 9, 0, 4, 7, 7, 7, 7]].concat();
+    let answer = names_answer(&heard.data[2..], 0x8180, 61, &records);
+    let answer = [&(answer.len() as u16).to_be_bytes()[..], &answer].concat();
+    peer.send(0, &answer[..1]);
+    peer.send(0, &answer[1..1000]);
+    peer.send(0, &answer[1000..]);
+    pc.wait("7.7.7.7\n");
+    // What it knows already, it doesn't ask again.
+    pc.send("host Lnight.example.com.\r");
+    pc.wait("7.7.7.7\n");
     pc.send("host two..dots\r");
     pc.wait("this isn't a name");
+}
+
+/// Three servers for names, of which some don't answer, and aliases.
+#[test]
+fn finds_names() {
+    let image = build("net_names", OS);
+    let net = Net::new(&image);
+    let mut pc = Pc::start(&image, &[IMITATED, CABLE].concat());
+    pc.wait("pwny> ");
+    let servers = [[10, 9, 8, 1], [10, 9, 8, 2], [10, 9, 8, 3]];
+    net.give_address_and(&mut pc, &servers);
+    // The next question for a name: which server it is for, its port, and the question. We also say that all servers have our card.
+    let question = |pc: &mut Pc| loop {
+        let frame = net.wait(pc, |f| f[12..14] == [8, 6] || f[12..14] == [8, 0] && f[23] == 17 && f[36..38] == [0, 53]);
+        if frame[12..14] == [8, 0] {
+            let end = 42 + u16::from_be_bytes([frame[38], frame[39]]) as usize - 8;
+            return (frame[33], u16::from_be_bytes([frame[34], frame[35]]), frame[42..end].to_vec());
+        }
+        if frame[20..22] == [0, 1] {
+            let head = [&PC[..], &US, &[8, 6, 0, 1, 8, 0, 6, 4, 0, 2], &US, &frame[38..42], &PC, &PC_ADDRESS, &[0; 18]].concat();
+            net.send(&head);
+        }
+    };
+    let answer = |server: u8, port: u16, data: &[u8]| {
+        net.send(&packet_from([10, 9, 8, server], udp(PC, PC_ADDRESS, (53, port), data)));
+    };
+    let wire = |name: &str| -> Vec<u8> {
+        let parts = name.split('.').flat_map(|p| [&[p.len() as u8], p.as_bytes()].concat());
+        parts.chain([0]).collect()
+    };
+    let record = |name: &str, kind: u8, seconds: u8, data: &[u8]| {
+        [&wire(name)[..], &[0, kind, 0, 1, 0, 0, 0, seconds, 0, data.len() as u8], data].concat()
+    };
+
+    pc.send("net\r");
+    pc.wait("names from 10.9.8.1 and 10.9.8.2 and 10.9.8.3");
+    // The first says nothing, the second has a problem, and the third knows it.
+    pc.send("host pawn.example\r");
+    assert_eq!(question(&mut pc).0, 1);
+    let (server, port, asked) = question(&mut pc);
+    assert_eq!((server, &asked[12..]), (2, &[&wire("pawn.example")[..], &[0, 1, 0, 1]].concat()[..]));
+    // Only the one who was asked may answer.
+    answer(3, port, &names_answer(&asked, 0x8180, 1, &record("pawn.example", 1, 99, &[6, 6, 6, 6])));
+    answer(2, port, &names_answer(&asked, 0x8182, 0, &[]));
+    let (server, port, asked) = question(&mut pc);
+    assert_eq!(server, 3);
+    answer(3, port, &names_answer(&asked, 0x8180, 1, &record("pawn.example", 1, 99, &[1, 2, 3, 4])));
+    pc.wait("1.2.3.4\npwny> ");
+
+    // From now on the third is the first one to be asked. The first name is known, so nobody asks for it again.
+    // Aliases, in the wrong order, and with other names in between.
+    pc.send("host pawn.example\rhost www.rook.example\r");
+    pc.wait("1.2.3.4\npwny> ");
+    let (server, port, asked) = question(&mut pc);
+    assert_eq!((server, &asked[12..]), (3, &[&wire("www.rook.example")[..], &[0, 1, 0, 1]].concat()[..]));
+    let records = [
+        record("a1.rook.example", 1, 99, &[5, 6, 7, 8]),
+        record("other.example", 1, 99, &[6, 6, 6, 6]),
+        record("H1.rook.example", 5, 99, &wire("a1.rook.example")),
+        record("www.rook.EXAMPLE", 5, 2, &wire("h1.ROOK.example")),
+    ];
+    answer(3, port, &names_answer(&asked, 0x8180, 4, &records.concat()));
+    pc.wait("5.6.7.8\npwny> ");
+    pc.send("host\r");
+    pc.wait("pawn.example 1.2.3.4, for ");
+    pc.wait("www.rook.example 5.6.7.8, for ");
+
+    // An alias alone: it asks for the other name. The first one is good for two seconds only, so then it asks again. The PC's clock may
+    // be slower than ours, so the PC has to say when they are over.
+    loop {
+        let before = pc.got.len();
+        pc.send("host\r");
+        pc.wait("pawn.example 1.2.3.4, for ");
+        pc.wait("pwny> ");
+        if !pc.got[before..].contains("www.rook.example 5.6.7.8") {
+            break;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(200));
+    }
+    pc.send("host www.rook.example\r");
+    let (_, port, asked) = question(&mut pc);
+    answer(3, port, &names_answer(&asked, 0x8180, 1, &record("www.rook.example", 5, 99, &wire("king.example"))));
+    let (_, port, asked) = question(&mut pc);
+    assert_eq!(asked[12..], [&wire("king.example")[..], &[0, 1, 0, 1]].concat());
+    answer(3, port, &names_answer(&asked, 0x8180, 1, &record("king.example", 1, 99, &OUR_ADDRESS)));
+    pc.wait("10.9.8.1\npwny> ");
+    // One that leads to itself, whoever is asked.
+    pc.send("host circle.example\r");
+    for _ in 0..3 {
+        let (server, port, asked) = question(&mut pc);
+        answer(server, port, &names_answer(&asked, 0x8180, 1, &record("circle.example", 5, 99, &wire("circle.example"))));
+    }
+    pc.wait("its aliases lead nowhere\npwny> ");
+    // One that doesn't exist.
+    pc.send("host nobody.example\r");
+    let (server, port, asked) = question(&mut pc);
+    answer(server, port, &names_answer(&asked, 0x8183, 0, &[]));
+    pc.wait("there is no address for this name\npwny> ");
+
+    // Programs can ask, too.
+    pc.send("start fetch queen.example 81 /\r");
+    let (server, port, asked) = question(&mut pc);
+    answer(server, port, &names_answer(&asked, 0x8180, 1, &record("queen.example", 1, 99, &OUR_ADDRESS)));
+    let ask = Peer { net: &net, ports: (81, 0), place: 0, wanted: 0, room: 0 }.hear(&mut pc);
+    Peer { net: &net, ports: (81, ask.port), place: 0, wanted: ask.place.wrapping_add(1), room: 0 }.send(RESET, &[]);
+    pc.wait("the other side refuses it");
+    // Nobody answers at all.
+    pc.send("host silence.example\r");
+    for _ in 0..6 {
+        question(&mut pc);
+    }
+    pc.wait("nobody answers questions about names\npwny> ");
+    assert!(!pc.got.contains("6.6.6.6"));
+    pc.send("test\r");
+    pc.wait("20000 times a piece taken or given back");
 }
 
 /// Frames with random damage. The system has to go on as before.

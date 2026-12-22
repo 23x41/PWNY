@@ -131,8 +131,8 @@ fn has_a_terminal() {
     pc.wait_text(&letters, "MiB are free, of 128");
     // The keys are for Memory now, which doesn't want any.
     pc.type_line("time");
-    pc.send("host\r");
-    pc.wait("no command named `host`");
+    pc.send("castle\r");
+    pc.wait("no command named `castle`");
     assert!(!pc.got.contains("since the start"));
     pc.click_text(&letters, "Terminal");
     pc.type_line("time");

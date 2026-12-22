@@ -143,7 +143,7 @@ opening {
 | `show catg64` | shows the screen of a virtual PC |
 | `net` | shows the network card, and the address it got |
 | `ping 10.0.2.2`, `ping example.com` | asks somebody to answer, four times |
-| `host example.com` | finds the address of a name |
+| `host example.com`, `host` | finds the address of a name, or shows the names it knows |
 | `nc example.com 80 hello` | connects to a port, sends words, and shows the answer |
 | `memory` | shows how much memory is free |
 | `ls`, `cat` and others | use files, see below |
@@ -218,6 +218,23 @@ Each kind of question has its own layer inside the frame, like boxes in boxes. A
 
 ```pwny file=os/bytes.pwny take=get16b
 ```
+
+### Names
+
+{ix:names, on the network}{ix:DNS}Computers have numbers as addresses, and people like names. *DNS servers* know which address belongs to `example.com`, or whom to ask. PwnSlopSy hears from the network which servers there are:
+
+```sh norun
+pwny> host example.com
+```
+
+{ix:cache}It remembers each answer for as long as the server allows, so it doesn't have to ask again for every page. Such a memory is called a *cache*. `host` alone shows what is in it.
+
+In an answer, a name is written in parts, each with its length in front. To save room, the rest of a name can be a hint: "it goes on like at place 12". A hint that leads to itself would never end, and somebody could send one on purpose. So each hint has to lead further to the front than all before it:
+
+```pwny file=os/names.pwny take=read_name
+```
+
+A name can also be an {ix:alias, of a name}*alias*, which only leads to another name. Those can run in a circle too, so PwnSlopSy gives up after eight.
 
 ### Connections
 

@@ -2,7 +2,7 @@ import "../system.pwny";
 import "../crypto/sha256.pwny";
 import "../words.pwny";
 
-// Gets something from a web server, and says how much it was. `start fetch 10.0.2.2 80 /file`
+// Gets something from a web server, and says how much it was. `start fetch example.com 80 /`
 black pawn[304] words = [0; 304];                // a few more than can come, so that there is always an end
 black pawn[400] question = [0; 400];
 black rook question_length = 0;
@@ -24,9 +24,11 @@ opening {
     queen<black pawn> host = next_word(&words[0]);
     queen<black pawn> port_text = next_word(&host[length_of_word(host) + 1]);
     queen<black pawn> path = next_word(&port_text[length_of_word(port_text) + 1]);
-    black rook address = address_in(host);
     black rook port = number_in(port_text);
-    check (address == 0 || port == 0 || path[0] != '/') { resign "start fetch ADDRESS PORT /PATH"; }
+    check (host[0] == 0 || port == 0 || path[0] != '/') { resign "start fetch HOST PORT /PATH"; }
+    black rook address = address_of(host);
+    check (address == 0) { resign "there is no address for this name"; }
+    check (address == NO_CONNECTION) { resign "nobody can tell the address"; }
     add("GET "); add(path); add(" HTTP/1.0\nHost: "); add(host); add("\nConnection: close\n\n");
 
     black rook start = now();

@@ -344,7 +344,7 @@ play draw_network(queen<Picture> to) {
     else {
         draw_address(to, 14, "Our address", own_address);
         draw_address(to, 32, "Gateway", gateway);
-        draw_address(to, 50, "Names from", name_server);
+        draw_address(to, 50, "Names from", name_servers[0]);
         draw_button(to, 16, 260, 136, "Ping gateway");
     }
     draw_text(to, 16, 76, "Received", GRAY_INK);

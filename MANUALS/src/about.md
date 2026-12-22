@@ -64,6 +64,7 @@ Please report it at `https://github.com/23x41/PWNY/issues`. The page number and 
 | 40 | December 2026 | PwnSlopSy puts packets in several parts together, and shows complaints of routers ({ref:pwnslopsy}) |
 | 41 | December 2026 | Others can connect to PwnSlopSy ({ref:pwnslopsy}) |
 | 42 | December 2026 | Programs in PwnSlopSy can use connections ({ref:pwnslopsy}) |
+| 43 | December 2026 | PwnSlopSy remembers names, and asks several servers for them ({ref:pwnslopsy}) |
 
 ## Type and tools
 

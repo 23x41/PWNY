@@ -670,3 +670,17 @@ Eleven system calls, a web server and a program that gets pages.
   remembering what each task waits for.
 - A call has four values now. The fourth is in `rcx`, which `int 48` leaves alone.
 - `vandal` got four new ways: it tries to use the connections of others, to let the network write into the system, to send the system's memory away, and to take everything.
+
+## Online, step 15: names
+
+Names have a file of their own now: a cache, up to three servers, aliases, and answers over TCP.
+
+- The cache and the questions on their way are one table. So two programs that need the same name ask once, and nobody has to remember who is waiting.
+- Asking never waits. `find_address` had its own loop until now, which worked for the shell but not for programs. `name_of_host` only leaves a note, and `run_names` does the rest,
+  as for connections.
+- "There is no such name" is remembered too, but only for a minute. The right time would be in a part of the answer that we don't read.
+- An answer has to repeat the question. The number and the port have 30 random bits together, which is all that plain DNS has against forged answers. Only TLS will really
+  prove who somebody is.
+- `tests/names.rs` tries right and damaged answers, each right before memory that nobody may read. While writing it, I found a hole: until `run_names` had sent the question, its port
+  and number were 0, so anybody could have answered it. Now nothing counts before the question is out.
+- `address_in` for programs is gone, since `address_of` reads addresses as well as names.
