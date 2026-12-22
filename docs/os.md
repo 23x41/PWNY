@@ -23,6 +23,8 @@ You can type in the window or in the terminal. Everything it prints appears in b
 | `tasks.pwny` | tasks: turns, sleeping, starting and ending, what they print, and their system calls |
 | `protection.pwny` | memory of its own for each task |
 | `calls.pwny`, `system.pwny` | the system calls, and functions for programs that use them |
+| `network_calls.pwny` | the system calls for connections |
+| `words.pwny` | words, numbers and addresses in what a program was started with |
 | `programs.pwny`, `programs/` | the programs it brings along |
 | `disk.pwny` | the real IDE disks, and the packed one with all guests |
 | `drives.pwny` | what is on each of the four IDE disks, and which one has the files |
@@ -112,7 +114,7 @@ never given to tasks. A second stack of 16 KiB, which the task can't see, is for
 - While a guest has its turn, the processor keeps registers for it that a task could see or that the next interrupt needs. `put_guest_away`
   saves them before a task goes on, and tasks can't use vector registers at all.
 
-`start vandal 0` to `start vandal 23` try to do harm in 24 ways, and the tests check that only the vandal itself suffers.
+`start vandal 0` to `start vandal 27` try to do harm in 28 ways, and the tests check that only the vandal itself suffers.
 
 ## Memory
 Every page of 4 KiB is a square, and one `board` holds 64 of them. A square on the board is a free page.
@@ -244,6 +246,18 @@ buffers, with `put_bytes` and `take_bytes`. Nobody waits in there:
 `listening.pwny` is the other side of that. After `listen(port)`, others can connect to that port. `next_caller(port)` gives back the connection of the one who has waited
 the longest, or 0, and never waits itself. `stop_listening(port)` ends it, and whoever was taken before stays connected.
 
+### Tasks with connections
+Tasks use connections with the calls from `CALL_CONNECT` to `CALL_MOVES` (`network_calls.pwny`). `programs/web.pwny` and `programs/fetch.pwny` are a server and a client.
+
+- A call can come while the system is in the middle of something, such as a guest's network card. So it never sends anything. It moves bytes between the task and the buffers, or
+  leaves a note such as `leaves`, and `run_tcp` does the rest within a thousandth of a second. What we send to our own address waits in a ring for the same reason.
+- `owner` says whose connection it is. For any other task, the number leads nowhere. `clear_square` calls `leave_all`, so nothing is left of a task that ended.
+- A call that waits puts the task to sleep. `receive_tcp` calls `wake_owner` for everything that arrives on a connection, and then the task tries again.
+- `CALL_MOVES` is for programs with several connections. It gives back control when something has happened since the last time, also if that was before the call. So nothing gets missed
+  between looking at all of them and going to sleep.
+- One call moves up to 64 KiB, because nothing else runs meanwhile. A task can have 24 connections and 4 ports, and gets none if memory is short.
+
+### Too many callers
 A caller has to be stopped from taking everything, also one who sends from made-up addresses:
 
 - Until a caller has answered once, it only gets a place in `calls`, without buffers. There are 32, and one address gets up to 8 of them.

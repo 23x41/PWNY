@@ -14,6 +14,7 @@ book black rook UNSURE_FROM_ONE = 8;             // places in `calls` for one ad
 book black rook COOKIE_TIME = 65536;             // ticks. A cookie is good for at least this long, and for less than twice that
 
 black rook[16] listening = [0; 16];              // ports, or 0
+black rook[16] listening_owner = [0; 16];        // the square of the task that listens, plus 1. 0 for the system
 
 // What somebody can do, as they say with their first message.
 piece Skills { black rook largest; black rook shift; king knows_shift; king knows_parts; }
@@ -50,13 +51,27 @@ play listens(black rook port) -> king {
 
 // From now on, others can connect to this port. False if somebody listens there already, or too many ports are in use.
 play listen(black rook port) -> king {
-    check (port == 0 || port > 0xffff || listens(port)) { checkmate false; }
+    check (port == 0 || port > 0xffff) { checkmate false; }
+    dont_switch = dont_switch + 1;
+    king done = false;
     black rook i = 0;
-    perpetual (i < 16) {
-        check (listening[i] == 0) { listening[i] = port; checkmate true; }
+    perpetual (i < 16 && !done && !listens(port)) {
+        check (listening[i] == 0) { listening_owner[i] = 0; listening[i] = port; done = true; }
         i = i + 1;
     }
-    checkmate false;
+    dont_switch = dont_switch - 1;
+    checkmate done;
+}
+
+play owner_of_port(black rook port) -> black rook {
+    black rook i = 0;
+    perpetual (i < 16) { check (listening[i] == port) { checkmate listening_owner[i]; } i = i + 1; }
+    checkmate 0;
+}
+
+play own_port_of(black rook port, black rook owner) {
+    black rook i = 0;
+    perpetual (i < 16) { check (listening[i] == port) { listening_owner[i] = owner; } i = i + 1; }
 }
 
 // The connection of the one who has waited the longest, or 0. It belongs to whoever asks, like one from `connect`.
@@ -75,24 +90,10 @@ play next_caller(black rook port) -> black rook {
     checkmate number;
 }
 
-// Whoever was taken already stays connected.
+// Whoever was taken already stays connected. `run_tcp` tells the others that nobody is there.
 play stop_listening(black rook port) {
-    dont_switch = dont_switch + 1;
     black rook i = 0;
     perpetual (i < 16) { check (listening[i] == port) { listening[i] = 0; } i = i + 1; }
-    i = 0;
-    perpetual (i < 32) { check (calls[i].own_port == port) { calls[i].address = 0; } i = i + 1; }
-    board left = taken_connections;
-    perpetual (left != {}) {
-        queen<Connection> c = &connections[first(left)];
-        left = left & ~{first(left)};
-        check (c.waits_at != port || port == 0) { tempo; }
-        c.waits_at = 0;
-        // Nobody has heard them, and they should know.
-        check (c.state == OPEN) { send_segment(c, SAYS_RESET | SAYS_ANSWER, c.highest, 0); }
-        forget_connection(c);
-    }
-    dont_switch = dont_switch - 1;
 }
 
 play forget_calls() {
@@ -269,6 +270,7 @@ play run_calls() {
     perpetual (i < 32) {
         queen<Call> call = &calls[i];
         i = i + 1;
+        check (!listens(call.own_port)) { call.address = 0; }
         check (call.address == 0 || ticks < call.next_try) { tempo; }
         check (call.tries >= 5) { call.address = 0; tempo; }
         call.next_try = ticks + (1000 << call.tries);

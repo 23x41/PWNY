@@ -91,7 +91,7 @@ So how does `print` still work? A task can ask for something with `int 48`, a *s
 ```pwny file=os/programs/count.pwny part
 ```
 
-`start vandal 0` up to `start vandal 23` try to do harm, each in another way. One writes over the system, one wants to turn off interrupts, one takes all the memory it can get. Try them. Only the vandal gets captured:
+`start vandal 0` up to `start vandal 27` try to do harm, each in another way. One writes over the system, one wants to turn off interrupts, one takes all the memory it can get. Try them. Only the vandal gets captured:
 
 ```pwny file=os/pwnslopsy.pwny hide bare noserial ready="pwny> " keys=s,t,a,r,t,spc,v,a,n,d,a,l,spc,0,ret,s,t,a,r,t,spc,v,a,n,d,a,l,spc,5,ret,b,o,a,r,d,ret until="g  h" shot=1 caption="Two pawns tried to do harm. The king is still well."
 ```
@@ -254,6 +254,30 @@ pwny> nc --listen 80 HTTP/1.0 200 OK\n\nHello from a chess board
 So when its 32 places are taken, PwnSlopSy remembers nothing any more. It hides what it needs in its answer, as a number that only it can calculate. A real caller sends the number back:
 
 ```pwny file=os/listening.pwny take=make_cookie
+```
+
+### Programs on the network
+
+Programs can use connections too, with system calls. This one waits at a port, and says hello to everybody:
+
+```pwny part
+import "../system.pwny";
+
+opening {
+    listen(7);
+    perpetual (true) {
+        black rook number = next_caller(7, FOREVER);
+        put_all(number, underpromote "hello\n" to black rook, 6);
+        leave_connection(number);
+    }
+}
+```
+
+While it waits it sleeps, and the desktop goes on. A connection belongs to the program that has it. Nobody else can use its number, and when the program ends, the connection ends too.
+
+PwnSlopSy has two such programs. `web` is a small web server, and `fetch` gets something from one, here from itself:
+
+```pwny file=os/pwnslopsy.pwny hide bare noserial ready="pwny> " keys=s,t,a,r,t,spc,w,e,b,ret,p,i,n,g,spc,1,0,dot,0,dot,2,dot,2,ret,s,t,a,r,t,spc,f,e,t,c,h,spc,1,0,dot,0,dot,2,dot,1,5,spc,8,0,spc,slash,ret until="fetch is done" shot=1 caption="A bishop gets a page from a rook. The long number is its SHA-256."
 ```
 
 ### Complaints and parts

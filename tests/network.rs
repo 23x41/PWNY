@@ -164,7 +164,7 @@ fn gets_an_address_from_qemu() {
     pc.wait("address 10.0.2.15, mask 255.255.255.0\ngateway 10.0.2.2, names from 10.0.2.3");
     // Itself, too.
     pc.send("ping 10.0.2.15\r");
-    pc.wait("10.0.2.15 answers after less than 1 ms");
+    pc.wait("10.0.2.15 answers after ");
 }
 
 fn online<'a>(name: &str) -> (Net, Pc) {
@@ -638,6 +638,70 @@ fn answers_callers() {
     pc.wait("taken and given back");
     pc.send("nc --listen 81\r");
     pc.wait("listens at port 81");
+}
+
+/// Programs with connections: a web server for Linux and for PwnSlopSy itself, and one that gets pages.
+#[test]
+fn programs_use_connections() {
+    use std::io::{Read, Write};
+    // A port that is free now.
+    let door = std::net::TcpListener::bind("127.0.0.1:0").unwrap().local_addr().unwrap();
+    let nic = format!("user,model=e1000,hostfwd=tcp:{door}-:80");
+    let image = build("net_programs", OS);
+    let mut pc = Pc::start(&image, &[IMITATED, &["-nic", &nic]].concat());
+    pc.wait("pwny> ");
+    pc.send("start web 80\r");
+    pc.wait("a page is at port 80\n");
+    pc.send("ping 10.0.2.2\r");
+    pc.wait("10.0.2.2 answers after");
+    let ask = move |path: &str| {
+        let mut line = std::net::TcpStream::connect(door).unwrap();
+        line.set_read_timeout(Some(std::time::Duration::from_secs(25))).unwrap();
+        write!(line, "GET {path} HTTP/1.0\r\n\r\n").unwrap();
+        let mut all = Vec::new();
+        line.read_to_end(&mut all).unwrap();
+        let end = all.windows(4).position(|w| w == b"\r\n\r\n").unwrap();
+        (String::from_utf8(all[..end].to_vec()).unwrap(), all[end + 4..].to_vec())
+    };
+    // Some who say nothing at all, and three who want a lot at the same time.
+    let _silent: Vec<_> = (0..5).map(|_| std::net::TcpStream::connect(door).unwrap()).collect();
+    let bytes = |count: usize| -> Vec<u8> { (0..count).map(|i| (i * 167 ^ i >> 8) as u8).collect() };
+    let runs: Vec<_> = (1..=3).map(|i| std::thread::spawn(move || ask(&format!("/bytes/{}", i * 300_000)))).collect();
+    // The shell goes on meanwhile, and so do other programs.
+    pc.send("start queens\r");
+    pc.wait("eight queens can stand in 92 ways");
+    for (i, run) in runs.into_iter().enumerate() {
+        let (header, got) = run.join().unwrap();
+        assert!(header.starts_with("HTTP/1.0 200 OK\r\n") && header.ends_with(&format!("Content-Length: {}", got.len())), "{header}");
+        assert!(got == bytes((i + 1) * 300_000), "a wrong byte");
+    }
+    assert!(String::from_utf8(ask("/").1).unwrap().contains("Hello from a chess board"));
+    assert!(ask("/nothing").0.contains("404"));
+
+    // It asks itself, then Linux, then a port where nobody is.
+    let sum = |data: &[u8]| {
+        let file = image.with_file_name("sum");
+        std::fs::write(&file, data).unwrap();
+        let sum = std::process::Command::new("sha256sum").arg(&file).output().unwrap();
+        String::from_utf8_lossy(&sum.stdout[..64]).into_owned()
+    };
+    pc.send("start fetch 10.0.2.15 80 /bytes/200000\r");
+    pc.wait("200000 bytes in ");
+    pc.wait(&sum(&bytes(200_000)));
+    let body = "a page from Linux\n".repeat(20_000);
+    let port = serve(body.clone());
+    pc.send(&format!("start fetch 10.0.2.2 {port} /page\r"));
+    pc.wait(&format!("{} bytes in ", body.len()));
+    pc.wait(&sum(body.as_bytes()));
+    pc.send("start fetch 10.0.2.15 81 /\r");
+    pc.wait("the other side refuses it");
+    // One server for each port. When it's captured, its port and its connections are gone.
+    pc.send("start web 80\r");
+    pc.wait("somebody listens at that port already");
+    pc.send("capture a1\rstart fetch 10.0.2.15 80 /\r");
+    pc.wait("the other side refuses it");
+    pc.send("test\r");
+    pc.wait("20000 times a piece taken or given back");
 }
 
 /// Linux as the other side, through QEMU's own network.

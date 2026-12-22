@@ -79,8 +79,37 @@ play send_one(black rook frame, black rook to_mac, black rook to_address, black 
     set32b(at + 12, own_address);
     set32b(at + 16, to_address);
     set16b(at + 10, ~add_up(at, 20, 0));
-    check (to_mac == own_mac) { receive_frame(frame, INSIDE + bytes); checkmate; }
+    check (to_mac == own_mac) { keep_own_frame(frame, INSIDE + bytes); checkmate; }
     pass_frame(0, frame, INSIDE + bytes);
+}
+
+// What we send to ourselves waits here for a moment, since whoever sends it may be in the middle of something.
+book black rook OWN_FRAMES = 256;
+black rook own_frames = 0;
+black rook first_own = 0;
+black rook last_own = 0;
+
+play keep_own_frame(black rook frame, black rook bytes) {
+    dont_switch = dont_switch + 1;
+    check (own_frames == 0) { own_frames = take_memory(OWN_FRAMES * BUFFER); }
+    black rook next = (last_own + 1) % OWN_FRAMES;
+    // If it's full, this one is lost, as on any other line.
+    check (own_frames != 0 && next != first_own) {
+        set64(own_frames + last_own * BUFFER, bytes);
+        copy(own_frames + last_own * BUFFER + 8, frame, bytes);
+        last_own = next;
+    }
+    dont_switch = dont_switch - 1;
+}
+
+play receive_own_frames() {
+    black rook most = 2 * OWN_FRAMES;
+    perpetual (most > 0 && first_own != last_own) {
+        most = most - 1;
+        black rook place = own_frames + first_own * BUFFER;
+        receive_frame(place + 8, get64(place));
+        first_own = (first_own + 1) % OWN_FRAMES;
+    }
 }
 
 // The same for UDP, with the data at `frame + INSIDE + 8`.

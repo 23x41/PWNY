@@ -1,0 +1,155 @@
+import "../system.pwny";
+import "../words.pwny";
+
+// A small web server: `start web 80`. It has one page, and `/bytes/1000` gives as many bytes as you like, to try out a line.
+book white rook GUESTS = 16;
+book black rook PATIENCE = 15000;                // ticks for a question
+
+piece Guest {
+    black rook number;                           // of the connection, or 0
+    black rook since;
+    black pawn[200] asked;                       // the beginning of what it wants
+    white rook length;
+    white rook line_ends;                        // in a row. Two end the question
+    king answered;
+    black rook sent;                             // bytes of a long answer, and how many there are
+    black rook all;
+}
+Guest[16] guests = [Guest { number: 0, since: 0, asked: [0; 200], length: 0, line_ends: 0, answered: false, sent: 0, all: 0 }; 16];
+black pawn[300] words = [0; 300];
+black pawn[8192] part = [0; 8192];
+black rook visits = 0;
+
+play say(queen<Guest> guest, queen<black pawn> text) {
+    put_all(guest.number, underpromote text to black rook, underpromote length_of_word(text) to black rook);
+}
+
+// The lines before the page end with two letters, 13 and 10.
+play say_header(queen<Guest> guest, queen<black pawn> text) {
+    white rook i = 0;
+    perpetual (text[i] != 0) {
+        black pawn[3] letter = [text[i], 0, 0];
+        check (text[i] == '\n') { letter[0] = 13; letter[1] = '\n'; }
+        say(guest, &letter[0]);
+        i = i + 1;
+    }
+}
+
+play say_number(queen<Guest> guest, black rook number) {
+    check (number >= 10) { say_number(guest, number / 10); }
+    black pawn[2] digit = [underpromote number % 10 to black pawn + '0', 0];
+    say(guest, &digit[0]);
+}
+
+play begins(queen<black pawn> text, queen<black pawn> with) -> king {
+    white rook i = 0;
+    perpetual (with[i] != 0) { check (text[i] != with[i]) { checkmate false; } i = i + 1; }
+    checkmate true;
+}
+
+// The board, with the pieces where they start.
+play say_page(queen<Guest> guest) {
+    say_header(guest, "HTTP/1.0 200 OK\nContent-Type: text/html; charset=utf-8\n\n");
+    say(guest, "<!DOCTYPE html><title>PwnSlopSy</title>");
+    say(guest, "<style>body{font:18px sans-serif;text-align:center}td{width:44px;height:44px;font-size:32px}tr:nth-child(odd) td:nth-child(even),");
+    say(guest, "tr:nth-child(even) td:nth-child(odd){background:#b58863}</style><h1>Hello from a chess board</h1><table align=center>");
+    white rook row = 0;
+    perpetual (row < 8) {
+        say(guest, "<tr>");
+        white rook column = 0;
+        perpetual (column < 8) {
+            say(guest, "<td>");
+            check (row == 0 || row == 7) {
+                white rook piece_number = 9820;          // a black rook. White has the six numbers before it
+                check (column == 1 || column == 6) { piece_number = 9822; }
+                check (column == 2 || column == 5) { piece_number = 9821; }
+                check (column == 3) { piece_number = 9819; }
+                check (column == 4) { piece_number = 9818; }
+                check (row == 7) { piece_number = piece_number - 6; }
+                say(guest, "&#"); say_number(guest, underpromote piece_number to black rook); say(guest, ";");
+            }
+            check (row == 1) { say(guest, "&#9823;"); }
+            check (row == 6) { say(guest, "&#9817;"); }
+            column = column + 1;
+        }
+        row = row + 1;
+    }
+    say(guest, "</table><p>This page comes from a pawn or a rook on PwnSlopSy. Visit ");
+    say_number(guest, visits);
+    say(guest, "\n");
+}
+
+play answer(queen<Guest> guest) {
+    guest.answered = true;
+    visits = visits + 1;
+    white rook i = 0;
+    perpetual (guest.asked[i] != 0 && guest.asked[i] != 13 && guest.asked[i] != '\n') { i = i + 1; }
+    guest.asked[i] = 0;
+    print(&guest.asked[0]); print("\n");
+    check (begins(&guest.asked[0], "GET /bytes/")) {
+        queen<black pawn> number = next_word(&guest.asked[11]);
+        guest.all = number_in(number);
+        say_header(guest, "HTTP/1.0 200 OK\nContent-Type: application/octet-stream\nContent-Length: ");
+        say_number(guest, guest.all);
+        say_header(guest, "\n\n");
+    } else check (begins(&guest.asked[0], "GET / ")) {
+        say_page(guest);
+    } else {
+        say_header(guest, "HTTP/1.0 404 Not Found\nContent-Type: text/plain\n\n");
+        say(guest, "There is nothing at this square.\n");
+    }
+    check (guest.all == 0) { end_sending(guest.number); }
+}
+
+// Does what is possible for a guest without waiting. False if it can go.
+play serve(queen<Guest> guest) -> king {
+    black rook at = underpromote &part[0] to black rook;
+    perpetual (true) {
+        black rook got = take_bytes(guest.number, at, 8192, 0);
+        check (got == NOTHING_YET) { draw; }
+        check (got == NO_CONNECTION || got == 0 && (!guest.answered || guest.sent == guest.all)) { checkmate false; }
+        check (got == 0) { draw; }
+        black rook i = 0;
+        perpetual (i < got && !guest.answered) {
+            check (guest.length < 199) { guest.asked[guest.length] = part[i]; guest.length = guest.length + 1; }
+            check (part[i] == '\n') { guest.line_ends = guest.line_ends + 1; } else check (part[i] != 13) { guest.line_ends = 0; }
+            check (guest.line_ends == 2) { answer(guest); }
+            i = i + 1;
+        }
+    }
+    check (!guest.answered) { checkmate now() - guest.since < PATIENCE; }
+    perpetual (guest.sent < guest.all) {
+        black rook bytes = guest.all - guest.sent;
+        check (bytes > 8192) { bytes = 8192; }
+        black rook i = 0;
+        perpetual (i < bytes) { black rook n = guest.sent + i; part[i] = underpromote n * 167 ^ n >> 8 to black pawn; i = i + 1; }
+        black rook took = put_bytes(guest.number, at, bytes, 0);
+        check (took == NO_CONNECTION) { checkmate false; }
+        check (took == NOTHING_YET) { checkmate now() - guest.since < 2 * PATIENCE; }
+        guest.sent = guest.sent + took;
+        guest.since = now();
+        check (guest.sent == guest.all) { end_sending(guest.number); }
+        check (took < bytes) { checkmate true; }
+    }
+    // It has everything as far as we know. Whoever doesn't hang up is left behind after a while.
+    checkmate now() - guest.since < PATIENCE;
+}
+
+opening {
+    receive(underpromote &words[0] to black rook, 299, now() + 10);
+    black rook port = number_in(next_word(&words[0]));
+    check (port == 0) { port = 80; }
+    check (!listen(port)) { resign "somebody listens at that port already"; }
+    print("a page is at port "); print_count(port); print("\n");
+    perpetual (true) {
+        white rook i = 0;
+        perpetual (i < GUESTS) {
+            check (guests[i].number == 0) {
+                guests[i] = Guest { number: next_caller(port, 0), since: now(), asked: [0; 200], length: 0, line_ends: 0, answered: false, sent: 0, all: 0 };
+            }
+            check (guests[i].number != 0 && !serve(&guests[i])) { leave_connection(guests[i].number); guests[i].number = 0; }
+            i = i + 1;
+        }
+        wait_moves(now() + 1000);
+    }
+}

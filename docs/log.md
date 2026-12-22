@@ -657,3 +657,16 @@ Others can connect to PwnSlopSy: `listen`, `next_caller` and `stop_listening`, a
   system. A forged message could say that it has a part of more than 2 GiB, and looking for gaps then ran in circles. And after a full buffer on the other side, a repair could count
   as lost again and again, all within one tick.
 - Places that callers could keep for ever are the harder part of a server. Three timers take care of that: for those who never confirm, those who vanish, and those who never take their data.
+
+## Online, step 14: programs with connections
+
+Eleven system calls, a web server and a program that gets pages.
+
+- The calls only move bytes and leave notes. A task can interrupt the system anywhere outside of `poll_network`, so sending from a call could have met a half-finished
+  frame. `leave_connection` and `stop_listening` sent something until now, and only leave notes since then, for the shell too.
+- Sending to our own address had called the receiving side directly, in the middle of sending. With a server and a client on the same PC that could have freed a connection while
+  somebody still used it. Now such frames wait in a ring until the next round.
+- A task that sleeps is woken for everything that arrives on its connections, not only for data. It looks again and goes back to sleep if it wasn't enough. That's simpler than
+  remembering what each task waits for.
+- A call has four values now. The fourth is in `rcx`, which `int 48` leaves alone.
+- `vandal` got four new ways: it tries to use the connections of others, to let the network write into the system, to send the system's memory away, and to take everything.

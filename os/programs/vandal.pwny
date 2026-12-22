@@ -4,6 +4,8 @@ import "../system.pwny";
 black pawn[16] words = [0; 16];
 black rook[4] own = [0; 4];
 
+play end_other(black rook number) -> king { checkmate call(CALL_FINISH, number, 0, 0) != NO_CONNECTION; }
+
 play fall_deeper(black rook depth) -> black rook { checkmate fall_deeper(depth + 1) + 1; }
 
 play put(black rook address, black rook value) { *(underpromote address to queen<black rook>) = value; }
@@ -46,7 +48,24 @@ opening {
     else check (way == 21) { asm("jmp rax", rax: 0x800000000000); }      // an address that can't exist
     else check (way == 22) { start = more_memory(0x100000); perpetual (true) { send(start, 0x100000); } }      // nobody reads these
     else check (way == 23) { asm("push 0x4102" "popf" "nop" "iretq"); }
-    else { print("I know 24 ways\n"); checkmate 1; }
+    else check (way == 24) {                                     // reads the connections of others
+        black rook number = 0;
+        perpetual (number < 10000) {
+            check (take_bytes(number, underpromote &own[0] to black rook, 8, 0) != NO_CONNECTION || end_other(number)) { print("it worked!\n"); }
+            number = number + 1;
+        }
+        resign "none of them is mine";
+    }
+    else check (way == 25) { take_bytes(connect(0x0a000001, 80), 0x900000, 100, FOREVER); }      // lets the network write into the system
+    else check (way == 26) { put_bytes(connect(0x0a000001, 80), 0x900000, 100, FOREVER); }       // sends the system's memory away
+    else check (way == 27) {                                     // takes all connections and all ports
+        perpetual (connect(0x0a000001, 80) != 0) { way = way + 1; }
+        start = 1;
+        perpetual (listen(start)) { start = start + 1; }
+        print_int(underpromote way - 27 to white rook); print(" connections and "); print_int(underpromote start - 1 to white rook); print(" ports\n");
+        resign "no more connections";
+    }
+    else { print("I know 28 ways\n"); checkmate 1; }
     print("it worked!\n");
 }
 

@@ -98,7 +98,9 @@ fn stops_vandals(test: &str, cpu: &[&str]) {
         pc.send(&format!("start vandal {way}\r"));
         pc.wait(&format!("b2 {}", if way == 20 { "resigns at vandal.pwny:" } else { says }));
         pc.wait(if way == 20 { says } else { "\n" });
-        if says.contains(' ') && !says.starts_with("vandal") && way != 20 {
+        if way == 20 {
+            pc.wait("b2 vandal has resigned");
+        } else if says.contains(' ') && !says.starts_with("vandal") {
             pc.wait("b2 vandal is captured");
         }
     }
@@ -111,6 +113,12 @@ fn stops_vandals(test: &str, cpu: &[&str]) {
     pc.wait("MiB free");
     pc.send("capture b2\rstart vandal 23\r");
     pc.wait("b2 vandal is captured");
+    // Connections. There is no way to anybody here, but that doesn't matter.
+    for (way, says) in [(24, "none of them is mine"), (25, wrong), (26, wrong), (27, "24 connections and 4 ports\n")] {
+        pc.send(&format!("start vandal {way}\r"));
+        pc.wait(says);
+        pc.wait(if says == wrong { "\n" } else { "vandal has resigned\n" });
+    }
     // All of its memory came back, and everybody else is well.
     pc.send("test\r");
     pc.wait("20000 times a piece taken or given back");

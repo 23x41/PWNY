@@ -5,6 +5,11 @@ play call(black rook number, black rook a, black rook b, black rook c) -> black 
     checkmate asm("int 48", rax: number, rdi: a, rsi: b, rdx: c) to black rook;
 }
 
+// For calls that want to know four things.
+play call_with(black rook number, black rook a, black rook b, black rook c, black rook d) -> black rook {
+    checkmate asm("int 48", rax: number, rdi: a, rsi: b, rdx: c, rcx: d) to black rook;
+}
+
 play wait_ticks(black rook amount) { call(CALL_WAIT, amount, 0, 0); }
 play now() -> black rook { checkmate call(CALL_TICKS, 0, 0, 0); }
 play more_memory(black rook bytes) -> black rook { checkmate call(CALL_MEMORY, bytes, 0, 0); }
@@ -19,4 +24,32 @@ play fill_random(black rook address, black rook bytes) -> king { checkmate call(
 // Waits for a message, but only until this tick. FOREVER is possible, and 0 to only take what is there.
 play receive(black rook address, black rook most, black rook until) -> black rook {
     checkmate call(CALL_RECEIVE, address, most, until);
+}
+
+// ---- Connections. `until` is a tick, FOREVER, or 0 to never wait ----
+
+play connect(black rook address, black rook port) -> black rook { checkmate call(CALL_CONNECT, address, port, 0); }
+play listen(black rook port) -> king { checkmate call(CALL_LISTEN, port, 0, 0) == 1; }
+play next_caller(black rook port, black rook until) -> black rook { checkmate call(CALL_CALLER, port, until, 0); }
+play stop_listening(black rook port) { call(CALL_STOP, port, 0, 0); }
+play put_bytes(black rook number, black rook address, black rook bytes, black rook until) -> black rook {
+    checkmate call_with(CALL_PUT, number, address, bytes, until);
+}
+play take_bytes(black rook number, black rook address, black rook most, black rook until) -> black rook {
+    checkmate call_with(CALL_TAKE, number, address, most, until);
+}
+play end_sending(black rook number) { call(CALL_FINISH, number, 0, 0); }
+play leave_connection(black rook number) { call(CALL_LEAVE, number, 0, 0); }
+play why(black rook number, black rook address, black rook most) -> black rook { checkmate call(CALL_WHY, number, address, most); }
+play wait_moves(black rook until) { call(CALL_MOVES, until, 0, 0); }
+
+// Sends all of it, however long that takes. False if the connection breaks.
+play put_all(black rook number, black rook address, black rook bytes) -> king {
+    black rook done = 0;
+    perpetual (done < bytes) {
+        black rook took = put_bytes(number, address + done, bytes - done, FOREVER);
+        check (took == NO_CONNECTION) { checkmate false; }
+        done = done + took;
+    }
+    checkmate true;
 }

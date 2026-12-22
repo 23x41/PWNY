@@ -1,0 +1,131 @@
+// The system calls for connections. They never send anything themselves, because they can come at any moment, also while the system
+// is busy with a guest's network card. They only move bytes and leave notes, and `run_tcp` does the rest.
+//
+// A connection and a port belong to the task that asked for them. When it ends, they end too.
+import "calls.pwny";
+import "tcp.pwny";
+
+book black rook MOST_OWNED = 24;                 // connections for one task
+book black rook MOST_PORTS = 4;                  // and ports
+book black rook MOST_MOVED = 0x10000;            // bytes in one call, since nothing else runs meanwhile
+
+// Something has happened on a connection. If its task waits for that, it goes on.
+play wake_owner(black rook owner) {
+    check (owner == 0) { checkmate; }
+    queen<Task> task = &tasks[owner - 1];
+    task.moved = true;
+    check (task.hears) { task.wakes = 0; }
+}
+
+// The current task's connection with this number, or vacant.
+play owned(black rook number) -> queen<Connection> {
+    queen<Connection> c = connection_named(number);
+    check (c == vacant || c.owner != promote current to black rook + 1) { checkmate vacant; }
+    checkmate c;
+}
+
+// How many connections, or ports, belong to it.
+play count_owned(black rook owner, king ports) -> black rook {
+    black rook amount = 0;
+    black rook i = 0;
+    perpetual (i < 64) {
+        check (!ports && connections[i].state != FREE && connections[i].used && connections[i].owner == owner) { amount = amount + 1; }
+        check (ports && i < 16 && listening[i] != 0 && listening_owner[i] == owner) { amount = amount + 1; }
+        i = i + 1;
+    }
+    checkmate amount;
+}
+
+// Everything on the network that belongs to a task which is gone.
+play leave_all(black rook owner) {
+    black rook i = 0;
+    perpetual (i < 64) {
+        check (connections[i].state != FREE && connections[i].used && connections[i].owner == owner) { leave_connection(&connections[i]); }
+        check (i < 16 && listening[i] != 0 && listening_owner[i] == owner) { stop_listening(listening[i]); }
+        i = i + 1;
+    }
+}
+
+// The task makes the same call again when something moves, or at this tick.
+play try_on_move(queen<Frame> frame, black rook tick) -> queen<Frame> {
+    black pawn who = current;
+    queen<Frame> next = try_again(frame, tick);
+    tasks[who].hears = true;
+    checkmate next;
+}
+
+play answer_with(queen<Frame> frame, black rook answer) -> queen<Frame> { frame.rax = answer; checkmate frame; }
+
+// Called by `system_call`. The numbers are in calls.pwny.
+play network_call(queen<Frame> frame) -> queen<Frame> {
+    black rook number = frame.rax;
+    black rook me = promote current to black rook + 1;
+    check (number == CALL_CONNECT) {
+        black rook address = frame.rdi;
+        black rook port = frame.rsi;
+        check (address == 0 || address >= 0xe0000000 || port == 0 || port > 0xffff) { checkmate answer_with(frame, 0); }
+        // Its buffers come from the system, which has to keep some memory for itself.
+        check (count_owned(me, false) >= MOST_OWNED || free_count < 2 * KEPT) { checkmate answer_with(frame, 0); }
+        number = connect(address, port);
+        check (number != 0) { connection_named(number).owner = me; }
+        checkmate answer_with(frame, number);
+    }
+    check (number == CALL_LISTEN) {
+        check (count_owned(me, true) >= MOST_PORTS || !listen(frame.rdi)) { checkmate answer_with(frame, 0); }
+        own_port_of(frame.rdi, me);
+        checkmate answer_with(frame, 1);
+    }
+    check (number == CALL_CALLER || number == CALL_STOP) {
+        check (frame.rdi == 0 || !listens(frame.rdi) || owner_of_port(frame.rdi) != me) { checkmate answer_with(frame, 0); }
+        check (number == CALL_STOP) { stop_listening(frame.rdi); checkmate frame; }
+        number = 0;
+        check (count_owned(me, false) < MOST_OWNED) { number = next_caller(frame.rdi); }
+        check (number == 0 && frame.rsi > ticks) { checkmate try_on_move(frame, frame.rsi); }
+        check (number != 0) { connection_named(number).owner = me; }
+        checkmate answer_with(frame, number);
+    }
+    check (number == CALL_MOVES) {
+        queen<Task> task = &tasks[current];
+        check (!task.moved && frame.rdi > ticks) { checkmate try_on_move(frame, frame.rdi); }
+        task.moved = false;
+        checkmate frame;
+    }
+    queen<Connection> c = owned(frame.rdi);
+    check (c == vacant) { checkmate answer_with(frame, NO_CONNECTION); }
+    check (number == CALL_FINISH) { end_sending(c); checkmate frame; }
+    check (number == CALL_LEAVE) { leave_connection(c); checkmate frame; }
+    check (number == CALL_WHO) { checkmate answer_with(frame, c.address << 16 | c.port); }
+    // The others move bytes.
+    king to_task = number != CALL_PUT;
+    black rook address = frame.rsi;
+    black rook bytes = lower_of(frame.rdx, MOST_MOVED);
+    check (bytes == 0) { checkmate answer_with(frame, 0); }
+    check (reach(current, address, to_task) == 0) { checkmate end_task(frame, "gave a wrong address"); }
+    check (number == CALL_WHY) {
+        check (c.state != BROKEN) { checkmate answer_with(frame, 0); }
+        bytes = lower_of(bytes, underpromote length_of(c.broken) to black rook);
+        check (!copy_for_task(current, address, underpromote c.broken to black rook, bytes, true)) { checkmate end_task(frame, "gave a wrong address"); }
+        checkmate answer_with(frame, bytes);
+    }
+    check (number == CALL_TAKE && c.in_used == 0) {
+        check (c.state == BROKEN) { checkmate answer_with(frame, NO_CONNECTION); }
+        check (c.in_ended) { checkmate answer_with(frame, 0); }
+    }
+    check (number == CALL_PUT && (c.state == BROKEN || c.state == RESTING || c.ends)) { checkmate answer_with(frame, NO_CONNECTION); }
+    check (number == CALL_TAKE && c.in_used == 0 || number == CALL_PUT && c.out_used == c.out_room) {
+        check (frame.rcx > ticks) { checkmate try_on_move(frame, frame.rcx); }
+        checkmate answer_with(frame, NOTHING_YET);
+    }
+    // Page by page, since pages that are next to each other for the task can be anywhere.
+    black rook done = 0;
+    perpetual (done < bytes) {
+        black rook place = reach(current, address + done, to_task);
+        check (place == 0) { checkmate end_task(frame, "gave a wrong address"); }
+        black rook part = lower_of(PAGE - place % PAGE, bytes - done);
+        black rook moved = 0;
+        check (to_task) { moved = take_bytes(c, place, part); } else { moved = put_bytes(c, place, part); }
+        done = done + moved;
+        check (moved < part) { draw; }
+    }
+    checkmate answer_with(frame, done);
+}

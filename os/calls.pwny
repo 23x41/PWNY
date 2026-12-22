@@ -11,6 +11,22 @@ book black rook CALL_MAIL = 7;                   // how many messages wait
 book black rook CALL_RANDOM = 8;                 // address, bytes up to 256: random numbers. Gives back 1 if they are good for keys
 book black rook CALL_DATE = 9;                   // seconds since the start of 1970
 
+// Connections. Those that wait do so until a tick, and give back NOTHING_YET (or 0 for CALL_CALLER) if nothing came by then.
+book black rook CALL_CONNECT = 10;               // address, port: gives back the number of a new connection, or 0
+book black rook CALL_LISTEN = 11;                // port: lets others connect to it. Gives back 1, or 0 if it's in use
+book black rook CALL_CALLER = 12;                // port, tick: the next one who has connected to it
+book black rook CALL_STOP = 13;                  // port: nobody else can connect
+book black rook CALL_PUT = 14;                   // number, address, bytes, tick: sends. Gives back how many there was room for
+book black rook CALL_TAKE = 15;                  // number, address, most, tick: what has arrived. 0 if the other side has finished
+book black rook CALL_FINISH = 16;                // number: nothing more will be sent
+book black rook CALL_LEAVE = 17;                 // number: the connection isn't needed any more
+book black rook CALL_WHO = 18;                   // number: the other side's address, times 65536, and its port
+book black rook CALL_WHY = 19;                   // number, address, most: text about what went wrong. Gives back how long it is
+book black rook CALL_MOVES = 20;                 // tick: waits until something has happened on any connection, or a message came
+
+book black rook NOTHING_YET = ~0;
+book black rook NO_CONNECTION = ~1;              // it broke, or never was this task's
+
 book black rook NO_MAIL = ~0;
 book black rook FOREVER = ~0;
 book black rook MOST_MAIL = 0x100000;            // bytes in one message

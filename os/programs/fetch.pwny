@@ -1,0 +1,71 @@
+import "../system.pwny";
+import "../crypto/sha256.pwny";
+import "../words.pwny";
+
+// Gets something from a web server, and says how much it was. `start fetch 10.0.2.2 80 /file`
+black pawn[304] words = [0; 304];                // a few more than can come, so that there is always an end
+black pawn[400] question = [0; 400];
+black rook question_length = 0;
+black pawn[16384] part = [0; 16384];
+
+// Lines end with two letters here, 13 and 10.
+play add(queen<black pawn> text) {
+    white rook i = 0;
+    perpetual (text[i] != 0 && question_length < 398) {
+        check (text[i] == '\n') { question[question_length] = 13; question_length = question_length + 1; }
+        question[question_length] = text[i];
+        question_length = question_length + 1;
+        i = i + 1;
+    }
+}
+
+opening {
+    receive(underpromote &words[0] to black rook, 299, now() + 10);
+    queen<black pawn> host = next_word(&words[0]);
+    queen<black pawn> port_text = next_word(&host[length_of_word(host) + 1]);
+    queen<black pawn> path = next_word(&port_text[length_of_word(port_text) + 1]);
+    black rook address = address_in(host);
+    black rook port = number_in(port_text);
+    check (address == 0 || port == 0 || path[0] != '/') { resign "start fetch ADDRESS PORT /PATH"; }
+    add("GET "); add(path); add(" HTTP/1.0\nHost: "); add(host); add("\nConnection: close\n\n");
+
+    black rook start = now();
+    black rook number = connect(address, port);
+    check (number == 0) { resign "there is no room for another connection"; }
+    put_all(number, underpromote &question[0] to black rook, question_length);
+    // The answer begins with lines about it, and an empty line ends those.
+    Sha256 sha = Sha256 { state: [0; 8], block: [0; 64], bytes: 0 };
+    sha256_start(&sha);
+    black rook ends = 0;
+    king inside = false;
+    black rook at = underpromote &part[0] to black rook;
+    perpetual (true) {
+        black rook got = take_bytes(number, at, 16384, now() + 30000);
+        check (got == NOTHING_YET) { resign "nothing has come for 30 seconds"; }
+        check (got == NO_CONNECTION) {
+            black pawn[80] text = [0; 80];
+            why(number, underpromote &text[0] to black rook, 79);
+            print(&text[0]); print("\n");
+            resign "the connection broke";
+        }
+        check (got == 0) { draw; }
+        black rook i = 0;
+        perpetual (i < got && !inside) {
+            check (part[i] == '\n') { ends = ends + 1; } else check (part[i] != 13) { ends = 0; }
+            check (ends == 2) { inside = true; }
+            i = i + 1;
+        }
+        sha256_add(&sha, at + i, got - i);
+    }
+    leave_connection(number);
+    black rook took = now() - start;
+    print_count(sha.bytes); print(" bytes in "); print_count(took); print(" ms\n");
+    black pawn[32] hash = [0; 32];
+    sha256_end(&sha, underpromote &hash[0] to black rook);
+    black pawn[65] text = [0; 65];
+    white rook i = 0;
+    perpetual (i < 32) { text[i * 2] = digit(hash[i] / 16); text[i * 2 + 1] = digit(hash[i] % 16); i = i + 1; }
+    print(&text[0]); print("\n");
+}
+
+play digit(black pawn value) -> black pawn { check (value < 10) { checkmate '0' + value; } checkmate 'a' + value - 10; }

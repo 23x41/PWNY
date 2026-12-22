@@ -46,6 +46,8 @@ piece Connection {
     black rook state;
     black rook number;                           // what its user calls it
     king used;                                   // false once its user has left it
+    king leaves;                                 // that was just now, and `run_tcp` hasn't seen it yet
+    black rook owner;                            // the square of the task that uses it, plus 1. 0 for the system
     queen<black pawn> broken;
     king called;                                 // the other side has called us
     black rook waits_at;                         // this port, until `next_caller` takes it. 0 otherwise
@@ -112,7 +114,7 @@ piece Connection {
 }
 
 Connection[64] connections = [Connection {
-    state: 0, number: 0, used: false, broken: underpromote 0 to queen<black pawn>, called: false, waits_at: 0, address: 0, mac: 0, port: 0, own_port: 0,
+    state: 0, number: 0, used: false, leaves: false, owner: 0, broken: underpromote 0 to queen<black pawn>, called: false, waits_at: 0, address: 0, mac: 0, port: 0, own_port: 0,
     heard_at: 0, moved_at: 0, asked_at: 0, next_try: 0, tries: 0, out: 0, out_start: 0, out_used: 0, answered: 0, next_place: 0, highest: 0,
     their_room: 0, room_place: 0, room_answer: 0, largest: 0, ends: false, ends_first: false, end_answered: false, repeat_at: 0,
     wait: 0, trip: 0, wobble: 0, timed_place: 0, timed_at: 0, into: 0, in_start: 0, in_used: 0, wanted: 0, promised: 0,
@@ -232,6 +234,7 @@ play break_connection(queen<Connection> c, queen<black pawn> broken) {
     c.state = BROKEN;
     c.broken = broken;
     c.repeat_at = 0;
+    wake_owner(c.owner);
 }
 
 play break_all_connections(queen<black pawn> broken) {
@@ -285,15 +288,16 @@ play end_sending(queen<Connection> c) {
 play nothing_more(queen<Connection> c) -> king { checkmate c.in_used == 0 && (c.in_ended || c.state == BROKEN); }
 
 // Its user needs it no more. What was put in still goes out, unless the other side sends things that nobody will read.
-play leave_connection(queen<Connection> c) {
-    dont_switch = dont_switch + 1;
-    c.used = false;
+play leave_connection(queen<Connection> c) { c.leaves = true; c.used = false; c.owner = 0; }
+
+// The rest of that, when it's a good moment to send something.
+play let_go(queen<Connection> c) {
+    c.leaves = false;
     check (c.state == BROKEN || c.state == FINDING || c.state == CALLING) { forget_connection(c); }
     else check (c.state == RESTING && !c.ends_first) { forget_connection(c); }
     else check (c.state == RESTING) { drop_buffers(c); }
     else check (c.in_used > 0) { send_segment(c, SAYS_RESET | SAYS_ANSWER, c.highest, 0); forget_connection(c); }
     else { end_sending(c); c.heard_at = ticks; c.moved_at = ticks; }
-    dont_switch = dont_switch - 1;
 }
 
 // ---- Sending ----
@@ -531,6 +535,12 @@ play wait_longer(queen<Connection> c) {
 
 // Does whatever is due on one connection.
 play run_connection(queen<Connection> c) {
+    check (c.leaves) { let_go(c); }
+    check (c.waits_at != 0 && !listens(c.waits_at)) {
+        // Nobody will ever take this caller, who should know.
+        check (c.state == OPEN) { send_segment(c, SAYS_RESET | SAYS_ANSWER, c.highest, 0); }
+        forget_connection(c);
+    }
     check (c.state == FREE || c.state == BROKEN) { checkmate; }
     check (c.state == RESTING) {
         check (c.answers_due > 0) { c.answers_due = 0; send_segment(c, SAYS_ANSWER, c.highest, 0); }
@@ -793,6 +803,15 @@ play receive_data(queen<Connection> c, black rook at, black rook from, black roo
 
 // `ip` is where the packet's header starts, and `at` where TCP's does.
 play receive_tcp(black rook mac, black rook ip, black rook at, black rook bytes) {
+    check (bytes < TCP_HEADER) { checkmate; }
+    receive_segment(mac, ip, at, bytes);
+    // Whoever uses this connection, or waits for somebody at this port, may have waited for that.
+    queen<Connection> c = connection_of(get32b(ip + 12), get16b(at), get16b(at + 2));
+    check (c == vacant) { checkmate; }
+    check (c.waits_at != 0) { wake_owner(owner_of_port(c.waits_at)); } else { wake_owner(c.owner); }
+}
+
+play receive_segment(black rook mac, black rook ip, black rook at, black rook bytes) {
     check (bytes < TCP_HEADER || add_up(at, bytes, add_up(ip + 12, 8, TCP + bytes)) != 0xffff) { checkmate; }
     black rook header = (get8(at + 12) >> 4) * 4;
     black rook address = get32b(ip + 12);

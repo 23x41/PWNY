@@ -5,6 +5,7 @@ import "interrupts.pwny";
 import "memory.pwny";
 import "protection.pwny";
 import "calls.pwny";
+import "network_calls.pwny";
 import "kinds.pwny";
 
 book black pawn SYSTEM = e1;             // the king: the shell and the virtual PCs
@@ -27,6 +28,8 @@ piece Task {
     black rook program_end;              // where the memory of its program ends, and what it asked for
     black rook heap_end;
     black rook wakes;                    // the tick when it wants to go on
+    king hears;                          // it also goes on when something happens on one of its connections
+    king moved;                          // something has, since it asked the last time
     black rook used;                     // ticks it has played
     white rook guest;                    // 1 or 2 if this is a virtual PC
     black pawn[72] line;                 // what it has printed of its next line
@@ -36,7 +39,7 @@ piece Task {
 }
 Task[64] tasks = [Task {
     kind: 0, name: underpromote 0 to queen<black pawn>, frame: underpromote 0 to queen<Frame>,
-    stack: 0, space: 0, program_end: 0, heap_end: 0, wakes: 0, used: 0, guest: 0, line: [0; 72], length: 0,
+    stack: 0, space: 0, program_end: 0, heap_end: 0, wakes: 0, hears: false, moved: false, used: 0, guest: 0, line: [0; 72], length: 0,
     inbox: Queue { start: 0, end: 0, amount: 0 }, outbox: Queue { start: 0, end: 0, amount: 0 },
 }; 64];
 
@@ -218,6 +221,8 @@ play start_task(queen<black pawn> name, black pawn kind, queen<black pawn> file)
     task.program_end = TASK_START + program.all;
     task.heap_end = TASK_HEAP;
     task.used = 0;
+    task.hears = false;
+    task.moved = false;
     task.guest = 0;
     task.length = 0;
     task.inbox = Queue { start: 0, end: 0, amount: 0 };
@@ -269,6 +274,7 @@ play clear_square(black pawn square) {
     tasks[square].guest = 0;
     dont_switch = dont_switch - 1;
     check (stack == 0) { checkmate; }
+    leave_all(promote square to black rook + 1);
     give_row(stack, STACK_PAGES);
     give_space(task.space);
     drop_all_mail(&task.inbox);
@@ -372,6 +378,7 @@ play send_mail(black pawn square, black rook address, black rook bytes) -> king 
     copy(mail + 16, address, bytes);
     dont_switch = dont_switch + 1;
     add_mail(&task.inbox, mail);
+    task.moved = true;
     task.wakes = 0;
     dont_switch = dont_switch - 1;
     checkmate true;
@@ -396,6 +403,7 @@ play take_mail(black pawn square, black rook address, black rook most) -> black 
 // Lets the current task sleep until this tick, or until a message moves.
 play sleep_until(queen<Frame> frame, black rook tick) -> queen<Frame> {
     tasks[current].wakes = tick;
+    tasks[current].hears = false;
     ready = ready & ~{current};
     asleep = asleep | {current};
     checkmate switch_task(frame);
@@ -484,6 +492,7 @@ play system_call(queen<Frame> frame) -> queen<Frame> {
         }
         checkmate frame;
     }
+    check (number >= CALL_CONNECT && number <= CALL_MOVES) { checkmate network_call(frame); }
     check (number == CALL_MAIL) { frame.rax = task.inbox.amount; checkmate frame; }
     checkmate end_task(frame, "made an unknown call");
 }

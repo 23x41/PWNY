@@ -102,6 +102,7 @@ unchanged and online: CATG64 and InvisOS at the same time, with their desktops, 
   - [x] Connections find out how much a line can take, and fill several gaps at once
   - [x] IP packets in several parts, and complaints from routers
   - [x] Others can connect to PwnSlopSy, and a flood of callers doesn't stop it
+  - [x] Programs can use connections: `web`, a small web server, and `fetch`
 
 ## Quick start
 
@@ -228,6 +229,9 @@ come in, here from its port 8080 to PwnSlopSy's port 80, and open `http://localh
 qemu-system-x86_64 -drive format=raw,file=pwnslopsy.img -nic user,model=e1000,hostfwd=tcp:127.0.0.1:8080-:80
 nc --listen 80 HTTP/1.0 200 OK\n\nHello from a chess board
 ```
+
+`start web 80` is a real web server for the same door. It runs next to everything else, can answer 16 at once, and gives any number of bytes at `/bytes/1000000`. `start fetch 10.0.2.15 80 /`
+gets a page, here from PwnSlopSy itself, and shows its length and SHA-256.
 
 ### Files
 
