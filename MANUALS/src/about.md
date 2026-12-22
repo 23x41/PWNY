@@ -48,6 +48,7 @@ Please report it at `https://github.com/23x41/PWNY/issues`. The page number and 
 | 24 | December 2026 | InvisOS runs CATG64 and PwnSlopSy ({ref:pwnslopsy}) |
 | 25 | December 2026 | InvisOS as a host is tested with both ({ref:pwnslopsy}) |
 | 26 | December 2026 | One command starts nine systems at once ({ref:pwnslopsy}) |
+| 27 | December 2026 | The nine systems are in one network ({ref:pwnslopsy}) |
 
 ## Type and tools
 

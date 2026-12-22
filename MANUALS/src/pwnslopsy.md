@@ -196,7 +196,7 @@ The rest of this chapter is about virtual PCs. It ends with a list of what PwnSl
 {ix:hypervisor}{ix:CATG64}{ix:InvisOS}A *hypervisor* is a system that runs other operating systems, each in its own virtual PC. PwnSlopSy runs two finished ones side by side: CATG64, whose programs can be written as DNA, and InvisOS, whose source is invisible characters. Neither needs changes.
 
 !!! good "Three directions"
-    PwnSlopSy runs CATG64 and InvisOS, unchanged and at the same time. CATG64 runs InvisOS and PwnSlopSy the same way. So does InvisOS with the other two, without a network for them.
+    PwnSlopSy runs CATG64 and InvisOS, unchanged and at the same time. CATG64 runs InvisOS and PwnSlopSy the same way. So does InvisOS with the other two.
 
 ### Why they fit
 
@@ -355,7 +355,7 @@ With the folders of the other two projects, one command starts nine systems in t
 $ python3 os/nine.py ../CATG64 ../InvisOS
 ```
 
-It needs 6 GB of free memory, and InvisOS on its branch `hypervisor`. With `--test 10` it opens no windows, and asks all nine for answers for 10 minutes.
+It needs 6 GB of free memory, and both projects on their branch `main`. The three PCs are joined by a cable, so all nine are in one network and can ping each other. Only CATG64 as the host can't reach its own two guests, because they wait while its command runs. With `--test 10` it opens no windows, lets each system ping the others, and asks all nine for answers for 10 minutes.
 
 Alt+F1 always leads back to PwnSlopSy. The keyboard's interrupt looks for it first, so no guest can prevent it.
 

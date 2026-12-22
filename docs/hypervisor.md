@@ -4,7 +4,7 @@ What every host promises its guests. PwnSlopSy, CATG64 and InvisOS each implemen
 language, so it's written down once, here. The plan is in [PLANHYPER.md](../PLANHYPER.md).
 
 **Only what works today is in this file.** Three hosts do it: PwnSlopSy, in `os/`, CATG64, in
-`lib/hv*.aa` of its project, and InvisOS, in `possess` on the branch `hypervisor` of its own. [Below](#where-the-hosts-differ) is where they differ. The small
+`lib/hv*.aa` of its project, and InvisOS, in `possess`. [Below](#where-the-hosts-differ) is where they differ. The small
 programs `examples/15_hlt_guest.pwny` to `17_locked_guest.pwny` show the first pieces of it on their own.
 
 A guest gets an ordinary PC with a BIOS. It doesn't have to know that there is a host.
@@ -116,9 +116,11 @@ its `invis-box`; the devices and the BIOS are a program, `possess`:
 - Guests run while `possess` does. When it ends, so do they, and nothing of them stays.
 - The guest with the screen draws in memory, and `possess` copies that to the real screen. A picture smaller than
   the screen is in the middle, and no larger sizes are offered.
-- There is no network card yet.
+- The network card is the same, and looked at 1000 times a second. The switch is in the kernel's driver for guests. Up to
+  127 frames wait for a guest that is busy, and more are lost.
+- `run ping 10.0.2.16` at the prompt of `possess` runs a program of InvisOS while the guests go on, so it reaches them.
 - Alt+F2 and Alt+F3 only work while a guest has the screen. At the prompt, `show` does it.
-- The commands are `guests`, `start`, `show`, `end`, `count` and `leave`.
+- The commands are `guests`, `start`, `show`, `end`, `count`, `run` and `leave`.
 - A stop costs 7 to 8 microseconds with QEMU between. CATG64 shows its prompt after 3 seconds instead of 1.9.
 
 ## Known gaps
@@ -129,7 +131,8 @@ its `invis-box`; the devices and the BIOS are a program, `possess`:
 
 ## Tests
 `os/nine.py --test 10` runs all three hosts at once, each with the other two as guests, and asks all nine for answers for
-10 minutes.
+10 minutes. The three PCs are in one network. Before and after that, every system pings the other eight, except that CATG64 as
+the host can't ping its own two guests, which wait while its command runs. They do ping their host.
 
 `tests/guests.rs` runs PwnSlopSy inside PwnSlopSy, a guest that never rests, one that leaves its memory,
 one that draws, one that fills its network card's rings with nonsense, a download by CATG64, and CATG64 and InvisOS, also both at once and online, if `guests.img` is there. `tests/bare.rs` has the small guests for the examples.

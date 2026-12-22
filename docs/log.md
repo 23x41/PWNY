@@ -460,3 +460,19 @@ A test in the InvisOS project starts CATG64, PwnSlopSy, and both together, and t
   must not go back, InvisOS must still know who logged in, and CATG64 must have started only once, so a system
   that starts again by itself is noticed.
 - It isn't part of `cargo test`, which knows nothing about the other two projects.
+
+## All nine in one network (plan step 22)
+
+InvisOS's guests have a network card now, and `os/nine.py` joins its three PCs with cables.
+
+- InvisOS keeps to the contract of the other two hosts, so CATG64 and PwnSlopSy use their drivers unchanged. The card is imitated
+  in Veil. The switch is in the kernel's driver for guests, because only the kernel sees the frames of the real card.
+- `possess` got the command `run`. It has the prompt while guests are on, so InvisOS could not ping its own guests without it.
+- The first PC has a hub from QEMU, with the outside network and the cables of the other two on it. QEMU gives all nine
+  their addresses, so nothing needs root or a bridge on Linux.
+- Every system pings the other eight: 70 pings, before and after 10 minutes of questions, and all are answered. A ping may be
+  tried three times. CATG64 as the host doesn't ping its two guests, which wait while its command runs.
+- The PCs wait for each other after the last pings. Before that, the first one to finish was turned off while others still
+  asked it.
+- PwnSlopSy starts with its desktop now, where keys go to the window in front, which may be a guest's. So the script types at the
+  text screen, and turns the desktop on when somebody is there to use it.

@@ -66,9 +66,8 @@ unchanged and online: CATG64 and InvisOS at the same time, with their desktops, 
   - [x] InvisOS starts as a guest
   - [x] Both at once, with keys to switch between them
   - [x] Tasks and a shell for PwnSlopSy
-- [x] 10. CATG64 as a hypervisor for InvisOS and PwnSlopSy, both at once (in the CATG64 project, on its
-  branch `hypervisor`)
-- [x] 11. InvisOS as a hypervisor for CATG64 and PwnSlopSy (in the InvisOS project, on its branch `hypervisor`)
+- [x] 10. CATG64 as a hypervisor for InvisOS and PwnSlopSy, both at once (in the CATG64 project)
+- [x] 11. InvisOS as a hypervisor for CATG64 and PwnSlopSy (in the InvisOS project)
   - [x] A device that runs guests, its driver, and `possess`, which imitates the PC
   - [x] Fast enough, measured
   - [x] An automatic test with CATG64, PwnSlopSy, and both together
@@ -87,6 +86,7 @@ unchanged and online: CATG64 and InvisOS at the same time, with their desktops, 
   - [x] Programs with windows, and chess for two players
   - [x] Virtual PCs in windows, in QEMU
 - [x] 14. All nine at once: three PCs, each with one of the systems as the host of the other two
+  - [x] In one network, in which they ping each other
 
 ## Quick start
 
@@ -239,7 +239,7 @@ in it. In InvisOS, `ping`, `lookup` and `get` do the same. If
 a copy: `PWNY_GUESTS=/path/to/copy.img cargo test --test guests`. A guest
 writes to the copy in `guests.img`, never to the original.
 
-CATG64 can be the host instead. With the kernel from its branch `hypervisor`:
+CATG64 can be the host instead:
 
 ```
 python3 os/pack.py guests.img pwnslopsy:128=pwnslopsy.img invisos:128=invisos.img.boot,invisos.img
@@ -250,7 +250,7 @@ qemu-system-x86_64 -enable-kvm -cpu host -m 2G -serial stdio \
 There, type `vm start pwnslopsy` and `vm start invisos`. The keys are the same.
 
 All nine at once, three PCs in which each system is the host of the other two, need the folders of the other two
-projects and 6 GB of free memory. InvisOS has to be on its branch `hypervisor`:
+projects, each on its branch `main`, and 6 GB of free memory:
 
 ```
 python3 os/nine.py ../CATG64 ../InvisOS
@@ -259,7 +259,13 @@ python3 os/nine.py ../CATG64 ../InvisOS
 It makes its own images in `nine/`, opens three windows and starts all guests by itself in about 10 seconds. Alt+F1 shows
 the host, and Alt+F2 and Alt+F3 its guests; in InvisOS as the host, `show catg64` does it at the prompt. Root's password
 in InvisOS is `rootpass`. Ctrl+C in the terminal ends everything. The serial logs are `nine/a/serial.log`, and so on for `b` and `c`.
-With `--test 10` there are no windows: it asks all nine for an answer again and again for 10 minutes.
+
+All nine are in one network and get their addresses from QEMU. `net` shows a system's address in PwnSlopSy and InvisOS, and
+CATG64 says its own at its first `ping`. In InvisOS as the host, type `run net` and `run ping 10.0.2.16`, since `possess` has the
+prompt. Only CATG64 as the host can't ping its own two guests, because they wait while its command runs.
+
+With `--test 10` there are no windows: it asks all nine for an answer again and again for 10 minutes, and lets each ping
+the others before and after that.
 PwnSlopSy as the host shows its desktop once its guests have started. `Guests` there opens their windows.
 
 ## Using `pwnyc`
