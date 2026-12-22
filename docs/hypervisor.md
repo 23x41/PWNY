@@ -100,9 +100,6 @@ stops, so at least 1000 times a second while it runs, and at every port it uses.
 | While a guest has the screen | everything goes on | the kernel and its windows wait, the other guest goes on |
 | A guest in text mode | on the real text screen | drawn with the console's font, at 640 x 400 |
 | When a guest ends | says so on the screen and the serial port | on the serial port, and in the list of `vm` |
-| A frame for a guest whose ring is full | waits, up to 1023 of them | is lost |
-| Size of a guest's buffers for frames | every size | taken to be 2048 bytes, whatever the guest has set |
-| Frames shorter than 60 bytes, and the four bytes of the checksum | filled up with zeros | not filled up. The four bytes are counted, but hold whatever was in the buffer |
 | Reaching guests from the host's own shell | `ping` works | `ping` doesn't, since guests wait while a command runs |
 | Its own clock | 1000 a second | 1000 a second while there are guests, and it still counts 100 |
 | Commands | `guests` `start` `show` `capture` `log` | `vm` `vm start` `vm show` `vm stop` `vm log` |
