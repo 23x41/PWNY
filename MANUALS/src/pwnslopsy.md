@@ -111,11 +111,82 @@ The move generator, the eight queens and the other examples should run as its fi
 
 If you've read {ref:hardware}, you have already seen simple versions of the second and third step.
 
+## Later: a hypervisor for CATG64 and InvisOS
+
+{ix:hypervisor (planned)}{ix:CATG64}{ix:InvisOS}A *hypervisor* is a system that runs other operating systems, each in its own virtual PC. After its first version, PwnSlopSy should run two finished ones side by side: CATG64, whose programs can be written as DNA, and InvisOS, whose source is invisible characters. Neither should need changes.
+
+!!! planned "A design, not tried yet"
+    This comes from reading the code of all three projects. No part of it has been built or run.
+
+### Why they fit
+
+- **CATG64** runs directly on the processor with full control, and uses fixed addresses starting near 0. In a virtual PC it gets an address 0 of its own.
+- **InvisOS** runs on a processor made of software, `invis-vm`. The program `invis-box` starts that on a PC without Linux, so to the hypervisor it's an ordinary PC program.
+- **Pwny** has `asm` in NASM syntax, which knows the instructions this needs, such as `vmrun`.
+
+Both expect nearly the same PC, so most of its imitated devices are written once:
+
+| Device | CATG64 | InvisOS |
+|---|---|---|
+| Disk | IDE, by asking | the same, with `rep insw` and `rep outsw` |
+| Network | Intel e1000 | the same family, 82540EM |
+| Timer, interrupts | PIT and PIC | the same, 1000 ticks a second |
+| Keyboard, mouse | PS/2 | PS/2 |
+| Screen | VESA framebuffer | VirtualBox's adapter, ports `0x1ce` and `0x1cf` |
+| Other | COM1, sound (can wait) | CMOS: clock and memory size |
+
+### How it will work
+
+This uses {ix:AMD-V (planned)}AMD-V, also called SVM. Intel's processors do the same with other instructions, which are not planned.
+
+1. **Turn it on:** ask `cpuid` whether it's there, set bit 12 of the EFER register, and give the processor a page to save its own state in (`VM_HSAVE_PA`).
+2. **Describe each virtual PC** in a page called a VMCB: the state of its processor, and what should stop it.
+3. **Give it memory** with *nested page tables*, which put its address 0 somewhere else in real memory. CATG64 gets 512 MiB, because several windows need 354. InvisOS gets 128.
+4. **Run it** with `vmrun` until something stops it, deal with that, and go on:
+
+| Reason to stop | What the hypervisor does |
+|---|---|
+| a port is used | imitates the disk, timer, keyboard or screen |
+| memory that isn't there | imitates the network card's registers, or ends the virtual PC |
+| `hlt` | lets the other virtual PC run |
+| a real interrupt | handles it, then chooses who runs next |
+| `cpuid`, special registers | answers, or refuses |
+
+CATG64's compiler always writes the same bytes for the two operations its network driver uses, `FETCH32` and `STORE32`. So only two instructions have to be understood there. `invis-box` needs a few more.
+
+### The hard parts
+
+- **BIOS:** both use it to start. Either a BIOS such as SeaBIOS runs in the virtual PC, or the hypervisor loads the system itself, fills in what the BIOS would have said, and starts it in 64-bit mode.
+- **Devices that write to memory:** a real network card given to a virtual PC could write anywhere, unless the IOMMU stops it. So the card is always imitated.
+- **Size:** a bare Pwny program can be 512 KiB at most today, and use one processor core.
+- **Real PCs** need drivers for their own disk, network and USB. Until then this runs in QEMU.
+
+### The steps
+
+These need the first four steps of the list above: several files and global variables, crashes, the timer and keyboard, and memory.
+
+1. A tiny virtual PC that only runs `hlt`, and the hypervisor notices.
+2. One that prints through an imitated COM1.
+3. Nested page tables, and a test that a virtual PC can't reach the hypervisor's memory.
+4. CATG64 up to its shell: PIC, PIT, disk and keyboard.
+5. InvisOS up to its login: CMOS, `rep` on ports, and its screen.
+6. Both at once, with a key to switch between them.
+7. The network card and a virtual switch, so that they can ping each other.
+8. Extras: saving and restoring a virtual PC, a core for each, and sound.
+
+To develop it on an AMD PC with Linux, QEMU can pass AMD-V on, if nested virtualization is on:
+
+```sh norun
+$ qemu-system-x86_64 -enable-kvm -cpu host -m 2G \
+    -drive format=raw,file=hv.img -serial stdio
+```
+
 ## What the first version won't have
 
 - **Protection between tasks.** A broken program will be able to crash the whole system.
 - Files on disk, networking, sound and a mouse.
 - More than one processor core.
+- The hypervisor.
 - Starting through UEFI, the newer replacement for BIOS.
 
 These are left out to keep the first version small enough to finish. The README at `https://github.com/23x41/PWNY` always says which step the project is at.

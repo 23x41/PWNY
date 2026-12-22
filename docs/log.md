@@ -106,3 +106,14 @@ name, PwnSlopSy; the manual has its plan in one chapter that is clearly marked a
 - The text is Markdown, and WeasyPrint makes the PDF. Both are easy to change and need no TeX.
 - The PDF itself is in the repository, so reading it needs no tools.
 - The help text of `--bare` now says what the option makes: a disk image.
+
+## Plan: a hypervisor
+
+Chapter 25 of the manual now also plans what comes after the first PwnSlopSy: running CATG64 and
+InvisOS side by side in virtual PCs. This is only a design; nothing of it is built.
+
+- PwnSlopSy is the hypervisor and the other two run in it. They are finished and expect nearly the
+  same PC, so most imitated devices are needed only once.
+- It uses AMD-V only, to keep it small.
+- It comes after the steps for several files, crashes, the timer, the keyboard and memory, because
+  it needs all of them.

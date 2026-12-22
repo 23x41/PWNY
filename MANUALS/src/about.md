@@ -23,6 +23,7 @@ Please report it at `https://github.com/23x41/PWNY/issues`. The page number and 
 | Edition | Date | What's new |
 |---|---|---|
 | 1 | December 2026 | The first edition: the language, the compiler, bare metal, and the plan for PwnSlopSy |
+| 2 | December 2026 | The plan for PwnSlopSy also has a later step: a hypervisor for CATG64 and InvisOS |
 
 ## Type and tools
 

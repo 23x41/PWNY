@@ -52,6 +52,7 @@ manual has the plan.
 - [x] 7. Bare-metal mode: no runtime, inline assembly, hardware memory access
 - [x] The manual: 37 chapters, with every program in it tested
 - [ ] 8. PwnSlopSy, the operating system
+- [ ] 9. Later: PwnSlopSy as a hypervisor that runs CATG64 and InvisOS (design in chapter 25 of the manual)
 
 ## Quick start
 
