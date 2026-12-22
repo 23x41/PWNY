@@ -542,6 +542,104 @@ fn says_why_a_connection_ended() {
     }
 }
 
+/// Others call the PC: one after the other, many at once, and a flood of callers who never go on.
+#[test]
+fn answers_callers() {
+    let (net, mut pc) = online("net_listens");
+    net.ask_for_pc(&mut pc);
+    let caller = |from: u16, port: u16| Peer { net: &net, ports: (from, port), place: 5000, wanted: 0, room: 60000 };
+    // The caller's first message, and the PC's answer to it.
+    let call = |pc: &mut Pc, from: u16, port: u16| {
+        let mut peer = caller(from, port);
+        net.send(&peer.segment(4999, START, &[2, 4, 5, 0xb4, 1, 3, 3, 2, 1, 1, 4, 2], &[]));
+        let answer = peer.hear(pc);
+        assert_eq!((answer.says, answer.answer), (START | ANSWER, 5000));
+        peer.wanted = answer.place.wrapping_add(1);
+        (peer, answer)
+    };
+    let all_skills = [2, 4, 5, 0xb4, 1, 3, 3, 4, 1, 1, 4, 2];
+
+    // Nobody listens yet.
+    net.send(&caller(5000, 80).segment(4999, START, &[], &[]));
+    assert_eq!(caller(5000, 80).hear(&mut pc).says, RESET | ANSWER);
+
+    pc.send("nc --listen 80 good \\n morning\r");
+    pc.wait("10.9.8.77 listens at port 80. Escape ends it\n");
+    let (mut peer, first) = call(&mut pc, 5000, 80);
+    assert_eq!(first.options, all_skills);
+    // The answer was lost, so the same again. Then by itself, after a second.
+    assert_eq!(call(&mut pc, 5000, 80).1.place, first.place);
+    assert_eq!(peer.hear(&mut pc).place, first.place);
+    // Whoever says yes has to know the place.
+    let mut wrong = caller(5000, 80);
+    wrong.wanted = peer.wanted.wrapping_add(1);
+    wrong.send(0, &[]);
+    assert_eq!(wrong.hear(&mut pc).says, RESET);
+    // The second half of the first line comes first.
+    peer.send_at(5006, ANSWER | END, b"world\n");
+    peer.send_at(5000, ANSWER, b"hello ");
+    pc.wait("10.9.8.1:5000 calls\n10.9.8.1:5000 says: hello world\n");
+    let mut heard = Vec::new();
+    while !heard.ends_with(b"morning\n") {
+        heard.extend(peer.hear(&mut pc).data);
+    }
+    assert_eq!(heard, b"good \n morning\n");
+    peer.wanted = peer.wanted.wrapping_add(heard.len() as u32 + 1);
+    peer.place = 5013;
+    peer.send(0, &[]);
+    pc.wait("10.9.8.1:5000 is done\n");
+    // From the same port again, while the old connection still rests.
+    let mut again = caller(5000, 80);
+    again.place = 9000;
+    net.send(&again.segment(8999, START, &[], &[]));
+    let answer = again.hear(&mut pc);
+    assert_eq!((answer.says, answer.answer), (START | ANSWER, 9000));
+    assert_eq!(answer.options, [2, 4, 5, 0xb4]);
+    net.send(&again.segment(9000, RESET, &[], &[]));
+    pc.send("\x1b");
+    pc.wait("stopped\npwny> ");
+
+    // A flood. The first 8 are remembered. All others get a cookie, and nothing is remembered about them.
+    pc.send("nc --listen 81\r");
+    pc.wait("Escape ends it\n");
+    let mut calls: Vec<_> = (0..200).map(|i| call(&mut pc, 6000 + i, 81)).collect();
+    assert_eq!(calls.iter().filter(|c| c.1.options == all_skills).count(), 8);
+    assert!(calls[8..].iter().all(|c| c.1.options == [2, 4, 5, 0xb4]));
+    // Still, whoever is real comes in. A cookie of somebody else doesn't help.
+    let mut thief = caller(7000, 81);
+    thief.wanted = calls[100].0.wanted;
+    thief.send(0, b"let me in");
+    assert_eq!(thief.hear(&mut pc).says, RESET);
+    for i in 100..116 {
+        calls[i].0.send(0, &[]);
+        pc.wait(&format!("10.9.8.1:{} calls", 6000 + i));
+    }
+    // 16 from one address are enough. The next one has to wait until one of them leaves.
+    let late = calls.pop().unwrap().0;
+    late.send_at(5000, ANSWER, b"me too\n");
+    calls[100].0.send(0, b"still here\n");
+    pc.wait("10.9.8.1:6100 says: still here\n");
+    calls[100].0.send(RESET, &[]);
+    pc.wait("10.9.8.1:6100: the other side has ended it\n");
+    late.send_at(5000, ANSWER, b"me too\n");
+    pc.wait("10.9.8.1:6199 calls\n10.9.8.1:6199 says: me too\n");
+    assert!(!pc.got.contains(":7000"));
+    pc.send("\x1b");
+    pc.wait("stopped\npwny> ");
+    // Nothing is left of any of them.
+    late.send_at(5007, ANSWER, b"hello?");
+    loop {
+        let heard = late.hear(&mut pc);
+        if heard.says & RESET != 0 {
+            break;
+        }
+    }
+    pc.send("test\r");
+    pc.wait("taken and given back");
+    pc.send("nc --listen 81\r");
+    pc.wait("listens at port 81");
+}
+
 /// Linux as the other side, through QEMU's own network.
 #[test]
 fn downloads_from_linux() {

@@ -3,6 +3,8 @@ import "internet.pwny";
 import "file_commands.pwny";
 import "crypto/sha256.pwny";
 
+black rook[300] word_lengths = [0; 300];
+
 book black rook AT_ONCE = 16384;                 // bytes that a command takes out of a connection at a time
 
 play help_network() {
@@ -11,6 +13,7 @@ play help_network() {
     print("host      the address of a name: host NAME\n");
     print("nc        send words to a port and see what comes back: nc HOST PORT WORDS\n");
     print("          Escape ends it. nc --hash only counts what comes\n");
+    print("          nc --listen PORT WORDS answers everybody who connects to us\n");
 }
 
 // Has somebody pressed Escape or Ctrl+C? Every other key waits for the prompt.
@@ -42,6 +45,8 @@ play read_port(queen<black pawn> text) -> black rook {
     checkmate port;
 }
 
+play not_a_port(queen<black pawn> text) { print(text); print(" isn't a port. They go from 1 to 65535\n"); }
+
 // Turns `\n` and `\r` into the letters they stand for, and gives back how long the text is then.
 play read_escapes(queen<black pawn> text) -> black rook {
     white rook from = 0;
@@ -65,7 +70,7 @@ play read_escapes(queen<black pawn> text) -> black rook {
 // Connects, and waits for that. 0, with a message, if it doesn't work.
 play connect_to(queen<black pawn> host, queen<black pawn> port_text) -> black rook {
     black rook port = read_port(port_text);
-    check (port == 0) { print(port_text); print(" isn't a port. They go from 1 to 65535\n"); checkmate 0; }
+    check (port == 0) { not_a_port(port_text); checkmate 0; }
     black rook address = find_address(host);
     check (address == 0) { checkmate 0; }
     black rook number = connect(address, port);
@@ -81,6 +86,7 @@ play connect_to(queen<black pawn> host, queen<black pawn> port_text) -> black ro
 
 // `nc HOST PORT WORDS`: sends the words, and shows what comes back. With `--hash` it only says how much that was.
 play talk() {
+    check (word_count > 1 && !word_quoted[1] && same(word(1), "--listen")) { answer_callers(); checkmate; }
     king hash = word_count > 1 && !word_quoted[1] && same(word(1), "--hash");
     white rook at = 1;
     check (hash) { at = 2; }
@@ -113,6 +119,68 @@ play talk() {
     leave_connection(c);
     check (hash) { show_hash(&sha, ticks - start); }
     give_memory(memory);
+}
+
+// `nc --listen PORT WORDS`: everybody who connects gets the words, and we see what they say. Many can call at once.
+play answer_callers() {
+    check (word_count < 3) { print("nc --listen PORT, or nc --listen PORT WORDS\n"); checkmate; }
+    black rook port = read_port(word(2));
+    check (port == 0) { not_a_port(word(2)); checkmate; }
+    check (!has_address()) { checkmate; }
+    black rook memory = take_memory(AT_ONCE);
+    check (memory == 0) { print("not enough memory\n"); checkmate; }
+    check (!listen(port)) { print("somebody listens at that port already\n"); give_memory(memory); checkmate; }
+    print_address(own_address);
+    print(" listens at port ");
+    print_count(port);
+    print(". Escape ends it\n");
+    black rook[64] callers = [0; 64];
+    white rook i = 3;
+    perpetual (i < word_count) { word_lengths[i] = read_escapes(word(i)); i = i + 1; }
+    perpetual (!wants_stop()) {
+        black rook number = next_caller(port);
+        check (number != 0) {
+            queen<Connection> c = connection_named(number);
+            callers[number % 64] = number;
+            print_caller(c);
+            print(" calls\n");
+            i = 3;
+            perpetual (i < word_count) {
+                put_bytes(c, underpromote word(i) to black rook, word_lengths[i]);
+                i = i + 1;
+                check (i < word_count) { put_bytes(c, underpromote " " to black rook, 1); } else { put_bytes(c, underpromote "\n" to black rook, 1); }
+            }
+            check (word_count > 3) { end_sending(c); }
+        }
+        i = 0;
+        perpetual (i < 64) {
+            check (callers[i] != 0) { check (!hear_caller(connection_named(callers[i]), memory)) { callers[i] = 0; } }
+            i = i + 1;
+        }
+        idle();
+    }
+    stop_listening(port);
+    i = 0;
+    perpetual (i < 64) { check (callers[i] != 0) { leave_connection(connection_named(callers[i])); } i = i + 1; }
+    give_memory(memory);
+}
+
+play print_caller(queen<Connection> c) { print_address(c.address); print(":"); print_count(c.port); }
+
+// Shows what a caller has said. False if that was all.
+play hear_caller(queen<Connection> c, black rook memory) -> king {
+    black rook got = take_bytes(c, memory, AT_ONCE);
+    check (got > 0) {
+        print_caller(c);
+        print(" says: ");
+        print_foreign(memory, got);
+        check (get8(memory + got - 1) != promote '\n' to black rook) { print("\n"); }
+    }
+    check (!nothing_more(c)) { checkmate true; }
+    print_caller(c);
+    check (c.state == BROKEN) { print(": "); print(c.broken); print("\n"); } else { print(" is done\n"); }
+    leave_connection(c);
+    checkmate false;
 }
 
 play show_hash(queen<Sha256> sha, black rook took) {

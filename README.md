@@ -101,6 +101,7 @@ unchanged and online: CATG64 and InvisOS at the same time, with their desktops, 
   - [x] TCP: connections to others, and `nc` to try them
   - [x] Connections find out how much a line can take, and fill several gaps at once
   - [x] IP packets in several parts, and complaints from routers
+  - [x] Others can connect to PwnSlopSy, and a flood of callers doesn't stop it
 
 ## Quick start
 
@@ -219,6 +220,14 @@ nc example.com 80 GET / HTTP/1.0\nHost: example.com\n
 ```
 
 `nc --hash` shows only how much came, how fast, and its SHA-256. Escape ends a connection. `help network` lists these commands.
+
+`nc --listen PORT WORDS` waits for others instead. Everybody who connects gets the words, and you see what they say. For QEMU, add a door through which this PC can
+come in, here from its port 8080 to PwnSlopSy's port 80, and open `http://localhost:8080` in your browser:
+
+```
+qemu-system-x86_64 -drive format=raw,file=pwnslopsy.img -nic user,model=e1000,hostfwd=tcp:127.0.0.1:8080-:80
+nc --listen 80 HTTP/1.0 200 OK\n\nHello from a chess board
+```
 
 ### Files
 

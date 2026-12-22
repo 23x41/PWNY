@@ -1,11 +1,12 @@
 // Two sides of a TCP connection on Linux, with a line in between that a test can make as bad as it likes. Time is only counted here,
 // so an hour passes in a moment, and the same numbers always give the same result.
 //
-// One line of input: SEED BYTES BACK DELAY MIXED LOST DOUBLED SPEED QUEUE FORGED NARROW
+// One line of input: SEED BYTES BACK DELAY MIXED LOST DOUBLED SPEED QUEUE FORGED NARROW LISTENS FLOOD
 //   BYTES go one way and BACK the other. DELAY is in ms and one way, MIXED is how much longer a frame can take. LOST and DOUBLED
 //   are frames of 1000. SPEED is in bytes for each ms, and QUEUE the bytes that can wait for the line (0: no limits for both).
 //   FORGED are frames of 1000 whose header somebody has changed. Then the data may be wrong, but nothing else.
 //   NARROW is the largest packet that a router on the way passes on (0: all). It complains about larger ones.
+//   LISTENS is 1 if one side waits for the other's call. FLOOD are messages of 1000 ms from others who want to connect and never go on.
 // With all of them from BYTES on left out, SEED decides about them.
 import "../../os/tcp.pwny";
 
@@ -62,6 +63,10 @@ black rook speed = 0;
 black rook queue = 0;
 black rook forged = 0;
 black rook narrow = 0;
+black rook flood = 0;
+king waits = false;
+black pawn[128] flood_frame = [0; 128];
+black rook own_answers = 0;                      // to the flood
 black rook[4] complaint = [0; 4];                // the two ports, the place, and when it arrives. One at a time
 king sleepy = false;
 black rook sent = 0;
@@ -87,6 +92,7 @@ play add_up(black rook at, black rook bytes, black rook sum) -> black rook {
 
 play send_packet(black rook frame, black rook _mac, black rook address, black rook _kind, black rook bytes) {
     check (bytes > 1480) { resign "too large for a frame"; }
+    check (address != own_address) { own_answers = own_answers + 1; checkmate; }
     // Only the two addresses of the IP header matter here.
     set32b(frame + 26, own_address);
     set32b(frame + 30, address);
@@ -131,10 +137,29 @@ play forge(black rook frame, black rook bytes) {
     set16b(at + 16, ~add_up(at, bytes, add_up(frame + 26, 8, TCP + bytes)));
 }
 
+// Somebody wants to connect, and maybe there is nobody at that address.
+play flood_one() {
+    black rook at = underpromote &flood_frame[0] to black rook + INSIDE;
+    black rook address = 0x0b000000 + random(3) * random(1000000);
+    fill(at, TCP_HEADER, 0);
+    set16b(at, random(65536));
+    set16b(at + 2, 2001);
+    set32b(at + 4, random(0x7fffffff));
+    set32b(at + 8, random(0x7fffffff));
+    set8(at + 12, 80);
+    set8(at + 13, SAYS_START);
+    // Some guess that we have answered, and say yes to that.
+    check (random(10) == 0) { set8(at + 13, SAYS_ANSWER); }
+    set32b(at - 8, address);
+    set32b(at - 4, own_address);
+    set16b(at + 16, ~add_up(at, TCP_HEADER, add_up(at - 8, 8, TCP + TCP_HEADER)));
+    receive_tcp(1, at - 20, at, TCP_HEADER);
+}
+
 // What has to be right whatever arrives.
 play look_at_all() {
     black rook i = 0;
-    perpetual (i < 2) {
+    perpetual (i < 4) {
         queen<Connection> c = &connections[i];
         i = i + 1;
         check (c.state == FREE) { tempo; }
@@ -239,6 +264,8 @@ opening {
     queue = next_number_in();
     forged = next_number_in();
     narrow = next_number_in();
+    waits = next_number_in() == 1;
+    flood = next_number_in();
     check (bytes == 0) {
         bytes = random(2) * random(400000) + random(3000);
         back = random(2) * random(400000) + random(3000);
@@ -251,20 +278,32 @@ opening {
         forged = random(2) * random(100);
         sleepy = random(2) == 0;
         check (random(3) == 0) { narrow = 576 + random(900); }
+        waits = random(2) == 0;
+        check (waits && random(2) == 0) { flood = 1 + random(400); }
         show("bytes ", bytes); show(" back ", back); show(" delay ", delay); show(" mixed ", mixed); show(" lost ", lost);
-        show(" doubled ", doubled); show(" speed ", speed); show(" queue ", queue); show(" forged ", forged); show(" narrow ", narrow); print(": ");
+        show(" doubled ", doubled); show(" speed ", speed); show(" queue ", queue); show(" forged ", forged); show(" narrow ", narrow); show(" flood ", flood); check (waits) { print(" waits"); } print(": ");
     }
     roomy = random(4) > 0 || speed > 0;
     under_data = take_memory(PLACES * 2048);
     perpetual (free_count < PLACES) { free_places[free_count] = free_count; free_count = free_count + 1; }
     ticks = 1;
-    // Both call each other, since here is nobody who only listens.
+    // Both call each other, or one waits for the other.
     Side a = Side { number: connect(own_address, 2001), seed: 3, sends: bytes, sent: 0, gets: back, got: 0, ended: false, wakes: 0 };
-    Side b = Side { number: connect(own_address, 1000), seed: 4, sends: back, sent: 0, gets: bytes, got: 0, ended: false, wakes: 0 };
+    Side b = Side { number: 0, seed: 4, sends: back, sent: 0, gets: bytes, got: 0, ended: false, wakes: 0 };
     connection_named(a.number).own_port = 1000;
-    connection_named(b.number).own_port = 2001;
-    perpetual (a.number != 0 || b.number != 0) {
+    check (waits) { check (!listen(2001)) { resign "can't listen"; } }
+    else { b.number = connect(own_address, 1000); connection_named(b.number).own_port = 2001; }
+    king came = !waits;
+    // With forged messages it can happen that it never comes.
+    perpetual (a.number != 0 || b.number != 0 || !came && forged == 0) {
         deliver();
+        check (flood > 0 && random(1000) < flood) { flood_one(); }
+        check (waits) {
+            black rook number = next_caller(2001);
+            check (number != 0 && came && forged == 0) { resign "it came twice"; }
+            check (number != 0 && came) { leave_connection(connection_named(number)); }
+            else check (number != 0) { b.number = number; came = true; }
+        }
         use(&a);
         use(&b);
         run_tcp();
@@ -272,6 +311,7 @@ opening {
         check (ticks > 3600000) { resign "it takes more than an hour"; }
     }
     black rook took = ticks;
+    stop_listening(2001);
     // Afterwards nothing may be left of either.
     perpetual (taken_connections != {}) { deliver(); run_tcp(); ticks = ticks + 1; check (ticks > took + 700000) { resign "a connection stays for ever"; } }
     show("took ", took);

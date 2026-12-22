@@ -62,6 +62,7 @@ Please report it at `https://github.com/23x41/PWNY/issues`. The page number and 
 | 38 | December 2026 | PwnSlopSy connects to others with TCP ({ref:pwnslopsy}) |
 | 39 | December 2026 | Connections of PwnSlopSy are fast, also on bad lines ({ref:pwnslopsy}) |
 | 40 | December 2026 | PwnSlopSy puts packets in several parts together, and shows complaints of routers ({ref:pwnslopsy}) |
+| 41 | December 2026 | Others can connect to PwnSlopSy ({ref:pwnslopsy}) |
 
 ## Type and tools
 

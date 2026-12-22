@@ -1,0 +1,278 @@
+// TCP for whoever is called: ports that listen, and callers who aren't sure yet.
+//
+// A call takes three messages: "I'd like to", "fine, do you hear me?" and "yes". Before the last one, nobody knows whether the caller is
+// real, since anybody can write any address into a frame. So until then a call only gets a little place in `calls`, and no buffers. When
+// all of these are taken, we remember nothing at all: what we need to know later goes into the place of our first byte, where the
+// caller has to repeat it. That's a SYN cookie (RFC 4987).
+import "bytes.pwny";
+import "crypto/sha256.pwny";
+
+book black rook MOST_CALLED = 48;                // connections from callers at once, so some places stay for our own calls
+book black rook MOST_FROM_ONE = 16;              // of these from one address
+book black rook MOST_UNTAKEN = 16;               // whom nobody has taken with `next_caller` yet, for each port
+book black rook UNSURE_FROM_ONE = 8;             // places in `calls` for one address
+book black rook COOKIE_TIME = 65536;             // ticks. A cookie is good for at least this long, and for less than twice that
+
+black rook[16] listening = [0; 16];              // ports, or 0
+
+// What somebody can do, as they say with their first message.
+piece Skills { black rook largest; black rook shift; king knows_shift; king knows_parts; }
+
+piece Call {
+    black rook address;                          // 0 if this place is free
+    black rook mac;
+    black rook port;
+    black rook own_port;
+    black rook place;                            // of our first byte
+    black rook wanted;                           // the place of the caller's next one
+    Skills skills;
+    black rook next_try;
+    black rook tries;
+    black rook asked_at;
+}
+Call[32] calls = [Call {
+    address: 0, mac: 0, port: 0, own_port: 0, place: 0, wanted: 0,
+    skills: Skills { largest: 0, shift: 0, knows_shift: false, knows_parts: false }, next_try: 0, tries: 0, asked_at: 0,
+}; 32];
+
+black rook cookies_until = 0;                    // the tick until which one can still come back
+black rook cookies_sent = 0;
+black rook[4] cookie_secret = [0; 4];
+black pawn[128] call_frame = [0; 128];
+
+// ---- For whoever listens ----
+
+play listens(black rook port) -> king {
+    black rook i = 0;
+    perpetual (i < 16) { check (listening[i] == port && port != 0) { checkmate true; } i = i + 1; }
+    checkmate false;
+}
+
+// From now on, others can connect to this port. False if somebody listens there already, or too many ports are in use.
+play listen(black rook port) -> king {
+    check (port == 0 || port > 0xffff || listens(port)) { checkmate false; }
+    black rook i = 0;
+    perpetual (i < 16) {
+        check (listening[i] == 0) { listening[i] = port; checkmate true; }
+        i = i + 1;
+    }
+    checkmate false;
+}
+
+// The connection of the one who has waited the longest, or 0. It belongs to whoever asks, like one from `connect`.
+play next_caller(black rook port) -> black rook {
+    dont_switch = dont_switch + 1;
+    queen<Connection> next = vacant;
+    board left = taken_connections;
+    perpetual (left != {}) {
+        queen<Connection> c = &connections[first(left)];
+        left = left & ~{first(left)};
+        check (c.waits_at == port && port != 0 && (c.state == OPEN || c.state == RESTING) && (next == vacant || c.number < next.number)) { next = c; }
+    }
+    black rook number = 0;
+    check (next != vacant) { next.waits_at = 0; number = next.number; }
+    dont_switch = dont_switch - 1;
+    checkmate number;
+}
+
+// Whoever was taken already stays connected.
+play stop_listening(black rook port) {
+    dont_switch = dont_switch + 1;
+    black rook i = 0;
+    perpetual (i < 16) { check (listening[i] == port) { listening[i] = 0; } i = i + 1; }
+    i = 0;
+    perpetual (i < 32) { check (calls[i].own_port == port) { calls[i].address = 0; } i = i + 1; }
+    board left = taken_connections;
+    perpetual (left != {}) {
+        queen<Connection> c = &connections[first(left)];
+        left = left & ~{first(left)};
+        check (c.waits_at != port || port == 0) { tempo; }
+        c.waits_at = 0;
+        // Nobody has heard them, and they should know.
+        check (c.state == OPEN) { send_segment(c, SAYS_RESET | SAYS_ANSWER, c.highest, 0); }
+        forget_connection(c);
+    }
+    dont_switch = dont_switch - 1;
+}
+
+play forget_calls() {
+    black rook i = 0;
+    perpetual (i < 32) { calls[i].address = 0; i = i + 1; }
+}
+
+// ---- Cookies ----
+
+play cookie_size(black rook which) -> black rook {
+    check (which == 0) { checkmate 64; }
+    check (which == 1) { checkmate 256; }
+    check (which == 2) { checkmate 536; }
+    check (which == 3) { checkmate 1024; }
+    check (which == 4) { checkmate 1220; }
+    check (which == 5) { checkmate 1360; }
+    check (which == 6) { checkmate 1440; }
+    checkmate LARGEST_PART;
+}
+
+// 24 bits that nobody else can calculate, 3 for the size of messages, and 5 for the time.
+play make_cookie(queen<Call> call, black rook time, black rook size) -> black rook {
+    black rook[4] result = [0; 4];
+    black rook[4] about = [call.address << 32 | call.wanted, call.port << 16 | call.own_port, time, size];
+    Sha256 sha = Sha256 { state: [0; 8], block: [0; 64], bytes: 0 };
+    sha256_start(&sha);
+    sha256_add(&sha, underpromote &cookie_secret[0] to black rook, 32);
+    sha256_add(&sha, underpromote &about[0] to black rook, 32);
+    sha256_end(&sha, underpromote &result[0] to black rook);
+    checkmate (time & 31) << 27 | size << 24 | result[0] & 0xffffff;
+}
+
+// Is `call.place` one of our cookies? Then it also says how large messages may be.
+play read_cookie(queen<Call> call) -> king {
+    black rook age = (ticks / COOKIE_TIME - (call.place >> 27)) & 31;
+    black rook size = call.place >> 24 & 7;
+    check (ticks >= cookies_until || age > 1 || make_cookie(call, ticks / COOKIE_TIME - age, size) != call.place) { checkmate false; }
+    call.skills = Skills { largest: cookie_size(size), shift: 0, knows_shift: false, knows_parts: false };
+    checkmate true;
+}
+
+// ---- Calls ----
+
+// "Fine, do you hear me?"
+play answer_call(queen<Call> call) {
+    black rook frame = underpromote &call_frame[0] to black rook;
+    black rook at = frame + INSIDE;
+    set16b(at, call.own_port);
+    set16b(at + 2, call.port);
+    set32b(at + 4, call.place);
+    set32b(at + 8, call.wanted);
+    set16b(at + 14, 0xffff);
+    set32b(at + 16, 0);
+    black rook header = write_skills(at, call.skills.knows_shift, call.skills.knows_parts);
+    set8(at + 12, header / 4 << 4);
+    set8(at + 13, SAYS_START | SAYS_ANSWER);
+    finish_segment(frame, call.mac, call.address, header);
+}
+
+play call_of(black rook address, black rook port, black rook own_port) -> queen<Call> {
+    black rook i = 0;
+    perpetual (i < 32) {
+        queen<Call> call = &calls[i];
+        i = i + 1;
+        check (call.address == address && call.port == port && call.own_port == own_port) { checkmate call; }
+    }
+    checkmate vacant;
+}
+
+// Somebody's first message.
+play receive_wish(queen<Call> new, black rook at, black rook header) {
+    queen<Call> place = call_of(new.address, new.port, new.own_port);
+    new.wanted = get32b(at + 4) + 1 & LAST_PLACE;
+    // The same again: our answer was lost.
+    check (place != vacant && place.wanted == new.wanted) { place.tries = higher_of(place.tries, 2); answer_call(place); checkmate; }
+    read_skills(&new.skills, at, header);
+    black rook same = 0;
+    black rook i = 0;
+    perpetual (i < 32 && place == vacant) {
+        check (calls[i].address == new.address) { same = same + 1; }
+        i = i + 1;
+    }
+    i = 0;
+    perpetual (i < 32 && place == vacant && same < UNSURE_FROM_ONE) { check (calls[i].address == 0) { place = &calls[i]; } i = i + 1; }
+    check (place != vacant) {
+        fill_random(underpromote &new.place to black rook, 4);
+        new.next_try = ticks + 1000;
+        new.tries = 1;
+        new.asked_at = ticks;
+        *place = *new;
+        answer_call(place);
+        checkmate;
+    }
+    // No room to remember this one.
+    check (cookies_sent == 0) { fill_random(underpromote &cookie_secret[0] to black rook, 32); }
+    cookies_sent = cookies_sent + 1;
+    cookies_until = ticks + 2 * COOKIE_TIME;
+    black rook size = 7;
+    perpetual (size > 0 && cookie_size(size) > new.skills.largest) { size = size - 1; }
+    new.place = make_cookie(new, ticks / COOKIE_TIME, size);
+    // These can't be remembered, so the caller shouldn't use them.
+    new.skills.knows_shift = false;
+    new.skills.knows_parts = false;
+    answer_call(new);
+}
+
+// Is there room for this caller?
+play may_come_in(queen<Call> call) -> king {
+    black rook all = 0;
+    black rook same = 0;
+    black rook untaken = 0;
+    board left = taken_connections;
+    perpetual (left != {}) {
+        queen<Connection> c = &connections[first(left)];
+        left = left & ~{first(left)};
+        check (!c.called || c.state == RESTING && !c.used) { tempo; }
+        all = all + 1;
+        check (c.address == call.address) { same = same + 1; }
+        check (c.waits_at == call.own_port) { untaken = untaken + 1; }
+    }
+    checkmate all < MOST_CALLED && same < MOST_FROM_ONE && untaken < MOST_UNTAKEN;
+}
+
+// A message that belongs to no connection. Gives back a new one if it is the last word of a call, and `receive_tcp` goes on with that.
+// If there is no room now, the caller hears nothing, and tries again by itself.
+play receive_call(black rook mac, black rook address, black rook at, black rook header, black rook length) -> queen<Connection> {
+    black rook says = get8(at + 13);
+    black rook place = get32b(at + 4);
+    Call new = Call {
+        address: address, mac: mac, port: get16b(at), own_port: get16b(at + 2), place: get32b(at + 8) - 1 & LAST_PLACE, wanted: place,
+        skills: Skills { largest: 0, shift: 0, knows_shift: false, knows_parts: false }, next_try: 0, tries: 0, asked_at: 0,
+    };
+    queen<Call> call = call_of(address, new.port, new.own_port);
+    check (says & SAYS_RESET != 0) {
+        check (call != vacant && place == call.wanted) { call.address = 0; }
+        checkmate vacant;
+    }
+    check (listens(new.own_port) && says & (SAYS_START | SAYS_ANSWER) == SAYS_START) { receive_wish(&new, at, header); checkmate vacant; }
+    king sure = false;
+    check (call != vacant && says & SAYS_START == 0) {
+        check (says & SAYS_ANSWER == 0 || from_to(call.wanted, place) >= 0xffff) { checkmate vacant; }
+        sure = new.place == call.place;
+        // Something behind the first data can come before it.
+        check (sure) { new = *call; }
+    } else check (listens(new.own_port) && says & (SAYS_START | SAYS_ANSWER) == SAYS_ANSWER) {
+        // Only the caller's first bytes can say what the first place was.
+        sure = read_cookie(&new);
+    }
+    check (!sure) { refuse_segment(mac, address, at, length); checkmate vacant; }
+    check (!may_come_in(&new)) { checkmate vacant; }
+    queen<Connection> c = new_connection();
+    check (c == vacant) { checkmate vacant; }
+    check (call != vacant) { call.address = 0; }
+    c.called = true;
+    c.waits_at = new.own_port;
+    c.address = address;
+    c.mac = mac;
+    c.port = new.port;
+    c.own_port = new.own_port;
+    c.answered = new.place;
+    c.next_place = new.place + 1 & LAST_PLACE;
+    c.highest = c.next_place;
+    c.wanted = new.wanted;
+    c.promised = new.wanted + 0xffff & LAST_PLACE;
+    use_skills(c, &new.skills);
+    check (new.tries == 1) { c.timed_at = new.asked_at; c.timed_place = c.next_place; }
+    c.state = ANSWERING;
+    checkmate c;
+}
+
+// Asks again whoever hasn't said yes.
+play run_calls() {
+    black rook i = 0;
+    perpetual (i < 32) {
+        queen<Call> call = &calls[i];
+        i = i + 1;
+        check (call.address == 0 || ticks < call.next_try) { tempo; }
+        check (call.tries >= 5) { call.address = 0; tempo; }
+        call.next_try = ticks + (1000 << call.tries);
+        call.tries = call.tries + 1;
+        answer_call(call);
+    }
+}

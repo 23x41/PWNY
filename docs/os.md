@@ -48,6 +48,7 @@ You can type in the window or in the terminal. Everything it prints appears in b
 | `internet.pwny` | ARP, IP, ping, UDP, DHCP and names |
 | `parts.pwny` | IP packets that come in several parts |
 | `tcp.pwny` | connections |
+| `listening.pwny` | ports where others can call us |
 | `network_commands.pwny` | the commands for connections |
 | `card.pwny` | its network card, and the switch that connects all of them |
 | `devices.pwny` | its devices |
@@ -239,6 +240,21 @@ buffers, with `put_bytes` and `take_bytes`. Nobody waits in there:
   into a connection or end it.
 - While `poll_network` runs, no task can play, since tasks could change the same connections.
 
+### Callers
+`listening.pwny` is the other side of that. After `listen(port)`, others can connect to that port. `next_caller(port)` gives back the connection of the one who has waited
+the longest, or 0, and never waits itself. `stop_listening(port)` ends it, and whoever was taken before stays connected.
+
+A caller has to be stopped from taking everything, also one who sends from made-up addresses:
+
+- Until a caller has answered once, it only gets a place in `calls`, without buffers. There are 32, and one address gets up to 8 of them.
+- When there is none left, nothing is remembered. What we would need later is in the place of our first byte: 24 bits of a SHA-256 over the addresses, the ports, the time and a
+  secret, and 8 bits for the time and the size of messages (SYN cookies, RFC 4987). The caller sends that back, and it's good for one to two minutes. Such a connection
+  works without larger windows and SACK, since nothing says that the caller knows them.
+- 48 of the 64 connections can come from callers, so there are always places for our own calls. One address gets up to 16. For each port, 16 can wait to be taken.
+  Whoever comes when there is no room hears nothing, and tries again by itself.
+- A caller who says nothing for two minutes is asked if it's still there, and loses its place a minute later. A connection that nobody uses here any more, and whose other side takes
+  nothing for two minutes, ends too.
+
 ## The desktop
 The system starts with it, if there is a graphics card that `start_display` knows and at least 24 MiB are free. The
 command `desktop` starts it too.
@@ -337,7 +353,7 @@ The commands for files are in `tests/os.rs`, and also a PC that is turned off ag
 `tests/files.rs` uses the files on Linux, with a disk in memory (`tests/files/disk.pwny`). It stops after every single write and looks at
 what is left, also with some of the last writes missing, and it tries disks with wrong bytes.
 `tests/tcp.rs` has two connections on Linux with a bad line in between (`tests/tcp/line.pwny`). Time is only counted there, so hundreds of transfers on
-lines that lose, double, mix and only take small packets take seconds, and each can be repeated. Some of them forge headers. It also checks how long transfers take.
+lines that lose, double, mix and only take small packets take seconds, and each can be repeated. Some of them forge headers, and on some one side listens, also during a flood of others who call. It also checks how long transfers take.
 `tests/network.rs` is the other end of the network cable, with `tests/pc/net.rs`. `Peer` in there is the other side of a TCP connection, and decides about every
 single message. `tests/virtualbox.rs` starts it in
 VirtualBox, which gets a folder of its own for its settings, so your own PCs don't matter and aren't touched.

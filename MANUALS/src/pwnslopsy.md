@@ -241,6 +241,21 @@ The numbers of bytes have 32 bits. After 4 GiB they start again at 0, so 5 can c
 
 Everybody does it this way, so thousands of connections can share a line, and none of them has to be told.
 
+{ix:listening}With `--listen`, `nc` waits for others to connect. They get the words, and what they say appears on the screen:
+
+```sh norun
+pwny> nc --listen 80 HTTP/1.0 200 OK\n\nHello from a chess board
+```
+
+### Too many callers
+
+{ix:SYN cookie}{ix:flood}Whoever calls sends a first message, PwnSlopSy answers, and the caller confirms. In between, PwnSlopSy has to remember the caller. Somebody can use that: they send thousands of first messages from made-up addresses, and never confirm, until there is no room for anybody else.
+
+So when its 32 places are taken, PwnSlopSy remembers nothing any more. It hides what it needs in its answer, as a number that only it can calculate. A real caller sends the number back:
+
+```pwny file=os/listening.pwny take=make_cookie
+```
+
 ### Complaints and parts
 
 {ix:ICMP}A router that can't pass a packet on sends its beginning back, with a number for the reason. `ping`, `host` and `nc` show it in words:

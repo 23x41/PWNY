@@ -643,3 +643,17 @@ A packet can come in several frames, and what routers say about ours is heard.
 - An open connection only listens to "too large", and never gets below 536 bytes. Everything else is left to time, because a router that is broken now may work again in
   a minute.
 - The random lines have a narrow place now, with a router that complains. The one test that sends packets of 65515 bytes in 45 parts has to come back whole.
+
+## Online, step 13: callers
+
+Others can connect to PwnSlopSy: `listen`, `next_caller` and `stop_listening`, and `nc --listen` to try them.
+
+- A caller only gets buffers once it has confirmed. Before that it has one of 32 small places, and when they are taken, a cookie. Using cookies for everybody would be less code, but then
+  nobody gets large windows or SACK, and nothing is sent again if our answer gets lost.
+- `receive_call` turns a confirmed call into a connection in the state `ANSWERING`, which was there already for two sides that call each other. So the rest of TCP doesn't know
+  who has called whom.
+- `nc --listen` came earlier than planned (step 18), because a server that nobody can try isn't finished.
+- The random lines listen now, too, and there's a flood on some. That found two old mistakes from step 11, and with both a stranger could have stopped the whole
+  system. A forged message could say that it has a part of more than 2 GiB, and looking for gaps then ran in circles. And after a full buffer on the other side, a repair could count
+  as lost again and again, all within one tick.
+- Places that callers could keep for ever are the harder part of a server. Three timers take care of that: for those who never confirm, those who vanish, and those who never take their data.
