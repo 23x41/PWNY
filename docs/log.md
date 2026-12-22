@@ -334,3 +334,14 @@ InvisOS is online too, at the same time as CATG64, and they reach each other. It
   was downloading 3 MB.
 - While one guest downloads without a pause, the other answers within about 4 ms, which is one turn.
 - Still missing: TCP for PwnSlopSy itself, and connections from outside to a guest, which QEMU has to be told about.
+
+## InvisOS as a host (plan steps 15 to 18)
+
+InvisOS runs CATG64 and PwnSlopSy, alone and together. The code is in its own project; this one has the contract.
+
+- Its processor is software, so it can't do `vmrun` itself. A new device takes a description of the guest, runs it, and
+  says why it stopped. That part is Rust. The rest of the PC is imitated in Veil.
+- The timer and the interrupt controllers stayed in Veil. The plan was to move them if they were too slow, but two waiting
+  guests take about an eighth of one processor.
+- InvisOS as its own guest found two mistakes that the other two hid: a BIOS call that changed a segment register was
+  lost when an interrupt came with it, and each sector written cost a whole block on the real disk.

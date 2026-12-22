@@ -53,11 +53,13 @@ No running copy can host its own host, so every stack uses its own copies and it
 The code is in the CATG64 project, on its branch `hypervisor`: `lib/svm.*`, `lib/hv*.aa` and `tests/hvtest.py`.
 
 ## Phase 3: InvisOS as host
-15. Define a "run VM" device in `docs/ISA.md`: create a guest, map its memory, run it, report the exit.
-16. Implement it in `invis-box`, which does the `vmrun`. Guest memory stays outside `invis-vm`'s own.
-17. Write the driver and VM manager in Veil. All device imitation lives there.
-18. Measure exits per second. If it's too slow, move only the timer and interrupt controller into `invis-box`.
-19. Test: CATG64 reaches `catg>`, PwnSlopSy reaches its shell, then both together.
+15. Define a "run VM" device in `docs/ISA.md`: create a guest, map its memory, run it, report the exit. **Done.**
+16. Implement it in `invis-box`, which does the `vmrun`. Guest memory stays outside `invis-vm`'s own. **Done.**
+17. Write the driver and VM manager in Veil. All device imitation lives there. **Done.**
+18. Measure exits per second. If it's too slow, move only the timer and interrupt controller into `invis-box`. **Done.** It is fast enough, so nothing moved.
+19. Test: CATG64 reaches `catg>`, PwnSlopSy reaches its shell, then both together. It works by hand; the automatic test is still to be written.
+
+The code is in the InvisOS project, on its branch `hypervisor`: `crates/invis-box/src/guest.rs`, `modules/vessel.veil`, and `possess` with its three libraries.
 
 The Rust part conflicts with InvisOS's goal that all code be invisible, so it's temporary, like the rest of the Rust there.
 
@@ -78,4 +80,4 @@ The Rust part conflicts with InvisOS's goal that all code be invisible, so it's 
 - Should PwnSlopSy's shell come before the CATG64 host work, as planned here, or can a smaller PwnSlopSy be the guest at first?
 
 ## Start here
-Phases 1 and 2 are done. Step 15, the start of InvisOS as a host, is next. Each finished step gets tests, documentation and a log entry in the same commit, as `CLAUDE.md` asks.
+Phases 1 and 2 are done, and so are steps 15 to 18. Step 19, a test of InvisOS with the real systems, is next. Each finished step gets tests, documentation and a log entry in the same commit, as `CLAUDE.md` asks.

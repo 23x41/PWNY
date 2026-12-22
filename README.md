@@ -42,7 +42,7 @@ mistake it finds in one go. A complete chess move generator written in Pwny gets
 count right. Programs can also start a PC by themselves, with no operating system. A manual explains
 all of it. PwnSlopSy, the operating system, runs programs as chess pieces on a board and has
 a shell to start and capture them. It has a network, with `ping` and names. It can also run other systems in virtual PCs,
-unchanged and online: CATG64 and InvisOS at the same time, with their desktops, and itself. CATG64 can do the same for InvisOS and PwnSlopSy. Chapter 25 of the manual explains it and has the plan for the rest.
+unchanged and online: CATG64 and InvisOS at the same time, with their desktops, and itself. CATG64 can do the same for InvisOS and PwnSlopSy, and InvisOS for CATG64 and PwnSlopSy, both without a network. Chapter 25 of the manual explains it and has the plan for the rest.
 
 - [x] 1. Language spec and example programs
 - [x] 2. Smallest program through every compiler stage
@@ -67,7 +67,10 @@ unchanged and online: CATG64 and InvisOS at the same time, with their desktops, 
   - [x] Tasks and a shell for PwnSlopSy
 - [x] 10. CATG64 as a hypervisor for InvisOS and PwnSlopSy, both at once (in the CATG64 project, on its
   branch `hypervisor`)
-- [ ] 11. InvisOS as a hypervisor for CATG64 and PwnSlopSy
+- [ ] 11. InvisOS as a hypervisor for CATG64 and PwnSlopSy (in the InvisOS project, on its branch `hypervisor`)
+  - [x] A device that runs guests, its driver, and `possess`, which imitates the PC
+  - [x] Fast enough, measured
+  - [ ] An automatic test with CATG64, PwnSlopSy, and both together
 - [x] 12. Networking for PwnSlopSy and its guests
   - [x] PwnSlopSy finds the network card, and receives frames
   - [x] An address by DHCP, `ping`, and names

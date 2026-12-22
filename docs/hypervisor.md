@@ -1,10 +1,10 @@
 # The hypervisor contract
 
-What every host promises its guests. PwnSlopSy and CATG64 each implement it in their own language, and
-InvisOS will too, so it's written down once, here. The plan is in [PLANHYPER.md](../PLANHYPER.md).
+What every host promises its guests. PwnSlopSy, CATG64 and InvisOS each implement it in their own
+language, so it's written down once, here. The plan is in [PLANHYPER.md](../PLANHYPER.md).
 
-**Only what works today is in this file.** Two hosts do all of it: PwnSlopSy, in `os/`, and CATG64, in
-`lib/hv*.aa` on the branch `hypervisor` of its project. [Below](#where-the-hosts-differ) is where they differ. The small
+**Only what works today is in this file.** Three hosts do it: PwnSlopSy, in `os/`, CATG64, in
+`lib/hv*.aa` on the branch `hypervisor` of its project, and InvisOS, in `possess` on the branch `hypervisor` of its own. [Below](#where-the-hosts-differ) is where they differ. The small
 programs `examples/15_hlt_guest.pwny` to `17_locked_guest.pwny` show the first pieces of it on their own.
 
 A guest gets an ordinary PC with a BIOS. It doesn't have to know that there is a host.
@@ -100,7 +100,17 @@ stops, so at least 1000 times a second while it runs, and at every port it uses.
 | Commands | `guests` `start` `show` `capture` `log` | `vm` `vm start` `vm show` `vm stop` `vm log` |
 | Memory of the host | a few MiB, page by page | the first 386 MiB, for its desktop and browser |
 
-Both read the same packed disk, made by `os/pack.py`.
+All read the same packed disk, made by `os/pack.py`.
+
+InvisOS differs more, because its programs run on a processor made of software. Only the `vmrun` is real code, in
+its `invis-box`; the devices and the BIOS are a program, `possess`:
+
+- Guests run while `possess` does. When it ends, so do they, and nothing of them stays.
+- The guest with the screen draws in memory, and `possess` copies that to the real screen. A picture smaller than
+  the screen is in the middle, and no larger sizes are offered.
+- There is no network card yet.
+- The commands are `guests`, `start`, `show`, `end`, `count` and `leave`.
+- A stop costs 7 to 8 microseconds with QEMU between. CATG64 shows its prompt after 3 seconds instead of 1.9.
 
 ## Known gaps
 - The debug registers `dr0` to `dr3` are shared by everyone. The host doesn't use them.
@@ -114,3 +124,5 @@ one that draws, one that fills its network card's rings with nonsense, a downloa
 
 CATG64's `tests/hvtest.py` does the same for the other host, with small guests of its own. PwnSlopSy and InvisOS
 are added if `HV_GUESTS` names a packed disk that has them.
+
+InvisOS's `scripts/guest_test.py` has small guests too. CATG64 and PwnSlopSy were only tried by hand there.

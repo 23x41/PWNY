@@ -143,8 +143,8 @@ The move generator from {ref:perft} as a program, followed by a chess game for t
 
 {ix:hypervisor}{ix:CATG64}{ix:InvisOS}A *hypervisor* is a system that runs other operating systems, each in its own virtual PC. PwnSlopSy runs two finished ones side by side: CATG64, whose programs can be written as DNA, and InvisOS, whose source is invisible characters. Neither needs changes.
 
-!!! planned "Two directions of three"
-    PwnSlopSy runs CATG64 and InvisOS, unchanged and at the same time. CATG64 runs InvisOS and PwnSlopSy the same way. Later, InvisOS should run the other two as well.
+!!! planned "Three directions, one still without a full test"
+    PwnSlopSy runs CATG64 and InvisOS, unchanged and at the same time. CATG64 runs InvisOS and PwnSlopSy the same way. InvisOS runs the other two as well, but its automatic test only has small guests so far.
 
 ### Why they fit
 
@@ -196,8 +196,9 @@ This uses {ix:AMD-V}AMD-V, also called SVM. Intel's processors do the same with 
 5. InvisOS up to its login: CMOS, `rep` on ports, and its screen. **Done.**
 6. Both at once, with a key to switch between them. **Done.**
 7. CATG64 as the host, for InvisOS and PwnSlopSy. **Done**, in its own project.
-8. The network card and a virtual switch, so that they can ping each other. **Done**, see below.
-9. Extras: saving and restoring a virtual PC, a core for each, and sound.
+8. InvisOS as the host, for CATG64 and PwnSlopSy. **It works**, in its own project; the automatic test with both is missing.
+9. The network card and a virtual switch, so that they can ping each other. **Done**, see below.
+10. Extras: saving and restoring a virtual PC, a core for each, and sound.
 
 To develop it on an AMD PC with Linux, QEMU can pass AMD-V on, if nested virtualization is on:
 
