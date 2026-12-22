@@ -1,0 +1,286 @@
+//! Uses PwnSlopSy's desktop, and reads what is on it. Needs `qemu-system-x86_64`.
+
+mod pc;
+
+use pc::{build, Letters, Pc, IMITATED};
+
+const OS: &str = "os/pwnslopsy.pwny";
+
+/// A PC that shows the desktop, and the letters to read it with.
+fn desktop(test: &str) -> (Pc, Letters) {
+    let mut pc = Pc::start(&build(test, OS), IMITATED);
+    pc.wait("pwny> ");
+    // It starts with the desktop.
+    pc.wait_picture(|(width, height, _)| (*width, *height) == (1024, 768));
+    pc.send("text\r");
+    pc.wait("pwny> ");
+    let letters = pc.learn_letters();
+    pc.send("desktop\r");
+    pc.wait("pwny> ");
+    pc.wait_picture(|(width, height, _)| (*width, *height) == (1024, 768));
+    (pc, letters)
+}
+
+#[test]
+fn switches_to_the_desktop_and_back() {
+    let (mut pc, _) = desktop("desktop_switch");
+    // The background is a chessboard.
+    pc.wait_picture(|(width, _, pixels)| {
+        let color = |x: usize, y: usize| &pixels[(y * width + x) * 3..][..3];
+        color(900, 10) != color(964, 10) && color(900, 10) == color(964, 74)
+    });
+    pc.send("text\r");
+    pc.wait("pwny> ");
+    pc.wait_picture(|(width, height, _)| (*width, *height) == (720, 400));
+    assert!(pc.screen().contains("pwny> desktop\npwny> text\npwny>"), "{}", pc.screen());
+    // The letters are really there again, and not only their numbers.
+    let letters = pc.learn_letters();
+    let picture = pc.picture();
+    assert!(letters.find_wide(&picture, "no command named").is_some());
+}
+
+#[test]
+fn needs_a_card_and_memory() {
+    let image = build("desktop_missing", OS);
+    let mut pc = Pc::start(&image, &["-cpu", "max", "-vga", "cirrus"]);
+    pc.wait("pwny> ");
+    pc.send("desktop\r");
+    pc.wait("there is no graphics card that I know");
+    drop(pc);
+    let mut pc = Pc::start(&image, &["-cpu", "max", "-m", "14M"]);
+    pc.wait("pwny> ");
+    pc.send("desktop\r");
+    pc.wait("not enough memory for the desktop");
+}
+
+/// The place of a button in the taskbar.
+fn button(pc: &mut Pc, letters: &Letters, name: &str) -> (usize, usize) {
+    let (width, height, pixels) = pc.picture();
+    let bar = pixels[(height - 34) * width * 3..].to_vec();
+    let (x, y) = letters.find(&(width, 34, bar), name).unwrap_or_else(|| panic!("no button {name}"));
+    (x + 4, height - 34 + y + 8)
+}
+
+#[test]
+fn moves_windows() {
+    let (mut pc, letters) = desktop("desktop_windows");
+    let free = "MiB are free, of 128";
+    // Memory opens in front of the terminal, which covers it after a click.
+    let (x, y) = button(&mut pc, &letters, "Memory");
+    pc.click(x, y);
+    let memory = pc.wait_text(&letters, free);
+    pc.click(100, 45);
+    pc.wait_no_text(&letters, free);
+    // A click on what is still visible brings it back.
+    pc.click(900, 400);
+    assert_eq!(pc.wait_text(&letters, free), memory);
+    // Drag it by its title, which is above its first line of text.
+    pc.point(memory.0, memory.1 - 30);
+    pc.button(true);
+    pc.slide(-100, 60);
+    pc.slide(-250, 140);
+    pc.button(false);
+    pc.wait_picture(|p| letters.find(p, free) == Some((memory.0 - 350, memory.1 + 200)));
+    // It never leaves the screen completely, so it can be brought back.
+    pc.point(memory.0 - 350, memory.1 + 170);
+    pc.button(true);
+    pc.slide(1100, 800);
+    pc.button(false);
+    pc.wait_no_text(&letters, free);
+    pc.point(1000, 768 - 34 - 20);
+    pc.button(true);
+    pc.slide(-400, -500);
+    pc.button(false);
+    // Without the button, nothing moves.
+    let there = pc.wait_text(&letters, free);
+    pc.slide(-100, -100);
+    assert_eq!(pc.wait_text(&letters, free), there);
+}
+
+#[test]
+fn closes_and_opens_windows() {
+    let (mut pc, letters) = desktop("desktop_close");
+    let first = "The buttons at the bottom";
+    let (x, y) = pc.wait_text(&letters, first);
+    // The x is at the right end of the title.
+    pc.click(x - 20 + 440 - 10, y - 82 - 13);
+    pc.wait_no_text(&letters, first);
+    let (x, y) = button(&mut pc, &letters, "Help");
+    pc.click(x, y);
+    pc.wait_text(&letters, first);
+    let (x, y) = button(&mut pc, &letters, "Text");
+    pc.click(x, y);
+    pc.wait_picture(|(width, height, _)| (*width, *height) == (720, 400));
+    // Back again, everything is as before. The clock runs, too.
+    pc.send("desktop\r");
+    pc.wait_text(&letters, first);
+    let (_, _, pixels) = pc.picture();
+    let clock = (1024, 34, pixels[(768 - 34) * 1024 * 3..].to_vec());
+    let time = letters.find(&clock, ":").expect("the clock");
+    assert!(time.0 > 900);
+}
+
+#[test]
+fn has_a_terminal() {
+    let (mut pc, letters) = desktop("desktop_terminal");
+    pc.type_line("ping 10.0.2.2");
+    pc.wait_text(&letters, "10.0.2.2 answers after");
+    // The desktop goes on while the command waits for more answers.
+    let (x, y) = button(&mut pc, &letters, "Memory");
+    pc.click(x, y);
+    pc.wait_text(&letters, "MiB are free, of 128");
+    // The keys are for Memory now, which doesn't want any.
+    pc.type_line("time");
+    pc.send("host\r");
+    pc.wait("no command named `host`");
+    assert!(!pc.got.contains("since the start"));
+    pc.click_text(&letters, "Terminal");
+    pc.type_line("time");
+    pc.wait_text(&letters, "seconds since the start");
+    // A task prints above the line that is being typed.
+    pc.type_line("start tour");
+    pc.wait_text(&letters, "b1 tour is done");
+    // All lines move up when the last one is full.
+    for _ in 0..2 {
+        pc.send("help\r");
+        pc.wait("start the PC again");
+    }
+    pc.wait_text(&letters, "restart   start the PC again");
+    pc.wait_no_text(&letters, "b1 tour is done");
+    // The same text is on the text screen.
+    pc.send("text\r");
+    pc.wait_picture(|(width, height, _)| (*width, *height) == (720, 400));
+    assert!(pc.screen().contains("restart   start the PC again\npwny> text\npwny>"), "{}", pc.screen());
+}
+
+/// A crash is shown in text, as without a desktop.
+#[test]
+fn crashes_in_text() {
+    let (mut pc, _) = desktop("desktop_crash");
+    pc.send("crash\r");
+    pc.wait("play again.");
+    pc.wait_picture(|(width, height, _)| (*width, *height) == (720, 400));
+    assert!(pc.screen().starts_with("?? PwnSlopSy has been checkmated"));
+}
+
+/// The chess window, played with the mouse.
+struct Chess {
+    pc: Pc,
+    letters: Letters,
+    /// The corner of its inside.
+    x: usize,
+    y: usize,
+}
+
+impl Chess {
+    fn open(test: &str) -> Chess {
+        let (mut pc, letters) = desktop(test);
+        let (x, y) = button(&mut pc, &letters, "Chess");
+        pc.click(x, y);
+        let (x, y) = pc.wait_text(&letters, "White to move");
+        Chess { pc, letters, x: x - 424, y: y - 14 }
+    }
+
+    fn click(&mut self, square: &str) {
+        let [file, rank] = square.as_bytes() else { panic!("{square}") };
+        let (file, rank) = (usize::from(file - b'a'), usize::from(rank - b'1'));
+        self.pc.click(self.x + 24 + file * 48 + 24, self.y + 10 + (7 - rank) * 48 + 24);
+    }
+
+    /// Plays moves such as `e2e4`.
+    fn play(&mut self, moves: &str) {
+        for text in moves.split_whitespace() {
+            self.click(&text[..2]);
+            self.click(&text[2..]);
+        }
+    }
+
+    fn says(&mut self, text: &str) {
+        self.pc.wait_text(&self.letters, text);
+    }
+}
+
+#[test]
+fn plays_chess() {
+    let mut chess = Chess::open("chess_mate");
+    // Neither the other side's piece, nor a move that isn't allowed.
+    chess.play("e7e5 e2e5");
+    chess.says("White to move");
+    chess.play("e2e4");
+    chess.says("Black to move");
+    chess.says("e2-e4");
+    chess.play("e7e5 f1c4 b8c6 d1h5 g8f6 h5f7");
+    chess.says("Checkmate, White wins");
+    chess.says("Qh5xf7");
+    // Nobody moves after the end, but moves can be taken back.
+    chess.play("e8f7");
+    chess.says("Checkmate, White wins");
+    chess.pc.click(chess.x + 540, chess.y + 386);
+    chess.says("White to move");
+    chess.pc.wait_no_text(&chess.letters, "Qh5xf7");
+    chess.pc.click(chess.x + 440, chess.y + 386);
+    chess.pc.wait_no_text(&chess.letters, "e2-e4");
+    // The same position for the third time.
+    chess.play("g1f3 g8f6 f3g1 f6g8 g1f3 g8f6 f3g1");
+    chess.says("Black to move");
+    chess.play("f6g8");
+    chess.says("Draw by repetition");
+}
+
+#[test]
+fn promotes_and_castles() {
+    let mut chess = Chess::open("chess_promotion");
+    chess.play("h2h4 g7g5 h4g5 h7h6 g5h6 g8f6 h6h7 h8g8 h7g8");
+    chess.says("Choose a piece");
+    // Another click first: the pawn changes its mind, and comes back.
+    chess.play("a2a2");
+    chess.says("White to move");
+    chess.play("h7g8");
+    chess.says("Choose a piece");
+    // Knight, bishop, rook, queen.
+    chess.pc.click(chess.x + 424 + 3 * 46 + 20, chess.y + 60);
+    chess.says("h7xg8=Q");
+    chess.says("Black to move");
+    chess.play("f6g8 g1f3 a7a6 g2g3 a6a5 f1g2 a5a4 e1g1");
+    chess.says("O-O");
+    chess.says("Black to move");
+}
+
+#[test]
+fn finds_stalemate() {
+    // The shortest known game that ends this way.
+    let mut chess = Chess::open("chess_stalemate");
+    chess.play("e2e3 a7a5 d1h5 a8a6 h5a5 h7h5 h2h4 a6h6 a5c7 f7f6 c7d7");
+    chess.says("Black is in check");
+    chess.play("e8f7 d7b7 d8d3 b7b8 d3h7 b8c8 f7g6 c8e6");
+    chess.says("Draw by stalemate");
+}
+
+#[test]
+fn starts_and_captures_tasks() {
+    let (mut pc, letters) = desktop("desktop_tasks");
+    let (x, y) = button(&mut pc, &letters, "Tasks");
+    pc.click(x, y);
+    let (x, y) = pc.wait_text(&letters, "system");
+    pc.click_text(&letters, "circles");
+    pc.wait("start circles\npawn to a2\n");
+    // Half a line in the terminal doesn't get in the way.
+    pc.send("hel");
+    pc.wait("hel");
+    pc.click(x - 424 + 48, y - 14 + 10 + 6 * 48 + 24);
+    pc.wait_text(&letters, "pawn");
+    pc.click_text(&letters, "Capture");
+    pc.wait("capture a2\npwny> ");
+    pc.wait_text(&letters, "Nobody is here.");
+    assert!(!pc.got.contains("no command named `hel"));
+}
+
+#[test]
+fn shows_the_network() {
+    let (mut pc, letters) = desktop("desktop_network");
+    let (x, y) = button(&mut pc, &letters, "Network");
+    pc.click(x, y);
+    pc.wait_text(&letters, "10.0.2.15");
+    pc.click_text(&letters, "Ping gateway");
+    pc.wait("ping gateway\n10.0.2.2 answers after");
+}

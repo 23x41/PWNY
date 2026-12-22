@@ -251,6 +251,8 @@ play start_bios(queen<Vm> vm) {
         set32(vm.memory + BIOS + i * 4, 0xcfd9010f);         // vmmcall, iret
         i = i + 1;
     }
+    // This one is no interrupt: it says where the letters are.
+    set32(vm.memory + 0x43 * 4, BIOS >> 4 << 16 | 0x1000);
     set16(vm.memory + 0x410, 0x21);
     set16(vm.memory + 0x413, LOW_MEMORY / 1024);
     set8(vm.memory + 0x449, 3);

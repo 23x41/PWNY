@@ -80,6 +80,12 @@ play serial_put(black pawn letter) {
     send8(0x3f8, letter);
 }
 
+// Has something been typed on the serial port? Without one, every bit of its state is on.
+play serial_waits() -> king {
+    black pawn state = receive8(0x3fd);
+    checkmate state != 0xff && state & 1 != 0;
+}
+
 // `print`, `print_int` and `resign` send every letter here.
 play console(black pawn letter) {
     check (current != SYSTEM) { task_letter(letter); checkmate; }

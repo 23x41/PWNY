@@ -21,6 +21,13 @@ You can type in the window or in the terminal. Everything it prints appears in b
 | `disk.pwny` | the real IDE disks, and the packed one with all guests |
 | `vm.pwny` | what a virtual PC consists of, and running its processor |
 | `display.pwny` | graphics: the real card and the guests' |
+| `paint.pwny` | drawing: rectangles, letters, and pictures into other pictures |
+| `desktop.pwny` | the desktop: windows, taskbar, pointer |
+| `apps.pwny` | what is inside each window |
+| `guest_window.pwny` | virtual PCs in windows, and the list of them |
+| `chess.pwny` | the chess game, and drawing pieces and boards |
+| `rules.pwny` | the rules of chess, and `perft` to check them |
+| `pieces.pwny` | what the pieces look like, written by `pieces.py` |
 | `network.pwny` | the real network card |
 | `internet.pwny` | ARP, IP, ping, UDP, DHCP and names |
 | `card.pwny` | its network card, and the switch that connects all of them |
@@ -29,6 +36,7 @@ You can type in the window or in the terminal. Everything it prints appears in b
 | `guests.pwny` | why it stopped, whose turn it is, and who has the screen |
 | `pack.py` | packs the guests' disks into one image |
 | `nine.py` | starts all three hosts at once, each with the other two as guests, or tests them |
+| `virtualbox.py` | makes a PC for it in VirtualBox |
 | `shell.pwny` | the prompt and its commands |
 
 ## Interrupts
@@ -91,6 +99,37 @@ that. `take_big_pages` finds 2 MiB pages in a row, which virtual PCs need.
 
 What it doesn't have: TCP, IPv6, packets in several parts, and answers of DNS that need TCP.
 
+## The desktop
+The system starts with it, if there is a graphics card that `start_display` knows and at least 24 MiB are free. The
+command `desktop` starts it too.
+
+- It is put together in `screen`, a picture in ordinary memory. `changed` remembers which areas need to be drawn
+  again, up to 16, and `update_screen` draws those and copies them to the card.
+- Every drawing function cuts off what is outside the picture's `clip`. Drawing an area again means setting
+  `clip` to it and drawing everything.
+- Each window in `windows` has a picture of its own, so a program only draws when something in it changes. `order` has
+  the open ones from back to front.
+- `apps.pwny` knows by a window's number what it is called, how large it is, what it shows and what a click does.
+  `update_app` is called when a window's `next` tick has come.
+- The mouse's moves wait in the line that `keyboard.pwny` has for the system, and `follow_mouse` takes them.
+- The letters are those of the text screen, saved before the first change to graphics. In a virtual PC there are none, so
+  they come from the BIOS. Without any, there is no desktop.
+- `idle` calls `run_desktop`, as it does for the network and the guests. So it goes on while a command waits.
+- The text that the system prints goes to `own_screen` meanwhile, and `text` shows it again. The terminal is a
+  window that compares `own_screen` with what it shows 50 times a second, and draws the letters that changed.
+- A button that starts something calls `order_command`, which types a command for the shell. So everything runs in
+  one place, after the command that is running now, and clicking teaches the commands.
+- Keys are for the window in front. If that is the terminal, `next_letter` takes them as on the text screen.
+  Otherwise `run_desktop` does and calls `key_app`. The serial port is always the shell's.
+
+## Chess
+`rules.pwny` is the move generator of `examples/13_perft.pwny`, with the numbers that tasks have for kinds of pieces.
+`legal_targets` gives the squares where one piece may go. The game shows them, and `perft` counts with them, so the
+published counts check exactly what the game uses.
+
+`game` keeps every position. Taking a move back means going to the one before, and a repetition is found by
+comparing. Playing at most 1000 moves, counting each side's, has to be enough.
+
 ## Guests
 What a guest can expect is in [hypervisor.md](hypervisor.md). How it works here:
 
@@ -106,6 +145,13 @@ What a guest can expect is in [hypervisor.md](hypervisor.md). How it works here:
 - For graphics, `show_graphics` and `hide_graphics` move the guest's pixels between the real card and its own
   memory, by changing eight entries in its nested page tables.
 
+- On the desktop, `draw_guest` shows a guest in a window 25 times a second. A guest without the whole screen
+  draws into a picture in memory anyway, so this only has to be copied. If it is larger than 800 x 600, it is made
+  smaller by a whole number, and each dot is the middle of four if that number is 2.
+- `pass_keys` gives the keys' numbers to the guest whose window is in front. After a click into it, `caught` is its
+  window and the mouse's moves go to it, too. Alt+F1 sets `let_go`, again in the keyboard's interrupt.
+- A guest chooses the size and place of its picture itself, so `draw_guest_picture` checks that all of it is inside
+  the guest's 16 MiB.
 - A guest's network card is a page of 2 MiB that it writes to without being stopped. `run_card` looks at it each
   time the guest stops, sends what is in the ring, and does the reset if the guest asked for one.
 - `pass_frame` is the switch: it brings a frame to a guest, to PwnSlopSy itself, to the real card, or to all.
@@ -117,5 +163,7 @@ What a guest can expect is in [hypervisor.md](hypervisor.md). How it works here:
 
 ## Tests
 `tests/os.rs` starts it, types on its keyboard and serial port, and reads both screen and serial port.
-`tests/pc/mod.rs` has the virtual PC for that. `tests/guests.rs` runs guests.
-`tests/network.rs` is the other end of the network cable, with `tests/pc/net.rs`.
+`tests/pc/mod.rs` has the virtual PC for that. `tests/desktop.rs` uses the desktop. It learns the letters
+from the text screen, and then reads what the desktop shows in pictures of it. `tests/guests.rs` runs guests.
+`tests/network.rs` is the other end of the network cable, with `tests/pc/net.rs`. `tests/virtualbox.rs` starts it in
+VirtualBox, which gets a folder of its own for its settings, so your own PCs don't matter and aren't touched.

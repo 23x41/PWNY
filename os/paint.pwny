@@ -1,0 +1,145 @@
+// Drawing into pictures: rectangles, letters, and pictures into other pictures.
+//
+// A picture is ordinary memory with 4 bytes for each dot: blue, green, red, and one that nobody looks at.
+// Everything is cut off at the edges of the picture's `clip`, so nothing can be drawn next to it.
+import "display.pwny";
+
+piece Area {                     // from left to right - 1, and from top to bottom - 1
+    white rook left;
+    white rook top;
+    white rook right;
+    white rook bottom;
+}
+piece Picture {
+    queen<black bishop> dots;
+    white rook width;
+    white rook height;
+    Area clip;
+}
+
+book white rook LETTER_WIDTH = 8;
+book white rook LETTER_HEIGHT = 16;
+
+play smaller(white rook a, white rook b) -> white rook { check (a < b) { checkmate a; } checkmate b; }
+play larger(white rook a, white rook b) -> white rook { check (a > b) { checkmate a; } checkmate b; }
+
+play is_empty(queen<Area> area) -> king { checkmate area.left >= area.right || area.top >= area.bottom; }
+
+// Cuts `area` down to what is also in `other`.
+play cut(queen<Area> area, queen<Area> other) {
+    area.left = larger(area.left, other.left);
+    area.top = larger(area.top, other.top);
+    area.right = smaller(area.right, other.right);
+    area.bottom = smaller(area.bottom, other.bottom);
+}
+
+// Makes `area` large enough for `other` too.
+play join(queen<Area> area, queen<Area> other) {
+    area.left = smaller(area.left, other.left);
+    area.top = smaller(area.top, other.top);
+    area.right = larger(area.right, other.right);
+    area.bottom = larger(area.bottom, other.bottom);
+}
+
+play touches(queen<Area> a, queen<Area> b) -> king {
+    checkmate a.left < b.right && b.left < a.right && a.top < b.bottom && b.top < a.bottom;
+}
+
+play contains(queen<Area> area, white rook x, white rook y) -> king {
+    checkmate x >= area.left && x < area.right && y >= area.top && y < area.bottom;
+}
+
+play set_picture(queen<Picture> to, black rook address, white rook width, white rook height) {
+    to.dots = underpromote address to queen<black bishop>;
+    to.width = width;
+    to.height = height;
+    to.clip = Area { left: 0, top: 0, right: width, bottom: height };
+}
+
+play fill_box(queen<Picture> to, white rook x, white rook y, white rook width, white rook height,
+              black bishop paint) {
+    Area area = Area { left: x, top: y, right: x + width, bottom: y + height };
+    cut(&area, &to.clip);
+    check (is_empty(&area)) { checkmate; }
+    white rook at = area.top;
+    perpetual (at < area.bottom) {
+        asm("rep stosd", rdi: &to.dots[at * to.width + area.left], rcx: area.right - area.left,
+            rax: paint);
+        at = at + 1;
+    }
+}
+
+// Only the edge of a box, one dot thick.
+play draw_frame(queen<Picture> to, white rook x, white rook y, white rook width, white rook height,
+                black bishop paint) {
+    fill_box(to, x, y, width, 1, paint);
+    fill_box(to, x, y + height - 1, width, 1, paint);
+    fill_box(to, x, y, 1, height, paint);
+    fill_box(to, x + width - 1, y, 1, height, paint);
+}
+
+// Half as bright as before, for shadows.
+play darken_box(queen<Picture> to, white rook x, white rook y, white rook width, white rook height) {
+    Area area = Area { left: x, top: y, right: x + width, bottom: y + height };
+    cut(&area, &to.clip);
+    white rook at = area.top;
+    perpetual (at < area.bottom) {
+        queen<black bishop> dot = &to.dots[at * to.width];
+        white rook i = area.left;
+        perpetual (i < area.right) { dot[i] = dot[i] >> 1 & 0x7f7f7f; i = i + 1; }
+        at = at + 1;
+    }
+}
+
+// Puts a whole picture into another one.
+play draw_picture(queen<Picture> to, white rook x, white rook y, queen<Picture> from) {
+    Area area = Area { left: x, top: y, right: x + from.width, bottom: y + from.height };
+    cut(&area, &to.clip);
+    check (is_empty(&area)) { checkmate; }
+    white rook at = area.top;
+    perpetual (at < area.bottom) {
+        asm("rep movsd", rdi: &to.dots[at * to.width + area.left],
+            rsi: &from.dots[(at - y) * from.width + area.left - x], rcx: area.right - area.left);
+        at = at + 1;
+    }
+}
+
+// Each dot of the letter becomes a square of `scale` dots. What is behind it stays.
+play draw_letter(queen<Picture> to, white rook x, white rook y, black pawn letter, black bishop paint,
+                 white rook scale) {
+    Area area = Area { left: x, top: y, right: x + LETTER_WIDTH * scale, bottom: y + LETTER_HEIGHT * scale };
+    check (!touches(&area, &to.clip)) { checkmate; }
+    white rook line = 0;
+    perpetual (line < LETTER_HEIGHT) {
+        black pawn dots = letters[promote letter to white rook * LETTER_HEIGHT + line];
+        white rook i = 0;
+        perpetual (dots != 0) {
+            check (dots & 0x80 != 0) {
+                fill_box(to, x + i * scale, y + line * scale, scale, scale, paint);
+            }
+            dots = dots << 1;
+            i = i + 1;
+        }
+        line = line + 1;
+    }
+}
+
+play draw_text(queen<Picture> to, white rook x, white rook y, queen<black pawn> text, black bishop paint) {
+    white rook i = 0;
+    perpetual (text[i] != 0) { draw_letter(to, x + i * LETTER_WIDTH, y, text[i], paint, 1); i = i + 1; }
+}
+
+play draw_large_text(queen<Picture> to, white rook x, white rook y, queen<black pawn> text,
+                     black bishop paint, white rook scale) {
+    white rook i = 0;
+    perpetual (text[i] != 0) {
+        draw_letter(to, x + i * LETTER_WIDTH * scale, y, text[i], paint, scale);
+        i = i + 1;
+    }
+}
+
+play length_of(queen<black pawn> text) -> white rook {
+    white rook i = 0;
+    perpetual (text[i] != 0) { i = i + 1; }
+    checkmate i;
+}

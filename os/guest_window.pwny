@@ -1,0 +1,210 @@
+// Virtual PCs in windows of the desktop: their screens, their keys and their mouse, and the list of all of them.
+import "apps.pwny";
+import "guests.pwny";
+
+// The largest picture that fits into a window. Larger screens are made smaller.
+book white rook GUEST_WIDTH = 800;
+book white rook GUEST_HEIGHT = 600;
+
+play guest_in(white rook number) -> queen<Vm> { checkmate &vms[number - GUEST_1]; }
+play window_of(queen<Vm> vm) -> white rook { checkmate GUEST_1 - 1 + underpromote vm.number to white rook; }
+play is_guest(white rook number) -> king { checkmate number == GUEST_1 || number == GUEST_2; }
+
+// Gives the inside of the window another size.
+play resize_window(white rook number, white rook width, white rook height) {
+    queen<Window> window = &windows[number];
+    check (window.picture.width == width && window.picture.height == height) { checkmate; }
+    window_changed(number);
+    set_picture(&window.picture, underpromote window.picture.dots to black rook, width, height);
+    // It can have become too large for its place.
+    window.x = larger(smaller(window.x, SCREEN_WIDTH - width - 2 - SHADOW_SIZE), 0);
+    window.y = larger(smaller(window.y, BAR_TOP - height - TITLE_HEIGHT - 1 - SHADOW_SIZE), 0);
+    window_changed(number);
+    forget_cells(number - GUEST_1 + 1);
+}
+
+// A row of dots, half as wide: each new dot is the middle of 2 x 2. `below` is how many bytes the next row is away.
+play halve_row(black rook to_address, black rook from_address, black rook dots, black rook below) {
+    // The middle of a and b, for all bytes at once: what both have, and half of what only one has.
+    black rook upper_bits = 0xfefefefefefefefe;
+    asm(".half:"
+        "mov rax, [rsi]"
+        "mov rbx, [rsi + r8]"
+        "mov rdx, rax"
+        "and rax, rbx"
+        "xor rdx, rbx"
+        "and rdx, r9"
+        "shr rdx, 1"
+        "add rax, rdx"
+        "mov rbx, rax"
+        "shr rbx, 32"
+        "mov edx, eax"
+        "and eax, ebx"
+        "xor edx, ebx"
+        "and edx, r9d"
+        "shr edx, 1"
+        "add eax, edx"
+        "mov [rdi], eax"
+        "add rsi, 8"
+        "add rdi, 4"
+        "dec rcx"
+        "jnz .half", rdi: to_address, rsi: from_address, rcx: dots, r8: below, r9: upper_bits);
+}
+
+// Draws the guest's graphics. False if they aren't of a kind that fits.
+play draw_guest_picture(white rook number, queen<Vm> vm) -> king {
+    black rook width = vm.card[CARD_WIDTH];
+    black rook height = vm.card[CARD_HEIGHT];
+    black rook in_row = vm.card[6];
+    check (in_row < width) { in_row = width; }
+    // The guest chose these numbers, so everything has to be inside its picture.
+    check (vm.card[CARD_DEPTH] != 32 || width < 64 || height < 64 || width > 2560 || height > 1600) { checkmate false; }
+    check (vm.card[8] > 4096 || vm.card[9] > 4096 || in_row > 4096) { checkmate false; }
+    check (((vm.card[9] + height) * in_row + vm.card[8]) * 4 > PICTURE_BYTES) { checkmate false; }
+    black rook smaller_by = 1;
+    perpetual (width / smaller_by > underpromote GUEST_WIDTH to black rook
+        || height / smaller_by > underpromote GUEST_HEIGHT to black rook) { smaller_by = smaller_by + 1; }
+    black rook new_width = width / smaller_by;
+    black rook new_height = height / smaller_by;
+    resize_window(number, underpromote new_width to white rook, underpromote new_height to white rook);
+    black rook from = vm.picture + (vm.card[9] * in_row + vm.card[8]) * 4;
+    black rook out = underpromote windows[number].picture.dots to black rook;
+    black rook y = 0;
+    perpetual (y < new_height) {
+        black rook line = from + y * smaller_by * in_row * 4;
+        black rook out_line = out + y * new_width * 4;
+        check (smaller_by == 1) { copy(out_line, line, new_width * 4); }
+        else check (smaller_by == 2) { halve_row(out_line, line, new_width, in_row * 4); }
+        else {
+            black rook x = 0;
+            perpetual (x < new_width) { set32(out_line + x * 4, get32(line + x * smaller_by * 4)); x = x + 1; }
+        }
+        y = y + 1;
+    }
+    checkmate true;
+}
+
+play draw_guest(white rook number) {
+    queen<Vm> vm = guest_in(number);
+    windows[number].next = ticks + 40;
+    check (vm.state == OFF || vm.live == 1) { checkmate; }
+    check (has_graphics(vm)) {
+        check (!draw_guest_picture(number, vm)) {
+            resize_window(number, 640 + 2 * EDGE, 400 + 2 * EDGE);
+            fill_box(&windows[number].picture, 0, 0, 640 + 2 * EDGE, 400 + 2 * EDGE, PAPER);
+            draw_text(&windows[number].picture, 20, 20, "Its graphics don't fit here. Alt+F2 or Alt+F3 shows them.", INK);
+            forget_cells(number - GUEST_1 + 1);
+        }
+        window_changed(number);
+        checkmate;
+    }
+    resize_window(number, 640 + 2 * EDGE, 400 + 2 * EDGE);
+    white rook cursor = -1;
+    check (vm.crt[10] & 0x20 == 0) {
+        cursor = promote vm.crt[14] to white rook << 8 | promote vm.crt[15] to white rook;
+    }
+    draw_cells(number, number - GUEST_1 + 1, underpromote vm.memory + 0xb8000 to queen<Cell>, cursor);
+}
+
+// ---- Keys and mouse ----
+
+white rook caught = -1;                          // the window whose guest has the mouse
+white rook keys_go_to = -1;                      // the guest's window that got the last keys
+
+play let_mouse_go() {
+    check (caught < 0) { checkmate; }
+    // Its button comes up, wherever it is really.
+    add_move(caught - GUEST_1 + 1, 8);
+    white rook number = caught;
+    caught = -1;
+    window_changed(number);
+    pointer_changed();
+}
+
+play catch_mouse(white rook number) {
+    queen<Vm> vm = guest_in(number);
+    check (!is_on(vm) || vm.mouse_on == 0) { checkmate; }
+    pointer_changed();
+    caught = number;
+    window_changed(number);
+}
+
+// Gives keys to the guest whose window is in front. It wants their numbers, not what they mean.
+play pass_keys() {
+    white rook front = -1;
+    check (open_count > 0 && is_guest(order[open_count - 1])) { front = order[open_count - 1]; }
+    check (front != keys_go_to) {
+        check (keys_go_to >= 0) {
+            // It won't see these come up any more: both Shift keys, Ctrl and Alt.
+            white rook before = keys_go_to - GUEST_1 + 1;
+            add_key(before, 0xaa); add_key(before, 0xb6); add_key(before, 0x9d); add_key(before, 0xb8);
+        }
+        shift = false;
+        control = false;
+        extended = false;
+        keys_go_to = front;
+    }
+    check (caught >= 0 && (caught != front || !is_on(guest_in(caught)) || let_go)) { let_mouse_go(); }
+    let_go = false;
+    perpetual (front >= 0 && key_waits(0)) { add_key(front - GUEST_1 + 1, take_key(0)); }
+}
+
+// ---- The list ----
+
+book white rook GUEST_ROWS = 6;
+
+// The place in the packed disk's table of the guest in this row, or -1.
+play entry_in_row(white rook wanted) -> white rook {
+    white rook i = 0;
+    white rook found = 0;
+    perpetual (have_disk && i < underpromote table.count to white rook) {
+        check (table.entries[i].unit == 0) {
+            check (found == wanted) { checkmate i; }
+            found = found + 1;
+        }
+        i = i + 1;
+    }
+    checkmate -1;
+}
+
+play draw_guest_list(queen<Picture> to) {
+    fill_box(to, 0, 0, to.width, to.height, PAPER);
+    check (!have_disk) {
+        draw_text(to, 16, 14, "There is no disk with virtual PCs.", INK);
+        draw_text(to, 16, 40, "os/pack.py makes one. The README says how.", GRAY_INK);
+        checkmate;
+    }
+    white rook i = 0;
+    perpetual (i < GUEST_ROWS) {
+        white rook place = entry_in_row(i);
+        check (place < 0) { checkmate; }
+        queen<Entry> entry = &table.entries[place];
+        white rook y = 12 + i * 48;
+        i = i + 1;
+        queen<Vm> vm = guest_named(&entry.name[0]);
+        draw_text(to, 16, y, &entry.name[0], GOLD_PAINT);
+        white rook x = draw_number(to, 16, y + 17, promote entry.memory to black rook, GRAY_INK);
+        draw_text(to, x + 8, y + 17, "MiB", GRAY_INK);
+        check (underpromote vm to black rook == 0) { draw_button(to, 312, y, 88, "Start"); tempo; }
+        check (is_on(vm)) { draw_text(to, 96, y + 17, "running", MOVE_PAINT); }
+        else { draw_text(to, 96, y + 17, "ended", RED_PAINT); }
+        draw_button(to, 216, y, 88, "Show");
+        draw_button(to, 312, y, 88, "Capture");
+    }
+}
+
+play click_guest_list(white rook x, white rook y) {
+    white rook i = 0;
+    perpetual (i < GUEST_ROWS) {
+        white rook place = entry_in_row(i);
+        check (place < 0) { checkmate; }
+        queen<black pawn> name = &table.entries[place].name[0];
+        white rook top = 12 + i * 48;
+        i = i + 1;
+        king off = underpromote guest_named(name) to black rook == 0;
+        check (hits(x, y, 312, top, 88)) {
+            check (off) { order_command("start ", name); } else { order_command("capture ", name); }
+        }
+        check (!off && hits(x, y, 216, top, 88)) { order_command("show ", name); }
+    }
+}

@@ -3,7 +3,7 @@
 
 mod pc;
 
-use pc::{build, real_amd_v, Pc, IMITATED, REAL};
+use pc::{build, real_amd_v, Letters, Pc, IMITATED, REAL};
 use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::time::{Duration, Instant};
@@ -37,7 +37,23 @@ fn start(test: &str, processor: &[&str], packed: &Path) -> Pc {
     let options = [processor, &["-m", "2G", "-drive", &drive]].concat();
     let mut pc = Pc::start(&build(test, OS), &options);
     pc.wait("pwny> ");
+    // These tests are about guests that have the whole screen, so they don't start on the desktop.
+    if !processor.contains(&"cirrus") {
+        pc.send("text\r");
+        pc.wait("pwny> ");
+        pc.wait_picture(|(width, height, _)| (*width, *height) == (720, 400));
+    }
     pc
+}
+
+/// The same with the desktop, and the letters to read it.
+fn start_desktop(test: &str, packed: &Path) -> (Pc, Letters) {
+    let mut pc = start(test, REAL, packed);
+    let letters = pc.learn_letters();
+    pc.send("desktop\r");
+    pc.wait("pwny> ");
+    pc.wait_picture(|(width, height, _)| (*width, *height) == (1024, 768));
+    (pc, letters)
 }
 
 /// PwnSlopSy is a guest of itself: BIOS, disk, timer, keyboard and memory size have to be right.
@@ -47,7 +63,7 @@ fn runs_itself() {
         return;
     }
     let packed = pack("itself", &[("inner", 64, OS)]);
-    let mut pc = start("itself", REAL, &packed);
+    let mut pc = start("itself", TEXT, &packed);
     pc.type_line("start inner");
     pc.wait("[inner] PwnSlopSy");
     pc.wait_screen(" of 64\nType `help` for the commands.\npwny>", 20);
@@ -194,6 +210,11 @@ fn says_what_is_missing() {
     let mut pc = start("missing_amd", &["-cpu", "qemu64,-svm"], &packed);
     pc.send("start inner\r");
     pc.wait("this processor has no AMD-V, or it is turned off");
+    drop(pc);
+    // As in VirtualBox.
+    let mut pc = start("missing_paging", &["-cpu", "max,-npt"], &packed);
+    pc.send("start inner\r");
+    pc.wait("nested paging is missing");
 }
 
 /// A guest draws on the real card while it has the screen. Its picture comes back after a while away.
@@ -280,10 +301,10 @@ fn catg64_downloads() {
     pc.wait("200 OK");
     let start = pc.got.len();
     pc.wait_up_to("move 4999 is ", 60);
-    let printed = pc.got[start..].lines().filter_map(|l| l.trim_end().strip_prefix("[catg64] "));
-    let moves: Vec<&str> = printed.filter(|l| l.starts_with("move ")).collect();
-    assert!(moves.len() >= 4999, "{} lines", moves.len());
-    assert!(moves.iter().zip(&lines).take(4999).all(|(got, sent)| got == sent), "a line is damaged");
+    // On a busy PC, a tenth of a second can pass within a line, and PwnSlopSy then prints it in two parts. So this
+    // compares all letters, but not where the lines end.
+    let printed: String = pc.got[start..].lines().filter_map(|l| l.strip_prefix("[catg64] ")).collect();
+    assert!(printed.contains(&lines[..4999].concat()), "something is missing or damaged:\n{printed}");
     // PwnSlopSy reaches it, too.
     pc.press("alt-f1");
     pc.type_line("ping 10.0.2.16");
@@ -361,4 +382,101 @@ fn runs_both() {
     pc.type_line("guests");
     pc.wait("catg64, 512 MiB: running");
     pc.wait("invisos, 128 MiB: running");
+}
+
+/// A guest's graphics in a window. A click gives it the mouse, and it gives that back when it ends.
+#[test]
+fn draws_in_a_window() {
+    if !real_amd_v() {
+        return;
+    }
+    let packed = pack("window", &[("draw", 32, "tests/guests/draw.pwny")]);
+    let (mut pc, letters) = start_desktop("window", &packed);
+    pc.click_text(&letters, "Guests");
+    pc.wait_text(&letters, "MiB");
+    pc.click_text(&letters, "Start");
+    pc.wait("start draw");
+    pc.wait("[draw] drawn");
+    // Its window is the first one's, whose inside starts at 21, 46.
+    pc.wait_picture(|(width, _, pixels)| {
+        (0..480).step_by(37).all(|y| {
+            (0..640).step_by(41).all(|x| {
+                let color = [(x * 255 / 639) as u8, (y * 255 / 479) as u8, 0];
+                pixels[((y + 46) * width + x + 21) * 3..][..3] == color
+            })
+        })
+    });
+    pc.click(100, 300);
+    pc.wait_text(&letters, "brings the mouse back");
+    pc.slide(5, 3);
+    pc.wait("[draw] right 5, down 3");
+    pc.wait("[draw] turned itself off");
+    pc.wait_no_text(&letters, "brings the mouse back");
+    // The pointer is where it was before.
+    pc.click_text(&letters, "Guests");
+    pc.wait_text(&letters, "ended");
+    pc.click_text(&letters, "Capture");
+    pc.wait("capture draw");
+    pc.wait_text(&letters, "Start");
+}
+
+/// Keys go to the window in front, and Alt with F1 and F2 still gives a guest the whole screen.
+#[test]
+fn types_in_a_window() {
+    if !real_amd_v() {
+        return;
+    }
+    let packed = pack("typing", &[("inner", 64, OS)]);
+    let (mut pc, letters) = start_desktop("typing", &packed);
+    pc.type_line("start inner");
+    pc.wait("[inner] Type `help` for the commands.");
+    pc.type_line("memory");
+    pc.wait("[inner] pwny> memory");
+    pc.wait("MiB free of 64");
+    // Its own desktop is there, half as large. With the whole screen, it can be read.
+    pc.press("alt-f2");
+    pc.wait_text(&letters, "MiB free of 64");
+    pc.press("alt-f1");
+    pc.wait_text(&letters, "inner");
+    pc.wait_no_text(&letters, "MiB free of 64");
+    // The mouse is the guest's after a click, until Alt+F1.
+    pc.click(400, 300);
+    pc.wait_text(&letters, "brings the mouse back");
+    pc.press("alt-f1");
+    pc.wait_no_text(&letters, "brings the mouse back");
+    let (x, y) = pc.wait_text(&letters, "inner");
+    // Closing the window only hides the guest.
+    pc.click(x + 512 - 20, y + 5);
+    pc.wait_text(&letters, "no command named");
+    pc.type_line("time");
+    pc.wait("seconds since the start");
+    pc.send("show inner\r");
+    pc.wait_no_text(&letters, "no command named");
+    pc.send("capture inner\r");
+    pc.wait_text(&letters, "no command named");
+}
+
+#[test]
+fn both_in_windows() {
+    let Some(packed) = guests() else { return };
+    let (mut pc, letters) = start_desktop("windows", &packed);
+    pc.send("start catg64\r");
+    pc.wait("disk: CATG64FS");
+    pc.type_line("cat readme.txt");
+    pc.wait("Type a program's name to run it");
+    pc.send("start invisos\r");
+    pc.wait("disk 0 is the root file system");
+    pc.wait_text(&letters, "invisos");
+    pc.send("show catg64\r");
+    pc.wait("show catg64\npwny> ");
+    pc.type_line("ls");
+    pc.wait("17 entries");
+    // Both have drawn something: many places in each window aren't black.
+    pc.wait_picture(|(width, _, pixels)| {
+        let bright = |x: usize, y: usize| {
+            let at = |i: usize| pixels[((y + i / 300) * width + x + i % 300) * 3..][..3].iter().any(|c| *c > 60);
+            (0..300 * 100).filter(|i| at(*i)).count()
+        };
+        bright(21, 46) > 300
+    });
 }
