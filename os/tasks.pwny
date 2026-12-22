@@ -1,0 +1,350 @@
+// Tasks are pieces on squares. The timer stops the one that is running, and the next ready square
+// gets its turn. More valuable pieces get longer turns.
+import "interrupts.pwny";
+import "memory.pwny";
+
+book black pawn NOBODY = 0;
+book black pawn PAWN = 1;
+book black pawn KNIGHT = 2;
+book black pawn BISHOP = 3;
+book black pawn ROOK = 4;
+book black pawn QUEEN = 5;
+book black pawn KING = 6;
+
+book black pawn SYSTEM = e1;             // the king: the shell and the virtual PCs
+book black rook STACK_PAGES = 8;
+book black rook STACK_END = 0x6574616d6b636568;      // stands at the lowest place of each stack
+
+piece Task {
+    black pawn kind;                     // NOBODY if the square is empty
+    queen<black pawn> name;
+    queen<Frame> frame;                  // where it goes on
+    black rook stack;                    // 0 for the king and for virtual PCs
+    black rook wakes;                    // the tick when it wants to go on
+    black rook used;                     // ticks it has played
+    white rook guest;                    // 1 or 2 if this is a virtual PC
+    black pawn[72] line;                 // what it has printed of its next line
+    white rook length;
+}
+Task[64] tasks = [Task {
+    kind: 0, name: underpromote 0 to queen<black pawn>, frame: underpromote 0 to queen<Frame>,
+    stack: 0, wakes: 0, used: 0, guest: 0, line: [0; 72], length: 0,
+}; 64];
+
+black pawn current = SYSTEM;
+board ready = {};                        // who can play now
+board asleep = {};
+board fallen = {};                       // whose squares have to be cleared
+black rook turn_left = 0;
+black rook dont_switch = 0;              // above 0 while something must not be interrupted
+
+// Lines that tasks have printed. The system shows them when it has time.
+book black rook OUTPUT = 8192;
+black pawn[8192] output = [0; 8192];
+black rook output_first = 0;
+black rook output_last = 0;
+
+play value_of(black pawn kind) -> black rook {
+    check (kind == PAWN) { checkmate 1; }
+    check (kind == KNIGHT || kind == BISHOP) { checkmate 3; }
+    check (kind == ROOK) { checkmate 5; }
+    check (kind == QUEEN) { checkmate 9; }
+    checkmate 10;
+}
+
+play kind_name(black pawn kind) -> queen<black pawn> {
+    check (kind == PAWN) { checkmate "pawn"; }
+    check (kind == KNIGHT) { checkmate "knight"; }
+    check (kind == BISHOP) { checkmate "bishop"; }
+    check (kind == ROOK) { checkmate "rook"; }
+    check (kind == QUEEN) { checkmate "queen"; }
+    checkmate "king";
+}
+
+// The next ready square after `last`, starting again at a1 when there is none.
+play next_task(black pawn last) -> black pawn {
+    board after = (~{} << last) & ~{last};
+    check ((ready & after) != {}) { checkmate first(ready & after); }
+    check (ready != {}) { checkmate first(ready); }
+    checkmate SYSTEM;
+}
+
+// Called by `interrupt`: puts the current task aside, and gives back the next one's frame.
+play switch_task(queen<Frame> frame) -> queen<Frame> {
+    tasks[current].frame = frame;
+    check (tasks[current].stack != 0 && *(underpromote tasks[current].stack to queen<black rook>) != STACK_END) {
+        fall(current, "ran out of its stack");
+    }
+    current = next_task(current);
+    turn_left = value_of(tasks[current].kind);
+    checkmate tasks[current].frame;
+}
+
+// Called for every tick.
+play tick(queen<Frame> frame) -> queen<Frame> {
+    ticks = ticks + 1;
+    tasks[current].used = tasks[current].used + 1;
+    board sleepers = asleep;
+    perpetual (sleepers != {}) {
+        black pawn square = first(sleepers);
+        sleepers = sleepers & ~{square};
+        check (ticks >= tasks[square].wakes) {
+            asleep = asleep & ~{square};
+            ready = ready | {square};
+        }
+    }
+    check (turn_left > 0) { turn_left = turn_left - 1; }
+    check (turn_left > 0 || dont_switch > 0) { checkmate frame; }
+    checkmate switch_task(frame);
+}
+
+// Lets the others play.
+play pass() { asm("int 47"); }
+
+// Sleeps until any interrupt comes, or lets somebody else play.
+play nap() {
+    check ((ready & ~{current}) != {}) { pass(); } else { asm("sti" "hlt"); }
+}
+
+play wait_ticks(black rook amount) {
+    black rook end = ticks + amount;
+    check (current != SYSTEM) {
+        dont_switch = dont_switch + 1;
+        tasks[current].wakes = end;
+        ready = ready & ~{current};
+        asleep = asleep | {current};
+        dont_switch = dont_switch - 1;
+        pass();
+        checkmate;
+    }
+    perpetual (ticks < end) { nap(); }
+}
+
+// ---- What tasks print ----
+
+play put_output(black pawn letter) {
+    black rook next = (output_last + 1) % OUTPUT;
+    check (next == output_first) { checkmate; }
+    output[output_last] = letter;
+    output_last = next;
+}
+
+play put_output_text(queen<black pawn> text) {
+    white rook i = 0;
+    perpetual (text[i] != 0) { put_output(text[i]); i = i + 1; }
+}
+
+play put_square(black pawn square) {
+    put_output('a' + square % 8);
+    put_output('1' + square / 8);
+    put_output(' ');
+}
+
+play output_room() -> black rook { checkmate (output_first - output_last - 1) % OUTPUT; }
+
+// Sends the line that a task has finished to the system.
+play send_line(black pawn square) {
+    dont_switch = dont_switch + 1;
+    queen<Task> task = &tasks[square];
+    task.line[task.length] = 0;
+    task.length = 0;
+    put_square(square);
+    put_output_text(&task.line[0]);
+    put_output('\n');
+    dont_switch = dont_switch - 1;
+}
+
+// `console` sends every letter here that isn't the system's.
+play task_letter(black pawn letter) {
+    queen<Task> task = &tasks[current];
+    check (letter != '\n') {
+        task.line[task.length] = letter;
+        task.length = task.length + 1;
+        check (task.length < 71) { checkmate; }
+    }
+    // Wait for the system if it is far behind.
+    perpetual (output_room() < 256) { wait_ticks(5); }
+    send_line(current);
+}
+
+// ---- Starting and ending ----
+
+// Where a new piece of this kind would like to stand: its own squares first, then any.
+play free_square(black pawn kind) -> white rook {
+    board home = {a2, b2, c2, d2, e2, f2, g2, h2};
+    check (kind == KNIGHT) { home = {b1, g1}; }
+    check (kind == BISHOP) { home = {c1, f1}; }
+    check (kind == ROOK) { home = {a1, h1}; }
+    check (kind == QUEEN) { home = {d1}; }
+    white rook round = 0;
+    perpetual (round < 2) {
+        white rook i = 0;
+        perpetual (i < 64) {
+            check (tasks[i].kind == NOBODY && underpromote i to black pawn in home) { checkmate i; }
+            i = i + 1;
+        }
+        home = ~{} << 16;
+        round = round + 1;
+    }
+    checkmate -1;
+}
+
+// Starts a program on a square. `entry` is where its code is.
+play start_task(queen<black pawn> name, black pawn kind, black rook entry) -> white rook {
+    white rook square = free_square(kind);
+    check (square < 0) { checkmate -1; }
+    black rook stack = take_row(STACK_PAGES);
+    check (stack == 0) { checkmate -1; }
+    *(underpromote stack to queen<black rook>) = STACK_END;
+    // When the program returns, it returns to `task_done`.
+    black rook top = stack + STACK_PAGES * PAGE - 8;
+    *(underpromote top to queen<black rook>) = asm("lea rax, [fn_task_done]") to black rook;
+    queen<Frame> frame = underpromote top - 256 to queen<Frame>;
+    frame.rip = entry;
+    frame.cs = 8;
+    frame.ss = asm("xor eax, eax" "mov ax, ss") to black rook;
+    frame.rflags = 0x202;
+    frame.rsp = top;
+    queen<Task> task = &tasks[square];
+    task.name = name;
+    task.frame = frame;
+    task.stack = stack;
+    task.used = 0;
+    task.guest = 0;
+    task.length = 0;
+    task.kind = kind;
+    dont_switch = dont_switch + 1;
+    ready = ready | {underpromote square to black pawn};
+    dont_switch = dont_switch - 1;
+    checkmate square;
+}
+
+// The task can't go on. Its square is cleared later, since it may still be using its stack.
+play fall(black pawn square, queen<black pawn> why) {
+    dont_switch = dont_switch + 1;
+    check (tasks[square].length > 0) { send_line(square); }
+    put_square(square);
+    put_output_text(tasks[square].name);
+    put_output(' ');
+    put_output_text(why);
+    put_output('\n');
+    ready = ready & ~{square};
+    asleep = asleep & ~{square};
+    fallen = fallen | {square};
+    dont_switch = dont_switch - 1;
+}
+
+// `resign` comes here after its message. Only the task that resigned has to go.
+play resigned() {
+    check (current == SYSTEM) {
+        leave_graphics();
+        show_own_screen();
+        stop();
+    }
+    fall(current, "has resigned");
+    perpetual (true) { pass(); }
+}
+
+play task_done() {
+    fall(current, "is done");
+    perpetual (true) { pass(); }
+}
+
+// Takes a piece off the board. Only the system calls this.
+play clear_square(black pawn square) {
+    dont_switch = dont_switch + 1;
+    ready = ready & ~{square};
+    asleep = asleep & ~{square};
+    fallen = fallen & ~{square};
+    black rook stack = tasks[square].stack;
+    tasks[square].stack = 0;
+    tasks[square].kind = NOBODY;
+    tasks[square].guest = 0;
+    dont_switch = dont_switch - 1;
+    check (stack == 0) { checkmate; }
+    black rook i = 0;
+    perpetual (i < STACK_PAGES) { give_page(stack + i * PAGE); i = i + 1; }
+}
+
+// A virtual PC is a queen. It gets its turns from the system, so it is never `ready` itself.
+play place_guest(white rook number, queen<black pawn> name) {
+    white rook square = free_square(QUEEN);
+    check (square < 0) { checkmate; }
+    tasks[square].name = name;
+    tasks[square].guest = number;
+    tasks[square].used = 0;
+    tasks[square].kind = QUEEN;
+}
+
+play remove_guest(white rook number) {
+    white rook i = 0;
+    perpetual (i < 64) {
+        check (tasks[i].kind != NOBODY && tasks[i].guest == number) {
+            clear_square(underpromote i to black pawn);
+        }
+        i = i + 1;
+    }
+}
+
+play start_tasks() {
+    tasks[SYSTEM].kind = KING;
+    tasks[SYSTEM].name = "system";
+    current = SYSTEM;
+    turn_left = value_of(KING);
+    ready = {e1};
+}
+
+// ---- Showing them ----
+
+play print_square(black pawn square) {
+    console('a' + square % 8);
+    console('1' + square / 8);
+}
+
+play show_board() {
+    white rook rank = 7;
+    black pawn before = color;
+    perpetual (rank >= 0) {
+        color = before;
+        console('1' + underpromote rank to black pawn);
+        console(' ');
+        white rook file = 0;
+        perpetual (file < 8) {
+            black pawn kind = tasks[rank * 8 + file].kind;
+            black pawn back = 0x70;
+            check ((rank + file) % 2 == 0) { back = 0x20; }
+            // An empty square has a dot in its own color, which only shows in a terminal.
+            color = back | back >> 4;
+            console(' ');
+            check (kind != NOBODY) { color = back; }
+            console(".PNBRQK"[kind]);
+            console(' ');
+            file = file + 1;
+        }
+        color = before;
+        print("\n");
+        rank = rank - 1;
+    }
+    print("   a  b  c  d  e  f  g  h\n");
+}
+
+play show_tasks() {
+    white rook i = 0;
+    perpetual (i < 64) {
+        queen<Task> task = &tasks[i];
+        black pawn square = underpromote i to black pawn;
+        i = i + 1;
+        check (task.kind == NOBODY) { tempo; }
+        print_square(square);
+        print(" ");
+        print(kind_name(task.kind));
+        print(" ");
+        print(task.name);
+        check (task.guest > 0) { print(", a virtual PC, on Alt+F"); print_int(task.guest + 1); print("\n"); tempo; }
+        print(", has played ");
+        print_count(task.used);
+        print(" ms");
+        check (square in asleep) { print(", asleep"); }
+        print("\n");
+    }
+}

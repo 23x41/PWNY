@@ -62,4 +62,4 @@ These aren't reserved words, but their names are taken as well:
 | {ix:`count`}`count(b)` | a `board` | how many squares, as a `black pawn` |
 | {ix:`first`}`first(b)` | a `board` | the lowest square, as a `black pawn` |
 
-You can use `to` as a name, and `console` too, but with `--bare`, `print` calls a function of that name.
+You can use `to` as a name, and `console` and `resigned` too, but with `--bare`, `print` and `resign` call functions with those names.

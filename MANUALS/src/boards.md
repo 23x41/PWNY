@@ -183,7 +183,7 @@ opening {
 }
 ```
 
-PwnSlopSy plans to use the same idea for memory and for running programs ({ref:pwnslopsy}).
+PwnSlopSy uses the same idea for memory and for running programs ({ref:pwnslopsy}).
 
 ```exercises
 board-edge | Make a board of all the squares on the edge of the chessboard. How many are there?

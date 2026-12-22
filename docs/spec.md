@@ -137,7 +137,9 @@ and no interrupt handlers: a CPU fault restarts the machine.
 
 - `print` and `print_int` call `play console(black pawn letter)` for each byte if the program
   defines it, and otherwise send to the first serial port.
-- `resign` prints its message and stops the machine. `checkmate`, and the end of `opening`, stop it
+- `resign` prints its message and stops the machine. If the program defines `play resigned()`, it is called
+  after the message, and the machine stops when it returns. If printing the message resigns too, the second
+  message is left out. `checkmate`, and the end of `opening`, stop it
   without a message.
 
 | Address | Use |

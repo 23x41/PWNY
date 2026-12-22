@@ -64,6 +64,28 @@ play take_page() -> black rook {
     resign "out of memory";
 }
 
+// Takes a few pages in a row. Gives back 0 if there is no such place.
+play take_row(black rook amount) -> black rook {
+    black rook in_row = 0;
+    black rook page = first_page;
+    perpetual (page < memory_end) {
+        check (is_free(page)) { in_row = in_row + 1; } else { in_row = 0; }
+        page = page + PAGE;
+        check (in_row == amount) {
+            black rook start = page - amount * PAGE;
+            black rook i = start / PAGE;
+            perpetual (i < page / PAGE) {
+                free_pages[i / 64] = free_pages[i / 64] & ~{underpromote i % 64 to black pawn};
+                i = i + 1;
+            }
+            free_count = free_count - amount;
+            fill(start, amount * PAGE, 0);
+            checkmate start;
+        }
+    }
+    checkmate 0;
+}
+
 // Takes `amount` big pages in a row, for a virtual PC. Gives back 0 if there aren't enough.
 play take_big_pages(black rook amount) -> black rook {
     black rook in_row = 0;

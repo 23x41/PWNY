@@ -16,6 +16,8 @@ You can type in the window or in the terminal. Everything it prints appears in b
 | `interrupts.pwny` | interrupts, the crash screen and the timer |
 | `keyboard.pwny` | keys and what they mean, and the mouse |
 | `memory.pwny` | hands out memory |
+| `tasks.pwny` | tasks: turns, sleeping, starting and ending, and what they print |
+| `programs.pwny` | the programs it brings along |
 | `disk.pwny` | the real IDE disks, and the packed one with all guests |
 | `vm.pwny` | what a virtual PC consists of, and running its processor |
 | `display.pwny` | graphics: the real card and the guests' |
@@ -30,11 +32,30 @@ You can type in the window or in the terminal. Everything it prints appears in b
 on the stack and call `interrupt`, which gives back the frame to go on with. The labels are of the form
 `..@name`, since any other label would break the ones the compiler makes.
 
-- 0 to 31 are mistakes that the processor found. They end on the crash screen.
-- 32 is the timer, 1000 times a second. It counts `ticks`.
+- 0 to 31 are mistakes that the processor found. A task is captured for one. The system's own end on
+  the crash screen.
+- 32 is the timer, 1000 times a second. It counts `ticks` and ends turns.
 - 33 is the keyboard. The key's number goes into a line of waiting keys.
 
-A program that has nothing to do calls `nap`, which sleeps until the next interrupt.
+- 47 is `pass`: a task gives up the rest of its turn.
+
+The system calls `nap` when it has nothing to do. That passes the turn on, or sleeps until the next
+interrupt if nobody else wants to play.
+
+## Tasks
+- `tasks` has a place for each of the 64 squares. The boards `ready` and `asleep` say who can play and who waits
+  for a tick. `next_task` goes around the board from the last square.
+- A turn is as many milliseconds as the piece is worth: 1, 3, 3, 5, 9, and 10 for the king.
+- The king on e1 is the system: the shell, and all virtual PCs. A virtual PC stands on the board as a queen,
+  but gets its turns from the king.
+- Each task has a stack of 32 KiB. A number at its end shows if it ran over, when the task is switched.
+  All tasks share all memory, so a broken one can still damage the others.
+- `resign` in a task ends only that task. This uses the function `resigned`, see the spec.
+- What a task prints is collected line by line. The system shows finished lines above the prompt, each
+  with the square it came from.
+- Code that must not be interrupted by another task raises `dont_switch` and lowers it afterwards.
+
+A new program needs a function in `programs.pwny`, a line in `show_programs`, and an entry in `start_program`.
 
 ## Memory
 Every page of 4 KiB is a square, and one `board` holds 64 of them. A square on the board is a free page.

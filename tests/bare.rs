@@ -111,6 +111,18 @@ fn resigning_and_custom_console() {
         }
         opening { print("HAL"); print("!"); print("never"); }"#;
     boot("console", source, "IBMsftjhot!bu!hbnf/qxoz;4;!jotjef!dpotpmf\u{b}");
+    // A program can go on after `resign`, each time.
+    let source = r#"
+        white rook times = 0;
+        play resigned() {
+            times = times + 1;
+            check (times < 3) { again(); }
+            print("enough");
+        }
+        play again() { print_int(times); resign "again"; }
+        opening { again(); }"#;
+    let line = "resigns at game.pwny:8: again\n";
+    boot("resigned", source, &format!("0{line}1{line}2{line}enough"));
 }
 
 #[test]
@@ -506,6 +518,7 @@ fn refuses_what_cannot_boot() {
     for (source, message) in [
         ("book black rook[70000] A = [1; 70000]; opening {}", "too big to boot"),
         ("play console() {} opening {}", "`console` has the wrong parameters"),
+        ("play resigned() -> king { checkmate true; } opening {}", "`resigned` has the wrong"),
     ] {
         let file = dir.join("game.pwny");
         fs::write(&file, source).unwrap();

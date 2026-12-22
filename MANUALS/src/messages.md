@@ -544,6 +544,13 @@ why: With `--bare`, `print` calls your `console` for each letter, so its shape i
 fix: Start it with `play console(black pawn letter)`, or rename it if it's for something else.
 ```
 
+```message whole bare
+code: play resigned(white rook why) { }\n opening { resign "bye"; }
+says: `resigned` has the wrong parameters or result
+why: With `--bare`, `resign` calls your `resigned` after its message, without telling it anything.
+fix: Start it with `play resigned()`, or rename it if it's for something else.
+```
+
 ## Warnings
 
 A warning doesn't stop the program from being built. Read it anyway: most of them point at a real mistake.

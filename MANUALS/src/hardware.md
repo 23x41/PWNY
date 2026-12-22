@@ -60,6 +60,8 @@ opening {
 
 {ix:`console`}If your program has a function `console` that takes one `black pawn`, `print` and `print_int` call it for every letter, and so does `resign`. So you decide what printing means.
 
+{ix:`resigned`}In the same way, `resign` calls a function `resigned()` after its message, if your program has one. An operating system uses that to end only the task that resigned. When `resigned` returns, the PC stops.
+
 This one keeps track of the cursor, starts new lines, and moves everything up when the screen is full:
 
 ```pwny id=console pre=screen part

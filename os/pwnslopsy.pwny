@@ -7,6 +7,7 @@ opening {
     print("\n");
     start_memory();
     show_memory();
+    start_tasks();
     start_interrupts();
     start_disk();
     start_display();

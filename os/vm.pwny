@@ -1,5 +1,5 @@
 // A virtual PC: what it consists of, and how its processor is run. Needs AMD-V with nested paging.
-import "memory.pwny";
+import "tasks.pwny";
 import "disk.pwny";
 
 // Prints a line for every port, special register and BIOS call a guest uses.
@@ -198,18 +198,6 @@ play start_amd_v() -> king {
     cycles_per_second = (cycles() - start) * 20;
     amd_v_is_on = true;
     checkmate true;
-}
-
-// Takes a few pages in a row.
-play take_row(black rook amount) -> black rook {
-    black rook start = take_page();
-    black rook have = 1;
-    perpetual (have < amount) {
-        black rook next = take_page();
-        // Pages come in order as long as nobody gave one back. If not, begin again from here.
-        check (next == start + have * PAGE) { have = have + 1; } else { start = next; have = 1; }
-    }
-    checkmate start;
 }
 
 play set_segment(black rook address, black rook selector, black rook kind, black rook limit, black rook base) {

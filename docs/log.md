@@ -229,3 +229,19 @@ needed no code of its own, only tests, so both are in one commit.
 - The test with a drawn picture and a mouse move found that an interrupt left over from setting the mouse up
   shifted all moves by one byte. The handler now looks whether there is a byte at all.
 - Sound and networking are still missing. Both guests start without them.
+
+## Step 9 of the hypervisor plan: tasks and a shell
+
+PwnSlopSy runs programs as pieces on squares, with turns by the value of the piece, and has the commands that
+chapter 25 of the manual planned. This finishes phase 1.
+
+- Switching tasks needed no new assembly: the interrupt handler gives back another task's frame.
+- Virtual PCs are not tasks of their own. The king runs them one after the other, so the code around `vmrun`
+  and the disks needs no locks. They stand on the board as queens so that it shows everything that runs.
+- Tasks don't print directly. Their lines wait until the system has time, and appear above the prompt with their
+  square. Mixed output of several tasks was unreadable, and this way only one task uses the screen.
+- `resign` stopped the whole PC, even for a division by zero in one task. The language got a second hook next to
+  `console`: a bare-metal program can define `resigned`, which is called after the message.
+- The programs are functions in the system. Loading them from a disk would need a format, an address of their
+  own and a way to call the system, and nothing here depends on that yet.
+- Not done: the move generator as a program, and the chess game.

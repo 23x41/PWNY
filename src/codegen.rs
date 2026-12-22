@@ -98,13 +98,15 @@ rt_write:
 .done:
     ret
 
-; print the message at rsi, rdx bytes long, and stop
+; print the message at rsi, rdx bytes long
 rt_resign:
-    ; if printing the message itself resigns, just stop
+    ; if printing the message itself resigns, leave out the second one
     cmp byte [rt_resigning], 0
-    jne rt_halt
+    jne rt_resigned
     mov byte [rt_resigning], 1
     call rt_write
+    mov byte [rt_resigning], 0
+    jmp rt_resigned
 rt_halt:
     cli
     hlt
@@ -276,8 +278,14 @@ pub fn generate(module: &Module, target: Target) -> String {
         }
         Target::Bare => {
             asm.push_str(BARE_RUNTIME);
-            let console = module.functions.iter().any(|f| f.name.as_deref() == Some("console"));
-            asm.push_str(if console { PUT_CONSOLE } else { PUT_SERIAL });
+            let has = |name| module.functions.iter().any(|f| f.name.as_deref() == Some(name));
+            asm.push_str(if has("console") { PUT_CONSOLE } else { PUT_SERIAL });
+            // What comes after the message of `resign`: the program's own function, or the end.
+            asm.push_str("rt_resigned:\n");
+            if has("resigned") {
+                asm.push_str("    call fn_resigned\n");
+            }
+            asm.push_str("    jmp rt_halt\n");
             asm.push_str(PRINTING);
             asm.push('\n');
         }

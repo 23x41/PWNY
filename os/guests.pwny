@@ -361,7 +361,7 @@ play start_guest(queen<black pawn> name) -> white rook {
         i = i + 1;
     }
     check (memory < 32 || memory > 3072 || vm.drives[0].sectors == 0) {
-        print("no virtual PC with this name, try `guests`\n");
+        print("no program or virtual PC with this name, try `programs` or `guests`\n");
         checkmate 0;
     }
     check (!start_amd_v()) {
@@ -391,6 +391,7 @@ play start_guest(queen<black pawn> name) -> white rook {
     check (pixels != 0) { vm.picture = take_big_pages(PICTURE_PAGES); }
     check (vm.picture != 0) { map_picture(vm, vm.picture); }
     power_on(vm);
+    place_guest(found + 1, &vm.name[0]);
     checkmate found + 1;
 }
 
@@ -403,6 +404,7 @@ play capture_guest(queen<Vm> vm) {
     give_big_pages(vm.memory, vm.size / BIG_PAGE);
     check (vm.picture != 0) { give_big_pages(vm.picture, PICTURE_PAGES); }
     vm.state = OFF;
+    remove_guest(underpromote vm.number to white rook);
     check (focus == underpromote vm.number to white rook) { wanted_focus = 0; }
 }
 
@@ -490,6 +492,7 @@ play redraw() {
 
 // Gives every guest a turn, and sleeps if none had anything to do.
 play idle() {
+    perpetual (fallen != {}) { clear_square(first(fallen)); }
     update_focus();
     check (focus > 0) {
         queen<Vm> vm = &vms[focus - 1];

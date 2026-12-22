@@ -251,6 +251,15 @@ pub fn lower(
         }
     }
     if target == Target::Bare {
+        if let Some(f) = program.functions.iter().find(|f| f.name.text == "resigned") {
+            if f.result.is_some() || !f.params.is_empty() {
+                let message = "`resigned` has the wrong parameters or result";
+                blunders.push(
+                    Diag::blunder(f.name.span, message)
+                        .hint("`resign` calls it here, so it must be `resigned()`"),
+                );
+            }
+        }
         if let Some(f) = program.functions.iter().find(|f| f.name.text == "console") {
             if f.result.is_some() || !matches!(&f.params[..], [(ty, _)] if *ty == BLACK_PAWN) {
                 let message = "`console` has the wrong parameters or result";

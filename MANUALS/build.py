@@ -26,7 +26,7 @@ from pathlib import Path
 HERE = Path(__file__).resolve().parent
 ROOT = HERE.parent
 PWNYC = Path(os.environ.get("PWNYC", ROOT / "target/debug/pwnyc"))
-EDITION = "Edition 9"
+EDITION = "Edition 10"
 DATE = "December 2026"
 
 # Key, piece, chess symbol, value, title, what it covers, color, chapter files.
@@ -47,7 +47,7 @@ PARTS = [
      "Recipes to copy, two complete programs explained, and how to find bugs.",
      "#b01f68", ["cookbook", "eight", "perft", "debugging"]),
     ("king", "King", "♚", "the game", "The machine",
-     "Assembly, programs that start a PC by themselves, and the plan for PwnSlopSy.",
+     "Assembly, programs that start a PC by themselves, and PwnSlopSy itself.",
      "#7d6000", ["assembly", "bare", "hardware", "pwnslopsy"]),
     ("ref", "Scoresheet", "♙", "look it up", "Reference",
      "Every word, every message, tables, the grammar, answers to the exercises, and the index.",

@@ -10,7 +10,7 @@ Solid boxes work today. The dashed box is planned.
 
 **PWNY** is the whole project. **Pwny** is the language you write. **`pwnyc`** is the {ix:compiler}compiler: the tool that reads your text and makes a program the computer can run. Say it "pony" and "pony-see".
 
-**PwnSlopSy** will be an operating system written in Pwny. An operating system is the program that starts first and runs all the others, like Linux or Windows.
+**PwnSlopSy** is an operating system written in Pwny. An operating system is the program that starts first and runs all the others, like Linux or Windows.
 
 ## Why chess?
 

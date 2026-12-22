@@ -54,7 +54,7 @@ fn runs_itself() {
     pc.type_line("test");
     pc.wait_screen("100 pages and 4 big ones taken and given back", 20);
     pc.type_line("start inner");
-    pc.wait_screen("no virtual PC with this name", 20);
+    pc.wait_screen("no program or virtual PC with this name", 20);
     // Restarting only restarts the guest.
     pc.type_line("restart");
     pc.wait("[inner] PwnSlopSy");
@@ -79,6 +79,9 @@ fn shares_the_processor() {
     pc.wait("[busy] busy");
     pc.press("alt-f1");
     pc.wait_screen("pwny> start busy\npwny>", 20);
+    // And a task of our own that never rests either.
+    pc.type_line("start circles");
+    pc.wait("pawn to a2");
     pc.type_line("start inner");
     pc.wait("[inner] Type `help`");
     let start = Instant::now();
@@ -113,7 +116,7 @@ fn says_what_is_missing() {
     let packed = pack("missing", &[("inner", 64, OS)]);
     let mut pc = start("missing", IMITATED, &packed);
     pc.send("start other\r");
-    pc.wait("no virtual PC with this name");
+    pc.wait("no program or virtual PC with this name");
     drop(pc);
     let mut pc = start("missing_amd", &["-cpu", "qemu64,-svm"], &packed);
     pc.send("start inner\r");

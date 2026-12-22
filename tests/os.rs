@@ -77,3 +77,89 @@ fn shows_what_went_wrong() {
     pc.wait("play again.");
     assert!(pc.screen().starts_with("?? PwnSlopSy has been checkmated"));
 }
+
+/// The number before ` ms` in the line of `tasks` that has `name`.
+fn played(got: &str, name: &str) -> u64 {
+    let line = got.lines().rev().find(|l| l.contains(name) && l.contains(" ms")).unwrap();
+    line.split(" ms").next().unwrap().rsplit(' ').next().unwrap().parse().unwrap()
+}
+
+#[test]
+fn tasks_take_turns() {
+    let mut pc = Pc::start(&build("os_tasks", OS), IMITATED);
+    pc.wait("pwny> ");
+    // Two that never end, and the others finish anyway.
+    for (name, place) in [
+        ("circles", "pawn to a2"),
+        ("circles", "pawn to b2"),
+        ("count", "pawn to c2"),
+        ("queens", "rook to a1"),
+        ("tour", "knight to b1"),
+    ] {
+        pc.send(&format!("start {name}\r"));
+        pc.wait(place);
+    }
+    pc.send("board\r");
+    pc.wait("2  P  P  P  .  .  .  .  . \n1 ");
+    for text in ["eight queens can stand in 92 ways", "a1 queens is done", "b1 tour is done"] {
+        pc.wait_all(text);
+    }
+    // The tour visits every square: all the numbers from 1 to 64 are there.
+    let mut order: Vec<u32> = (pc.got.lines())
+        .filter_map(|l| Some(l.split_once("b1 ")?.1))
+        .flat_map(|l| l.split_whitespace().map_while(|w| w.parse().ok()))
+        .collect();
+    order.sort();
+    assert_eq!(order, (1..=64).collect::<Vec<_>>());
+    pc.wait_all("c2 3\n");
+    // A bishop is worth three pawns.
+    pc.send("start primes\r");
+    pc.wait("bishop to c1");
+    std::thread::sleep(Duration::from_millis(1500));
+    pc.send("tasks\r");
+    pc.wait("c1 bishop primes, has played ");
+    pc.wait("b2 pawn circles, has played ");
+    pc.wait("pwny> ");
+    let before = (played(&pc.got, "primes"), played(&pc.got, "b2 pawn"));
+    std::thread::sleep(Duration::from_millis(1500));
+    pc.send("tasks\r");
+    pc.wait("c1 bishop primes, has played ");
+    pc.wait("b2 pawn circles, has played ");
+    pc.wait("pwny> ");
+    let bishop = played(&pc.got, "primes") - before.0;
+    let pawn = played(&pc.got, "b2 pawn") - before.1;
+    assert!((2 * pawn..=4 * pawn).contains(&bishop) && pawn > 50, "{bishop} and {pawn}");
+    pc.send("capture primes\r");
+    pc.send("capture a2\rcapture circles\rcapture count\rtasks\r");
+    pc.wait("pwny> tasks\ne1 king system");
+    pc.wait("pwny> ");
+    assert!(!pc.got[pc.got.rfind("e1 king").unwrap()..].contains("pawn"));
+    pc.send("capture e1\r");
+    pc.wait("nobody captures the king");
+}
+
+#[test]
+fn a_blunder_costs_one_piece() {
+    let mut pc = Pc::start(&build("os_blunder", OS), IMITATED);
+    pc.wait("pwny> ");
+    pc.send("memory\r");
+    pc.wait("memory\n");
+    for _ in 0..3 {
+        pc.send("start blunder\r");
+        pc.wait("pawn to a2");
+        pc.wait(": division by zero\n");
+        pc.wait("a2 blunder has resigned");
+        pc.send("start lost\r");
+        pc.wait("pawn to a2");
+        pc.wait("a2 no memory at this address");
+        pc.wait("a2 lost is captured");
+    }
+    pc.send("test\r");
+    pc.wait("taken and given back");
+    // What tasks print appears above the line that is being typed.
+    pc.press("s t a r t spc c o u n t ret h e l");
+    pc.wait("a2 2\n");
+    pc.wait("pwny> hel");
+    pc.press("p ret");
+    pc.wait("this list");
+}

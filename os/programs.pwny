@@ -1,0 +1,194 @@
+// The programs that PwnSlopSy brings along. Each runs as a task, next to all others.
+import "tasks.pwny";
+
+// Counts to ten, once a second.
+play count_program() {
+    white rook i = 1;
+    perpetual (i <= 10) {
+        print_int(i);
+        print("\n");
+        wait_ticks(TICKS_PER_SECOND);
+        i = i + 1;
+    }
+}
+
+// Every square that a queen attacks on the ranks above her.
+play above_queen(black pawn square) -> board {
+    board attacked = {};
+    white rook rank = promote square / 8 to white rook;
+    white rook file = promote square % 8 to white rook;
+    white rook step = 1;
+    perpetual (rank + step < 8) {
+        white rook side = -1;
+        perpetual (side <= 1) {
+            white rook to_file = file + side * step;
+            check (to_file >= 0 && to_file < 8) {
+                attacked = attacked | {underpromote (rank + step) * 8 + to_file to black pawn};
+            }
+            side = side + 1;
+        }
+        step = step + 1;
+    }
+    checkmate attacked;
+}
+
+play place_queens(white rook rank, board attacked) -> white rook {
+    check (rank == 8) { checkmate 1; }
+    white rook ways = 0;
+    white rook file = 0;
+    perpetual (file < 8) {
+        black pawn square = underpromote rank * 8 + file to black pawn;
+        check (!(square in attacked)) {
+            ways = ways + place_queens(rank + 1, attacked | above_queen(square));
+        }
+        file = file + 1;
+    }
+    checkmate ways;
+}
+
+// Counts the ways to place eight queens.
+play queens_program() {
+    print("eight queens can stand in ");
+    print_int(place_queens(0, {}));
+    print(" ways\n");
+}
+
+book white rook[8] STEP_FILE = [1, 2, 2, 1, -1, -2, -2, -1];
+book white rook[8] STEP_RANK = [2, 1, -1, -2, -2, -1, 1, 2];
+
+play knight_moves(white rook square) -> board {
+    board moves_to = {};
+    white rook i = 0;
+    perpetual (i < 8) {
+        white rook file = square % 8 + STEP_FILE[i];
+        white rook rank = square / 8 + STEP_RANK[i];
+        check (file >= 0 && file < 8 && rank >= 0 && rank < 8) {
+            moves_to = moves_to | {underpromote rank * 8 + file to black pawn};
+        }
+        i = i + 1;
+    }
+    checkmate moves_to;
+}
+
+// Visits every square once, always going where the fewest ways lead on.
+play tour_program() {
+    white rook[64] order = [0; 64];
+    board left = ~{a1};
+    white rook at = 0;
+    white rook moved = 1;
+    order[0] = 1;
+    perpetual (left != {}) {
+        board choices = knight_moves(at) & left;
+        check (choices == {}) { print("stuck\n"); checkmate; }
+        black pawn fewest = 9;
+        perpetual (choices != {}) {
+            black pawn square = first(choices);
+            choices = choices & ~{square};
+            black pawn ways = count(knight_moves(promote square to white rook) & left);
+            check (ways < fewest) { fewest = ways; at = promote square to white rook; }
+        }
+        left = left & ~{underpromote at to black pawn};
+        moved = moved + 1;
+        order[at] = moved;
+    }
+    white rook rank = 7;
+    perpetual (rank >= 0) {
+        white rook file = 0;
+        perpetual (file < 8) {
+            check (order[rank * 8 + file] < 10) { print(" "); }
+            print_int(order[rank * 8 + file]);
+            print(" ");
+            file = file + 1;
+        }
+        print("\n");
+        rank = rank - 1;
+    }
+}
+
+play is_prime(white rook n) -> king {
+    white rook d = 3;
+    perpetual (d * d <= n) {
+        check (n % d == 0) { checkmate false; }
+        d = d + 2;
+    }
+    checkmate n % 2 == 1 && n > 1 || n == 2;
+}
+
+// Counts primes, which takes a while.
+play primes_program() {
+    white rook found = 0;
+    white rook n = 0;
+    perpetual (n < 1000000) {
+        check (is_prime(n)) { found = found + 1; }
+        n = n + 1;
+        check (n % 250000 == 0) {
+            print_int(found);
+            print(" primes below ");
+            print_int(n);
+            print("\n");
+        }
+    }
+}
+
+// Never ends and never sleeps. Everyone else still gets to play.
+play circles_program() { perpetual (true) { } }
+
+// Both have a mistake: Pwny finds this one by itself...
+play blunder_program() {
+    white rook[1] zero = [0];
+    print_int(1337 / zero[0]);
+}
+
+// ...and only the processor finds this one, since nothing checks a `queen`.
+play lost_program() { print_int(*(underpromote 0x4000000000 to queen<white rook>)); }
+
+play show_programs() {
+    print("count     to ten, once a second (pawn)\n");
+    print("tour      a knight visits every square (knight)\n");
+    print("primes    below a million (bishop)\n");
+    print("queens    the ways to place eight of them (rook)\n");
+    print("circles   never ends (pawn)\n");
+    print("blunder   has a mistake in it (pawn)\n");
+    print("lost      reaches for memory that isn't there (pawn)\n");
+}
+
+// Starts a program by its name. False if there is none.
+play start_program(queen<black pawn> name) -> king {
+    black pawn kind = PAWN;
+    black rook entry = 0;
+    queen<black pawn> full = "";
+    check (same(name, "count")) {
+        full = "count";
+        entry = asm("lea rax, [fn_count_program]") to black rook;
+    } else check (same(name, "tour")) {
+        full = "tour";
+        kind = KNIGHT;
+        entry = asm("lea rax, [fn_tour_program]") to black rook;
+    } else check (same(name, "primes")) {
+        full = "primes";
+        kind = BISHOP;
+        entry = asm("lea rax, [fn_primes_program]") to black rook;
+    } else check (same(name, "queens")) {
+        full = "queens";
+        kind = ROOK;
+        entry = asm("lea rax, [fn_queens_program]") to black rook;
+    } else check (same(name, "circles")) {
+        full = "circles";
+        entry = asm("lea rax, [fn_circles_program]") to black rook;
+    } else check (same(name, "blunder")) {
+        full = "blunder";
+        entry = asm("lea rax, [fn_blunder_program]") to black rook;
+    } else check (same(name, "lost")) {
+        full = "lost";
+        entry = asm("lea rax, [fn_lost_program]") to black rook;
+    } else {
+        checkmate false;
+    }
+    white rook square = start_task(full, kind, entry);
+    check (square < 0) { print("there is no room for it\n"); checkmate true; }
+    print(kind_name(kind));
+    print(" to ");
+    print_square(underpromote square to black pawn);
+    print("\n");
+    checkmate true;
+}

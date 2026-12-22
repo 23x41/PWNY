@@ -2,6 +2,7 @@
 import "interrupts.pwny";
 import "memory.pwny";
 import "guests.pwny";
+import "programs.pwny";
 
 book white rook LONGEST = 77;
 black pawn[80] line = [0; 80];
@@ -19,11 +20,64 @@ play next_letter() -> black pawn {
     checkmate 0;
 }
 
+play prompt() { print_colored("pwny> ", GOLD); }
+
+// Shows what tasks have printed, above the line that is being typed.
+play show_output() {
+    check (output_first == output_last) { checkmate; }
+    white rook i = 0;
+    perpetual (i < length + 6) { console(BACKSPACE); console(' '); console(BACKSPACE); i = i + 1; }
+    perpetual (output_first != output_last) {
+        console(output[output_first]);
+        output_first = (output_first + 1) % OUTPUT;
+    }
+    prompt();
+    line[length] = 0;
+    print(&line[0]);
+}
+
+play two(black pawn number) {
+    check (number < 10) { print("0"); }
+    print_int(promote number to white rook);
+}
+
+// A number of the clock. Most clocks count in tens and ones of 4 bits each.
+play clock(black pawn number) -> black pawn {
+    black pawn value = cmos(number);
+    check (cmos(11) & 4 != 0) { checkmate value; }
+    checkmate (value >> 4) * 10 + (value & 15);
+}
+
+play show_time() {
+    print_count(ticks / TICKS_PER_SECOND);
+    print(" seconds since the start. The clock says 20");
+    perpetual (cmos(10) & 0x80 != 0) { }         // it is just moving on
+    two(clock(9)); print("-"); two(clock(8)); print("-"); two(clock(7)); print(" ");
+    two(clock(4)); print(":"); two(clock(2)); print(":"); two(clock(0)); print("\n");
+}
+
+// Takes a piece by its square or its name.
+play capture(queen<black pawn> text) {
+    white rook i = 0;
+    perpetual (i < 64) {
+        king here = text[0] == 'a' + underpromote i % 8 to black pawn
+            && text[1] == '1' + underpromote i / 8 to black pawn && text[2] == 0;
+        check (tasks[i].kind != NOBODY && (here || same(tasks[i].name, text))) {
+            check (tasks[i].kind == KING) { print("nobody captures the king\n"); checkmate; }
+            check (tasks[i].guest > 0) { capture_guest(&vms[tasks[i].guest - 1]); checkmate; }
+            clear_square(underpromote i to black pawn);
+            checkmate;
+        }
+        i = i + 1;
+    }
+    print("there is no such piece, try `tasks`\n");
+}
+
 play read_line() {
     length = 0;
     perpetual (true) {
         black pawn letter = next_letter();
-        check (letter == 0) { idle(); tempo; }
+        check (letter == 0) { show_output(); idle(); tempo; }
         check (letter == '\n') { draw; }
         check (letter == BACKSPACE) {
             check (length > 0) {
@@ -80,33 +134,42 @@ play do_command() {
     check (length == 0) { checkmate; }
     check (same(text, "help")) {
         print("help      this list\n");
+        print("board     the tasks as pieces on squares\n");
+        print("tasks     the same as a list\n");
+        print("programs  what can be started\n");
+        print("guests    the virtual PCs on the packed disk\n");
+        print("start     a program or a virtual PC: start NAME\n");
+        print("show      the screen of a virtual PC: show NAME, and Alt+F1 leads back\n");
+        print("capture   end one: capture NAME, or capture SQUARE\n");
         print("memory    how much is free\n");
-        print("time      since the start\n");
+        print("time      since the start, and on the clock\n");
         print("clear     empty the screen\n");
         print("test      try out the memory\n");
-        print("guests    the virtual PCs on the packed disk\n");
-        print("start     start one: start NAME\n");
-        print("show      show its screen: show NAME, and Alt+F1 leads back\n");
-        print("capture   end one: capture NAME\n");
-        print("log       print everything they ask of us, or stop that\n");
+        print("log       print everything the virtual PCs ask of us, or stop that\n");
         print("crash     see the crash screen\n");
         print("restart   start the PC again\n");
     } else check (same(text, "memory")) {
         show_memory();
     } else check (same(text, "time")) {
-        print_count(ticks / TICKS_PER_SECOND);
-        print(" seconds\n");
+        show_time();
     } else check (same(text, "clear")) {
         clear_screen();
     } else check (same(text, "test")) {
         test_memory();
     } else check (same(text, "crash")) {
         print_count(*(underpromote 0x100000000 to queen<black rook>));
+    } else check (same(text, "board")) {
+        show_board();
+    } else check (same(text, "tasks")) {
+        show_tasks();
+    } else check (same(text, "programs")) {
+        show_programs();
     } else check (same(text, "guests")) {
         show_guests();
     } else check (same(text, "log")) {
         log = !log;
     } else check (begins(text, "start ")) {
+        check (start_program(&line[6])) { checkmate; }
         white rook number = start_guest(&line[6]);
         check (number > 0) { wanted_focus = number; }
     } else check (begins(text, "show ")) {
@@ -114,9 +177,7 @@ play do_command() {
         check (underpromote vm to black rook == 0) { print("it isn't running\n"); checkmate; }
         wanted_focus = underpromote vm.number to white rook;
     } else check (begins(text, "capture ")) {
-        queen<Vm> vm = guest_named(&line[8]);
-        check (underpromote vm to black rook == 0) { print("it isn't running\n"); checkmate; }
-        capture_guest(vm);
+        capture(&line[8]);
     } else check (same(text, "restart")) {
         restart();
     } else {
@@ -128,7 +189,7 @@ play do_command() {
 
 play shell() {
     perpetual (true) {
-        print_colored("pwny> ", GOLD);
+        prompt();
         read_line();
         do_command();
     }

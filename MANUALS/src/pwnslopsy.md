@@ -1,11 +1,8 @@
-# The plan for PwnSlopSy
+# PwnSlopSy
 
-PwnSlopSy is an operating system written in Pwny. It has only just begun. This chapter shows what works, and is the plan for the rest: what it should do, how, and in which order it will be built.
+PwnSlopSy is an operating system written in Pwny. This chapter shows how to use it, how it works, and what is still planned.
 
-!!! planned "Nearly all of this is a plan"
-    This is the only chapter that describes something you can't use. What is real has a section that starts with "What works". The small programs are real too and run today, on Linux.
-
-## What works: the first PwnSlopSy
+## Starting it
 
 You can start it and type on it. It's in the folder `os`, in several files:
 
@@ -17,38 +14,25 @@ $ pwnyc --bare os/pwnslopsy.pwny -o pwnslopsy.img
 $ qemu-system-x86_64 -cpu max -drive format=raw,file=pwnslopsy.img
 ```
 
-- **Interrupts:** the keyboard and the timer call the processor. While nothing happens, it sleeps.
-- **The crash screen:** `crash` shows it. It says what went wrong and where, instead of starting the PC again.
-- **Memory:** the boards of free pages from further down in this chapter are real now, for up to 3 GiB.
+{ix:PwnSlopSy}`help` lists the commands. `docs/os.md` in the project explains each file of the source.
 
-This is how a page is taken off the board:
-
-```pwny file=os/memory.pwny take=take_page
-```
-
-`docs/os.md` in the project explains each file.
-
-## What it will be
-
-{ix:PwnSlopSy}You start a virtual PC. A chessboard appears, with a line to type on. You start a few programs, and each one shows up as a piece on a square. The board is the system: one look tells you what's running.
-
-It's meant for learning and for fun. It will be small enough to read completely, and everything in it will be written in Pwny with a little `asm`.
+It's meant for learning and for fun. It's small enough to read completely, and everything in it is written in Pwny with a little `asm`.
 
 ## Tasks are pieces on squares
 
-{ix:tasks (planned)}A running program is a *task*. Every task sits on a square, so there can be up to 64, and its piece says how important it is.
+{ix:tasks}A running program is a *task*. Every task sits on a square, so there can be up to 64, and its piece says how important it is.
 
 ```drawing tasks
-How the board could look with the system and six tasks.
+How the board can look with the system and six tasks.
 ```
 
-The processor can only do one thing at a time, so tasks take {ix:turns (planned)}turns. A timer ticks, and when a task's ticks are used up, the next one gets to play. More valuable pieces get longer turns, with the values every chess player knows:
+The processor can only do one thing at a time, so tasks take {ix:turns}turns. A timer ticks, and when a task's ticks are used up, the next one gets to play. More valuable pieces get longer turns, with the values every chess player knows, in milliseconds. The king is the system itself and gets 10:
 
 ```drawing turns
 Turns go around the board. Nobody waits forever.
 ```
 
-One `board` can hold "all the tasks that are ready to run", and then choosing the next one takes only a few steps. This program tries out the idea:
+One `board` can hold "all the tasks that are ready to run", and then choosing the next one takes only a few steps. This small program shows the idea, and PwnSlopSy has the same function:
 
 ```pwny want="a1 d1 b2 a1 d1 b2"
 // The next ready square after `last`, starting again at a1 when there is none.
@@ -76,9 +60,16 @@ opening {
 }
 ```
 
+Here a program counts to ten, once a second, while another one looks for a way for the knight across the board. The letters and numbers in front say which square a line came from:
+
+```pwny file=os/pwnslopsy.pwny hide bare noserial ready="pwny> " keys=s,t,a,r,t,spc,c,o,u,n,t,ret,s,t,a,r,t,spc,t,o,u,r,ret,b,o,a,r,d,ret until="2 2" shot=1 caption="A pawn counts on a2, while a knight on b1 has found its way."
+```
+
+Tasks go wrong sometimes. If one resigns, or the processor finds a mistake, only that piece is captured. `start blunder` and `start lost` show both. All tasks share one memory, though, so a broken task can still damage the others.
+
 ## Memory is boards, too
 
-{ix:memory management (planned)}An operating system hands out memory in {ix:pages of memory (planned)}*pages* of 4 KiB and has to remember which ones are free. One square per page means that one `board` keeps track of 256 KiB, and an array of 512 boards is enough for 128 MiB.
+{ix:memory management}An operating system hands out memory in {ix:pages of memory}*pages* of 4 KiB and has to remember which ones are free. One square per page means that one `board` keeps track of 256 KiB, and PwnSlopSy has an array of 12288 boards, enough for 3 GiB.
 
 Taking a page means taking a square off the board:
 
@@ -104,42 +95,34 @@ opening {
 
 ## The shell
 
-{ix:shell (planned)}You'll type commands on the screen. This is the planned first set:
+{ix:shell}These are the commands:
 
-| Command | What it will do |
+| Command | What it does |
 |---|---|
-| `help` | list the commands |
-| `board` | show the board of tasks |
-| `tasks` | list the tasks with their squares and pieces |
-| `start` | start a program as a piece on a square |
-| `capture` | end a task: its piece leaves the board |
-| `memory` | show how much memory is used and free |
-| `time` | show the time |
-| `clear` | empty the screen |
-| `restart` | restart the PC |
+| `help` | lists the commands |
+| `board`, `tasks` | show the tasks as pieces on squares, or as a list |
+| `programs` | lists the programs that can be started |
+| `guests` | lists the virtual PCs, which come later in this chapter |
+| `start tour` | starts a program or a virtual PC |
+| `capture b1`, `capture tour` | ends a task: its piece leaves the board |
+| `show catg64` | shows the screen of a virtual PC |
+| `memory` | shows how much memory is free |
+| `time` | shows the time since the start, and the clock |
+| `clear`, `restart` | empty the screen, start the PC again |
+| `test`, `crash`, `log` | try out the memory, show the crash screen, watch the virtual PCs |
 
-The move generator, the eight queens and the other examples should run as its first programs, followed by a chess game for two players.
+`crash` makes the system itself do something wrong. The king can't be captured, so this is the end of the game: a red screen says what happened and where.
 
-## What has to come first
+## What comes next
 
-{ix:roadmap}The steps, in order. Each one gets tested, documented and added to this manual before the next one starts.
+The move generator from {ref:perft} as a program, followed by a chess game for two players.
 
-1. **Two additions to the language:** programs in several files, and global variables. An operating system needs both. **Done**: {ref:variables}.
-2. **Screen and crashes:** text that scrolls, and a crash screen that says what went wrong. **Done.**
-3. **Timer and keyboard:** hardware that can interrupt the program, a clock, and typing. **Done**, except for the time of day.
-4. **Memory:** find out how much there is, then hand out pages and take them back. **Done.**
-5. **Tasks:** start, switch, pause and end them, with turns by piece value.
-6. **The shell.**
-7. **Programs to run in it.**
+## A hypervisor for CATG64 and InvisOS
 
-If you've read {ref:hardware}, you have already seen simple versions of the second and third step.
+{ix:hypervisor}{ix:CATG64}{ix:InvisOS}A *hypervisor* is a system that runs other operating systems, each in its own virtual PC. PwnSlopSy runs two finished ones side by side: CATG64, whose programs can be written as DNA, and InvisOS, whose source is invisible characters. Neither needs changes.
 
-## Later: a hypervisor for CATG64 and InvisOS
-
-{ix:hypervisor (planned)}{ix:CATG64}{ix:InvisOS}A *hypervisor* is a system that runs other operating systems, each in its own virtual PC. After its first version, PwnSlopSy should run two finished ones side by side: CATG64, whose programs can be written as DNA, and InvisOS, whose source is invisible characters. Neither should need changes.
-
-!!! planned "Partly built"
-    PwnSlopSy runs CATG64 and InvisOS, unchanged and at the same time. The two other directions come next. The sections that start with "What works" are real.
+!!! planned "One direction of three"
+    PwnSlopSy runs CATG64 and InvisOS, unchanged and at the same time. Later, each of the two should run the other ones as well.
 
 ### Why they fit
 
@@ -158,9 +141,9 @@ Both expect nearly the same PC, so most of its imitated devices are written once
 | Screen | VESA framebuffer | VirtualBox's adapter, ports `0x1ce` and `0x1cf` |
 | Other | COM1, sound (can wait) | CMOS: clock and memory size |
 
-### How it will work
+### How it works
 
-This uses {ix:AMD-V (planned)}AMD-V, also called SVM. Intel's processors do the same with other instructions, which are not planned.
+This uses {ix:AMD-V}AMD-V, also called SVM. Intel's processors do the same with other instructions, which are not planned.
 
 1. **Turn it on:** ask `cpuid` whether it's there, set bit 12 of the EFER register, and give the processor a page to save its own state in (`VM_HSAVE_PA`).
 2. **Describe each virtual PC** in a page called a VMCB: the state of its processor, and what should stop it.
@@ -170,30 +153,26 @@ This uses {ix:AMD-V (planned)}AMD-V, also called SVM. Intel's processors do the 
 | Reason to stop | What the hypervisor does |
 |---|---|
 | a port is used | imitates the disk, timer, keyboard or screen |
-| memory that isn't there | imitates the network card's registers, or ends the virtual PC |
+| memory that isn't there | ends the virtual PC |
 | `hlt` | lets the other virtual PC run |
 | a real interrupt | handles it, then chooses who runs next |
 | `cpuid`, special registers | answers, or refuses |
 
-CATG64's compiler always writes the same bytes for the two operations its network driver uses, `FETCH32` and `STORE32`. So only two instructions have to be understood there. `invis-box` needs a few more.
-
 ### The hard parts
 
-- **BIOS:** both use it to start. Either a BIOS such as SeaBIOS runs in the virtual PC, or the hypervisor loads the system itself, fills in what the BIOS would have said, and starts it in 64-bit mode.
+- **BIOS:** both use it to start. Each of its calls is a `vmmcall`, which stops the guest, and Pwny does the work.
 - **Devices that write to memory:** a real network card given to a virtual PC could write anywhere, unless the IOMMU stops it. So the card is always imitated.
 - **Size:** a bare Pwny program can be 512 KiB at most today, and use one processor core.
 - **Real PCs** need drivers for their own disk, network and USB. Until then this runs in QEMU.
 
 ### The steps
 
-From step 4 on, these need the first four steps of the list above: several files and global variables, crashes, the timer and keyboard, and memory.
-
-1. A tiny virtual PC that only runs `hlt`, and the hypervisor notices. **Done**, see below. It didn't need the other steps.
+1. A tiny virtual PC that only runs `hlt`, and the hypervisor notices. **Done**, see below.
 2. One that prints through an imitated COM1. **Done**, see below.
 3. Nested page tables, and a test that a virtual PC can't reach the hypervisor's memory. **Done**, see below.
-4. CATG64 up to its shell: PIC, PIT, disk and keyboard.
-5. InvisOS up to its login: CMOS, `rep` on ports, and its screen.
-6. Both at once, with a key to switch between them.
+4. CATG64 up to its shell: PIC, PIT, disk and keyboard. **Done.**
+5. InvisOS up to its login: CMOS, `rep` on ports, and its screen. **Done.**
+6. Both at once, with a key to switch between them. **Done.**
 7. The network card and a virtual switch, so that they can ping each other.
 8. Extras: saving and restoring a virtual PC, a core for each, and sound.
 
@@ -305,11 +284,11 @@ This is what happens during a guest's turn:
 
 The timer stops every guest 1000 times a second, even one that has turned interrupts off. After 4 of those, the next one gets the processor. `docs/hypervisor.md` lists everything a guest can expect.
 
-## What the first version won't have
+## What it doesn't have
 
-- **Protection between tasks.** A broken program will be able to crash the whole system.
+- **Protection between tasks.** A broken program can still crash the whole system.
 - Files on disk, networking and sound.
 - More than one processor core.
 - Starting through UEFI, the newer replacement for BIOS.
 
-These are left out to keep the first version small enough to finish. The README at `https://github.com/23x41/PWNY` always says which step the project is at.
+Leaving these out keeps it small enough to read. The README at `https://github.com/23x41/PWNY` always says which step the project is at.

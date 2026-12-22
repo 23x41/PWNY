@@ -1,6 +1,7 @@
 // Interrupts: the hardware calls the processor, or the processor itself found a mistake.
 import "screen.pwny";
 import "keyboard.pwny";
+import "tasks.pwny";
 
 // What the processor was doing, in the order in which `interrupt_entries` saves it.
 piece Frame {
@@ -78,12 +79,21 @@ play interrupt_entries() {
 
 // Handles an interrupt, and gives back what to go on with.
 play interrupt(queen<Frame> frame) -> queen<Frame> {
-    check (frame.vector < 32) { crash(frame); }
-    check (frame.vector == 32) { ticks = ticks + 1; }
+    check (frame.vector < 32) {
+        check (current == SYSTEM) { crash(frame); }
+        // Only this task has to go.
+        put_square(current);
+        put_output_text(name_of(frame.vector));
+        put_output('\n');
+        fall(current, "is captured");
+        checkmate switch_task(frame);
+    }
+    check (frame.vector == 47) { checkmate switch_task(frame); }       // from `pass`
     check (frame.vector == 33 || frame.vector == 44) { byte_arrived(); }
     // Tell the interrupt controllers that it's done.
     check (frame.vector >= 40) { send8(0xa0, 0x20); }
     send8(0x20, 0x20);
+    check (frame.vector == 32) { checkmate tick(frame); }
     checkmate frame;
 }
 
@@ -168,12 +178,4 @@ play start_interrupts() {
     set_timer();
     start_keyboard();
     asm("sti");
-}
-
-// Sleeps until any interrupt comes.
-play nap() { asm("sti" "hlt"); }
-
-play wait_ticks(black rook amount) {
-    black rook end = ticks + amount;
-    perpetual (ticks < end) { nap(); }
 }

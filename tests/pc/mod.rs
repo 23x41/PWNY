@@ -100,6 +100,16 @@ impl Pc {
         self.wait_up_to(text, 30);
     }
 
+    /// Waits until `text` is somewhere in everything that was ever sent.
+    pub fn wait_all(&mut self, text: &str) {
+        let start = Instant::now();
+        while !self.got.contains(text) {
+            self.listen();
+            assert!(start.elapsed() < Duration::from_secs(30), "waited for {text:?}\n{}", self.got);
+        }
+        self.seen = self.got.len();
+    }
+
     pub fn wait_up_to(&mut self, text: &str, seconds: u64) {
         let start = Instant::now();
         loop {

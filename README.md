@@ -40,9 +40,9 @@ Steps 1 to 7 are done. `pwnyc` compiles programs with variables, math, condition
 functions, pointers, arrays, structs, strings and the built-in `board` type, and reports every
 mistake it finds in one go. A complete chess move generator written in Pwny gets every published
 count right. Programs can also start a PC by themselves, with no operating system. A manual explains
-all of it. Next is PwnSlopSy, the operating system. Its first parts work: a
-prompt, a crash screen, a timer, the keyboard and memory. It can also run other systems in virtual PCs,
-unchanged: CATG64 and InvisOS at the same time, with their desktops, and itself. Chapter 25 of the manual has the plan for the rest.
+all of it. PwnSlopSy, the operating system, runs programs as chess pieces on a board and has
+a shell to start and capture them. It can also run other systems in virtual PCs,
+unchanged: CATG64 and InvisOS at the same time, with their desktops, and itself. Chapter 25 of the manual explains it and has the plan for the rest.
 
 - [x] 1. Language spec and example programs
 - [x] 2. Smallest program through every compiler stage
@@ -52,8 +52,9 @@ unchanged: CATG64 and InvisOS at the same time, with their desktops, and itself.
 - [x] 6. Chess move generator in Pwny: 4,865,609 positions at depth 5 from the start
 - [x] 7. Bare-metal mode: no runtime, inline assembly, hardware memory access
 - [x] The manual: 37 chapters, with every program in it tested
-- [ ] 8. PwnSlopSy, the operating system
-- [ ] 9. PwnSlopSy as a hypervisor that runs CATG64 and InvisOS (design in chapter 25 of the manual,
+- [x] 8. PwnSlopSy, the operating system: interrupts, memory, tasks, a shell and its first programs
+  - [ ] The move generator as a program, and a chess game for two players
+- [x] 9. PwnSlopSy as a hypervisor that runs CATG64 and InvisOS (design in chapter 25 of the manual,
   all steps in [PLANHYPER.md](PLANHYPER.md))
   - [x] Proof: a guest that only does `hlt` runs, and the hypervisor reports why it stopped
   - [x] A guest prints through an imitated serial port
@@ -63,7 +64,9 @@ unchanged: CATG64 and InvisOS at the same time, with their desktops, and itself.
   - [x] CATG64 starts as a guest
   - [x] InvisOS starts as a guest
   - [x] Both at once, with keys to switch between them
-  - [ ] Tasks and a shell for PwnSlopSy
+  - [x] Tasks and a shell for PwnSlopSy
+- [ ] 10. CATG64 as a hypervisor for InvisOS and PwnSlopSy
+- [ ] 11. InvisOS as a hypervisor for CATG64 and PwnSlopSy
 
 ## Quick start
 
@@ -153,7 +156,8 @@ cargo run -- --bare os/pwnslopsy.pwny -o pwnslopsy.img
 qemu-system-x86_64 -cpu max -m 256M -drive format=raw,file=pwnslopsy.img -serial stdio
 ```
 
-Type `help` in the window or in the terminal. [docs/os.md](docs/os.md) explains how it works.
+Type `help` in the window or in the terminal. `programs` lists what you can start, for example `start tour`,
+and `board` shows it as a piece on its square. [docs/os.md](docs/os.md) explains how it works.
 
 It can run other systems, each in a virtual PC. This needs an AMD processor and Linux with KVM.
 `os/pack.py` puts their disks together, with a name and the memory in MiB for each. Here PwnSlopSy is
