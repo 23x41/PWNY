@@ -41,6 +41,7 @@ const EXAMPLES: &[&str] = &[
     include_str!("../examples/12_queens.pwny"),
     include_str!("../examples/13_perft.pwny"),
     include_str!("../examples/14_bare.pwny"),
+    include_str!("../examples/15_hlt_guest.pwny"),
 ];
 
 const WORDS: &[&str] = &[

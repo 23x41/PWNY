@@ -1,6 +1,6 @@
 # Hypervisor plan: three hosts, nine systems
 
-**Status:** planned, not started. No part of this has been built or run. It builds on chapter 25 of the manual (`MANUALS/src/pwnslopsy.md`).
+**Status:** step 1 works (`examples/15_hlt_guest.pwny`); the rest is only planned. It builds on chapter 25 of the manual (`MANUALS/src/pwnslopsy.md`).
 
 **Goal:** three separate stacks under Linux/KVM, each one a host with two guests. No running copy hosts its own host.
 - PwnSlopSy runs CATG64 and InvisOS
@@ -14,7 +14,7 @@
 - **InvisOS gets help:** `invis-box` (Rust) gains a "run VM" device that does `vmrun`; the rest is Veil. An x86 emulator in Veil would be too slow.
 
 ## Phase 1: PwnSlopSy as host
-1. **Proof:** one bare Pwny file turns on SVM, runs a guest that only does `hlt`, and prints the exit code. *Go/no-go for everything below.*
+1. **Proof:** one bare Pwny file turns on SVM, runs a guest that only does `hlt`, and prints the exit code. *Go/no-go for everything below.* **Done.**
 2. Serial output from a guest, then nested paging. Test: a guest can't reach host memory.
 3. Language and OS basics: multiple files, globals, crash screen, timer, keyboard, page allocator.
 4. Fake BIOS, PIC, PIT, IDE disk, PS/2, screen. Test: CATG64 (512 MB) reaches `catg>` and runs `ls`.

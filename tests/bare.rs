@@ -8,6 +8,11 @@ use std::{fs, thread};
 
 /// Compiles and boots `source`, and waits until it has printed exactly `want`.
 fn boot(test: &str, source: &str, want: &str) {
+    boot_on(&["-cpu", "max"], test, source, want);
+}
+
+/// The same, on a virtual PC with the processor that `cpu` asks QEMU for.
+fn boot_on(cpu: &[&str], test: &str, source: &str, want: &str) {
     let dir = Path::new(env!("CARGO_TARGET_TMPDIR")).join(test);
     let _ = fs::remove_dir_all(&dir);
     fs::create_dir_all(&dir).unwrap();
@@ -17,7 +22,8 @@ fn boot(test: &str, source: &str, want: &str) {
     assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
 
     let mut pc = Command::new("qemu-system-x86_64")
-        .args(["-cpu", "max", "-display", "none", "-monitor", "none", "-no-reboot"])
+        .args(cpu)
+        .args(["-display", "none", "-monitor", "none", "-no-reboot"])
         .arg("-drive")
         .arg(format!("format=raw,file={}", image.display()))
         .arg("-serial")
@@ -105,6 +111,53 @@ fn resigning_and_custom_console() {
         }
         opening { print("HAL"); print("!"); print("never"); }"#;
     boot("console", source, "IBMsftjhot!bu!hbnf/qxoz;4;!jotjef!dpotpmf\u{b}");
+}
+
+const HLT_GUEST: &str = include_str!("../examples/15_hlt_guest.pwny");
+const HLT_STOPPED: &str = "AMD-V is on\nthe guest stopped: exit 0x78, hlt at 0x0\n";
+
+/// Replaces the guest's only instruction, `hlt`, with other bytes.
+fn guest_with(code: &[u8]) -> String {
+    let line = "    *(underpromote GUEST to queen<black pawn>) = 0xf4; // hlt\n";
+    assert!(HLT_GUEST.contains(line));
+    let store = |(i, byte): (usize, &u8)| {
+        format!("    *(underpromote GUEST + {i} to queen<black pawn>) = {byte};\n")
+    };
+    HLT_GUEST.replace(line, &code.iter().enumerate().map(store).collect::<String>())
+}
+
+#[test]
+fn notices_that_a_guest_halts() {
+    boot("hlt_guest", HLT_GUEST, HLT_STOPPED);
+}
+
+/// The other tests use QEMU's imitation of AMD-V. This one uses the real thing.
+#[test]
+fn notices_that_a_guest_halts_on_real_amd_v() {
+    let nested = fs::read_to_string("/sys/module/kvm_amd/parameters/nested").unwrap_or_default();
+    let kvm = fs::OpenOptions::new().read(true).write(true).open("/dev/kvm");
+    if !matches!(nested.trim(), "1" | "Y") || kvm.is_err() {
+        eprintln!("skipped: needs an AMD processor, nested virtualization and access to /dev/kvm");
+        return;
+    }
+    boot_on(&["-enable-kvm", "-cpu", "host"], "hlt_guest_kvm", HLT_GUEST, HLT_STOPPED);
+}
+
+#[test]
+fn notices_where_and_why_a_guest_stops() {
+    // Two `nop` before the `hlt`: the guest really runs, one instruction after the other.
+    let want = "AMD-V is on\nthe guest stopped: exit 0x78, hlt at 0x2\n";
+    boot("nop_guest", &guest_with(&[0x90, 0x90, 0xf4]), want);
+    // `ud2`, which no processor accepts. The guest crashes, but the hypervisor doesn't.
+    let want = "AMD-V is on\nthe guest stopped: exit 0x7f, crashed at 0x0\n";
+    boot("crashing_guest", &guest_with(&[0x0f, 0x0b]), want);
+}
+
+#[test]
+fn says_when_there_is_no_amd_v() {
+    let line = 1 + HLT_GUEST.lines().position(|l| l.contains("& 4 == 0")).unwrap() + 1;
+    let want = format!("resigns at game.pwny:{line}: this processor has no AMD-V\n");
+    boot_on(&["-cpu", "max,-svm"], "no_amd_v", HLT_GUEST, &want);
 }
 
 #[test]

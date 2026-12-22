@@ -134,5 +134,6 @@ and no interrupt handlers: a CPU fault restarts the machine.
 | `0x10000` up to `0x90000` | the program, at most 512 KiB |
 | `0xb8000` | text screen, 80 by 25 |
 | `0x100000` to `0x900000` | stack, growing down |
+| `0x900000` and up | free, as far as the PC has memory |
 
 Memory is all writable, including the program, book values and address 0.

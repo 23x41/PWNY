@@ -40,8 +40,9 @@ Steps 1 to 7 are done. `pwnyc` compiles programs with variables, math, condition
 functions, pointers, arrays, structs, strings and the built-in `board` type, and reports every
 mistake it finds in one go. A complete chess move generator written in Pwny gets every published
 count right. Programs can also start a PC by themselves, with no operating system. A manual explains
-all of it. Next is PwnSlopSy, the operating system. Nothing of it exists yet; chapter 25 of the
-manual has the plan.
+all of it. Next is PwnSlopSy, the operating system. It doesn't exist yet; chapter 25 of the
+manual has the plan. One piece of its later hypervisor already works: a bare-metal program that runs
+a tiny virtual PC and notices when it halts.
 
 - [x] 1. Language spec and example programs
 - [x] 2. Smallest program through every compiler stage
@@ -52,7 +53,10 @@ manual has the plan.
 - [x] 7. Bare-metal mode: no runtime, inline assembly, hardware memory access
 - [x] The manual: 37 chapters, with every program in it tested
 - [ ] 8. PwnSlopSy, the operating system
-- [ ] 9. Later: PwnSlopSy as a hypervisor that runs CATG64 and InvisOS (design in chapter 25 of the manual)
+- [ ] 9. PwnSlopSy as a hypervisor that runs CATG64 and InvisOS (design in chapter 25 of the manual,
+  all steps in [PLANHYPER.md](PLANHYPER.md))
+  - [x] Proof: a guest that only does `hlt` runs, and the hypervisor reports why it stopped
+  - [ ] A guest prints through an imitated serial port
 
 ## Quick start
 
@@ -106,7 +110,20 @@ cargo run -- --bare examples/13_perft.pwny -o perft.img
 qemu-system-x86_64 -cpu max -drive format=raw,file=perft.img -display none -serial stdio
 ```
 
-Press Ctrl+C to stop it. This has only been tried on a virtual PC so far, not a real one.
+Press Ctrl+C to stop it.
+
+This one is the smallest possible hypervisor. It uses AMD-V to run a virtual PC inside the virtual PC,
+and prints `the guest stopped: exit 0x78, hlt at 0x0`:
+
+```
+cargo run -- --bare examples/15_hlt_guest.pwny -o guest.img
+qemu-system-x86_64 -cpu max -drive format=raw,file=guest.img -display none -serial stdio
+```
+
+QEMU imitates AMD-V there, which works on any PC. On an AMD PC with nested virtualization turned on,
+`-enable-kvm -cpu host` instead of `-cpu max` uses the real one.
+
+All of this has only been tried on a virtual PC so far, not a real one.
 
 ## Using `pwnyc`
 
@@ -141,9 +158,10 @@ Messages are in color in a terminal. Set `NO_COLOR` to turn that off.
 
 ## Examples
 
-All 14 programs in `examples/` compile and run. They start with the smallest program and add one
+All 15 programs in `examples/` compile and run. They start with the smallest program and add one
 idea at a time; `11_1337.pwny`, `12_queens.pwny` and
-`13_perft.pwny` are bigger demos. `14_bare.pwny` only works with `--bare`.
+`13_perft.pwny` are bigger demos. `14_bare.pwny` and
+`15_hlt_guest.pwny` only work with `--bare`.
 
 ## Documentation
 

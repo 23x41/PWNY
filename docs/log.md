@@ -117,3 +117,19 @@ InvisOS side by side in virtual PCs. This is only a design; nothing of it is bui
 - It uses AMD-V only, to keep it small.
 - It comes after the steps for several files, crashes, the timer, the keyboard and memory, because
   it needs all of them.
+
+## Hypervisor step 1: a guest that halts
+
+`examples/15_hlt_guest.pwny` turns on AMD-V, runs a virtual PC whose only instruction is `hlt`, and
+prints why it stopped: exit `0x78`. This was the test of whether the whole plan can work, and it does,
+both with QEMU's imitation of AMD-V and with the real one through KVM.
+
+- The compiler needed no changes. Bare mode and `asm` were enough.
+- The guest starts in 16-bit mode, since CATG64 and InvisOS will have to start that way too.
+- After `vmrun` most registers hold the guest's values, so `run` saves `rbp` itself.
+- The guest's interrupt table is empty on purpose. At first it was at address 0, and a broken guest
+  then used the BIOS's own table there and hung, where it should have been reported as crashed.
+- The tests also run a guest that does something before halting, one that crashes, and a processor
+  without AMD-V. Most use QEMU's imitation, so they work on any PC. One uses KVM and is skipped
+  where that isn't possible.
+- The guest still shares memory with the hypervisor. Nested page tables come in step 3.

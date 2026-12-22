@@ -2,8 +2,8 @@
 
 PwnSlopSy will be an operating system written in Pwny. This chapter is its design: what it should do, how, and in which order it will be built.
 
-!!! planned "None of this exists yet"
-    This is the only chapter that describes something you can't use. As parts get built, they get their own tested chapters, and this one gets shorter. The small programs in it are real and do run today, on Linux.
+!!! planned "Nearly all of this is a plan"
+    This is the only chapter that describes something you can't use. One part is real: the first step of the hypervisor, in "What works: a PC that only halts". The small programs before it are real too and run today, on Linux.
 
 ## What it will be
 
@@ -115,8 +115,8 @@ If you've read {ref:hardware}, you have already seen simple versions of the seco
 
 {ix:hypervisor (planned)}{ix:CATG64}{ix:InvisOS}A *hypervisor* is a system that runs other operating systems, each in its own virtual PC. After its first version, PwnSlopSy should run two finished ones side by side: CATG64, whose programs can be written as DNA, and InvisOS, whose source is invisible characters. Neither should need changes.
 
-!!! planned "A design, not tried yet"
-    This comes from reading the code of all three projects. No part of it has been built or run.
+!!! planned "A design with one step built"
+    This comes from reading the code of all three projects. Only step 1 below has been built. Neither CATG64 nor InvisOS has run in it yet.
 
 ### Why they fit
 
@@ -163,9 +163,9 @@ CATG64's compiler always writes the same bytes for the two operations its networ
 
 ### The steps
 
-These need the first four steps of the list above: several files and global variables, crashes, the timer and keyboard, and memory.
+From step 4 on, these need the first four steps of the list above: several files and global variables, crashes, the timer and keyboard, and memory.
 
-1. A tiny virtual PC that only runs `hlt`, and the hypervisor notices.
+1. A tiny virtual PC that only runs `hlt`, and the hypervisor notices. **Done**, see below. It didn't need the other steps.
 2. One that prints through an imitated COM1.
 3. Nested page tables, and a test that a virtual PC can't reach the hypervisor's memory.
 4. CATG64 up to its shell: PIC, PIT, disk and keyboard.
@@ -180,6 +180,37 @@ To develop it on an AMD PC with Linux, QEMU can pass AMD-V on, if nested virtual
 $ qemu-system-x86_64 -enable-kvm -cpu host -m 2G \
     -drive format=raw,file=hv.img -serial stdio
 ```
+
+### What works: a PC that only halts
+
+`examples/15_hlt_guest.pwny` is step 1. It turns AMD-V on and starts a virtual PC, the *guest*, whose whole program is one byte: the instruction `hlt`. The guest stops, the processor comes back to Pwny, and the program says why:
+
+```pwny file=examples/15_hlt_guest.pwny hide bare until="exit 0x78, hlt at 0x0"
+```
+
+`0x78` is AMD's number for "the guest ran `hlt`", and `0x0` is where in the guest that happened. This function fills in the VMCB:
+
+```pwny file=examples/15_hlt_guest.pwny take=set_up
+```
+
+And this one hands the processor over:
+
+```pwny file=examples/15_hlt_guest.pwny take=run
+```
+
+{ix:`vmrun`}`vmrun` returns when the guest stops, but most registers then still hold the guest's values. `asm` may not change `rbp`, so it's saved first.
+
+QEMU can imitate AMD-V, so this runs on any PC, just slower:
+
+```sh norun
+$ pwnyc --bare examples/15_hlt_guest.pwny -o guest.img
+$ qemu-system-x86_64 -cpu max -drive format=raw,file=guest.img -serial stdio
+```
+
+With `-enable-kvm -cpu host` in place of `-cpu max`, it uses the real one.
+
+!!! blunder "This guest isn't locked in yet"
+    Without nested page tables, it uses the same memory as the hypervisor and could overwrite it. That is step 3.
 
 ## What the first version won't have
 
