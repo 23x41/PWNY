@@ -6,13 +6,15 @@ PwnSlopSy is an operating system written in Pwny. This chapter shows how to use 
 
 You can start it and type on it. It's in the folder `os`, in several files:
 
-```pwny file=os/pwnslopsy.pwny bare noserial ready="pwny> " keys=h,e,l,p,ret,m,e,m,o,r,y,ret until="free of 128\npwny" shot=1 caption="PwnSlopSy, photographed while the build typed help and memory."
+```pwny file=os/pwnslopsy.pwny bare noserial ready="pwny> " keys=h,e,l,p,ret,m,e,m,o,r,y,ret until="free of 128\npwny" shot=1 caption="PwnSlopSy, photographed after the build typed help and memory."
 ```
 
 ```sh norun
 $ pwnyc --bare os/pwnslopsy.pwny -o pwnslopsy.img
 $ qemu-system-x86_64 -cpu max -drive format=raw,file=pwnslopsy.img
 ```
+
+It starts with a desktop, and you can type in its terminal right away. On a PC with a graphics card that PwnSlopSy doesn't know, or with less than about 32 MiB of memory, there is only text.
 
 {ix:PwnSlopSy}`help` lists the commands. `docs/os.md` in the project explains each file of the source.
 
@@ -75,6 +77,8 @@ Here a program counts to ten, once a second, while another one looks for a way f
 
 ```pwny file=os/pwnslopsy.pwny hide bare noserial ready="pwny> " keys=s,t,a,r,t,spc,c,o,u,n,t,ret,s,t,a,r,t,spc,t,o,u,r,ret,b,o,a,r,d,ret until="2 2" shot=1 caption="A pawn counts on a2, while a knight on b1 has found its way."
 ```
+
+`start perft` counts chess positions with the move generator from {ref:perft}, and compares them with the published numbers. The chess game uses the same rules.
 
 Tasks go wrong sometimes. If one resigns, or the processor finds a mistake, only that piece is captured. `start blunder` and `start lost` show both. All tasks share one memory, though, so a broken task can still damage the others.
 
@@ -149,12 +153,25 @@ A frame can come from anyone and say anything. So every length in it is compared
 
 ## The desktop
 
-{ix:desktop}{ix:graphics}`desktop` shows a desktop with windows:
+{ix:desktop}{ix:graphics}The buttons at the bottom open windows. This one is a chess game for two players at one PC:
 
-```pwny file=os/pwnslopsy.pwny hide bare noserial ready="pwny> " keys=d,e,s,k,t,o,p,ret,b,o,a,r,d,ret until="g  h\npwny> " shot=1 caption="The desktop, after typing board in its terminal."
+```pwny file=os/pwnslopsy.pwny hide bare noserial ready="pwny> " keys=@198:751,@441:478,@441:382,@441:238,@441:334,@537:526,@489:430,@297:190,@345:286,@489:526,@297:334,@249:238,@249:286,@441:526 until="pwny> " shot=1 caption="The build has played three moves with the mouse. The green marks show where the king can go."
 ```
 
-Drag a window by its title, close it with the x, and click on another one to bring it to the front. `Text` at the bottom right leads back to the text screen.
+{ix:chess game}Click on a piece and then on a marked square. Every rule is there: castling, en passant, choosing a new piece for a pawn, stalemate, and draws after 50 moves or by repetition. `Take back` undoes moves, as many as you like.
+
+| Window | What it shows |
+|---|---|
+| Terminal | the shell |
+| Tasks | the tasks as pieces, with buttons to start and capture them |
+| Chess | the game |
+| Memory | which parts are free |
+| Network | the addresses, and how many frames come and go |
+| Help | the most important things about the desktop |
+
+A button in Tasks or Network types a command in the terminal, so you can see what it does.
+
+Drag a window by its title, close it with the x, and click on another one to bring it to the front. `Text` at the bottom right leads to the text screen, and the command `desktop` back.
 
 {ix:terminal}The terminal is the same shell as before, and what you type goes to the window in front. A command such as `ping` doesn't hold up the desktop: while it waits, you can use the other windows.
 
@@ -171,7 +188,7 @@ Drawing directly on the screen would flicker. So PwnSlopSy draws into a picture 
 
 ## What comes next
 
-More programs for the desktop. The move generator from {ref:perft} as a program, followed by a chess game for two players.
+Virtual PCs in windows of the desktop. The next part explains what a virtual PC is.
 
 ## A hypervisor for CATG64 and InvisOS
 

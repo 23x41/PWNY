@@ -41,7 +41,8 @@ functions, pointers, arrays, structs, strings and the built-in `board` type, and
 mistake it finds in one go. A complete chess move generator written in Pwny gets every published
 count right. Programs can also start a PC by themselves, with no operating system. A manual explains
 all of it. PwnSlopSy, the operating system, runs programs as chess pieces on a board and has
-a shell to start and capture them. It has a network, with `ping` and names. It can also run other systems in virtual PCs,
+a shell to start and capture them. It has a desktop with windows and a chess game for two players, and a
+network, with `ping` and names. It can also run other systems in virtual PCs,
 unchanged and online: CATG64 and InvisOS at the same time, with their desktops, and itself. CATG64 can do the same for InvisOS and PwnSlopSy. Chapter 25 of the manual explains it and has the plan for the rest.
 
 - [x] 1. Language spec and example programs
@@ -53,7 +54,7 @@ unchanged and online: CATG64 and InvisOS at the same time, with their desktops, 
 - [x] 7. Bare-metal mode: no runtime, inline assembly, hardware memory access
 - [x] The manual: 37 chapters, with every program in it tested
 - [x] 8. PwnSlopSy, the operating system: interrupts, memory, tasks, a shell and its first programs
-  - [ ] The move generator as a program, and a chess game for two players
+  - [x] The move generator as a program, and a chess game for two players
 - [x] 9. PwnSlopSy as a hypervisor that runs CATG64 and InvisOS (design in chapter 25 of the manual,
   all steps in [PLANHYPER.md](PLANHYPER.md))
   - [x] Proof: a guest that only does `hlt` runs, and the hypervisor reports why it stopped
@@ -80,7 +81,7 @@ unchanged and online: CATG64 and InvisOS at the same time, with their desktops, 
   - [x] Drawing: rectangles, pictures and text
   - [x] A pointer, windows and a taskbar
   - [x] The shell in a window
-  - [ ] Programs with windows, and chess for two players
+  - [x] Programs with windows, and chess for two players
   - [ ] Virtual PCs in windows
 
 ## Quick start
@@ -173,11 +174,13 @@ cargo run -- --bare os/pwnslopsy.pwny -o pwnslopsy.img
 qemu-system-x86_64 -cpu max -m 256M -drive format=raw,file=pwnslopsy.img -serial stdio
 ```
 
-Type `help` in the window or in the terminal. `programs` lists what you can start, for example `start tour`,
+It starts with a desktop. Type `help` in its terminal, or in the one where you started QEMU. `programs` lists what you can start, for example `start tour`,
 `board` shows it as a piece on its square, and `net` shows its place in the network. [docs/os.md](docs/os.md) explains how it works.
 
-`desktop` shows a desktop with windows, a taskbar and a mouse pointer. So far it has a terminal with
-the same shell, a page of help and a map of the memory. `text` leads back.
+The buttons at the bottom of the desktop open windows: the terminal, the tasks as pieces on a board, a chess game
+for two players, the memory, the network and a page of help. Click into QEMU's window to use the mouse there, and
+press Ctrl+Alt+G to get it back. `text` leads to a plain text screen and `desktop` back. With a graphics card
+that PwnSlopSy doesn't know, or with less than about 32 MiB, it starts with text.
 
 QEMU gives the PC a network card without being asked, and through it an address. `ping 10.0.2.2` asks QEMU
 itself, `ping example.com` somebody far away, and `host example.com` only looks for the address. Linux has to

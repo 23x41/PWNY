@@ -386,3 +386,22 @@ The shell runs in a window, with the same commands, colors and text as on the te
   slowed down by drawing lines that are gone before anybody could read them.
 - The serial port always reaches the shell, whichever window is in front. It is a terminal of its own.
 - After a crash there is only the text screen. The crash screen has to work when nothing else does.
+
+## Desktop, step 5: programs
+
+New windows: the tasks as pieces, a chess game for two players, and the network. The move generator is a program, too.
+PwnSlopSy starts with the desktop.
+
+- `rules.pwny` repeats the move generator from the examples, about 200 lines. Importing it would have been nicer, but
+  all files share one set of names, and tasks have a `PAWN` and a `KING` of their own. `start perft` checks the copy
+  against the published counts.
+- The game asks for all legal moves of one piece, where the example counted them right away. `perft` now does the same
+  as the game, and is a little slower for it.
+- Moves are listed as `Ng1-f3` with both squares. The short form needs to know which other knight could go there.
+- The pieces are pictures made from a font by a script, with 2 bits for each dot. Without half-covered dots at the
+  edges they looked torn. At first, mixing two of the three colors in one number left blue edges.
+- Buttons type commands instead of calling functions. A click can come while a command is running, and starting a
+  program in the middle of it would have mixed up what both print.
+- `gateway` is a name now, for the button that pings it.
+- The desktop needs memory for each window, so a small PC starts with text. The tests for the text screen use a graphics
+  card that PwnSlopSy doesn't know.

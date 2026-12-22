@@ -112,7 +112,6 @@ fn starts_in_virtualbox() {
     here.type_line("ping 10.0.2.2");
     here.wait("10.0.2.2 answers after");
     // The desktop fills the screen that VirtualBox shows.
-    here.type_line("desktop");
     let shot = here.home.join("screen.png");
     let start = Instant::now();
     loop {

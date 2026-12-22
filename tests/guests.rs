@@ -37,6 +37,12 @@ fn start(test: &str, processor: &[&str], packed: &Path) -> Pc {
     let options = [processor, &["-m", "2G", "-drive", &drive]].concat();
     let mut pc = Pc::start(&build(test, OS), &options);
     pc.wait("pwny> ");
+    // These tests are about guests that have the whole screen, so they don't start on the desktop.
+    if !processor.contains(&"cirrus") {
+        pc.send("text\r");
+        pc.wait("pwny> ");
+        pc.wait_picture(|(width, height, _)| (*width, *height) == (720, 400));
+    }
     pc
 }
 
@@ -47,7 +53,7 @@ fn runs_itself() {
         return;
     }
     let packed = pack("itself", &[("inner", 64, OS)]);
-    let mut pc = start("itself", REAL, &packed);
+    let mut pc = start("itself", TEXT, &packed);
     pc.type_line("start inner");
     pc.wait("[inner] PwnSlopSy");
     pc.wait_screen(" of 64\nType `help` for the commands.\npwny>", 20);

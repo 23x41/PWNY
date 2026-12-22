@@ -437,6 +437,7 @@ play first_address() -> black rook {
 // The address of a name, or one written as numbers. 0, with a message, if there is none.
 play find_address(queen<black pawn> name) -> black rook {
     check (!has_address()) { checkmate 0; }
+    check (gateway != 0 && same(name, "gateway")) { checkmate gateway; }
     black rook address = read_address(name);
     check (address != 0) { checkmate address; }
     black rook out = underpromote &question[0] to black rook;

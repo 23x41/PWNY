@@ -10,6 +10,10 @@ const OS: &str = "os/pwnslopsy.pwny";
 fn desktop(test: &str) -> (Pc, Letters) {
     let mut pc = Pc::start(&build(test, OS), IMITATED);
     pc.wait("pwny> ");
+    // It starts with the desktop.
+    pc.wait_picture(|(width, height, _)| (*width, *height) == (1024, 768));
+    pc.send("text\r");
+    pc.wait("pwny> ");
     let letters = pc.learn_letters();
     pc.send("desktop\r");
     pc.wait("pwny> ");
@@ -157,4 +161,126 @@ fn crashes_in_text() {
     pc.wait("play again.");
     pc.wait_picture(|(width, height, _)| (*width, *height) == (720, 400));
     assert!(pc.screen().starts_with("?? PwnSlopSy has been checkmated"));
+}
+
+/// The chess window, played with the mouse.
+struct Chess {
+    pc: Pc,
+    letters: Letters,
+    /// The corner of its inside.
+    x: usize,
+    y: usize,
+}
+
+impl Chess {
+    fn open(test: &str) -> Chess {
+        let (mut pc, letters) = desktop(test);
+        let (x, y) = button(&mut pc, &letters, "Chess");
+        pc.click(x, y);
+        let (x, y) = pc.wait_text(&letters, "White to move");
+        Chess { pc, letters, x: x - 424, y: y - 14 }
+    }
+
+    fn click(&mut self, square: &str) {
+        let [file, rank] = square.as_bytes() else { panic!("{square}") };
+        let (file, rank) = (usize::from(file - b'a'), usize::from(rank - b'1'));
+        self.pc.click(self.x + 24 + file * 48 + 24, self.y + 10 + (7 - rank) * 48 + 24);
+    }
+
+    /// Plays moves such as `e2e4`.
+    fn play(&mut self, moves: &str) {
+        for text in moves.split_whitespace() {
+            self.click(&text[..2]);
+            self.click(&text[2..]);
+        }
+    }
+
+    fn says(&mut self, text: &str) {
+        self.pc.wait_text(&self.letters, text);
+    }
+}
+
+#[test]
+fn plays_chess() {
+    let mut chess = Chess::open("chess_mate");
+    // Neither the other side's piece, nor a move that isn't allowed.
+    chess.play("e7e5 e2e5");
+    chess.says("White to move");
+    chess.play("e2e4");
+    chess.says("Black to move");
+    chess.says("e2-e4");
+    chess.play("e7e5 f1c4 b8c6 d1h5 g8f6 h5f7");
+    chess.says("Checkmate, White wins");
+    chess.says("Qh5xf7");
+    // Nobody moves after the end, but moves can be taken back.
+    chess.play("e8f7");
+    chess.says("Checkmate, White wins");
+    chess.pc.click(chess.x + 540, chess.y + 386);
+    chess.says("White to move");
+    chess.pc.wait_no_text(&chess.letters, "Qh5xf7");
+    chess.pc.click(chess.x + 440, chess.y + 386);
+    chess.pc.wait_no_text(&chess.letters, "e2-e4");
+    // The same position for the third time.
+    chess.play("g1f3 g8f6 f3g1 f6g8 g1f3 g8f6 f3g1");
+    chess.says("Black to move");
+    chess.play("f6g8");
+    chess.says("Draw by repetition");
+}
+
+#[test]
+fn promotes_and_castles() {
+    let mut chess = Chess::open("chess_promotion");
+    chess.play("h2h4 g7g5 h4g5 h7h6 g5h6 g8f6 h6h7 h8g8 h7g8");
+    chess.says("Choose a piece");
+    // Another click first: the pawn changes its mind, and comes back.
+    chess.play("a2a2");
+    chess.says("White to move");
+    chess.play("h7g8");
+    chess.says("Choose a piece");
+    // Knight, bishop, rook, queen.
+    chess.pc.click(chess.x + 424 + 3 * 46 + 20, chess.y + 60);
+    chess.says("h7xg8=Q");
+    chess.says("Black to move");
+    chess.play("f6g8 g1f3 a7a6 g2g3 a6a5 f1g2 a5a4 e1g1");
+    chess.says("O-O");
+    chess.says("Black to move");
+}
+
+#[test]
+fn finds_stalemate() {
+    // The shortest known game that ends this way.
+    let mut chess = Chess::open("chess_stalemate");
+    chess.play("e2e3 a7a5 d1h5 a8a6 h5a5 h7h5 h2h4 a6h6 a5c7 f7f6 c7d7");
+    chess.says("Black is in check");
+    chess.play("e8f7 d7b7 d8d3 b7b8 d3h7 b8c8 f7g6 c8e6");
+    chess.says("Draw by stalemate");
+}
+
+#[test]
+fn starts_and_captures_tasks() {
+    let (mut pc, letters) = desktop("desktop_tasks");
+    let (x, y) = button(&mut pc, &letters, "Tasks");
+    pc.click(x, y);
+    let (x, y) = pc.wait_text(&letters, "system");
+    pc.click_text(&letters, "circles");
+    pc.wait("start circles\npawn to a2\n");
+    // Half a line in the terminal doesn't get in the way.
+    pc.send("hel");
+    pc.wait("hel");
+    pc.click(x - 424 + 48, y - 14 + 10 + 6 * 48 + 24);
+    pc.wait_text(&letters, "pawn");
+    pc.click_text(&letters, "Capture");
+    pc.wait("capture a2\npwny> ");
+    pc.wait_text(&letters, "Nobody is here.");
+    assert!(!pc.got.contains("no command named `hel"));
+}
+
+#[test]
+fn shows_the_network() {
+    let (mut pc, letters) = desktop("desktop_network");
+    let (x, y) = button(&mut pc, &letters, "Network");
+    pc.click(x, y);
+    pc.wait_text(&letters, "10.0.2.15");
+    pc.click_text(&letters, "Ping gateway");
+    pc.wait("ping gateway\n10.0.2.2 answers after");
 }

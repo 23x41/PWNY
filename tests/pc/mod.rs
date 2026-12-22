@@ -12,6 +12,8 @@ use std::time::{Duration, Instant};
 use std::{fs, thread};
 
 pub const IMITATED: &[&str] = &["-cpu", "max"];
+/// With a graphics card that PwnSlopSy doesn't know, so it stays with the text screen.
+pub const TEXT_ONLY: &[&str] = &["-cpu", "max", "-vga", "cirrus"];
 pub const REAL: &[&str] = &["-enable-kvm", "-cpu", "host"];
 
 /// True if this PC can run virtual PCs inside virtual PCs with its own processor.
@@ -52,6 +54,8 @@ pub struct Pc {
     pub got: String,
     /// Where `wait` goes on looking.
     seen: usize,
+    /// Where the pointer is, if we know.
+    pointer: Option<(i32, i32)>,
 }
 
 impl Pc {
@@ -86,7 +90,7 @@ impl Pc {
         let (serial, monitor) = (connect("serial"), connect("monitor"));
         serial.set_read_timeout(Some(Duration::from_millis(20))).unwrap();
         monitor.set_read_timeout(Some(Duration::from_secs(5))).unwrap();
-        let mut pc = Pc { child, serial, monitor, pictures: dir.join("picture.ppm"), got: String::new(), seen: 0 };
+        let mut pc = Pc { child, serial, monitor, pictures: dir.join("picture.ppm"), got: String::new(), seen: 0, pointer: None };
         pc.answer();
         pc
     }
@@ -329,13 +333,19 @@ impl Pc {
 /// The mouse on PwnSlopSy's desktop.
 impl Pc {
     pub fn point(&mut self, x: usize, y: usize) {
-        // First into the corner, so that it doesn't matter where the pointer was.
-        self.slide(-1100, -800);
-        self.slide(x as i32, y as i32);
+        let (x, y) = (x as i32, y as i32);
+        // First into the corner, if it isn't known where the pointer is.
+        let (from_x, from_y) = self.pointer.unwrap_or_else(|| {
+            self.slide(-1100, -800);
+            (0, 0)
+        });
+        self.slide(x - from_x, y - from_y);
+        self.pointer = Some((x, y));
     }
 
     /// In small steps, because QEMU keeps only a few moves for a PC that hasn't read them yet.
     pub fn slide(&mut self, right: i32, down: i32) {
+        self.pointer = None;
         let steps = right.abs().max(down.abs()) / 100 + 1;
         for i in 0..steps {
             let part = |all: i32| all * (i + 1) / steps - all * i / steps;

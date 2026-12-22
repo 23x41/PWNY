@@ -2,14 +2,14 @@
 
 mod pc;
 
-use pc::{build, Pc, IMITATED};
+use pc::{build, Pc, TEXT_ONLY};
 use std::time::{Duration, Instant};
 
 const OS: &str = "os/pwnslopsy.pwny";
 
 #[test]
 fn types_on_the_keyboard() {
-    let mut pc = Pc::start(&build("os_keyboard", OS), IMITATED);
+    let mut pc = Pc::start(&build("os_keyboard", OS), TEXT_ONLY);
     pc.wait("pwny> ");
     let screen = pc.screen();
     assert!(screen.starts_with("PwnSlopSy\n"), "{screen}");
@@ -36,7 +36,7 @@ fn types_on_the_keyboard() {
 fn hands_out_memory() {
     let image = build("os_memory", OS);
     for (size, says) in [("12M", " of 12\n"), ("128M", " of 128\n"), ("2G", " of 2048\n")] {
-        let options = [IMITATED, &["-m", size]].concat();
+        let options = [TEXT_ONLY, &["-m", size]].concat();
         let mut pc = Pc::start(&image, &options);
         pc.wait(says);
         pc.wait("pwny> ");
@@ -49,7 +49,7 @@ fn hands_out_memory() {
 
 #[test]
 fn keeps_time() {
-    let mut pc = Pc::start(&build("os_time", OS), IMITATED);
+    let mut pc = Pc::start(&build("os_time", OS), TEXT_ONLY);
     pc.wait("pwny> ");
     let start = Instant::now();
     let seconds = |pc: &mut Pc| {
@@ -70,7 +70,7 @@ fn keeps_time() {
 
 #[test]
 fn shows_what_went_wrong() {
-    let mut pc = Pc::start(&build("os_crash", OS), IMITATED);
+    let mut pc = Pc::start(&build("os_crash", OS), TEXT_ONLY);
     pc.wait("pwny> ");
     pc.send("crash\r");
     pc.wait("checkmated: no memory at this address");
@@ -88,7 +88,7 @@ fn played(got: &str, name: &str) -> u64 {
 
 #[test]
 fn tasks_take_turns() {
-    let mut pc = Pc::start(&build("os_tasks", OS), IMITATED);
+    let mut pc = Pc::start(&build("os_tasks", OS), TEXT_ONLY);
     pc.wait("pwny> ");
     // Two that never end, and the others finish anyway.
     for (name, place) in [
@@ -142,7 +142,7 @@ fn tasks_take_turns() {
 
 #[test]
 fn a_blunder_costs_one_piece() {
-    let mut pc = Pc::start(&build("os_blunder", OS), IMITATED);
+    let mut pc = Pc::start(&build("os_blunder", OS), TEXT_ONLY);
     pc.wait("pwny> ");
     pc.send("memory\r");
     pc.wait("memory\n");
@@ -164,4 +164,18 @@ fn a_blunder_costs_one_piece() {
     pc.wait("pwny> hel");
     pc.press("p ret");
     pc.wait("this list");
+}
+
+/// The move generator counts what is published. The chess game uses the same rules.
+#[test]
+fn counts_chess_positions() {
+    let mut pc = Pc::start(&build("os_perft", OS), TEXT_ONLY);
+    pc.wait("pwny> ");
+    pc.send("start perft\r");
+    for line in [
+        "start, depth 3: 8902", "castling, depth 2: 2039", "en passant, depth 3: 2812", "promotion, depth 3: 9467",
+        "pins, depth 2: 1486", "start, depth 4: 197281", "perft is done",
+    ] {
+        pc.wait_all(line);
+    }
 }

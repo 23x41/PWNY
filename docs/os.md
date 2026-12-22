@@ -24,6 +24,9 @@ You can type in the window or in the terminal. Everything it prints appears in b
 | `paint.pwny` | drawing: rectangles, letters, and pictures into other pictures |
 | `desktop.pwny` | the desktop: windows, taskbar, pointer |
 | `apps.pwny` | what is inside each window |
+| `chess.pwny` | the chess game, and drawing pieces and boards |
+| `rules.pwny` | the rules of chess, and `perft` to check them |
+| `pieces.pwny` | what the pieces look like, written by `pieces.py` |
 | `network.pwny` | the real network card |
 | `internet.pwny` | ARP, IP, ping, UDP, DHCP and names |
 | `card.pwny` | its network card, and the switch that connects all of them |
@@ -95,7 +98,8 @@ that. `take_big_pages` finds 2 MiB pages in a row, which virtual PCs need.
 What it doesn't have: TCP, IPv6, packets in several parts, and answers of DNS that need TCP.
 
 ## The desktop
-`desktop` starts it, if there is a graphics card that `start_display` knows, and 3 MiB for the screen's picture.
+The system starts with it, if there is a graphics card that `start_display` knows and at least 24 MiB are free. The
+command `desktop` starts it too.
 
 - It is put together in `screen`, a picture in ordinary memory. `changed` remembers which areas need to be drawn
   again, up to 16, and `update_screen` draws those and copies them to the card.
@@ -110,8 +114,18 @@ What it doesn't have: TCP, IPv6, packets in several parts, and answers of DNS th
 - `idle` calls `run_desktop`, as it does for the network and the guests. So it goes on while a command waits.
 - The text that the system prints goes to `own_screen` meanwhile, and `text` shows it again. The terminal is a
   window that compares `own_screen` with what it shows 50 times a second, and draws the letters that changed.
+- A button that starts something calls `order_command`, which types a command for the shell. So everything runs in
+  one place, after the command that is running now, and clicking teaches the commands.
 - Keys are for the window in front. If that is the terminal, `next_letter` takes them as on the text screen.
   Otherwise `run_desktop` does and calls `key_app`. The serial port is always the shell's.
+
+## Chess
+`rules.pwny` is the move generator of `examples/13_perft.pwny`, with the numbers that tasks have for kinds of pieces.
+`legal_targets` gives the squares where one piece may go. The game shows them, and `perft` counts with them, so the
+published counts check exactly what the game uses.
+
+`game` keeps every position. Taking a move back means going to the one before, and a repetition is found by
+comparing. Playing at most 1000 moves, counting each side's, has to be enough.
 
 ## Guests
 What a guest can expect is in [hypervisor.md](hypervisor.md). How it works here:

@@ -26,7 +26,7 @@ from pathlib import Path
 HERE = Path(__file__).resolve().parent
 ROOT = HERE.parent
 PWNYC = Path(os.environ.get("PWNYC", ROOT / "target/debug/pwnyc"))
-EDITION = "Edition 21"
+EDITION = "Edition 22"
 DATE = "December 2026"
 
 # Key, piece, chess symbol, value, title, what it covers, color, chapter files.
@@ -265,10 +265,23 @@ class Examples:
                         got += link.recv(65536)
                     return got.decode("latin-1")
 
+            def click(x, y):
+                """Clicks at a place on PwnSlopSy's desktop. The mouse only knows how far it moves."""
+                steps = [(-100, -80)] * 11
+                steps += [(x * (i + 1) // 12 - x * i // 12, y * (i + 1) // 12 - y * i // 12) for i in range(12)]
+                for right, down in steps:
+                    order(f"mouse_move {right} {down}")
+                    time.sleep(0.01)
+                order("mouse_button 1")
+                order("mouse_button 0")
+
             if block.get("keys"):
                 wait_for(block.get("ready"))
                 for key in block.get("keys").split(","):
-                    order(f"sendkey {key}")
+                    if key.startswith("@"):
+                        click(*map(int, key[1:].split(":")))
+                    else:
+                        order(f"sendkey {key}")
                     time.sleep(0.15)
             if block.has("stops"):
                 # The program turns the machine off itself.
