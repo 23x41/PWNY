@@ -45,6 +45,9 @@ Please report it at `https://github.com/23x41/PWNY/issues`. The page number and 
 | 21 | December 2026 | The shell runs in a window of the desktop ({ref:pwnslopsy}) |
 | 22 | December 2026 | PwnSlopSy starts with its desktop, and has a chess game for two players ({ref:pwnslopsy}) |
 | 23 | December 2026 | Virtual PCs have windows on the desktop ({ref:pwnslopsy}) |
+| 24 | December 2026 | InvisOS runs CATG64 and PwnSlopSy ({ref:pwnslopsy}) |
+| 25 | December 2026 | InvisOS as a host is tested with both ({ref:pwnslopsy}) |
+| 26 | December 2026 | One command starts nine systems at once ({ref:pwnslopsy}) |
 
 ## Type and tools
 

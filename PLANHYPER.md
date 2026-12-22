@@ -1,6 +1,6 @@
 # The whole hypervisor plan: PwnSlopSy, CATG64, InvisOS
 
-**Status:** phase 1, steps 1 to 9, is done; steps 10 to 22 are only planned. `HYPER.md` is the short version.
+**Status:** steps 1 to 21 are done; only step 22 is left. `HYPER.md` is the short version.
 
 **Goal:** nine systems at once, in three separate stacks. Each stack is a QEMU/KVM virtual PC on Linux, with one host and two guests.
 - Stack A: PwnSlopSy runs CATG64 and InvisOS
@@ -53,17 +53,19 @@ No running copy can host its own host, so every stack uses its own copies and it
 The code is in the CATG64 project, on its branch `hypervisor`: `lib/svm.*`, `lib/hv*.aa` and `tests/hvtest.py`.
 
 ## Phase 3: InvisOS as host
-15. Define a "run VM" device in `docs/ISA.md`: create a guest, map its memory, run it, report the exit.
-16. Implement it in `invis-box`, which does the `vmrun`. Guest memory stays outside `invis-vm`'s own.
-17. Write the driver and VM manager in Veil. All device imitation lives there.
-18. Measure exits per second. If it's too slow, move only the timer and interrupt controller into `invis-box`.
-19. Test: CATG64 reaches `catg>`, PwnSlopSy reaches its shell, then both together.
+15. Define a "run VM" device in `docs/ISA.md`: create a guest, map its memory, run it, report the exit. **Done.**
+16. Implement it in `invis-box`, which does the `vmrun`. Guest memory stays outside `invis-vm`'s own. **Done.**
+17. Write the driver and VM manager in Veil. All device imitation lives there. **Done.**
+18. Measure exits per second. If it's too slow, move only the timer and interrupt controller into `invis-box`. **Done.** It is fast enough, so nothing moved.
+19. Test: CATG64 reaches `catg>`, PwnSlopSy reaches its shell, then both together. **Done**, all three, in its `scripts/systems_test.py`.
+
+The code is in the InvisOS project, on its branch `hypervisor`: `crates/invis-box/src/guest.rs`, `modules/vessel.veil`, and `possess` with its three libraries.
 
 The Rust part conflicts with InvisOS's goal that all code be invisible, so it's temporary, like the rest of the Rust there.
 
 ## Phase 4: all nine
-20. A script starts the three stacks, each with its own images and serial log.
-21. Test: all nine answer a command, and keep answering for 10 minutes.
+20. A script starts the three stacks, each with its own images and serial log. **Done:** `os/nine.py`.
+21. Test: all nine answer a command, and keep answering for 10 minutes. **Done:** `os/nine.py --test 10`.
 22. Optional: network cards, so the nine can ping each other.
 
 ## Risks
@@ -78,4 +80,4 @@ The Rust part conflicts with InvisOS's goal that all code be invisible, so it's 
 - Should PwnSlopSy's shell come before the CATG64 host work, as planned here, or can a smaller PwnSlopSy be the guest at first?
 
 ## Start here
-Phases 1 and 2 are done. Step 15, the start of InvisOS as a host, is next. Each finished step gets tests, documentation and a log entry in the same commit, as `CLAUDE.md` asks.
+Phases 1 to 3 are done, and so are steps 20 and 21. Only step 22 is left, the network between all nine. PwnSlopSy's and CATG64's guests have a card already, InvisOS's don't. Each finished step gets tests, documentation and a log entry in the same commit, as `CLAUDE.md` asks.

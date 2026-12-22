@@ -195,8 +195,8 @@ The rest of this chapter is about virtual PCs. It ends with a list of what PwnSl
 
 {ix:hypervisor}{ix:CATG64}{ix:InvisOS}A *hypervisor* is a system that runs other operating systems, each in its own virtual PC. PwnSlopSy runs two finished ones side by side: CATG64, whose programs can be written as DNA, and InvisOS, whose source is invisible characters. Neither needs changes.
 
-!!! planned "Two directions of three"
-    PwnSlopSy runs CATG64 and InvisOS, unchanged and at the same time. CATG64 runs InvisOS and PwnSlopSy the same way. Later, InvisOS should run the other two as well.
+!!! good "Three directions"
+    PwnSlopSy runs CATG64 and InvisOS, unchanged and at the same time. CATG64 runs InvisOS and PwnSlopSy the same way. So does InvisOS with the other two, without a network for them.
 
 ### Why they fit
 
@@ -248,8 +248,10 @@ This uses {ix:AMD-V}AMD-V, also called SVM. Intel's processors do the same with 
 5. InvisOS up to its login: CMOS, `rep` on ports, and its screen. **Done.**
 6. Both at once, with a key to switch between them. **Done.**
 7. CATG64 as the host, for InvisOS and PwnSlopSy. **Done**, in its own project.
-8. The network card and a virtual switch, so that they can ping each other. **Done**, see below.
-9. Extras: saving and restoring a virtual PC, a core for each, and sound.
+8. InvisOS as the host, for CATG64 and PwnSlopSy. **Done**, in its own project.
+9. The network card and a virtual switch, so that they can ping each other. **Done**, see below.
+10. All nine at once: three PCs, each with one of the systems as the host of the other two. **Done**, see below.
+11. Extras: saving and restoring a virtual PC, a core for each, and sound.
 
 To develop it on an AMD PC with Linux, QEMU can pass AMD-V on, if nested virtualization is on:
 
@@ -346,6 +348,14 @@ $ qemu-system-x86_64 -enable-kvm -cpu host -m 2G \
 | `log` | prints everything the guests ask for, to the serial port |
 
 {ix:virtual PC, in a window}On the desktop, every guest has a window of its own. Keys go to the window in front. A click on the guest's screen gives it the mouse, too, and Alt+F1 brings it back. A screen that is too large for a window is shown smaller, and Alt+F2 or Alt+F3 gives the guest the whole screen. Without the desktop it always has that.
+
+With the folders of the other two projects, one command starts nine systems in three windows, each system once as the host of the other two:
+
+```sh norun
+$ python3 os/nine.py ../CATG64 ../InvisOS
+```
+
+It needs 6 GB of free memory, and InvisOS on its branch `hypervisor`. With `--test 10` it opens no windows, and asks all nine for answers for 10 minutes.
 
 Alt+F1 always leads back to PwnSlopSy. The keyboard's interrupt looks for it first, so no guest can prevent it.
 

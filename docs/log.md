@@ -426,3 +426,37 @@ them.
   tenth of a second can pass within a line, and then it is printed in two parts. The test compares letters now.
 - The PC that `virtualbox.py` makes has no serial port, and there the desktop stood still. A missing port reads as `0xff`, so
   the shell saw letters without end. All tests had a serial port, since they listen to it. Now two have none.
+
+## InvisOS as a host (plan steps 15 to 18)
+
+InvisOS runs CATG64 and PwnSlopSy, alone and together. The code is in its own project; this one has the contract.
+
+- Its processor is software, so it can't do `vmrun` itself. A new device takes a description of the guest, runs it, and
+  says why it stopped. That part is Rust. The rest of the PC is imitated in Veil.
+- The timer and the interrupt controllers stayed in Veil. The plan was to move them if they were too slow, but two waiting
+  guests take about an eighth of one processor.
+- InvisOS as its own guest found two mistakes that the other two hid: a BIOS call that changed a segment register was
+  lost when an interrupt came with it, and each sector written cost a whole block on the real disk.
+
+## InvisOS as a host, tested (plan step 19)
+
+A test in the InvisOS project starts CATG64, PwnSlopSy, and both together, and types at them.
+
+- Three machines run side by side, each with its own copy of the packed disk, so the test takes about a minute.
+- It asks for answers, not only for prompts: a file from CATG64's disk, and the time from PwnSlopSy, also while the other
+  one shows its desktop.
+- It showed that Alt+F2 does nothing at the prompt of `possess`, where the keyboard is an ordinary terminal's. The
+  manual there now says so.
+
+## All nine at once (plan steps 20 and 21)
+
+`os/nine.py` starts three PCs. In each, one of the three systems is the host of the other two.
+
+- It makes every image anew in a folder of its own. So no system finds the changes of an earlier run, and nobody's
+  own images are written to. It only empties a folder that it made itself.
+- It types at the PCs like a person, through QEMU's keyboard and mouse, and reads the serial ports. No system has anything
+  in it for this.
+- With `--test 10`, all nine answered for 10 minutes: 80 to 82 times each, always within 0.5 seconds. PwnSlopSy's clock
+  must not go back, InvisOS must still know who logged in, and CATG64 must have started only once, so a system
+  that starts again by itself is noticed.
+- It isn't part of `cargo test`, which knows nothing about the other two projects.

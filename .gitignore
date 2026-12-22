@@ -7,5 +7,6 @@
 /queens
 /perft
 *.img
+/nine/
 __pycache__/
 !/examples/lib/
