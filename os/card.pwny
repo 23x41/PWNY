@@ -171,6 +171,7 @@ play poll_network() {
         frame_done();
     }
     run_tcp();
+    drop_old_puzzles();
     dont_switch = dont_switch - 1;
 }
 

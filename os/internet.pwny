@@ -4,6 +4,7 @@
 // at once in `receive_frame`, which never waits. Only commands wait, and they go on calling `idle`.
 import "network.pwny";
 import "tcp.pwny";
+import "parts.pwny";
 
 // Where things are in a frame: Ethernet has 14 bytes, IP 20, and then comes what it carries, at INSIDE.
 book black rook IP = 14;
@@ -60,12 +61,18 @@ play set_ethernet(black rook frame, black rook to_mac, black rook kind) {
 
 // Sends `bytes` that are already at `frame + INSIDE`.
 play send_packet(black rook frame, black rook to_mac, black rook to_address, black rook kind, black rook bytes) {
+    check (bytes > MOST_IN_FRAME) { send_parts(frame, to_mac, to_address, kind, bytes); checkmate; }
+    send_one(frame, to_mac, to_address, kind, bytes, 0, 0x4000);         // in one piece: don't divide it
+}
+
+// `number` and `flags` are for packets in several parts.
+play send_one(black rook frame, black rook to_mac, black rook to_address, black rook kind, black rook bytes, black rook number, black rook flags) {
     set_ethernet(frame, to_mac, 0x0800);
     black rook at = frame + IP;
     set16b(at, 0x4500);
     set16b(at + 2, 20 + bytes);
-    set16b(at + 4, 0);
-    set16b(at + 6, 0x4000);                      // don't divide it
+    set16b(at + 4, number);
+    set16b(at + 6, flags);
     set8(at + 8, 64);
     set8(at + 9, kind);
     set16b(at + 10, 0);
@@ -180,17 +187,27 @@ play receive_ip(black rook frame, black rook bytes) {
     black rook header = (get8(at) & 15) * 4;
     black rook total = get16b(at + 2);
     check (header < 20 || total < header || IP + total > bytes) { checkmate; }
-    check (get16b(at + 6) & 0x3fff != 0) { checkmate; }          // only a part of something
     check (add_up(at, header, 0) != 0xffff) { checkmate; }
     black rook kind = get8(at + 9);
     black rook to = get32b(at + 16);
     king ours = own_address != 0 && to == own_address;
-    check (kind == TCP && ours) { receive_tcp(get48(frame + 6), at, at + header, total - header); }
-    check (kind == ICMP && ours) { receive_icmp(frame, at + header, total - header); }
-    // An answer of DHCP can already have the address that we are only going to get.
-    check (kind == UDP && (ours || to == 0xffffffff || own_address == 0)) {
-        receive_udp(at, at + header, total - header);
+    black rook mac = get48(frame + 6);
+    check (get16b(at + 6) & 0x3fff != 0) {                       // only a part of something
+        check (!ours) { checkmate; }
+        queen<Puzzle> puzzle = add_part(at, at + header, total - header);
+        check (puzzle != vacant) { receive_whole(mac, puzzle.memory, puzzle.memory + DATA_AT, puzzle.total, true); drop_puzzle(puzzle); }
+        checkmate;
     }
+    // An answer of DHCP can already have the address that we are only going to get.
+    check (ours || kind == UDP && (to == 0xffffffff || own_address == 0)) { receive_whole(mac, at, at + header, total - header, ours); }
+}
+
+// A whole packet: its header is at `ip`, and what it carries at `at`.
+play receive_whole(black rook mac, black rook ip, black rook at, black rook bytes, king ours) {
+    black rook kind = get8(ip + 9);
+    check (kind == TCP) { receive_tcp(mac, ip, at, bytes); }
+    check (kind == ICMP) { receive_icmp(mac, ip, at, bytes); }
+    check (kind == UDP && !receive_udp(ip, at, bytes) && ours) { complain(mac, ip, at); }
 }
 
 // ---- Ping ----
@@ -199,16 +216,80 @@ black rook ping_number = 0;                      // of the ping that waits for i
 black rook ping_turn = 0;
 king ping_answered = false;
 
-play receive_icmp(black rook frame, black rook at, black rook bytes) {
+play receive_icmp(black rook mac, black rook ip, black rook at, black rook bytes) {
     check (bytes < 8 || add_up(at, bytes, 0) != 0xffff) { checkmate; }
     black rook kind = get8(at);
     check (kind == 0 && get16b(at + 4) == ping_number && get16b(at + 6) == ping_turn) { ping_answered = true; }
+    check (kind == 3 || kind == 11) { receive_complaint(get32b(ip + 12), at, bytes); }
     check (kind != 8) { checkmate; }
     black rook out = underpromote &answer_frame[0] to black rook;
+    check (bytes > MOST_IN_FRAME) {
+        out = take_memory(INSIDE + bytes);
+        check (out == 0) { checkmate; }
+    }
     copy(out + INSIDE, at, bytes);
     set32b(out + INSIDE, 0);
     set16b(out + INSIDE + 2, ~add_up(out + INSIDE, bytes, 0));
-    send_packet(out, get48(frame + 6), get32b(frame + IP + 12), ICMP, bytes);
+    send_packet(out, mac, get32b(ip + 12), ICMP, bytes);
+    check (bytes > MOST_IN_FRAME) { give_memory(out); }
+}
+
+// ---- Complaints ----
+
+black rook complaint_from = 0;                   // who complained about the last ping or question for a name, or 0
+queen<black pawn> complaint = vacant;
+black rook complained_at = 0;
+
+play complaint_text(black rook kind, black rook code) -> queen<black pawn> {
+    check (kind == 11) { checkmate "it was on its way for too long"; }
+    check (code == 0) { checkmate "there is no way to that network"; }
+    check (code == 1) { checkmate "that computer can't be reached"; }
+    check (code == 3) { checkmate "nobody listens at that port"; }
+    check (code == 4) { checkmate "it is too large for the way"; }
+    check (code == 9 || code == 10 || code == 13) { checkmate "it isn't allowed there"; }
+    checkmate "it can't be delivered";
+}
+
+// A router or the other side couldn't do anything with a packet of ours, and sends its beginning back.
+play receive_complaint(black rook from, black rook at, black rook bytes) {
+    black rook ours = at + 8;
+    check (bytes < 36 || get8(ours) >> 4 != 4 || get32b(ours + 12) != own_address) { checkmate; }
+    black rook header = (get8(ours) & 15) * 4;
+    check (header < 20 || bytes < 8 + header + 8) { checkmate; }
+    black rook kind = get8(ours + 9);
+    black rook inside = ours + header;
+    black rook to = get32b(ours + 16);
+    black rook code = get8(at + 1);
+    queen<black pawn> text = complaint_text(get8(at), code);
+    // Anybody could say this. So it has to know something that only somebody on the way can.
+    check (kind == TCP && get8(at) == 3) {
+        connection_complaint(to, get16b(inside + 2), get16b(inside), get32b(inside + 4), code, get16b(at + 6), text);
+    }
+    king known = kind == ICMP && get8(inside) == 8 && get16b(inside + 4) == ping_number && get16b(inside + 6) == ping_turn;
+    check (kind == UDP && name_port != 0 && get16b(inside) == name_port && to == name_server) { known = true; }
+    check (known) { complaint_from = from; complaint = text; }
+}
+
+// Tells somebody that nobody listens at a port. Not too often, since the sender's address could be somebody else's.
+play complain(black rook mac, black rook ip, black rook at) {
+    black rook from = get32b(ip + 12);
+    check (ticks - complained_at < 100 || from == 0 || from >= 0xe0000000 || (from & ~network_mask) == (~network_mask & 0xffffffff)) { checkmate; }
+    complained_at = ticks;
+    black rook out = underpromote &answer_frame[0] to black rook;
+    set32b(out + INSIDE, 0x03030000);
+    set32b(out + INSIDE + 4, 0);
+    copy(out + INSIDE + 8, ip, 20);
+    set8(out + INSIDE + 8, 0x45);
+    copy(out + INSIDE + 28, at, 8);
+    set16b(out + INSIDE + 2, ~add_up(out + INSIDE, 36, 0));
+    send_packet(out, mac, from, ICMP, 36);
+}
+
+play print_complaint() {
+    print_address(complaint_from);
+    print(" says: ");
+    print(complaint);
+    print("\n");
 }
 
 play ping(queen<black pawn> name) {
@@ -222,6 +303,7 @@ play ping(queen<black pawn> name) {
     perpetual (ping_turn < 4) {
         ping_turn = ping_turn + 1;
         ping_answered = false;
+        complaint_from = 0;
         set32b(out + INSIDE, 0x08000000);
         set16b(out + INSIDE + 4, ping_number);
         set16b(out + INSIDE + 6, ping_turn);
@@ -230,14 +312,17 @@ play ping(queen<black pawn> name) {
         set16b(out + INSIDE + 2, ~add_up(out + INSIDE, 64, 0));
         black rook start = ticks;
         send_packet(out, mac, address, ICMP, 64);
-        perpetual (!ping_answered && ticks - start < 1000) { idle(); }
+        perpetual (!ping_answered && complaint_from == 0 && ticks - start < 1000) { idle(); }
         black rook took = ticks - start;
-        print_address(address);
         check (ping_answered) {
+            print_address(address);
             print(" answers after ");
             check (took == 0) { print("less than 1"); } else { print_count(took); }
             print(" ms\n");
+        } else check (complaint_from != 0) {
+            print_complaint();
         } else {
+            print_address(address);
             print(" doesn't answer\n");
         }
         perpetual (ping_turn < 4 && ticks - start < 250) { idle(); }
@@ -247,18 +332,22 @@ play ping(queen<black pawn> name) {
 // ---- UDP ----
 
 // `ip` is where the packet's header starts, and `at` where UDP's does.
-play receive_udp(black rook ip, black rook at, black rook bytes) {
-    check (bytes < 8) { checkmate; }
+// False if nobody listens at that port.
+play receive_udp(black rook ip, black rook at, black rook bytes) -> king {
+    check (bytes < 8) { checkmate true; }
     black rook length = get16b(at + 4);
-    check (length < 8 || length > bytes) { checkmate; }
-    check (get16b(at + 6) != 0 && add_up(at, length, add_up(ip + 12, 8, UDP + length)) != 0xffff) { checkmate; }
+    check (length < 8 || length > bytes) { checkmate true; }
+    check (get16b(at + 6) != 0 && add_up(at, length, add_up(ip + 12, 8, UDP + length)) != 0xffff) { checkmate true; }
     black rook from_port = get16b(at);
     black rook port = get16b(at + 2);
-    check (port == 68 && from_port == 67) { receive_dhcp(at + 8, length - 8); }
+    check (port == 68) { check (from_port == 67) { receive_dhcp(at + 8, length - 8); } checkmate true; }
     check (port == name_port && from_port == 53 && get32b(ip + 12) == name_server) {
-        names_length = length - 8;
+        names_length = lower_of(length - 8, 1536);
         copy(underpromote &names[0] to black rook, at + 8, names_length);
+        checkmate true;
     }
+    // Answers that come too late are nothing to complain about.
+    checkmate port >= 49152;
 }
 
 // ---- DHCP: an address from the network ----
@@ -470,12 +559,14 @@ play find_address(queen<black pawn> name) -> black rook {
     black rook tries = 0;
     perpetual (tries < 3) {
         names_length = 0;
+        complaint_from = 0;
         name_port = 49152 + (cycles() >> 4) % 16384;
         send_udp(out, mac, name_server, name_port, 53, 16 + length);
         black rook start = ticks;
         perpetual (ticks - start < 2000) {
             idle();
             black rook got = underpromote &names[0] to black rook;
+            check (complaint_from != 0) { name_port = 0; print_complaint(); checkmate 0; }
             check (names_length < 12) { tempo; }
             check (get16b(got) != number || get8(got + 2) & 0x80 == 0) { names_length = 0; tempo; }
             name_port = 0;

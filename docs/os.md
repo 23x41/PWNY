@@ -46,6 +46,7 @@ You can type in the window or in the terminal. Everything it prints appears in b
 | `pieces.pwny` | what the pieces look like, written by `pieces.py` |
 | `network.pwny` | the real network card |
 | `internet.pwny` | ARP, IP, ping, UDP, DHCP and names |
+| `parts.pwny` | IP packets that come in several parts |
 | `tcp.pwny` | connections |
 | `network_commands.pwny` | the commands for connections |
 | `card.pwny` | its network card, and the switch that connects all of them |
@@ -193,7 +194,14 @@ The commands are in `file_commands.pwny`:
 - DHCP starts by itself and asks again after 1, 2, 4, 8 and then every 16 seconds. It starts anew after half of
   the time that the address is lent for.
 
-What it doesn't have: IPv6, packets in several parts, and answers of DNS that need TCP.
+- A packet that is too large for one frame comes in several parts (IP fragments). `add_part` puts each at its place in memory, in any order. Up to four such
+  packets can be incomplete at once. If more come, the oldest is dropped, and otherwise after 15 seconds. Parts that overlap are never right, so the whole
+  packet is dropped (RFC 5722 says so for IPv6). `send_parts` divides what is too large on its way out.
+- Routers complain when they can't pass something on (ICMP "unreachable" and "time exceeded"), and send the beginning of it back. `ping`, `host` and `nc` show
+  who complained and why. Anybody could send such a message, so it only counts if it fits something that we sent just now.
+- If somebody asks for a UDP port where nobody listens, PwnSlopSy complains too, at most ten times a second.
+
+What it doesn't have: IPv6, and answers of DNS that need TCP.
 
 ### Connections
 `tcp.pwny` has up to 64 connections. `connect` starts one and gives back its number, and `connection_named` finds it again. Its user only uses its two
@@ -224,6 +232,9 @@ buffers, with `put_bytes` and `take_bytes`. Nobody waits in there:
   the other side doesn't say it, three equal answers in a row mean that the first message after them is missing (RFC 6582).
 - Messages can also overtake each other. So repairs only begin when a gap is still there after a quarter of a round trip. If something arrives twice, the other side hears
   about it, because it was probably too impatient.
+- A message must not be divided on its way. If it's too large for a line, the router there says how large it may be, and the connection goes on with smaller ones
+  (path MTU discovery, RFC 1191), but never with less than 536 bytes of data. Other complaints only end a connection that isn't open yet, because ways can be
+  repaired (RFC 5927).
 - Everything begins at a random place, and a reset only counts at exactly the right place (RFC 5961). So nobody who can't see the frames can put bytes
   into a connection or end it.
 - While `poll_network` runs, no task can play, since tasks could change the same connections.
@@ -326,7 +337,7 @@ The commands for files are in `tests/os.rs`, and also a PC that is turned off ag
 `tests/files.rs` uses the files on Linux, with a disk in memory (`tests/files/disk.pwny`). It stops after every single write and looks at
 what is left, also with some of the last writes missing, and it tries disks with wrong bytes.
 `tests/tcp.rs` has two connections on Linux with a bad line in between (`tests/tcp/line.pwny`). Time is only counted there, so hundreds of transfers on
-lines that lose, double and mix take seconds, and each can be repeated. Some of them forge headers. It also checks how long transfers take.
+lines that lose, double, mix and only take small packets take seconds, and each can be repeated. Some of them forge headers. It also checks how long transfers take.
 `tests/network.rs` is the other end of the network cable, with `tests/pc/net.rs`. `Peer` in there is the other side of a TCP connection, and decides about every
 single message. `tests/virtualbox.rs` starts it in
 VirtualBox, which gets a folder of its own for its settings, so your own PCs don't matter and aren't touched.

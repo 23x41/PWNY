@@ -100,6 +100,7 @@ unchanged and online: CATG64 and InvisOS at the same time, with their desktops, 
   - [x] Chess games can be saved and loaded
   - [x] TCP: connections to others, and `nc` to try them
   - [x] Connections find out how much a line can take, and fill several gaps at once
+  - [x] IP packets in several parts, and complaints from routers
 
 ## Quick start
 
@@ -209,6 +210,7 @@ so you can also write one yourself. If a move in it isn't allowed, the game isn'
 QEMU gives the PC a network card without being asked, and through it an address. `ping 10.0.2.2` asks QEMU
 itself, `ping example.com` somebody far away, and `host example.com` only looks for the address. Linux has to
 allow QEMU to ping: `cat /proc/sys/net/ipv4/ping_group_range` should show a range with your group in it.
+If a router can't pass something on, `ping`, `host` and `nc` say which one and why.
 
 `nc HOST PORT WORDS` connects to a port, sends the words, and shows what comes back. In the words, `\n` starts a new line. This asks for a web page:
 

@@ -241,6 +241,17 @@ The numbers of bytes have 32 bits. After 4 GiB they start again at 0, so 5 can c
 
 Everybody does it this way, so thousands of connections can share a line, and none of them has to be told.
 
+### Complaints and parts
+
+{ix:ICMP}A router that can't pass a packet on sends its beginning back, with a number for the reason. `ping`, `host` and `nc` show it in words:
+
+```pwny file=os/internet.pwny take=complaint_text
+```
+
+Anybody could send such a complaint, though. So it only counts if the packet in it is one that PwnSlopSy has really just sent.
+
+{ix:fragments}A packet can have up to 65535 bytes, but a frame only 1514. A larger one travels in several parts, and each says where it belongs. They can arrive in any order, so PwnSlopSy marks on boards which places are filled. When no square is empty any more, the packet is whole.
+
 A frame can come from anyone and say anything. So every length in it is compared with what really arrived before it is used.
 
 ## The desktop

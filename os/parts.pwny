@@ -1,0 +1,108 @@
+// Packets that are too large for one frame travel in several parts (IP fragments). Here they are put together again, and divided.
+//
+// A part says where its bytes belong, in units of 8. A packet has up to 8192 of those, so 128 boards know which ones are there.
+import "bytes.pwny";
+
+book black rook LARGEST_PACKET = 65515;          // what an IP packet can carry
+book black rook MOST_IN_FRAME = 1480;
+book black rook PUZZLE_TIME = 15000;             // ticks until the missing parts won't come any more
+book black rook PUZZLES = 4;
+
+piece Puzzle {
+    black rook memory;                           // the packet's header, and at DATA_AT its data. 0 if this place is free
+    black rook address;                          // these three say what belongs together
+    black rook number;
+    black rook kind;
+    black rook started;
+    black rook total;                            // 0 until the last part is there
+    black rook units;                            // how many are there
+    board[128] there;
+}
+Puzzle[4] puzzles = [Puzzle { memory: 0, address: 0, number: 0, kind: 0, started: 0, total: 0, units: 0, there: [{}; 128] }; 4];
+book black rook DATA_AT = 64;
+
+play drop_puzzle(queen<Puzzle> puzzle) {
+    check (puzzle.memory != 0) { give_memory(puzzle.memory); }
+    puzzle.memory = 0;
+}
+
+play drop_old_puzzles() {
+    white rook i = 0;
+    perpetual (i < 4) {
+        check (puzzles[i].memory != 0 && ticks - puzzles[i].started > PUZZLE_TIME) { drop_puzzle(&puzzles[i]); }
+        i = i + 1;
+    }
+}
+
+// The puzzle that a part belongs to, or a new one. If there are too many, the oldest makes room.
+play puzzle_for(black rook ip) -> queen<Puzzle> {
+    black rook address = get32b(ip + 12);
+    black rook number = get16b(ip + 4);
+    black rook kind = get8(ip + 9);
+    queen<Puzzle> place = &puzzles[0];
+    white rook i = 0;
+    perpetual (i < 4) {
+        queen<Puzzle> puzzle = &puzzles[i];
+        i = i + 1;
+        check (puzzle.memory != 0 && puzzle.address == address && puzzle.number == number && puzzle.kind == kind) { checkmate puzzle; }
+        check (place.memory != 0 && (puzzle.memory == 0 || puzzle.started < place.started)) { place = puzzle; }
+    }
+    drop_puzzle(place);
+    *place = Puzzle { memory: take_memory(DATA_AT + 65536), address: address, number: number, kind: kind, started: ticks, total: 0, units: 0, there: [{}; 128] };
+    check (place.memory == 0) { checkmate vacant; }
+    copy(place.memory, ip, 20);
+    checkmate place;
+}
+
+// Puts one part in its place. Gives back the puzzle if that was the last one missing, and otherwise vacant.
+play add_part(black rook ip, black rook at, black rook bytes) -> queen<Puzzle> {
+    black rook flags = get16b(ip + 6);
+    black rook from = (flags & 0x1fff) * 8;
+    king more = flags & 0x2000 != 0;
+    check (bytes == 0 || more && bytes % 8 != 0 || from + bytes > LARGEST_PACKET) { checkmate vacant; }
+    queen<Puzzle> puzzle = puzzle_for(ip);
+    check (puzzle == vacant) { checkmate vacant; }
+    black rook unit = from / 8;
+    black rook end = (from + bytes + 7) / 8;
+    // Is any of it there already?
+    black rook known = 0;
+    black rook i = unit;
+    perpetual (i < end) { check (underpromote i % 64 to black pawn in puzzle.there[i / 64]) { known = known + 1; } i = i + 1; }
+    // The same part twice is nothing special. But parts that overlap are only sent by somebody who wants to hide something.
+    check (known == end - unit) { checkmate vacant; }
+    king wrong = known > 0 || puzzle.total != 0 && (!more || from + bytes > puzzle.total);
+    check (!more) {
+        i = end;
+        perpetual (i < 8192) { check (puzzle.there[i / 64] != {} && underpromote i % 64 to black pawn in puzzle.there[i / 64]) { wrong = true; } i = i + 1; }
+        puzzle.total = from + bytes;
+    }
+    check (wrong) { drop_puzzle(puzzle); checkmate vacant; }
+    copy(puzzle.memory + DATA_AT + from, at, bytes);
+    i = unit;
+    perpetual (i < end) { puzzle.there[i / 64] = puzzle.there[i / 64] | {underpromote i % 64 to black pawn}; i = i + 1; }
+    puzzle.units = puzzle.units + end - unit;
+    check (puzzle.total == 0 || puzzle.units != (puzzle.total + 7) / 8) { checkmate vacant; }
+    checkmate puzzle;
+}
+
+// ---- The other way ----
+
+black pawn[1536] part_frame = [0; 1536];
+black rook packet_number = 0;
+
+// Sends a packet that doesn't fit into one frame.
+play send_parts(black rook frame, black rook to_mac, black rook to_address, black rook kind, black rook bytes) {
+    check (bytes > LARGEST_PACKET) { checkmate; }
+    packet_number = packet_number + 1;
+    black rook number = packet_number;
+    black rook out = underpromote &part_frame[0] to black rook;
+    black rook done = 0;
+    perpetual (done < bytes) {
+        black rook part = lower_of(MOST_IN_FRAME, bytes - done);
+        copy(out + INSIDE, frame + INSIDE + done, part);
+        black rook flags = done / 8;
+        check (done + part < bytes) { flags = flags | 0x2000; }
+        done = done + part;
+        send_one(out, to_mac, to_address, kind, part, number, flags);
+    }
+}

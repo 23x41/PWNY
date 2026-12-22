@@ -631,3 +631,15 @@ Larger windows, slow start, repairs before the time is up, and SACK, which wasn'
   gets it from Linux in 9. Without losses it takes 1.4 seconds.
 - CUBIC, which Linux uses, would only be faster than this for sending on long and very fast lines.
 - The network card's ring has room for 256 frames instead of 64. The system looks at it once in a thousandth of a second, and a fast sender fills 64 in less.
+
+## Online, step 12: packets in parts, and complaints
+
+A packet can come in several frames, and what routers say about ours is heard.
+
+- 128 boards say which 8 bytes of a packet are there: 64 for each board, and 65536 in all. A part that is there already is ignored, and one that overlaps
+  others drops the whole packet, because only somebody who wants to hide something sends those.
+- Only four packets can be incomplete at once, each with 64 KiB. So a flood of first parts takes 256 KiB and no more.
+- A complaint is easy to forge. For a connection it has to name a place that was sent and not answered yet, and for a ping or a name the number or port in use.
+- An open connection only listens to "too large", and never gets below 536 bytes. Everything else is left to time, because a router that is broken now may work again in
+  a minute.
+- The random lines have a narrow place now, with a router that complains. The one test that sends packets of 65515 bytes in 45 parts has to come back whole.

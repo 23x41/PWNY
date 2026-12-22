@@ -309,6 +309,164 @@ fn fills_gaps_and_slows_down() {
     pc.wait("thanks\npwny> ");
 }
 
+/// Packets in several parts, in both directions.
+#[test]
+fn puts_parts_together() {
+    let (net, mut pc) = online("net_parts");
+    net.ask_for_pc(&mut pc);
+    let ping = |turn: u8, length: usize| {
+        let data = (0..length).map(|i| if i == 0 { 8 } else if i == 7 { turn } else if i < 8 { 0 } else { (i * 7 >> 3) as u8 });
+        icmp(data.collect())
+    };
+    // A part of `data`, with the bytes from `from` to `end`.
+    let part = |number: u8, data: &[u8], from: usize, end: usize| {
+        let mut frame = packet(PC, PC_ADDRESS, 1, &data[from..end]);
+        frame[19] = number;
+        let place = (from / 8) as u16 | if end < data.len() { 0x2000 } else { 0 };
+        frame[20..22].copy_from_slice(&place.to_be_bytes());
+        frame[24..26].fill(0);
+        let sum = checksum(&frame[14..34]).to_be_bytes();
+        frame[24..26].copy_from_slice(&sum);
+        frame
+    };
+    // Reads an answer, which can come in parts too.
+    let mut answer = |turn: u8, length: usize| {
+        let mut data = vec![0; length];
+        let mut got = 0;
+        while got < length {
+            let frame = net.wait(&mut pc, |f| f[12..14] == [8, 0] && f[23] == 1);
+            assert_eq!(checksum(&frame[14..34]), 0);
+            let bytes = u16::from_be_bytes([frame[16], frame[17]]) as usize - 20;
+            let flags = u16::from_be_bytes([frame[20], frame[21]]);
+            let from = usize::from(flags & 0x1fff) * 8;
+            assert_eq!(flags & 0x2000 != 0, from + bytes < length);
+            data[from..from + bytes].copy_from_slice(&frame[34..34 + bytes]);
+            got += bytes;
+        }
+        assert_eq!((got, checksum(&data), data[0]), (length, 0, 0));
+        assert_eq!(data[4..], ping(turn, length)[4..]);
+    };
+
+    // In order, in the wrong order, and doubled. The largest packet that there can be has 45 parts.
+    for (turn, length) in [(1, 1481), (2, 3000), (3, 4001), (4, 65515)] {
+        let data = ping(turn, length);
+        let mut parts: Vec<_> = (0..length).step_by(1480).map(|from| part(turn, &data, from, length.min(from + 1480))).collect();
+        if turn > 1 {
+            parts.reverse();
+            parts.insert(1, parts[0].clone());
+        }
+        parts.iter().for_each(|p| net.send(p));
+        answer(turn, length);
+    }
+    // Two packets whose parts come alternately.
+    let (a, b) = (ping(5, 2000), ping(6, 2000));
+    for (number, data, from, end) in [(5, &a, 0, 800), (6, &b, 0, 800), (5, &a, 800, 2000), (6, &b, 800, 2000)] {
+        net.send(&part(number, data, from, end));
+    }
+    answer(5, 2000);
+    answer(6, 2000);
+    // Parts that overlap, end twice, go on after the end or are too long. None of these gets an answer.
+    let long = ping(7, 4000);
+    let mut beyond = part(12, &long, 3200, 4000);
+    beyond[20..22].copy_from_slice(&0x1fffu16.to_be_bytes());
+    beyond[24..26].fill(0);
+    let sum = checksum(&beyond[14..34]).to_be_bytes();
+    beyond[24..26].copy_from_slice(&sum);
+    for frame in [
+        part(8, &long, 0, 1600 - 800),
+        part(8, &long, 400, 1600),
+        part(9, &long, 1600, 2400),
+        part(9, &long[..800], 0, 800),
+        part(10, &long[..1600], 800, 1600),
+        part(10, &long[..2400], 1600, 2400),
+        beyond,
+    ] {
+        net.send(&frame);
+    }
+    // More beginnings than there is room for. The next whole packet still works.
+    (20..60).for_each(|number| net.send(&part(number, &long, 0, 1200)));
+    let last = ping(8, 2500);
+    net.send(&part(70, &last, 1200, 2500));
+    net.send(&part(70, &last, 0, 1200));
+    answer(8, 2500);
+    // What never became whole is forgotten after a while, and its memory comes back.
+    std::thread::sleep(std::time::Duration::from_secs(16));
+    pc.send("test\r");
+    pc.wait("taken and given back");
+}
+
+/// What a router says about a packet of the PC: it sends the beginning back.
+fn complaint(kind: u8, code: u8, room: u16, about: &[u8]) -> Vec<u8> {
+    let [high, low] = room.to_be_bytes();
+    packet(PC, PC_ADDRESS, 1, &icmp([&[kind, code, 0, 0, 0, 0, high, low], &about[14..42]].concat()))
+}
+
+#[test]
+fn hears_complaints() {
+    let (net, mut pc) = online("net_complaints");
+    net.ask_for_pc(&mut pc);
+    let is_ping = |f: &[u8]| f[12..14] == [8, 0] && f[23] == 1 && f[34] == 8;
+
+    // Each ping gets another one. A complaint about something else doesn't count.
+    pc.send("ping 1.2.3.4\r");
+    for (kind, code, says) in [
+        (3, 0, "10.9.8.1 says: there is no way to that network"),
+        (3, 1, "10.9.8.1 says: that computer can't be reached"),
+        (11, 0, "10.9.8.1 says: it was on its way for too long"),
+        (3, 13, "10.9.8.1 says: it isn't allowed there"),
+    ] {
+        let ask = net.wait(&mut pc, is_ping);
+        for at in [29, 38, 41] {
+            let mut other = ask.clone();
+            other[at] ^= 1;
+            net.send(&complaint(3, 3, 0, &other));
+        }
+        net.send(&complaint(kind, code, 0, &ask));
+        pc.wait(says);
+    }
+    pc.wait("pwny> ");
+
+    // Nobody knows names here.
+    pc.send("host knight.example.com\r");
+    let ask = net.wait(&mut pc, |f| f[12..14] == [8, 0] && f[23] == 17 && f[36..38] == [0, 53]);
+    net.send(&complaint(3, 3, 0, &ask));
+    pc.wait("10.9.8.1 says: nobody listens at that port\npwny> ");
+
+    // Connecting. Somebody who only guesses doesn't know the place.
+    pc.send("nc 10.9.8.1 90 words\r");
+    let ask = net.wait(&mut pc, |f| f[12..14] == [8, 0] && f[23] == 6);
+    let mut other = ask.clone();
+    other[41] ^= 4;
+    net.send(&complaint(3, 0, 0, &other));
+    net.send(&complaint(3, 1, 0, &ask));
+    pc.wait("that computer can't be reached\npwny> ");
+
+    // Too large for the way: the same bytes come in smaller messages. Everything else doesn't disturb an open connection.
+    let words = "y".repeat(560);
+    pc.send(&format!("nc 10.9.8.1 91 {words}\r"));
+    let mut peer = Peer::accept(&net, &mut pc, 91, 1000);
+    let large = net.wait(&mut pc, |f| f.len() > 600 && f[23] == 6);
+    assert_eq!(large[20..22], [0x40, 0], "routers may not divide it");
+    net.send(&complaint(3, 1, 0, &large));
+    net.send(&complaint(3, 4, 0, &large));
+    let first = peer.hear(&mut pc);
+    let second = peer.hear(&mut pc);
+    assert_eq!((first.place, first.data.len()), (peer.wanted, 536));
+    assert_eq!((second.place, second.data.len()), (peer.wanted.wrapping_add(536), 25));
+    peer.wanted = peer.wanted.wrapping_add(561);
+    peer.send(END, b"small enough\n");
+    pc.wait("small enough\npwny> ");
+
+    // It complains too, but not about everything at once.
+    let ours = udp(PC, PC_ADDRESS, (5000, 6000), b"anybody there?");
+    (0..20).for_each(|_| net.send(&ours));
+    let heard = net.wait(&mut pc, |f| f[12..14] == [8, 0] && f[23] == 1);
+    assert_eq!((&heard[34..36], checksum(&heard[34..70])), (&[3, 3][..], 0));
+    assert_eq!(heard[42..70], ours[14..42]);
+    let more = std::iter::from_fn(|| net.receive()).filter(|f| f[12..14] == [8, 0] && f[23] == 1).count();
+    assert!(more < 3, "{more} more complaints");
+}
+
 /// What can go wrong with a connection, and what the user hears about it.
 #[test]
 fn says_why_a_connection_ended() {

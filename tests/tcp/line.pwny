@@ -1,10 +1,11 @@
 // Two sides of a TCP connection on Linux, with a line in between that a test can make as bad as it likes. Time is only counted here,
 // so an hour passes in a moment, and the same numbers always give the same result.
 //
-// One line of input: SEED BYTES BACK DELAY MIXED LOST DOUBLED SPEED QUEUE FORGED
+// One line of input: SEED BYTES BACK DELAY MIXED LOST DOUBLED SPEED QUEUE FORGED NARROW
 //   BYTES go one way and BACK the other. DELAY is in ms and one way, MIXED is how much longer a frame can take. LOST and DOUBLED
 //   are frames of 1000. SPEED is in bytes for each ms, and QUEUE the bytes that can wait for the line (0: no limits for both).
 //   FORGED are frames of 1000 whose header somebody has changed. Then the data may be wrong, but nothing else.
+//   NARROW is the largest packet that a router on the way passes on (0: all). It complains about larger ones.
 // With all of them from BYTES on left out, SEED decides about them.
 import "../../os/tcp.pwny";
 
@@ -60,6 +61,8 @@ black rook doubled = 0;
 black rook speed = 0;
 black rook queue = 0;
 black rook forged = 0;
+black rook narrow = 0;
+black rook[4] complaint = [0; 4];                // the two ports, the place, and when it arrives. One at a time
 king sleepy = false;
 black rook sent = 0;
 black rook dropped = 0;
@@ -89,6 +92,11 @@ play send_packet(black rook frame, black rook _mac, black rook address, black ro
     set32b(frame + 30, address);
     sent = sent + 1;
     check (random(1000) < lost) { dropped = dropped + 1; checkmate; }
+    check (narrow > 0 && bytes + 20 > narrow) {
+        dropped = dropped + 1;
+        check (complaint[3] == 0) { complaint = [get16b(frame + INSIDE), get16b(frame + INSIDE + 2), get32b(frame + INSIDE + 4), ticks + delay + 1]; }
+        checkmate;
+    }
     black rook starts = ticks * 1024;
     check (speed > 0) {
         black rook way = get16b(frame + INSIDE) & 1;
@@ -148,6 +156,10 @@ play deliver() {
         arrived = arrived + 1;
     }
     under_count = stays;
+    check (complaint[3] != 0 && ticks >= complaint[3]) {
+        connection_complaint(own_address, complaint[1], complaint[0], complaint[2], 4, narrow, "it is too large for the way");
+        complaint[3] = 0;
+    }
     i = 0;
     perpetual (i < arrived) {
         Under next = arriving[i];
@@ -226,6 +238,7 @@ opening {
     speed = next_number_in();
     queue = next_number_in();
     forged = next_number_in();
+    narrow = next_number_in();
     check (bytes == 0) {
         bytes = random(2) * random(400000) + random(3000);
         back = random(2) * random(400000) + random(3000);
@@ -237,8 +250,9 @@ opening {
         queue = 5000 + random(100000);
         forged = random(2) * random(100);
         sleepy = random(2) == 0;
+        check (random(3) == 0) { narrow = 576 + random(900); }
         show("bytes ", bytes); show(" back ", back); show(" delay ", delay); show(" mixed ", mixed); show(" lost ", lost);
-        show(" doubled ", doubled); show(" speed ", speed); show(" queue ", queue); show(" forged ", forged); print(": ");
+        show(" doubled ", doubled); show(" speed ", speed); show(" queue ", queue); show(" forged ", forged); show(" narrow ", narrow); print(": ");
     }
     roomy = random(4) > 0 || speed > 0;
     under_data = take_memory(PLACES * 2048);
