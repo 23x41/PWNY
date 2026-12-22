@@ -1,0 +1,328 @@
+// The Files window: what is in a folder, and buttons for it. As everywhere on the desktop, the buttons type commands for the shell.
+import "apps.pwny";
+import "field.pwny";
+import "file_commands.pwny";
+import "editor.pwny";
+
+book white rook LIST_TOP = 40;
+book white rook LIST_ROW = 18;
+book white rook LIST_ROWS = 17;
+book white rook ASK_TOP = 349;                   // the line for questions
+book white rook FILES_BUTTONS = 380;
+
+black pawn[256] shown_folder = [0; 256];
+Listing folder_list = Listing { address: 0, amount: 0, room: 0 };
+black rook shown_state = 0;                      // what `files_state` was
+white rook shown_first = 0;                      // the first visible line
+white rook chosen_line = -1;
+black pawn[60] chosen_name = [0; 60];            // to find it again in a new listing
+black pawn[60] next_name = [0; 60];              // a command will make this one, and then it is the chosen one
+queen<black pawn> files_say = "";
+
+book white rook NOTHING = 0;
+book white rook NEW_FILE = 1;
+book white rook NEW_FOLDER = 2;
+book white rook RENAME = 3;
+book white rook COPY = 4;
+book white rook REMOVE = 5;
+white rook files_ask = NOTHING;
+Field files_field = Field { length: 0, text: [0; 256] };
+
+// ---- The listing ----
+
+play shown_item(white rook number) -> queen<Listed> { checkmate listed(&folder_list, underpromote number to black rook); }
+play shown_amount() -> white rook { checkmate underpromote folder_list.amount to white rook; }
+
+play choose_line(white rook number) {
+    next_name[0] = 0;
+    chosen_line = smaller(number, shown_amount() - 1);
+    check (chosen_line < 0) { chosen_name[0] = 0; checkmate; }
+    chosen_name = shown_item(chosen_line).name;
+    check (chosen_line < shown_first) { shown_first = chosen_line; }
+    check (chosen_line >= shown_first + LIST_ROWS) { shown_first = chosen_line - LIST_ROWS + 1; }
+}
+
+play scroll_files(white rook lines) {
+    shown_first = larger(smaller(shown_first + lines, shown_amount() - LIST_ROWS), 0);
+}
+
+// Reads the folder again. If it is gone, the one around it is shown.
+play list_again() {
+    check (shown_folder[0] == 0) { shown_folder[0] = '/'; }
+    shown_state = files_state();
+    perpetual (!list_folder(&shown_folder[0], &folder_list) && files_on && shown_folder[1] != 0) { drop_name(&shown_folder[0]); }
+    chosen_line = -1;
+    white rook new = -1;
+    white rook i = 0;
+    perpetual (i < shown_amount()) {
+        check (same(&shown_item(i).name[0], &chosen_name[0])) { chosen_line = i; }
+        check (same(&shown_item(i).name[0], &next_name[0])) { new = i; }
+        i = i + 1;
+    }
+    scroll_files(0);
+    check (new >= 0) { choose_line(new); }
+}
+
+play update_files_window(queen<Picture> to) {
+    black rook start = ticks;
+    // A command that a button has typed didn't work.
+    king new = shell_problem[0] != 0;
+    check (new) { files_say = shell_problem; shell_problem = ""; }
+    check (files_state() != shown_state) { list_again(); new = true; }
+    check (new) { draw_files(to); window_changed(FILES); }
+    // A large folder that changes all the time doesn't get more than a tenth of the time.
+    windows[FILES].next = ticks + 250 + (ticks - start) * 10;
+}
+
+play enter_shown(queen<black pawn> path) {
+    copy(underpromote &shown_folder[0] to black rook, underpromote path to black rook, length_of_name(path) + 1);
+    chosen_name[0] = 0;
+    next_name[0] = 0;
+    shown_first = 0;
+    list_again();
+}
+
+play go_up() {
+    check (shown_folder[1] == 0) { checkmate; }
+    black pawn[60] from = [0; 60];
+    queen<black pawn> name = last_name(&shown_folder[0]);
+    copy(underpromote &from[0] to black rook, underpromote name to black rook, length_of_name(name));
+    drop_name(&shown_folder[0]);
+    chosen_name = from;
+    shown_first = 0;
+    list_again();
+    choose_line(chosen_line);
+}
+
+// The path of what is chosen
+play chosen_path(queen<black pawn> to) -> king {
+    copy(underpromote to to black rook, underpromote &shown_folder[0] to black rook, 256);
+    checkmate add_name(to, &chosen_name[0]);
+}
+
+play open_chosen() {
+    check (chosen_line < 0) { checkmate; }
+    black pawn[256] path = [0; 256];
+    check (!chosen_path(&path[0])) { files_say = why; checkmate; }
+    check (shown_item(chosen_line).kind == A_FOLDER) { enter_shown(&path[0]); checkmate; }
+    check (!open_editor(&path[0])) { files_say = why; }
+}
+
+// ---- Commands ----
+
+black pawn[1200] order_text = [0; 1200];
+white rook order_end = 0;
+
+play put_order(black pawn letter) {
+    check (order_end < 1199) { order_text[order_end] = letter; order_end = order_end + 1; }
+    order_text[order_end] = 0;
+}
+
+play start_order(queen<black pawn> text) {
+    order_end = 0;
+    white rook i = 0;
+    perpetual (text[i] != 0) { put_order(text[i]); i = i + 1; }
+}
+
+// Adds a path in quotes. If there are quotes in it, the other kind goes around them.
+play put_path(queen<black pawn> path) {
+    put_order(' ');
+    white rook i = 0;
+    perpetual (path[i] != 0) {
+        black pawn quote = '"';
+        check (path[i] == quote) { quote = '\''; }
+        put_order(quote);
+        perpetual (path[i] != 0 && path[i] != quote) { put_order(path[i]); i = i + 1; }
+        put_order(quote);
+    }
+}
+
+play send_order() {
+    check (order_end > LONGEST) { files_say = "the names are too long for a command"; checkmate; }
+    shell_problem = "";
+    order_command(&order_text[0], "");
+}
+
+// The question was answered.
+play answer_files() {
+    white rook asked_for = files_ask;
+    files_ask = NOTHING;
+    black pawn[256] from = [0; 256];
+    black pawn[256] to = [0; 256];
+    check (asked_for == RENAME || asked_for == COPY || asked_for == REMOVE) {
+        check (chosen_line < 0) { files_say = "it is gone"; checkmate; }
+        check (!chosen_path(&from[0])) { files_say = why; checkmate; }
+    }
+    check (asked_for == REMOVE) {
+        start_order("rm");
+        check (shown_item(chosen_line).kind == A_FOLDER) { start_order("rm -r"); }
+        put_path(&from[0]);
+        send_order();
+        checkmate;
+    }
+    check (files_field.length == 0) { checkmate; }
+    check (!path_from(&shown_folder[0], &files_field.text[0], &to[0])) { files_say = why; checkmate; }
+    check (to[1] == 0) { files_say = "this can't be a name"; checkmate; }
+    check (asked_for == NEW_FILE) {
+        check (!open_editor(&to[0])) { files_say = why; }
+        checkmate;
+    }
+    check (asked_for == NEW_FOLDER) { start_order("mkdir"); }
+    check (asked_for == RENAME) { start_order("mv"); put_path(&from[0]); }
+    check (asked_for == COPY) {
+        start_order("cp");
+        check (shown_item(chosen_line).kind == A_FOLDER) { start_order("cp -r"); }
+        put_path(&from[0]);
+    }
+    put_path(&to[0]);
+    send_order();
+    black pawn[256] folder = to;
+    drop_name(&folder[0]);
+    check (!same(&folder[0], &shown_folder[0])) { checkmate; }
+    queen<black pawn> name = last_name(&to[0]);
+    copy(underpromote &next_name[0] to black rook, underpromote name to black rook, length_of_name(name) + 1);
+}
+
+play ask_files(white rook question) {
+    files_say = "";
+    check (question == NEW_FILE || question == NEW_FOLDER) { set_field(&files_field, ""); files_ask = question; checkmate; }
+    check (chosen_line < 0) { files_say = "Click on a name first."; checkmate; }
+    set_field(&files_field, &chosen_name[0]);
+    files_ask = question;
+}
+
+// ---- Drawing ----
+
+play put_digits(queen<black pawn> to, black rook value, white rook amount) {
+    black rook left = value;
+    white rook i = amount;
+    perpetual (i > 0) { i = i - 1; to[i] = '0' + underpromote left % 10 to black pawn; left = left / 10; }
+}
+
+play draw_date(queen<Picture> to, white rook x, white rook y, black rook seconds) {
+    Date date = Date { year: 0, month: 0, day: 0, hour: 0, minute: 0, second: 0, weekday: 0 };
+    find_date(&date, seconds);
+    black pawn[17] text = ['-'; 17];
+    put_digits(&text[0], date.year, 4);
+    put_digits(&text[5], date.month, 2);
+    put_digits(&text[8], date.day, 2);
+    text[10] = ' ';
+    put_digits(&text[11], date.hour, 2);
+    text[13] = ':';
+    put_digits(&text[14], date.minute, 2);
+    text[16] = 0;
+    draw_text(to, x, y, &text[0], GRAY_INK);
+}
+
+play draw_files(queen<Picture> to) {
+    fill_box(to, 0, 0, to.width, to.height, PAPER);
+    check (!files_on) {
+        draw_text(to, 16, 14, "There is no disk for files.", INK);
+        draw_text(to, 16, 40, "The command format lists all disks, and gets one ready.", GRAY_INK);
+        checkmate;
+    }
+    draw_plain(to, 16, 12, &shown_folder[0], 60, GOLD_PAINT);
+    draw_button(to, 552, 6, 56, "Up");
+    fill_box(to, 8, LIST_TOP - 2, 592, LIST_ROWS * LIST_ROW + 4, WHITE_PAINT);
+    draw_scroll(to, 602, LIST_TOP - 2, LIST_ROWS * LIST_ROW + 4, shown_first, LIST_ROWS, shown_amount());
+    check (folder_list.amount == 0) { draw_text(to, 16, LIST_TOP + 2, "Nothing is in here.", GRAY_INK); }
+    white rook i = shown_first;
+    perpetual (i < shown_amount() && i < shown_first + LIST_ROWS) {
+        queen<Listed> item = shown_item(i);
+        white rook y = LIST_TOP + (i - shown_first) * LIST_ROW;
+        check (i == chosen_line) { fill_box(to, 8, y, 592, LIST_ROW, LIGHT_PAINT); }
+        white rook long = length_of(&item.name[0]);
+        check (long > 40) { draw_plain(to, 16, y + 1, &item.name[0], 38, INK); draw_text(to, 320, y + 1, "..", GRAY_INK); }
+        else { draw_plain(to, 16, y + 1, &item.name[0], long, INK); }
+        check (item.kind == A_FOLDER) { draw_text(to, 392, y + 1, "folder", MOVE_PAINT); }
+        else {
+            queen<black pawn> size = text_of(item.size);
+            draw_text(to, 440 - length_of(size) * LETTER_WIDTH, y + 1, size, INK);
+        }
+        draw_date(to, 464, y + 1, item.changed);
+        i = i + 1;
+    }
+    check (files_ask == NOTHING) {
+        check (files_say[0] != 0) { draw_text(to, 16, ASK_TOP + 6, files_say, RED_PAINT); }
+        else {
+            white rook x = draw_number(to, 16, ASK_TOP + 6, free_blocks / 256, GRAY_INK);
+            draw_text(to, x + 8, ASK_TOP + 6, "MiB free", GRAY_INK);
+        }
+        draw_button(to, 16, FILES_BUTTONS, 64, "Open");
+        draw_button(to, 88, FILES_BUTTONS, 88, "New file");
+        draw_button(to, 184, FILES_BUTTONS, 104, "New folder");
+        draw_button(to, 296, FILES_BUTTONS, 72, "Rename");
+        draw_button(to, 376, FILES_BUTTONS, 64, "Copy");
+        draw_button(to, 448, FILES_BUTTONS, 72, "Remove");
+        checkmate;
+    }
+    check (files_ask == REMOVE) {
+        queen<black pawn> question = "Remove this file?";
+        check (chosen_line >= 0) {
+            check (shown_item(chosen_line).kind == A_FOLDER) { question = "Remove this folder with everything inside?"; }
+        }
+        draw_text(to, 16, ASK_TOP + 6, question, RED_PAINT);
+        draw_plain(to, 24 + length_of(question) * LETTER_WIDTH, ASK_TOP + 6, &chosen_name[0], 28, INK);
+    } else {
+        queen<black pawn> question = "New file";
+        check (files_ask == NEW_FOLDER) { question = "New folder"; }
+        check (files_ask == RENAME) { question = "New name"; }
+        check (files_ask == COPY) { question = "Copy to"; }
+        draw_text(to, 16, ASK_TOP + 6, question, INK);
+        draw_field_text(to, 104, ASK_TOP + 3, 496, &files_field);
+    }
+    draw_button(to, 16, FILES_BUTTONS, 64, "OK");
+    draw_button(to, 88, FILES_BUTTONS, 80, "Cancel");
+}
+
+// ---- Clicks and keys ----
+
+play files_drawn() { draw_files(&windows[FILES].picture); window_changed(FILES); }
+
+play click_files(white rook x, white rook y) {
+    check (!files_on) { checkmate; }
+    check (files_ask != NOTHING) {
+        check (hits(x, y, 16, FILES_BUTTONS, 64)) { answer_files(); }
+        else check (hits(x, y, 88, FILES_BUTTONS, 80)) { files_ask = NOTHING; }
+        checkmate;
+    }
+    check (hits(x, y, 552, 6, 56)) { files_say = ""; go_up(); checkmate; }
+    check (hits(x, y, 16, FILES_BUTTONS, 64)) { files_say = ""; open_chosen(); }
+    check (hits(x, y, 88, FILES_BUTTONS, 88)) { ask_files(NEW_FILE); }
+    check (hits(x, y, 184, FILES_BUTTONS, 104)) { ask_files(NEW_FOLDER); }
+    check (hits(x, y, 296, FILES_BUTTONS, 72)) { ask_files(RENAME); }
+    check (hits(x, y, 376, FILES_BUTTONS, 64)) { ask_files(COPY); }
+    check (hits(x, y, 448, FILES_BUTTONS, 72)) { ask_files(REMOVE); }
+    check (y < LIST_TOP || y >= LIST_TOP + LIST_ROWS * LIST_ROW) { checkmate; }
+    white rook line_number = (y - LIST_TOP) / LIST_ROW;
+    check (x >= 600) {
+        check (line_number < LIST_ROWS / 2) { scroll_files(1 - LIST_ROWS); } else { scroll_files(LIST_ROWS - 1); }
+        checkmate;
+    }
+    files_say = "";
+    line_number = line_number + shown_first;
+    check (line_number >= shown_amount()) { choose_line(-1); checkmate; }
+    // The second click opens it.
+    check (line_number == chosen_line) { open_chosen(); checkmate; }
+    choose_line(line_number);
+}
+
+play key_files(black pawn letter) {
+    check (!files_on) { checkmate; }
+    check (files_ask != NOTHING) {
+        check (letter == '\n') { answer_files(); }
+        else check (letter == ESCAPE) { files_ask = NOTHING; }
+        else check (files_ask != REMOVE) { key_field(&files_field, letter); }
+        checkmate;
+    }
+    files_say = "";
+    check (letter == UP) { choose_line(larger(chosen_line - 1, 0)); }
+    check (letter == DOWN) { choose_line(chosen_line + 1); }
+    check (letter == PAGE_UP) { choose_line(larger(chosen_line - LIST_ROWS + 1, 0)); }
+    check (letter == PAGE_DOWN) { choose_line(chosen_line + LIST_ROWS - 1); }
+    check (letter == HOME) { choose_line(0); }
+    check (letter == END) { choose_line(shown_amount() - 1); }
+    check (letter == '\n') { open_chosen(); }
+    check (letter == BACKSPACE) { go_up(); }
+    check (letter == DELETE) { ask_files(REMOVE); }
+}

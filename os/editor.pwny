@@ -1,0 +1,345 @@
+// A small text editor in a window. It has one text at a time, of up to 256 KiB.
+//
+// Closing the window keeps the text. It is only given up after a question, if it has changes that aren't saved.
+import "apps.pwny";
+import "field.pwny";
+import "files.pwny";
+import "memory.pwny";
+
+book black rook MOST_TEXT = 262144;
+book white rook TEXT_ROWS = 22;
+book white rook TEXT_COLUMNS = 80;
+book white rook TEXT_TOP = 30;
+book white rook EDITOR_BUTTONS = 390;            // how far down they are
+
+king text_open = false;
+king text_changed = false;
+black pawn[256] text_path = [0; 256];
+black rook text_at = 0;                          // where it is in memory
+black rook text_length = 0;
+black rook text_cursor = 0;                      // the letter that the cursor is in front of
+black rook text_first = 0;                       // the first letter in the window. A line starts there
+white rook text_left = 0;                        // so many columns are hidden on the left
+white rook text_wanted = 0;                      // the column that Up and Down would like to stay in
+queen<black pawn> text_says = "";
+king text_dirty = false;                         // has to be drawn again
+
+book white rook WRITING = 0;
+book white rook SAVING_AS = 1;                   // a new path is being typed
+book white rook NOT_SAVED = 2;                   // what about the changes?
+white rook text_mode = WRITING;
+Field text_field = Field { length: 0, text: [0; 256] };
+black pawn[256] text_next = [0; 256];            // what to open after that question. Empty to close
+
+play letter_at(black rook at) -> black pawn { checkmate underpromote get8(text_at + at) to black pawn; }
+
+// ---- Opening, saving, closing ----
+
+play forget_text() {
+    check (text_at != 0) { give_memory(text_at); }
+    text_at = 0;
+    text_open = false;
+    text_changed = false;
+    text_mode = WRITING;
+}
+
+// Reads a file. One that isn't there yet starts empty.
+play load_text(queen<black pawn> path) -> king {
+    Place place = Place { folder: 0, node: 0, kind: 0, size: 0, birth: 0, name: [0; 60] };
+    check (!walk(path, &place, 0)) { checkmate false; }
+    check (place.kind == A_FOLDER) { checkmate fail("this is a folder"); }
+    check (place.size > MOST_TEXT) { checkmate fail("the editor only has room for 256 KiB"); }
+    black rook memory = take_memory(MOST_TEXT);
+    check (memory == 0) { checkmate fail("there isn't enough memory for the text"); }
+    black rook got = 0;
+    check (place.node != 0) { got = read_file(place.node, place.birth, 0, memory, MOST_TEXT); }
+    check (got == NOT_READ) { give_memory(memory); checkmate false; }
+    forget_text();
+    text_at = memory;
+    text_length = got;
+    text_cursor = 0;
+    text_first = 0;
+    text_left = 0;
+    text_wanted = 0;
+    copy(underpromote &text_path[0] to black rook, underpromote path to black rook, length_of_name(path) + 1);
+    text_says = "";
+    check (place.node == 0) { text_says = "a new file"; }
+    text_open = true;
+    text_dirty = true;
+    checkmate true;
+}
+
+// Opens a file in the window. If there are changes in another one, the window asks first.
+play open_editor(queen<black pawn> path) -> king {
+    check (!(text_open && same(path, &text_path[0]))) {
+        check (text_open && text_changed) {
+            copy(underpromote &text_next[0] to black rook, underpromote path to black rook, length_of_name(path) + 1);
+            text_mode = NOT_SAVED;
+        } else check (!load_text(path)) { checkmate false; }
+    }
+    text_dirty = true;
+    open_window(EDITOR);
+    checkmate true;
+}
+
+play save_text(queen<black pawn> path) -> king {
+    Writer writer = Writer { node: 0, place: 0, era: 0, size: 0, waiting: 0, buffer: [0; 4096] };
+    king good = start_writing(&writer);
+    check (good && !add_to_file(&writer, text_at, text_length)) { stop_writing(&writer); good = false; }
+    check (!good || !finish_writing(&writer, path)) { text_says = why; checkmate false; }
+    text_changed = false;
+    text_says = "saved";
+    checkmate true;
+}
+
+// After the question: goes on with what was wanted.
+play leave_text() {
+    text_mode = WRITING;
+    check (text_next[0] == 0) { forget_text(); close_window(EDITOR); bar_changed(); checkmate; }
+    check (!load_text(&text_next[0])) { text_says = why; }
+}
+
+play close_text() {
+    text_next[0] = 0;
+    check (text_changed) { text_mode = NOT_SAVED; checkmate; }
+    leave_text();
+}
+
+// ---- Places in the text ----
+
+play line_start(black rook from) -> black rook {
+    black rook at = from;
+    perpetual (at > 0 && letter_at(at - 1) != '\n') { at = at - 1; }
+    checkmate at;
+}
+
+play line_end(black rook from) -> black rook {
+    black rook at = from;
+    perpetual (at < text_length && letter_at(at) != '\n') { at = at + 1; }
+    checkmate at;
+}
+
+// The column after a letter in this column. A tab leads to the next multiple of 4.
+play next_column(white rook column_now, black pawn letter) -> white rook {
+    check (letter == '\t') { checkmate column_now / 4 * 4 + 4; }
+    checkmate column_now + 1;
+}
+
+play column_of(black rook place) -> white rook {
+    black rook at = line_start(place);
+    white rook across = 0;
+    perpetual (at < place) { across = next_column(across, letter_at(at)); at = at + 1; }
+    checkmate across;
+}
+
+// The letter in this column of a line, or the line's end.
+play place_in_line(black rook start, white rook wanted) -> black rook {
+    black rook at = start;
+    white rook across = 0;
+    perpetual (at < text_length && letter_at(at) != '\n') {
+        across = next_column(across, letter_at(at));
+        check (across > wanted) { checkmate at; }
+        at = at + 1;
+    }
+    checkmate at;
+}
+
+// The start of a line further down, or up if `lines` is below 0.
+play lines_away(black rook start, white rook lines) -> black rook {
+    black rook at = start;
+    white rook left = lines;
+    perpetual (left > 0) {
+        black rook end = line_end(at);
+        check (end == text_length) { checkmate at; }
+        at = end + 1;
+        left = left - 1;
+    }
+    perpetual (left < 0 && at > 0) { at = line_start(at - 1); left = left + 1; }
+    checkmate at;
+}
+
+play show_cursor_place() {
+    black rook start = line_start(text_cursor);
+    check (start < text_first) { text_first = start; }
+    // Is it below the window? Then its line becomes the last one.
+    black rook highest = lines_away(start, 1 - TEXT_ROWS);
+    check (text_first < highest) { text_first = highest; }
+    white rook across = column_of(text_cursor);
+    check (across < text_left) { text_left = larger(across - 8, 0); }
+    check (across >= text_left + TEXT_COLUMNS) { text_left = across - TEXT_COLUMNS + 9; }
+}
+
+// ---- Changing it ----
+
+// Moves bytes up in memory. It begins with the last one, because both places overlap.
+play move_up(black rook from, black rook bytes, black rook by) {
+    asm("std" "rep movsb" "cld", rdi: from + bytes + by - 1, rsi: from + bytes - 1, rcx: bytes);
+}
+
+play insert(black pawn letter) {
+    check (text_length == MOST_TEXT) { text_says = "there is no room for more"; checkmate; }
+    move_up(text_at + text_cursor, text_length - text_cursor, 1);
+    set8(text_at + text_cursor, promote letter to black rook);
+    text_length = text_length + 1;
+    text_cursor = text_cursor + 1;
+    text_changed = true;
+}
+
+// Removes the letter after the cursor.
+play remove_letter() {
+    check (text_cursor == text_length) { checkmate; }
+    copy(text_at + text_cursor, text_at + text_cursor + 1, text_length - text_cursor - 1);
+    text_length = text_length - 1;
+    text_changed = true;
+}
+
+play key_editor(black pawn letter) {
+    text_dirty = true;
+    windows[EDITOR].next = 0;
+    check (text_mode == NOT_SAVED) {
+        check (letter == ESCAPE) { text_mode = WRITING; }
+        checkmate;
+    }
+    check (text_mode == SAVING_AS) {
+        check (letter == ESCAPE) { text_mode = WRITING; checkmate; }
+        check (letter == '\n') { save_as(); checkmate; }
+        key_field(&text_field, letter);
+        checkmate;
+    }
+    text_says = "";
+    check (letter == CTRL_S) { save_text(&text_path[0]); checkmate; }
+    black rook start = line_start(text_cursor);
+    white rook lines = 0;
+    check (letter == UP) { lines = -1; }
+    check (letter == DOWN) { lines = 1; }
+    check (letter == PAGE_UP) { lines = 1 - TEXT_ROWS; }
+    check (letter == PAGE_DOWN) { lines = TEXT_ROWS - 1; }
+    check (lines != 0) {
+        text_cursor = place_in_line(lines_away(start, lines), text_wanted);
+        show_cursor_place();
+        checkmate;
+    }
+    check (letter == LEFT && text_cursor > 0) { text_cursor = text_cursor - 1; }
+    check (letter == RIGHT && text_cursor < text_length) { text_cursor = text_cursor + 1; }
+    check (letter == HOME) { text_cursor = start; }
+    check (letter == END) { text_cursor = line_end(text_cursor); }
+    check (letter == DELETE) { remove_letter(); }
+    check (letter == BACKSPACE && text_cursor > 0) { text_cursor = text_cursor - 1; remove_letter(); }
+    check (letter == '\t') {
+        insert(' ');
+        perpetual (column_of(text_cursor) % 4 != 0 && text_length < MOST_TEXT) { insert(' '); }
+    }
+    check (letter == '\n' || letter >= ' ' && letter < 127) { insert(letter); }
+    text_wanted = column_of(text_cursor);
+    show_cursor_place();
+}
+
+// The path in the field starts at the folder of the file before.
+play save_as() {
+    black pawn[256] folder = text_path;
+    black pawn[256] path = [0; 256];
+    drop_name(&folder[0]);
+    text_mode = WRITING;
+    check (!path_from(&folder[0], &text_field.text[0], &path[0]) || path[1] == 0) { text_says = "this can't be a name"; checkmate; }
+    check (save_text(&path[0])) { text_path = path; }
+}
+
+// ---- The window ----
+
+play draw_editor(queen<Picture> to) {
+    text_dirty = false;
+    fill_box(to, 0, 0, to.width, to.height, PAPER);
+    white rook shown = smaller(length_of(&text_path[0]), 50);
+    draw_plain(to, 12, 8, &text_path[0], shown, GOLD_PAINT);
+    white rook x = 20 + shown * LETTER_WIDTH;
+    check (text_says[0] != 0) { draw_text(to, x, 8, text_says, GRAY_INK); }
+    else check (text_changed) { draw_text(to, x, 8, "changed", GRAY_INK); }
+    fill_box(to, 0, TEXT_TOP - 2, to.width - SCROLL_WIDTH, TEXT_ROWS * LETTER_HEIGHT + 6, WHITE_PAINT);
+    draw_scroll(to, to.width - SCROLL_WIDTH, TEXT_TOP - 2, TEXT_ROWS * LETTER_HEIGHT + 6, underpromote text_first to white rook,
+        underpromote line_end(lines_away(text_first, TEXT_ROWS - 1)) - text_first to white rook, underpromote text_length to white rook);
+    black rook at = text_first;
+    white rook line_number = 0;
+    perpetual (line_number < TEXT_ROWS && text_open) {
+        white rook y = TEXT_TOP + line_number * LETTER_HEIGHT;
+        white rook across = 0;
+        perpetual (true) {
+            king visible = across >= text_left && across < text_left + TEXT_COLUMNS;
+            check (at == text_cursor && visible) {
+                fill_box(to, EDGE + (across - text_left) * LETTER_WIDTH, y, 2, LETTER_HEIGHT, 0xc08a00);
+            }
+            check (at == text_length) { draw; }
+            black pawn letter = letter_at(at);
+            check (letter == '\n') { draw; }
+            check (visible && letter != '\t') {
+                draw_plain(to, EDGE + (across - text_left) * LETTER_WIDTH, y, &letter, 1, INK);
+            }
+            across = next_column(across, letter);
+            at = at + 1;
+        }
+        check (at == text_length) { draw; }
+        at = at + 1;
+        line_number = line_number + 1;
+    }
+    check (text_mode == SAVING_AS) {
+        draw_text(to, 12, EDITOR_BUTTONS + 6, "Save as", INK);
+        draw_field_text(to, 80, EDITOR_BUTTONS + 3, 380, &text_field);
+        draw_button(to, 472, EDITOR_BUTTONS, 64, "Save");
+        draw_button(to, 544, EDITOR_BUTTONS, 80, "Cancel");
+        checkmate;
+    }
+    check (text_mode == NOT_SAVED) {
+        draw_text(to, 12, EDITOR_BUTTONS + 6, "This text has changes. Save them?", RED_PAINT);
+        draw_button(to, 304, EDITOR_BUTTONS, 64, "Save");
+        draw_button(to, 376, EDITOR_BUTTONS, 80, "Forget");
+        draw_button(to, 464, EDITOR_BUTTONS, 80, "Cancel");
+        checkmate;
+    }
+    draw_button(to, 12, EDITOR_BUTTONS, 64, "Save");
+    draw_button(to, 84, EDITOR_BUTTONS, 80, "Save as");
+    draw_button(to, 172, EDITOR_BUTTONS, 64, "Close");
+    white rook line = 1;
+    at = 0;
+    perpetual (at < text_cursor) { check (letter_at(at) == '\n') { line = line + 1; } at = at + 1; }
+    draw_text(to, 440, EDITOR_BUTTONS + 6, "line", GRAY_INK);
+    x = draw_number(to, 480, EDITOR_BUTTONS + 6, underpromote line to black rook, GRAY_INK);
+    draw_text(to, x + 8, EDITOR_BUTTONS + 6, "column", GRAY_INK);
+    draw_number(to, x + 64, EDITOR_BUTTONS + 6, underpromote column_of(text_cursor) + 1 to black rook, GRAY_INK);
+}
+
+play click_editor(white rook x, white rook y) {
+    text_dirty = true;
+    windows[EDITOR].next = 0;
+    check (text_mode == SAVING_AS) {
+        check (hits(x, y, 472, EDITOR_BUTTONS, 64)) { save_as(); }
+        check (hits(x, y, 544, EDITOR_BUTTONS, 80)) { text_mode = WRITING; }
+        checkmate;
+    }
+    check (text_mode == NOT_SAVED) {
+        // If saving doesn't work, nothing is lost.
+        check (hits(x, y, 304, EDITOR_BUTTONS, 64)) {
+            text_mode = WRITING;
+            check (save_text(&text_path[0])) { leave_text(); }
+        }
+        check (hits(x, y, 376, EDITOR_BUTTONS, 80)) { leave_text(); }
+        check (hits(x, y, 464, EDITOR_BUTTONS, 80)) { text_mode = WRITING; }
+        checkmate;
+    }
+    check (hits(x, y, 12, EDITOR_BUTTONS, 64)) { save_text(&text_path[0]); checkmate; }
+    check (hits(x, y, 84, EDITOR_BUTTONS, 80)) { set_field(&text_field, last_name(&text_path[0])); text_mode = SAVING_AS; checkmate; }
+    check (hits(x, y, 172, EDITOR_BUTTONS, 64)) { close_text(); checkmate; }
+    check (y < TEXT_TOP || y >= TEXT_TOP + TEXT_ROWS * LETTER_HEIGHT) { checkmate; }
+    white rook line_number = (y - TEXT_TOP) / LETTER_HEIGHT;
+    check (x >= windows[EDITOR].picture.width - SCROLL_WIDTH) {
+        check (line_number < TEXT_ROWS / 2) { scroll_editor(1 - TEXT_ROWS); } else { scroll_editor(TEXT_ROWS - 1); }
+        checkmate;
+    }
+    text_cursor = place_in_line(lines_away(text_first, line_number), text_left + larger(x - EDGE + 3, 0) / LETTER_WIDTH);
+    text_wanted = column_of(text_cursor);
+}
+
+// The cursor stays where it is, even if that isn't visible then.
+play scroll_editor(white rook lines) {
+    text_first = lines_away(text_first, lines);
+    text_dirty = true;
+    windows[EDITOR].next = 0;
+}

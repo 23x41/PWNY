@@ -171,6 +171,7 @@ PwnSlopSy says `Files: 63 of 64 MiB free` while it starts. Without such a disk, 
 | `ls`, `ls docs` | shows what is in a folder |
 | `cd docs`, `cd ..` | goes to another folder, or to the one around it |
 | `cat note.txt` | shows a file, at most its first 64 KiB |
+| `edit note.txt` | opens a file in the editor, or a new one |
 | `write note.txt some words` | makes a file with one line |
 | `mkdir docs` | makes a folder |
 | `cp note.txt docs`, `cp -r docs copy` | copies a file, or a folder with everything in it |
@@ -243,11 +244,22 @@ The computer is a task, a queen on the board of tasks, so the desktop goes on wh
 | Memory | which parts are free |
 | Network | the addresses, and how many frames come and go |
 | Guests | the virtual PCs, with buttons to start, show and capture them |
+| Files | what is in a folder, with buttons to make, rename, copy and remove |
+| Editor | a text, once you have opened one |
 | Help | the most important things about the desktop |
 
-A button in Tasks or Network types a command in the terminal, so you can see what it does.
+A button in Tasks, Files or Network types a command in the terminal, so you can see what it does.
 
 Drag a window by its title, close it with the x, and click on another one to bring it to the front. `Text` at the bottom right leads to the text screen, and the command `desktop` back.
+
+{ix:editor}In Files, click on a name to choose it and once more to open it. A file opens in the editor, which has room for 256 KiB. Ctrl+S saves. Closing the window doesn't lose anything: the text is still there when you open it again.
+
+The editor keeps its text in one piece of memory, letter after letter. A new letter in the middle needs a gap, so everything behind it moves up by one, beginning at the end:
+
+```pwny file=os/editor.pwny take=move_up
+```
+
+`std` makes `rep movsb` go backwards. Forwards, it would write over letters that it hasn't moved yet.
 
 {ix:terminal}The terminal is the same shell as before, and what you type goes to the window in front. A command such as `ping` doesn't hold up the desktop: while it waits, you can use the other windows.
 

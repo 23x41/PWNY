@@ -1,6 +1,7 @@
 // The commands for files, and the folder that the shell is in.
 import "drives.pwny";
 import "guests.pwny";
+import "editor.pwny";
 
 book white rook LONGEST_PATH = 255;
 black pawn[256] current_folder = [0; 256];         // `shell` begins in `/`
@@ -33,12 +34,14 @@ play last_name(queen<black pawn> path) -> queen<black pawn> {
     checkmate &path[at];
 }
 
+play full_path(queen<black pawn> text, queen<black pawn> to) -> king { checkmate path_from(&current_folder[0], text, to); }
+
 // Turns what somebody typed into a path from `/`, without `.` and `..`. `to` has 256 bytes.
-play full_path(queen<black pawn> text, queen<black pawn> to) -> king {
+play path_from(queen<black pawn> folder, queen<black pawn> text, queen<black pawn> to) -> king {
     to[0] = '/';
     to[1] = 0;
     check (text[0] != '/') {
-        copy(underpromote to to black rook, underpromote &current_folder[0] to black rook, 256);
+        copy(underpromote to to black rook, underpromote folder to black rook, length_of_name(folder) + 1);
     }
     white rook at = 0;
     perpetual (true) {
@@ -167,7 +170,10 @@ play is_command(queen<black pawn> text, queen<black pawn> name) -> king {
 
 // ---- The commands ----
 
+queen<black pawn> shell_problem = "";            // for the Files window, whose buttons type commands
+
 play say_why(queen<black pawn> about) {
+    shell_problem = why;
     print(about);
     print(": ");
     print(why);
@@ -469,6 +475,7 @@ play help_files() {
     print("ls        what is in a folder: ls, or ls FOLDER\n");
     print("cd        go to another folder: cd FOLDER, or cd .. for the one around it\n");
     print("cat       show a file\n");
+    print("edit      open a file in the editor of the desktop, or a new one\n");
     print("write     make a file with one line: write FILE TEXT\n");
     print("mkdir     make a folder\n");
     print("cp        copy: cp FROM TO, and with everything inside: cp -r FOLDER TO\n");
@@ -491,8 +498,9 @@ play do_file_command(queen<black pawn> text) -> king {
     king mkdir = is_command(text, "mkdir");
     king write = is_command(text, "write");
     king format = is_command(text, "format");
+    king edit = is_command(text, "edit");
     check (is_command(text, "df")) { show_free(); checkmate true; }
-    check (!(ls || cat || cd || cp || mv || rm || mkdir || write || format)) { checkmate false; }
+    check (!(ls || cat || cd || cp || mv || rm || mkdir || write || format || edit)) { checkmate false; }
     check (!split_words(text)) { checkmate true; }
     check (format) {
         king erase = word_count == 3 && same(word(2), "erase");
@@ -509,6 +517,7 @@ play do_file_command(queen<black pawn> text) -> king {
     check (ls && paths > 1) { how_to("ls, or ls FOLDER"); checkmate true; }
     check (cd && paths > 1) { how_to("cd FOLDER"); checkmate true; }
     check (cat && paths != 1) { how_to("cat FILE"); checkmate true; }
+    check (edit && paths != 1) { how_to("edit FILE"); checkmate true; }
     check (mkdir && paths != 1) { how_to("mkdir FOLDER"); checkmate true; }
     check (rm && paths < 1) { how_to("rm FILE, or rm -r FOLDER"); checkmate true; }
     check (cp && paths != 2) { how_to("cp FROM TO, or cp -r FOLDER TO"); checkmate true; }
@@ -527,6 +536,8 @@ play do_file_command(queen<black pawn> text) -> king {
     check ((cp || mv) && !full_path(word(first_path + 1), &to[0])) { say_why(word(first_path + 1)); checkmate true; }
     check (ls) { show_folder(&from[0]); }
     check (cat) { show_file(&from[0]); }
+    check (edit && !desktop_on) { print("the editor needs the desktop\n"); checkmate true; }
+    check (edit && !open_editor(&from[0])) { say_why(&from[0]); }
     check (cd) { enter_folder(&from[0]); }
     check (mkdir && !make_folder(&from[0])) { say_why(&from[0]); }
     check (write) { write_command(&from[0]); }

@@ -11,6 +11,12 @@ book black pawn UP = 128;
 book black pawn DOWN = 129;
 book black pawn RIGHT = 131;
 book black pawn LEFT = 130;
+book black pawn HOME = 132;
+book black pawn END = 133;
+book black pawn PAGE_UP = 134;
+book black pawn PAGE_DOWN = 135;
+book black pawn DELETE = 136;
+book black pawn CTRL_S = 19;
 
 book white rook LINE = 256;
 black pawn[3][256] waiting = [[0; 256]; 3];
@@ -157,6 +163,12 @@ play letter_of(black pawn code) -> black pawn {
         check (key == 75) { checkmate LEFT; }
         check (key == 77) { checkmate RIGHT; }
         check (key == 28) { checkmate '\n'; }
+        check (key == 71) { checkmate HOME; }
+        check (key == 79) { checkmate END; }
+        check (key == 73) { checkmate PAGE_UP; }
+        check (key == 81) { checkmate PAGE_DOWN; }
+        check (key == 83) { checkmate DELETE; }
+        check (key == 53) { checkmate '/'; }
         checkmate 0;
     }
     check (key == 1) { checkmate ESCAPE; }

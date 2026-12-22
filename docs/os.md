@@ -34,6 +34,9 @@ You can type in the window or in the terminal. Everything it prints appears in b
 | `paint.pwny` | drawing: rectangles, letters, and pictures into other pictures |
 | `desktop.pwny` | the desktop: windows, taskbar, pointer |
 | `apps.pwny` | what is inside each window |
+| `files_window.pwny` | the Files window |
+| `editor.pwny` | the text editor |
+| `field.pwny` | a field to type in, a scroll bar, and text with strange letters |
 | `guest_window.pwny` | virtual PCs in windows, and the list of them |
 | `chess.pwny` | the chess game, and drawing pieces and boards |
 | `opponent.pwny`, `question.pwny` | the computer that plays against you, and what it and the game tell each other |
@@ -209,6 +212,12 @@ command `desktop` starts it too.
   window that compares `own_screen` with what it shows 50 times a second, and draws the letters that changed.
 - A button that starts something calls `order_command`, which types a command for the shell. So everything runs in
   one place, after the command that is running now, and clicking teaches the commands.
+- The Files window's buttons type commands like the others. `say_why` keeps the last problem in `shell_problem`, so the window can show why a command
+  didn't work. `files_state` is another number after every change on the disk, and then the window lists its folder again.
+- The editor has its text in one piece of memory, and moves everything behind the cursor for each letter. That is fast enough for 256 KiB. It keeps bytes that
+  aren't letters, and shows them as `?`. Its text stays when the window closes. `text_mode` is what the line at the bottom is for right now: buttons, a new
+  name, or the question about changes.
+- The mouse wheel is the fourth byte of a move, and `wheel_app` gets it for the window in front.
 - Keys are for the window in front. If that is the terminal, `next_letter` takes them as on the text screen.
   Otherwise `run_desktop` does and calls `key_app`. The serial port is always the shell's.
 

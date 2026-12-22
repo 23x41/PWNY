@@ -334,3 +334,229 @@ fn shows_the_network() {
     pc.click_text(&letters, "Ping gateway");
     pc.wait("ping gateway\n10.0.2.2 answers after");
 }
+
+fn files_tool(arguments: &[&str]) -> String {
+    let tool = concat!(env!("CARGO_MANIFEST_DIR"), "/os/files.py");
+    let out = std::process::Command::new("python3").arg(tool).args(arguments).output().unwrap();
+    assert!(out.status.success(), "{arguments:?}: {}", String::from_utf8_lossy(&out.stderr));
+    String::from_utf8(out.stdout).unwrap()
+}
+
+/// A desktop with a disk for files, and what is on it at the start.
+struct Files {
+    pc: Pc,
+    letters: Letters,
+    disk: String,
+}
+
+impl Files {
+    fn start(test: &str) -> Files {
+        let image = build(test, OS);
+        let dir = image.parent().unwrap();
+        let from = dir.join("from");
+        std::fs::create_dir_all(from.join("docs")).unwrap();
+        std::fs::create_dir_all(from.join("many")).unwrap();
+        std::fs::write(from.join("docs/note.txt"), "first line\nsecond line\n").unwrap();
+        std::fs::write(from.join("it's \"odd\""), "odd").unwrap();
+        for i in 0..40 {
+            std::fs::write(from.join(format!("many/item{i}")), "x\n".repeat(i)).unwrap();
+        }
+        let disk = dir.join("files.img").to_str().unwrap().to_string();
+        files_tool(&["make", &disk, "16", from.to_str().unwrap()]);
+        let drive = format!("format=raw,index=2,file={disk}");
+        let mut pc = Pc::start(&image, &[IMITATED, &["-drive", &drive]].concat());
+        pc.wait("Files: 15 of 16 MiB free");
+        pc.wait("pwny> ");
+        pc.send("text\r");
+        pc.wait("pwny> ");
+        let letters = pc.learn_letters();
+        pc.send("desktop\r");
+        pc.wait("pwny> ");
+        pc.wait_picture(|(width, height, _)| (*width, *height) == (1024, 768));
+        Files { pc, letters, disk }
+    }
+
+    /// The Files window opens at this place.
+    fn click_files(&mut self, x: usize, y: usize) {
+        self.pc.click(81 + x, 96 + y);
+    }
+
+    fn line(&mut self, line: usize) {
+        self.click_files(150, 40 + 18 * line + 9);
+    }
+
+    fn click_editor(&mut self, x: usize, y: usize) {
+        self.pc.click(241 + x, 186 + y);
+    }
+
+    /// QEMU keeps only a few turns for a PC that hasn't read them yet.
+    fn wheel(&mut self, turn: i32) {
+        self.pc.order(&format!("mouse_move 0 0 {turn}"));
+        std::thread::sleep(std::time::Duration::from_millis(60));
+    }
+
+    fn says(&mut self, text: &str) {
+        self.pc.wait_text(&self.letters, text);
+    }
+}
+
+const FILES_BUTTON: usize = 380 + 20;
+
+#[test]
+fn has_a_window_for_files() {
+    let mut f = Files::start("desktop_files");
+    let (x, y) = button(&mut f.pc, &f.letters, "Files");
+    f.pc.click(x, y);
+    f.says("folder");
+    f.says("15 MiB free");
+    // Buttons that need a name say so.
+    f.click_files(320, FILES_BUTTON);
+    f.says("Click on a name first.");
+    f.click_files(200, FILES_BUTTON);
+    f.says("New folder");
+    f.pc.type_line("things");
+    f.pc.wait("mkdir \"/things\"\npwny> ");
+    f.says("things");
+    f.click_files(200, FILES_BUTTON);
+    f.pc.type_line("docs");
+    f.says("this folder is already there");
+    // The first click chooses, the second one opens.
+    f.line(0);
+    f.line(0);
+    f.says("note.txt");
+    f.line(0);
+    f.click_files(320, FILES_BUTTON);
+    f.says("New name");
+    f.pc.press(&"backspace ".repeat(8));
+    f.pc.type_line("memo.txt");
+    f.pc.wait("mv \"/docs/note.txt\" \"/docs/memo.txt\"\npwny> ");
+    f.says("memo.txt");
+    // It is still the chosen one.
+    f.click_files(400, FILES_BUTTON);
+    f.says("Copy to");
+    f.pc.press(&"backspace ".repeat(8));
+    f.pc.type_line("../things");
+    f.pc.wait("cp \"/docs/memo.txt\" \"/things\"\npwny> ");
+    f.click_files(480, FILES_BUTTON);
+    f.says("Remove this file?");
+    f.click_files(120, FILES_BUTTON);
+    f.pc.wait_no_text(&f.letters, "Remove this file?");
+    f.pc.press("delete");
+    f.says("Remove this file?");
+    f.pc.press("ret");
+    f.pc.wait("rm \"/docs/memo.txt\"\npwny> ");
+    f.says("Nothing is in here.");
+    // Up, and then a name with both kinds of quotes.
+    f.click_files(580, 20);
+    f.says("many");
+    f.line(3);
+    f.click_files(480, FILES_BUTTON);
+    f.says("Remove this file?");
+    f.click_files(40, FILES_BUTTON);
+    f.pc.wait("rm \"/it's \"'\"odd\"'\npwny> ");
+    f.pc.wait_no_text(&f.letters, "odd");
+}
+
+#[test]
+fn scrolls_through_files() {
+    let mut f = Files::start("desktop_scroll");
+    let (x, y) = button(&mut f.pc, &f.letters, "Files");
+    f.pc.click(x, y);
+    f.says("folder");
+    f.pc.press("home down ret");
+    f.says("item0");
+    f.pc.wait_no_text(&f.letters, "item9");
+    for _ in 0..12 {
+        f.wheel(-1);
+    }
+    f.says("item9");
+    for _ in 0..12 {
+        f.wheel(1);
+    }
+    f.pc.wait_no_text(&f.letters, "item9");
+    f.pc.press("end");
+    f.says("item9");
+    // The folder changes while the window shows it.
+    f.pc.send("rm /many/item9\r");
+    f.pc.wait_no_text(&f.letters, "item9");
+    // A command for the folder that is shown: the window goes to the one around it.
+    f.pc.send("rm -r /many\r");
+    f.says("docs");
+    f.pc.press("home ret");
+    f.says("note.txt");
+    f.pc.press("backspace");
+    f.pc.wait_no_text(&f.letters, "note.txt");
+}
+
+#[test]
+fn edits_text() {
+    let mut f = Files::start("desktop_editor");
+    f.pc.send("edit docs/note.txt\r");
+    f.says("second line");
+    f.says("line 1 column 1");
+    f.pc.press("down end");
+    f.says("line 2 column 12");
+    f.pc.type_line(" is longer");
+    f.says("second line is longer");
+    f.says("changed");
+    f.pc.press("tab x left left delete delete backspace");
+    f.says("line 3 column 3");
+    f.pc.press("ctrl-s");
+    f.says("saved");
+    f.pc.send("cat docs/note.txt\r");
+    f.pc.wait("first line\nsecond line is longer\n  \npwny> ");
+    // Another file, but this one has changes.
+    f.pc.press("pgup home");
+    f.pc.press("a b c");
+    f.says("abcfirst line");
+    f.pc.send("edit /new.txt\r");
+    f.says("This text has changes. Save them?");
+    f.pc.press("d");
+    f.click_editor(500, 390 + 20);
+    f.says("line 1 column 4");
+    f.pc.send("edit /new.txt\r");
+    f.says("This text has changes. Save them?");
+    f.click_editor(410, 390 + 20);
+    f.says("a new file");
+    f.pc.type_line("hello");
+    // Closed and opened again, the text is still there.
+    f.pc.click(241 + 662 - 10, 186 - 13);
+    f.pc.wait_no_text(&f.letters, "hello");
+    let (x, y) = button(&mut f.pc, &f.letters, "Editor");
+    f.pc.click(x, y);
+    f.says("hello");
+    f.click_editor(120, 390 + 20);
+    f.says("Save as");
+    f.pc.press(&"backspace ".repeat(7));
+    f.pc.type_line("docs/greeting");
+    f.says("/docs/greeting");
+    f.says("saved");
+    f.pc.type_line("");
+    f.click_editor(200, 390 + 20);
+    f.says("This text has changes. Save them?");
+    f.click_editor(330, 390 + 20);
+    f.pc.wait_no_text(&f.letters, "/docs/greeting");
+    f.pc.send("cat docs/greeting\r");
+    f.pc.wait("hello\n\npwny> ");
+    f.pc.send("ls /new.txt\r");
+    f.pc.wait("/new.txt: there is nothing with this name\npwny> ");
+    f.pc.send("cat docs/note.txt\r");
+    f.pc.wait("cat docs/note.txt\nfirst line\n");
+    // Longer than the window, in both directions.
+    f.pc.send(&format!("write wide {}end\r", "0123456789".repeat(12)));
+    f.pc.send("edit /many/item39\redit wide\r");
+    f.says("/wide");
+    f.pc.press("end");
+    f.says("789end");
+    f.says("line 1 column 124");
+    f.pc.send("edit /many/item39\r");
+    f.says("/many/item39");
+    f.pc.press("ctrl-end pgdn pgdn");
+    f.says("line 40 column 1");
+    f.pc.press("z");
+    f.says("z");
+    f.click_editor(40, 390 + 20);
+    f.says("saved");
+    f.pc.wait("pwny> ");
+    assert!(files_tool(&["check", &f.disk]).starts_with("no mistakes"));
+}

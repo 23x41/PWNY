@@ -96,6 +96,7 @@ unchanged and online: CATG64 and InvisOS at the same time, with their desktops, 
   - [x] The date, and random numbers that are good enough for keys
   - [x] Files and folders on a disk of their own, which a crash can't damage
   - [x] Commands for files: `ls`, `cd`, `cat`, `write`, `mkdir`, `cp`, `mv`, `rm`, `df` and `format`
+  - [x] A window for files, and a small text editor
 
 ## Quick start
 
@@ -191,7 +192,7 @@ It starts with a desktop. Type `help` in its terminal, or in the one where you s
 `board` shows it as a piece on its square, and `net` shows its place in the network. [docs/os.md](docs/os.md) explains how it works.
 
 The buttons at the bottom of the desktop open windows: the terminal, the tasks as pieces on a board, a chess game,
-the memory, the network and a page of help. Click into QEMU's window to use the mouse there, and
+the memory, the network, the files and a page of help. Click into QEMU's window to use the mouse there, and
 press Ctrl+Alt+G to get it back. `text` leads to a plain text screen and `desktop` back. With a graphics card
 that PwnSlopSy doesn't know, or with less than about 32 MiB, it starts with text.
 
@@ -221,6 +222,7 @@ It says `Files: 63 of 64 MiB free` while it starts. These commands use the files
 | `ls`, `ls docs` | shows what is in a folder |
 | `cd docs`, `cd ..` | goes to another folder, which the prompt then shows |
 | `cat note.txt` | shows a file |
+| `edit note.txt` | opens a file in the editor, or a new one |
 | `write note.txt some words` | makes a file with one line |
 | `mkdir docs` | makes a folder |
 | `cp note.txt docs`, `cp -r docs copy` | copies a file, or a folder with everything in it |
@@ -231,6 +233,10 @@ It says `Files: 63 of 64 MiB free` while it starts. These commands use the files
 
 A name with spaces needs quotes. `cp`, `mv` and `write` replace a file that has the name already. `format` refuses a disk with something on it, unless
 you add `erase`, and never touches the disks of PwnSlopSy itself and of the virtual PCs.
+
+On the desktop, `Files` shows the same in a window. Click on a name to choose it, and again to open it. The buttons below make, rename, copy and remove, and
+type the commands for that in the terminal. The mouse wheel and the arrow keys work, too. A file opens in the editor, which has room for texts of up to 256 KiB.
+Ctrl+S saves. If you close the editor's window, the text is still there when you open it again, and changes are only given up after a question.
 
 With the PC off, `python3 os/files.py list files.img` shows what is on the disk, `get files.img / FOLDER` copies everything from it,
 and `check` looks for mistakes.

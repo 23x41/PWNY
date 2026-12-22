@@ -74,16 +74,16 @@ piece Window {
     black rook next;                             // the tick when its program wants to look at it again
     Picture picture;                             // what is inside
 }
-Window[9] windows = [Window {
+Window[11] windows = [Window {
     open: false, x: 0, y: 0, next: 0,
     picture: Picture {
         dots: underpromote 0 to queen<black bishop>, width: 0, height: 0,
         clip: Area { left: 0, top: 0, right: 0, bottom: 0 },
     },
-}; 9];
+}; 11];
 
 // The open ones by number, from back to front.
-white rook[9] order = [0; 9];
+white rook[11] order = [0; 11];
 white rook open_count = 0;
 
 play in_front(white rook number) -> king { checkmate open_count > 0 && order[open_count - 1] == number; }
@@ -330,6 +330,10 @@ play follow_mouse(black bishop moved) {
     check (down && !button_down) { press(); }
     check (!down) { dragged = -1; }
     button_down = down;
+    // The wheel, for the window in front: below 0 is up.
+    white rook wheel = promote moved >> 24 to white rook;
+    check (wheel > 127) { wheel = wheel - 256; }
+    check (wheel != 0 && open_count > 0) { wheel_app(order[open_count - 1], wheel * 3); }
 }
 
 // ---- Putting it together ----

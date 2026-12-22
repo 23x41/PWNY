@@ -578,3 +578,16 @@ A file system on a second disk, up to 4 GiB. `os/files.py` makes and reads such 
 - A line can have 590 letters now, for two long paths. So Backspace leads back to the row above, and the line for buttons is longer and checks whether a
   whole command fits. It only checked for 64 letters before.
 - A test turns the PC off in the middle of copying, five times with the same disk, and then `files.py` looks for mistakes.
+
+## Online, step 8: a window for files, and an editor
+
+Files shows a folder, and the editor changes texts of up to 256 KiB.
+
+- The buttons in Files type commands, as in the other windows. The shell already knew how to copy folders and what can go wrong, and everybody sees
+  the command. What goes wrong appears in the window as well, since the terminal may be behind it.
+- The text is one piece of memory. Editors often use lists of lines or a gap that moves with the cursor, but moving 256 KiB takes far less than a
+  thousandth of a second on a PC of today.
+- The editor doesn't ask when its window closes, because nothing is lost by that. It asks before another text takes the place of one with changes.
+- The first version of Files opened a file that didn't exist, if a copy went to another folder and the next click came quickly. The test found it. The name that
+  a command is going to make is remembered separately now, until it is really there.
+- The mouse wheel had been read since the desktop's first day, but nobody used it.

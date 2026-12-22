@@ -4,6 +4,8 @@ import "desktop.pwny";
 import "shell.pwny";
 import "chess.pwny";
 import "guest_window.pwny";
+import "files_window.pwny";
+import "editor.pwny";
 
 book white rook TERMINAL = 0;
 book white rook TASKS = 1;
@@ -12,9 +14,11 @@ book white rook MEMORY = 3;
 book white rook NETWORK = 4;
 book white rook GUESTS = 5;
 book white rook HELP = 6;
-book white rook GUEST_1 = 7;                     // the screens of the virtual PCs
-book white rook GUEST_2 = 8;
-book white rook APPS = 9;
+book white rook FILES = 7;
+book white rook EDITOR = 8;
+book white rook GUEST_1 = 9;                     // the screens of the virtual PCs
+book white rook GUEST_2 = 10;
+book white rook APPS = 11;
 
 play app_name(white rook number) -> queen<black pawn> {
     check (is_guest(number)) { checkmate &guest_in(number).name[0]; }
@@ -24,17 +28,23 @@ play app_name(white rook number) -> queen<black pawn> {
     check (number == CHESS) { checkmate "Chess"; }
     check (number == MEMORY) { checkmate "Memory"; }
     check (number == NETWORK) { checkmate "Network"; }
+    check (number == FILES) { checkmate "Files"; }
+    check (number == EDITOR) { checkmate "Editor"; }
     checkmate "Help";
 }
 
 // Can it be opened now?
-play has_app(white rook number) -> king { checkmate !is_guest(number) || guest_in(number).state != OFF; }
+play has_app(white rook number) -> king {
+    check (number == EDITOR) { checkmate text_open; }
+    checkmate !is_guest(number) || guest_in(number).state != OFF;
+}
 
 // The largest size it can have.
 play app_width(white rook number) -> white rook {
     check (is_guest(number)) { checkmate GUEST_WIDTH; }
     check (number == TERMINAL) { checkmate 652; }          // 80 letters, and 6 dots on each side
-    check (number == TASKS || number == CHESS) { checkmate 624; }
+    check (number == TASKS || number == CHESS || number == FILES) { checkmate 624; }
+    check (number == EDITOR) { checkmate 662; }          // 80 letters, too, and a scroll bar
     check (number == MEMORY || number == NETWORK || number == GUESTS) { checkmate 416; }
     checkmate 440;
 }
@@ -42,7 +52,8 @@ play app_width(white rook number) -> white rook {
 play app_height(white rook number) -> white rook {
     check (is_guest(number)) { checkmate GUEST_HEIGHT; }
     check (number == TERMINAL) { checkmate 412; }          // 25 lines
-    check (number == TASKS || number == CHESS) { checkmate 418; }
+    check (number == TASKS || number == CHESS || number == FILES) { checkmate 418; }
+    check (number == EDITOR) { checkmate 426; }
     check (number == MEMORY || number == NETWORK || number == GUESTS) { checkmate 300; }
     checkmate 216;
 }
@@ -55,6 +66,8 @@ play app_x(white rook number) -> white rook {
     check (number == TASKS) { checkmate 340; }
     check (number == CHESS) { checkmate 200; }
     check (number == MEMORY) { checkmate 580; }
+    check (number == FILES) { checkmate 80; }
+    check (number == EDITOR) { checkmate 240; }
     checkmate 552;
 }
 
@@ -66,6 +79,8 @@ play app_y(white rook number) -> white rook {
     check (number == TASKS) { checkmate 240; }
     check (number == CHESS) { checkmate 130; }
     check (number == MEMORY) { checkmate 90; }
+    check (number == FILES) { checkmate 70; }
+    check (number == EDITOR) { checkmate 160; }
     check (number == NETWORK) { checkmate 380; }
     checkmate 470;
 }
@@ -82,6 +97,8 @@ play open_app(white rook number) {
         check (played_count == 0) { new_game(); }
         draw_chess(picture);
     }
+    check (number == FILES) { list_again(); draw_files(picture); }
+    check (number == EDITOR) { draw_editor(picture); }
 }
 
 // Its time has come. `next` says when it wants to be asked again.
@@ -98,6 +115,12 @@ play update_app(white rook number) {
         check (go_on_with_game()) { draw_chess(&window.picture); window_changed(CHESS); }
         checkmate;
     }
+    check (number == FILES) { update_files_window(&window.picture); checkmate; }
+    check (number == EDITOR) {
+        window.next = ticks + 100;
+        check (text_dirty) { draw_editor(&window.picture); window_changed(EDITOR); }
+        checkmate;
+    }
     window.next = ticks + 250;
     check (number == MEMORY) { draw_memory(&window.picture); }
     else check (number == TASKS) { draw_tasks(&window.picture); }
@@ -111,13 +134,24 @@ play update_app(white rook number) {
 play click_app(white rook number, white rook x, white rook y) {
     check (number == CHESS) { click_chess(x, y); draw_chess(&windows[CHESS].picture); window_changed(CHESS); }
     check (is_guest(number)) { catch_mouse(number); }
+    check (number == FILES) { click_files(x, y); files_drawn(); }
+    check (number == EDITOR) { click_editor(x, y); }
     check (number == GUESTS) { click_guest_list(x, y); windows[GUESTS].next = 0; }
     check (number == TASKS) { click_tasks(x, y); windows[TASKS].next = 0; }
     check (number == NETWORK && gateway != 0 && hits(x, y, 16, 260, 136)) { order_command("ping ", "gateway"); }
 }
 
 // A key was pressed while the window was in front. The shell takes the terminal's keys itself.
-play key_app(white rook _number, black pawn _letter) { }
+play key_app(white rook number, black pawn letter) {
+    check (number == FILES) { key_files(letter); files_drawn(); }
+    check (number == EDITOR) { key_editor(letter); }
+}
+
+// The mouse's wheel was turned by so many lines.
+play wheel_app(white rook number, white rook lines) {
+    check (number == FILES && files_on) { scroll_files(lines); files_drawn(); }
+    check (number == EDITOR) { scroll_editor(lines); }
+}
 
 // ---- Buttons ----
 

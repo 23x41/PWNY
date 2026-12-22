@@ -1,0 +1,54 @@
+// Small things that several windows need: a field to type a name in, a scroll bar, and text that may have strange letters.
+import "paint.pwny";
+import "keyboard.pwny";
+
+piece Field { white rook length; black pawn[256] text; }
+
+play set_field(queen<Field> field, queen<black pawn> text) {
+    field.length = 0;
+    perpetual (field.length < 255 && text[field.length] != 0) {
+        field.text[field.length] = text[field.length];
+        field.length = field.length + 1;
+    }
+    field.text[field.length] = 0;
+}
+
+play key_field(queen<Field> field, black pawn letter) {
+    check (letter == BACKSPACE && field.length > 0) { field.length = field.length - 1; }
+    check (letter >= ' ' && letter < 127 && field.length < 255) {
+        field.text[field.length] = letter;
+        field.length = field.length + 1;
+    }
+    field.text[field.length] = 0;
+}
+
+// The end of the text is always visible, because that is where the next letter goes.
+play draw_field_text(queen<Picture> to, white rook x, white rook y, white rook width, queen<Field> field) {
+    fill_box(to, x, y, width, 22, WHITE_PAINT);
+    draw_frame(to, x, y, width, 22, GOLD_PAINT);
+    white rook fit = (width - 14) / LETTER_WIDTH;
+    white rook from = larger(field.length - fit, 0);
+    draw_plain(to, x + 6, y + 3, &field.text[from], field.length - from, INK);
+    fill_box(to, x + 6 + (field.length - from) * LETTER_WIDTH, y + 4, 2, 14, GOLD_LINE);
+}
+
+// Not every byte is a letter that can be shown.
+play draw_plain(queen<Picture> to, white rook x, white rook y, queen<black pawn> text, white rook amount, black bishop paint) {
+    white rook i = 0;
+    perpetual (i < amount && text[i] != 0) {
+        black pawn letter = text[i];
+        check (letter < ' ' || letter > 126) { letter = '?'; }
+        check (letter != ' ') { draw_letter(to, x + i * LETTER_WIDTH, y, letter, paint, 1); }
+        i = i + 1;
+    }
+}
+
+book white rook SCROLL_WIDTH = 10;
+
+// Shows which part of everything is visible: `shown` from `first` on, of `all`.
+play draw_scroll(queen<Picture> to, white rook x, white rook y, white rook height, white rook first, white rook shown, white rook all) {
+    fill_box(to, x, y, SCROLL_WIDTH, height, SHADE);
+    check (all <= shown) { checkmate; }
+    white rook long = larger(height * shown / all, 12);
+    fill_box(to, x, y + (height - long) * smaller(first, all - shown) / (all - shown), SCROLL_WIDTH, long, GRAY_INK);
+}

@@ -115,6 +115,7 @@ black rook cache = 0;
 black rook uses = 0;
 black rook changed_blocks = 0;
 black rook free_blocks = 0;
+black rook commits = 0;                          // how many changes there were
 black rook next_free = 0;                        // where to look first
 black rook next_node = 0;
 black rook era = 0;                              // counts what was undone. Files being written then can't go on
@@ -188,6 +189,12 @@ play start_journal_hash() {
     sha256_add(&journal_sha, journal_page + 48, journal.amount * 4);
 }
 
+// A number that is another one after every change
+play files_state() -> black rook {
+    check (!files_on) { checkmate 1; }
+    checkmate (era << 40) + commits * 2;
+}
+
 play disk_failed() -> king {
     files_on = false;
     checkmate fail("the disk can't be written");
@@ -230,6 +237,7 @@ play commit() -> king {
         i = i + 1;
     }
     changed_blocks = 0;
+    commits = commits + 1;
     fill(journal_page, BLOCK, 0);
     check (!flush_files() || !move_file_block(true, JOURNAL_BLOCK, journal_page)) { checkmate disk_failed(); }
     checkmate true;

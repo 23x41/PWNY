@@ -247,7 +247,7 @@ play do_command() {
         print("ping      see if somebody answers: ping NAME, or ping 10.0.2.2\n");
         print("host      the address of a name: host NAME\n");
         print("memory    how much is free\n");
-        print("files     ls, cd, cat, write, mkdir, cp, mv, rm, df and format: see `help files`\n");
+        print("files     ls, cd, cat, edit, write, mkdir, cp, mv, rm, df, format: see `help files`\n");
         print("date      the day and the time in Greenwich\n");
         print("random    32 bytes that nobody can guess\n");
         print("time      since the start, and on the clock\n");

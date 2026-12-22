@@ -57,6 +57,7 @@ Please report it at `https://github.com/23x41/PWNY/issues`. The page number and 
 | 33 | December 2026 | PwnSlopSy knows the date and has random numbers for keys ({ref:pwnslopsy}) |
 | 34 | December 2026 | PwnSlopSy has files and folders on a second disk ({ref:pwnslopsy}) |
 | 35 | December 2026 | PwnSlopSy has commands for files ({ref:pwnslopsy}) |
+| 36 | December 2026 | PwnSlopSy has a window for files and a text editor ({ref:pwnslopsy}) |
 
 ## Type and tools
 
