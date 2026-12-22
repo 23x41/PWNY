@@ -45,7 +45,7 @@ Steps 2 to 5 are the {ix:boot sector}boot sector. `pwnyc` writes it for you. It 
 | the end of `opening` | ends the program | stops the PC; the screen stays on |
 | `asm("syscall", ...)` | asks Linux | crashes: there is nobody to ask |
 | a wrong address | `Segmentation fault` | may work, may destroy something, may restart the PC |
-| the largest program | no limit | 512 KiB |
+| the largest program | no limit | 4 MiB |
 
 </div>
 
@@ -57,12 +57,12 @@ Everything else is the same, so you can test most of a program on Linux first. I
 ## Where things are
 
 ```drawing memorymap
-The first 9 MiB of memory while your program runs.
+The first part of memory while your program runs.
 ```
 
 {ix:memory map}Every address means itself here, and nothing is protected. You can write to address 0, to `book` values, even over your own program. That's the freedom, and it's also the risk.
 
-The memory above `0x900000` is free to use after the global variables that start with 0, up to however much the PC has (QEMU gives it 128 MiB unless you ask for more). Between `0x7e00` and `0x10000` there are another 32 KiB free.
+Your program starts at `0x900000`, and the global variables that start with 0 come right after it. The memory after those is free to use, up to however much the PC has (QEMU gives it 128 MiB unless you ask for more). Between `0x7e00` and `0x90000` there are another 545 KiB free.
 
 ## Variables at a fixed address
 

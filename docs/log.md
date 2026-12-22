@@ -503,3 +503,14 @@ GitHub runs the tests on every push, in three jobs: the compiler, the small PCs 
   on a PC that has it.
 - Three jobs side by side take as long as the slowest one, and say at once which part is broken.
 - The small PCs run two at a time. Each is imitated by QEMU without help from the processor, and a runner has only a few.
+
+## Online, step 2: larger programs
+
+A program for a bare PC can have 4 MiB, instead of 512 KiB. PwnSlopSy already had 420.
+
+- The program is at `0x900000` now, above the stack, and the global variables that start with 0 come right after it. Before, it was
+  below 640 KiB, where nothing larger fits.
+- The BIOS can't write above 1 MiB. So the boot sector reads 32 KiB at a time to a place that it reaches, and copies them up. For
+  that it switches to 32-bit mode for a moment and makes the segments larger. It does so again for each piece, because a BIOS may undo it.
+- All of this still fits into the 512 bytes of the boot sector.
+- `nasm` needed 4 seconds for 2 MiB of book values, one number for each byte. Eight bytes in one number take a third of that.

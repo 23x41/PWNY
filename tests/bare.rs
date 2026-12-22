@@ -195,7 +195,7 @@ fn notices_where_and_why_a_guest_stops() {
 fn says_when_there_is_no_amd_v() {
     let line = 1 + HLT_GUEST.lines().position(|l| l.contains("& 4 == 0")).unwrap() + 1;
     let want = format!("resigns at game.pwny:{line}: this processor has no AMD-V\n");
-    boot_on(&["-cpu", "max,-svm"], "no_amd_v", HLT_GUEST, &want);
+    boot_on(&["-cpu", "max,-svm,xlevel=0x8000000a"], "no_amd_v", HLT_GUEST, &want);
 }
 
 const SERIAL_GUEST: &str = include_str!("../examples/16_serial_guest.pwny");
@@ -395,7 +395,7 @@ fn guest_memory_ends_where_it_should() {
         ("write_past", "mov byte [dword 0x200000], 1", "0x200000"),
         ("read_past", "mov al, [dword 0x200000]", "0x200000"),
         ("read_across", "mov eax, [dword 0x1ffffe]", "0x200000"),
-        ("read_hypervisor", "mov eax, [dword 0x10000]\nmov eax, [dword 0x1000000]", "0x1000000"),
+        ("read_hypervisor", "mov eax, [dword 0x10000]\nmov eax, [dword 0x900000]", "0x900000"),
         ("read_top", "mov eax, [dword 0xfffffffc]", "0xfffffffc"),
     ] {
         let source = locked_guest(&format!("{PROTECTED}\n{attack}\nhlt"));
@@ -424,7 +424,7 @@ fn guest_addresses_are_its_own() {
 
 #[test]
 fn guest_cannot_use_amd_v_itself() {
-    // Without the lock, `vmsave` would write to the hypervisor's memory at 0x900000.
+    // Without the lock, `vmsave` would write to the hypervisor's program at 0x900000.
     let codes = ["vmsave", "vmload", "vmrun", "vmmcall", "stgi", "clgi",
         "db 0x0f, 0x01, 0xde", "db 0x0f, 0x01, 0xdf"]; // `skinit` and `invlpga`
     thread::scope(|scope| {
@@ -511,12 +511,35 @@ fn says_when_there_is_no_nested_paging() {
     boot_on(&["-cpu", "max,-npt"], "no_nested_paging", LOCKED_GUEST, &want);
 }
 
+/// More than the BIOS can reach. The global variables that start with 0 come after it.
+#[test]
+fn loads_a_large_program() {
+    let source = "
+        book black rook[131072] FIRST = [0x1111111111111111; 131072];
+        book black rook[131072] LAST = [0x2222222222222222; 131072];
+        black rook[131072] zeros = [0; 131072];
+        play sum(queen<black rook> all) -> black rook {
+            black rook total = 0;
+            white rook i = 0;
+            perpetual (i < 131072) { total = total + (all[i] & 0xff); i = i + 1; }
+            checkmate total;
+        }
+        opening {
+            check (sum(&FIRST[0]) == 131072 * 0x11) { print(\"first \"); }
+            check (sum(&LAST[0]) == 131072 * 0x22) { print(\"last \"); }
+            check (sum(&zeros[0]) == 0) { print(\"zeros\\n\"); }
+        }";
+    boot("two_megabytes", source, "first last zeros\n");
+}
+
 #[test]
 fn refuses_what_cannot_boot() {
     let dir = Path::new(env!("CARGO_TARGET_TMPDIR")).join("refused");
     fs::create_dir_all(&dir).unwrap();
+    let big: String = (0..5).map(|i| format!("book black rook[131072] A{i} = [1; 131072];\n")).collect();
+    let big = big + "opening {}";
     for (source, message) in [
-        ("book black rook[70000] A = [1; 70000]; opening {}", "too big to boot"),
+        (big.as_str(), "too big to boot"),
         ("play console() {} opening {}", "`console` has the wrong parameters"),
         ("play resigned() -> king { checkmate true; } opening {}", "`resigned` has the wrong"),
     ] {

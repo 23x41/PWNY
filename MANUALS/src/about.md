@@ -51,6 +51,7 @@ Please report it at `https://github.com/23x41/PWNY/issues`. The page number and 
 | 27 | December 2026 | The nine systems are in one network ({ref:pwnslopsy}) |
 | 28 | December 2026 | A computer opponent for the chess game ({ref:pwnslopsy}) |
 | 29 | December 2026 | GitHub tests every program in this manual on every push |
+| 30 | December 2026 | A program for a bare PC can have 4 MiB ({ref:bare}) |
 
 ## Type and tools
 

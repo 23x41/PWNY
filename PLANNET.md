@@ -1,6 +1,6 @@
 # PwnSlopSy goes online: TCP, TLS 1.3, tools and a web browser
 
-**Status:** step 1 is done. `[x]` marks finished steps, and `docs/log.md` says how each was built.
+**Status:** steps 1 to 2 are done. `[x]` marks finished steps, and `docs/log.md` says how each was built.
 
 **Goal:** PwnSlopSy opens `https://` pages in its own browser, checks who the server is, and has a full set of network tools. All of it in Pwny.
 
@@ -15,7 +15,7 @@
 
 ## Phase 1: Foundations
 1. [x] (S) Tests on GitHub for every push: compiler, small PCs, manual examples. Guests need AMD-V and stay on your PC.
-2. [ ] (M) Larger programs: a disk image can hold 512 KB, and 420 are used. Load the rest above 1 MiB. **Done when** a 2 MB image starts in QEMU and VirtualBox.
+2. [x] (M) Larger programs: a disk image can hold 512 KB, and 420 are used. Load the rest above 1 MiB. **Done when** a 2 MB image starts in QEMU and VirtualBox.
 3. [ ] (M) `take_memory` and `give_memory` for pieces of any size. Pages alone are too coarse for a browser.
 4. [ ] (L) Protection between tasks: page tables for each task, programs outside the kernel's ring, system calls. **Done when** `lost` and a program that writes over the kernel only end themselves.
 5. [ ] (M) The date from the PC's clock, and good random numbers from `rdrand` mixed with timing. TLS needs both. Without a good source, TLS refuses to start.

@@ -272,7 +272,7 @@ def startup():
     svg = Svg(620, 232)
     steps = [("1", "Power on", "The BIOS, built into the PC, checks the hardware and looks for a disk."),
              ("2", "Boot sector", "It loads the first 512 bytes of the image at 0x7c00 and jumps there."),
-             ("3", "Load the rest", "The boot sector asks the BIOS to read your program to 0x10000."),
+             ("3", "Load the rest", "The BIOS reads your program piece by piece, and each goes to 0x900000."),
              ("4", "Set up memory", "It maps the first 4 GiB, so every address means itself."),
              ("5", "64-bit mode", "It switches the CPU from 16-bit to 64-bit mode."),
              ("6", "Your opening", "It jumps to the first instruction of opening. Now it's all yours.")]
@@ -288,11 +288,12 @@ def startup():
 
 
 def memorymap():
-    svg = Svg(620, 372)
-    rows = [("0x900000", "Stack", "8 MiB, grows down from the top", "#e9f1f8", BLUE, 62),
+    svg = Svg(620, 396)
+    rows = [("", "Your variables", "global variables that start with 0", "#e9f4e9", "#23773f", 34),
+            ("", "Your program", "code, strings and book values: up to 4 MiB", "#e9f4e9", "#23773f", 62),
+            ("0x900000", "Stack", "8 MiB, grows down from the top", "#e9f1f8", BLUE, 62),
             ("0x100000", "Device memory", "the text screen is at 0xb8000", "#f9f3de", GOLD, 62),
-            ("0x90000", "Your program", "code, strings and book values: up to 512 KiB", "#e9f4e9", "#23773f", 78),
-            ("0x10000", "Free", "not used by Pwny", "#fff", "#c4ccc0", 34),
+            ("0x90000", "Free", "only used while your program is loaded", "#fff", "#c4ccc0", 34),
             ("0x7e00", "Boot sector", "512 bytes; holds the CPU's segment table", "#fbe9f2", PINK, 34),
             ("0x7c00", "Free", "not used by Pwny", "#fff", "#c4ccc0", 28),
             ("0x7000", "Page tables", "the CPU's map of memory: leave them alone", "#efecf8", VIOLET, 34),
@@ -308,11 +309,11 @@ def memorymap():
             svg.text(204, y + height / 2 + 4.5, text, 11, "#3c4d44")
         y += height
     svg.text(88, y + 2, "0x0", 11, GRAY, MONO, 500, "end")
-    svg.arrow([(450, 12), (450, 60)], BLUE, 2)
-    svg.text(460, 40, "stack grows down", 11.5, BLUE, SANS, 700)
-    svg.text(450, 170, "Not drawn to scale.", 11.5, GRAY)
-    svg.text(450, 188, "Higher addresses are", 11.5, GRAY)
-    svg.text(450, 203, "at the top.", 11.5, GRAY)
+    svg.arrow([(450, 108), (450, 156)], BLUE, 2)
+    svg.text(460, 136, "stack grows down", 11.5, BLUE, SANS, 700)
+    svg.text(450, 230, "Not drawn to scale.", 11.5, GRAY)
+    svg.text(450, 248, "Higher addresses are", 11.5, GRAY)
+    svg.text(450, 263, "at the top.", 11.5, GRAY)
     return str(svg)
 
 

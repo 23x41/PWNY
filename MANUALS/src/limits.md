@@ -13,7 +13,7 @@ What Pwny can't do, all in one place. Anything with "yet" may come later.
 | Size of one array or piece | 1 MiB (1,048,576 bytes) |
 | Variables inside functions together on Linux | 8 MiB, the usual size of the {ix:stack}stack |
 | Variables inside functions together with `--bare` | 8 MiB |
-| A program for `--bare` | 512 KiB |
+| A program for `--bare` | 4 MiB |
 | Blocks and parentheses inside each other | 1,000 |
 | Blunders shown at once | 20 |
 | Exit status | 0 to 255 |

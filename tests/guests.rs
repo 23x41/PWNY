@@ -120,7 +120,7 @@ fn ends_a_guest_that_leaves_its_memory() {
     let mut pc = start("rude", REAL, &packed);
     pc.send("start rude\r");
     pc.wait("[rude] reached for 0x40000000");
-    pc.wait("[rude] left its memory at 0x1");
+    pc.wait("[rude] left its memory at 0x9");
     assert!(!pc.got.contains("got it"));
     pc.press("alt-f1");
     pc.type_line("guests");

@@ -243,7 +243,7 @@ This uses {ix:AMD-V}AMD-V, also called SVM. Intel's processors do the same with 
 
 - **BIOS:** both use it to start. Each of its calls is a `vmmcall`, which stops the guest, and Pwny does the work.
 - **Devices that write to memory:** a real network card given to a virtual PC could write anywhere, unless the IOMMU stops it. So the card is always imitated.
-- **Size:** a bare Pwny program can be 512 KiB at most today, and use one processor core.
+- **Size:** a bare Pwny program can be 4 MiB at most, and use one processor core.
 - **Real PCs** need drivers for their own disk, network and USB. Until then this runs in QEMU, and without virtual PCs of its own also in VirtualBox.
 
 ### The steps

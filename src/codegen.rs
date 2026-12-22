@@ -138,7 +138,7 @@ rt_put:
 ";
 
 /// The first sector of the disk. The BIOS loads it at 0x7c00 in 16-bit mode. It loads the rest of
-/// the program at 0x10000, maps the first 4 GiB of memory, switches to 64-bit mode and jumps in.
+/// the program at 0x900000, maps the first 4 GiB of memory, switches to 64-bit mode and jumps in.
 const BOOT_SECTOR: &str = "
 section .boot start=0 vstart=0x7c00
 bits 16
@@ -155,6 +155,10 @@ boot:
 .load:
     cld
     sti
+    in al, 0x92 ; make memory above 1 MiB reachable
+    or al, 2
+    and al, 0xfe
+    out 0x92, al
     mov cx, (program_end - _start + 511) / 512
 .read:
     mov ax, 64 ; sectors at a time
@@ -169,7 +173,30 @@ boot:
     int 0x13
     popa
     jc .failed
-    add word [.segment], 64 * 512 / 16
+    ; The BIOS only reaches the first MiB, so each piece is copied up from 0x10000. In 32-bit mode, segments
+    ; are set to all 4 GiB, and they stay that large after the switch back until the BIOS changes them.
+    cli
+    push cx
+    lgdt [.gdt_size]
+    mov eax, cr0
+    inc ax
+    mov cr0, eax
+    mov bx, 16
+    mov ds, bx
+    mov es, bx
+    dec ax
+    mov cr0, eax
+    xor bx, bx
+    mov ds, bx
+    mov es, bx
+    mov esi, 0x10000
+    mov edi, [.to]
+    mov ecx, 64 * 512 / 4
+    a32 rep movsd
+    mov [.to], edi
+    pop cx
+    sti
+    mov ax, [.count]
     add [.sector], ax
     sub cx, ax
     jnz .read
@@ -177,10 +204,6 @@ boot:
     mov ax, 3 ; 80x25 text screen
     int 0x10
     cli
-    in al, 0x92 ; make memory above 1 MiB reachable
-    or al, 2
-    and al, 0xfe
-    out 0x92, al
 
     ; page tables from 0x1000 to 0x7000: 4 GiB in 2 MiB pages, each address mapped to itself
     xor eax, eax
@@ -201,7 +224,6 @@ boot:
     add di, 8
     loop .page
 
-    lgdt [.gdt_size]
     mov eax, 0x20 ; 64-bit page tables
     mov cr4, eax
     mov eax, 0x1000
@@ -245,8 +267,9 @@ bits 64
     dw 16
 .count: dw 0
     dw 0
-.segment: dw 0x1000
+    dw 0x1000
 .sector: dq 1
+.to: dd 0x900000
 .gdt:
     dq 0
     dq 0x00af9a000000ffff ; code
@@ -257,7 +280,7 @@ bits 64
     times 510 - ($ - $$) db 0
     dw 0xaa55
 
-section .text start=512 vstart=0x10000
+section .text start=512 vstart=0x900000
 ";
 
 pub fn generate(module: &Module, target: Target) -> String {
@@ -323,17 +346,23 @@ pub fn generate(module: &Module, target: Target) -> String {
     }
     asm.push_str(match target {
         Target::Linux => "\nsection .note.GNU-stack noalloc noexec nowrite progbits\n",
-        Target::Bare => "program_end:\n    times (512 - ($ - $$) % 512) % 512 db 0\n",
+        Target::Bare => "program_end:\n    times (512 - ($ - $$) % 512) % 512 db 0\nimage_end:\n",
     });
     if target == Target::Bare {
         // Not in the image: the program clears this memory when it starts.
-        let _ = writeln!(asm, "section .bss nobits start=0x900000 align=8\nzeros:\n{zeros}zeros_end:");
+        let _ = writeln!(asm, "absolute image_end\nzeros:\n{zeros}zeros_end:");
     }
     asm
 }
 
 fn write_bytes(asm: &mut String, bytes: &[u8]) {
-    for chunk in bytes.chunks(16) {
+    // Eight at a time where possible, since nasm needs seconds for a list of a million.
+    let eights = bytes.chunks_exact(8);
+    let rest = eights.remainder();
+    for chunk in eights {
+        let _ = writeln!(asm, "    dq {:#x}", u64::from_le_bytes(chunk.try_into().unwrap()));
+    }
+    for chunk in rest.chunks(16) {
         let list: Vec<String> = chunk.iter().map(u8::to_string).collect();
         let _ = writeln!(asm, "    db {}", list.join(", "));
     }

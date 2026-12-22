@@ -146,10 +146,11 @@ and no interrupt handlers: a CPU fault restarts the machine.
 |---|---|
 | `0x1000` to `0x7000` | page tables: the first 4 GiB, each address mapped to itself |
 | `0x7c00` to `0x7e00` | boot sector, including the segment table |
-| `0x10000` up to `0x90000` | the program, at most 512 KiB |
+| `0x10000` to `0x18000` | each piece of the program on its way up; free afterwards |
 | `0xb8000` | text screen, 80 by 25 |
 | `0x100000` to `0x900000` | stack, growing down |
-| `0x900000` and up | global variables that start as all zeros; the label `zeros_end` in `asm` is their end |
+| `0x900000` and up | the program, at most 4 MiB |
+| after that | global variables that start as all zeros; the label `zeros_end` in `asm` is their end |
 | after that | free, as far as the PC has memory |
 
 Memory is all writable, including the program, book values and address 0.

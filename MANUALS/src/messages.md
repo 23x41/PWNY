@@ -643,7 +643,7 @@ These are about files and options, not about your code.
 | `game.pwny: No such file or directory` | The name is misspelled, or you're in another folder. |
 | `could not run nasm` | It isn't installed ({ref:setup}). The same goes for `ld`. |
 | `nasm failed` | The assembly in an `asm` has a mistake. The lines below it name the line where the `asm` starts, and what `nasm` didn't like. |
-| `the program is too big to boot` | Programs for `--bare` can have up to 512 KiB. |
+| `the program is too big to boot` | Programs for `--bare` can have up to 4 MiB. |
 | `pwnyc crashed: this is a bug` | It really is. Please report it ({ref:debugging}). |
 
 </div>

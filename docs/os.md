@@ -77,9 +77,8 @@ that. `take_big_pages` finds 2 MiB pages in a row, which virtual PCs need.
 
 | Address | Use |
 |---|---|
-| `0x10000` | PwnSlopSy itself |
 | `0x100000` to `0x900000` | its stack |
-| `0x900000` | global variables that start with zeros |
+| `0x900000` | PwnSlopSy itself, and after it the global variables that start with zeros |
 | after that | free pages |
 
 ## Network

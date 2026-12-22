@@ -74,7 +74,8 @@ With `--bare`, `nasm` writes the disk image directly and `ld` isn't used. `src/c
 parts that differ from Linux:
 
 - `BOOT_SECTOR`: 512 bytes that load the program, map memory and switch the CPU from 16-bit to
-  64-bit mode. The program starts at its first byte, so the opening is generated first.
+  64-bit mode. The BIOS only reaches the first MiB, so each piece of 32 KiB is copied up to its place after it is
+  read. The program starts at its first byte, so the opening is generated first.
 - `BARE_RUNTIME`: printing one byte at a time through `rt_put`, and stopping the machine. It takes the
   place of `LINUX_RUNTIME`; `PRINTING` is shared.
 

@@ -68,6 +68,6 @@ pub enum Target {
 }
 
 /// The largest bare-metal program the boot sector can load, in bytes.
-pub const MAX_BARE_SIZE: u64 = 512 << 10;
+pub const MAX_BARE_SIZE: u64 = 4 << 20;
 
 pub const STACK_SIZE: usize = 256 << 20;

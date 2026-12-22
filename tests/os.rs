@@ -74,7 +74,7 @@ fn shows_what_went_wrong() {
     pc.wait("pwny> ");
     pc.send("crash\r");
     pc.wait("checkmated: no memory at this address");
-    pc.wait("error 14, number 0x0, at 0x1");
+    pc.wait("error 14, number 0x0, at 0x9");
     pc.wait("reaching for 0x100000000");
     pc.wait("play again.");
     assert!(pc.screen().starts_with("?? PwnSlopSy has been checkmated"));
