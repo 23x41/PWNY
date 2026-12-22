@@ -161,6 +161,39 @@ play test_memory() {
     give_big_pages(big, 4);
     check (free_count != before) { resign "some pages are missing"; }
     print("100 pages and 4 big ones taken and given back\n");
+    test_pieces();
+}
+
+// Takes and gives back pieces of all sizes in a wild order. Each is full of its own number, which nobody else may change.
+play test_pieces() {
+    black rook before = free_count;
+    black rook[200] pieces = [0; 200];
+    black rook[200] sizes = [0; 200];
+    black rook wild = 1337;
+    white rook round = 0;
+    perpetual (round < 20000) {
+        wild = wild * 0x5851f42d4c957f2d + 0x14057b7ef767814f;
+        white rook i = underpromote (wild >> 40) % 200 to white rook;
+        check (round >= 19800) { i = round - 19800; }
+        black pawn sign = underpromote i + 1 to black pawn;
+        check (pieces[i] != 0) {
+            queen<black pawn> inside = underpromote pieces[i] to queen<black pawn>;
+            black rook last = sizes[i] - 1;
+            check (inside[0] != sign || inside[last / 2] != sign || inside[last] != sign) { resign "a piece was damaged"; }
+            give_memory(pieces[i]);
+            pieces[i] = 0;
+        } else check (round < 19800) {
+            // Mostly small ones
+            sizes[i] = 1 + (wild >> 20) % (1 << 4 + (wild >> 50) % 11);
+            pieces[i] = take_memory(sizes[i]);
+            check (pieces[i] == 0) { resign "no memory for a piece"; }
+            check (*(underpromote pieces[i] to queen<black pawn>) != 0) { resign "a new piece isn't empty"; }
+            fill(pieces[i], sizes[i], sign);
+        }
+        round = round + 1;
+    }
+    check (free_count != before) { resign "some pieces are missing"; }
+    print("20000 times a piece taken or given back\n");
 }
 
 // Opens a guest's window, or gives it the whole screen if there is no desktop.

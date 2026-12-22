@@ -75,6 +75,11 @@ Every page of 4 KiB is a square, and one `board` holds 64 of them. A square on t
 The clock's chip says how much memory there is, and at most 3 GiB are used, because devices are above
 that. `take_big_pages` finds 2 MiB pages in a row, which virtual PCs need.
 
+`take_memory` gives out pieces of any size, and `give_memory` takes them back. Pieces of up to 2016 bytes share pages: a page
+has places of one size, and a `Shelf` at its start, whose boards know which places are taken. So giving back something twice,
+or an address in the middle of a piece, is noticed. A larger piece gets pages of its own. New pieces are always empty, so nobody finds
+what somebody else has left there. `test` in the shell takes and gives back 20,000 of them in a wild order.
+
 | Address | Use |
 |---|---|
 | `0x100000` to `0x900000` | its stack |

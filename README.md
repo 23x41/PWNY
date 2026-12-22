@@ -91,6 +91,7 @@ unchanged and online: CATG64 and InvisOS at the same time, with their desktops, 
 - [ ] 15. PwnSlopSy online: files, TCP, network tools, TLS 1.3 and a web browser (all steps in [PLANNET.md](PLANNET.md))
   - [x] GitHub runs the tests on every push
   - [x] Disk images with programs of up to 4 MiB
+  - [x] Memory for pieces of any size
 
 ## Quick start
 

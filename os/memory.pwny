@@ -69,6 +69,12 @@ play take_row(black rook amount) -> black rook {
     black rook in_row = 0;
     black rook page = first_page;
     perpetual (page < memory_end) {
+        // A whole board without a free page
+        check (free_pages[page / PAGE / 64] == {}) {
+            in_row = 0;
+            page = (page / PAGE / 64 + 1) * 64 * PAGE;
+            tempo;
+        }
         check (is_free(page)) { in_row = in_row + 1; } else { in_row = 0; }
         page = page + PAGE;
         check (in_row == amount) {
@@ -117,4 +123,149 @@ play give_big_pages(black rook address, black rook amount) {
         give_page(address + page * PAGE);
         page = page + 1;
     }
+}
+
+// ---- Pieces of any size ----
+//
+// Small pieces of the same size share a page. It begins with a Shelf, which has a square for each of its places. A larger
+// piece gets pages of its own, and a Shelf without places in front of it.
+
+piece Shelf {
+    black rook mark;                             // SHELF, so that a wrong address is noticed
+    black rook size;                             // of each place, or how many pages it has if it is only for one
+    board[2] taken;                              // up to 126 places
+    black rook places;                           // 0 for a large piece
+    black rook next;                             // others with the same size and a free place, or 0
+    black rook before;
+    black rook _unused;
+}
+book black rook SHELF = 0x464c454853594e57;      // "WNYSHELF"
+book black rook SHELF_BYTES = 64;
+book black rook[8] PLACE_SIZES = [32, 64, 128, 256, 496, 1008, 1344, 2016];
+black rook[8] shelves = [0; 8];                  // the first one with a free place, for each size
+
+play shelf_at(black rook address) -> queen<Shelf> { checkmate underpromote address to queen<Shelf>; }
+
+play size_number(black rook bytes) -> white rook {
+    white rook i = 0;
+    perpetual (PLACE_SIZES[i] < bytes) { i = i + 1; }
+    checkmate i;
+}
+
+play put_shelf_first(black rook page, white rook number) {
+    queen<Shelf> shelf = shelf_at(page);
+    shelf.next = shelves[number];
+    shelf.before = 0;
+    check (shelf.next != 0) { shelf_at(shelf.next).before = page; }
+    shelves[number] = page;
+}
+
+play take_shelf_out(black rook page, white rook number) {
+    queen<Shelf> shelf = shelf_at(page);
+    check (shelf.before != 0) { shelf_at(shelf.before).next = shelf.next; } else { shelves[number] = shelf.next; }
+    check (shelf.next != 0) { shelf_at(shelf.next).before = shelf.before; }
+}
+
+// Takes some bytes of memory, all 0. Gives back 0 if there isn't enough.
+play take_memory(black rook bytes) -> black rook {
+    dont_switch = dont_switch + 1;
+    black rook address = find_place(bytes);
+    dont_switch = dont_switch - 1;
+    checkmate address;
+}
+
+play find_place(black rook bytes) -> black rook {
+    check (bytes > MOST) { checkmate 0; }
+    check (bytes > 2016) {
+        black rook amount = (bytes + SHELF_BYTES + PAGE - 1) / PAGE;
+        black rook row = take_row(amount);
+        check (row == 0) { checkmate 0; }
+        queen<Shelf> large = shelf_at(row);
+        large.mark = SHELF;
+        large.size = amount;
+        checkmate row + SHELF_BYTES;
+    }
+    white rook number = size_number(bytes);
+    black rook size = PLACE_SIZES[number];
+    check (shelves[number] == 0) {
+        check (free_count == 0) { checkmate 0; }
+        black rook new = take_page();
+        shelf_at(new).mark = SHELF;
+        shelf_at(new).size = size;
+        shelf_at(new).places = (PAGE - SHELF_BYTES) / size;
+        put_shelf_first(new, number);
+    }
+    black rook page = shelves[number];
+    queen<Shelf> shelf = shelf_at(page);
+    white rook half = 0;
+    check (shelf.taken[0] == ~{}) { half = 1; }
+    black pawn square = first(~shelf.taken[half]);
+    shelf.taken[half] = shelf.taken[half] | {square};
+    check (taken_places(shelf) == shelf.places) { take_shelf_out(page, number); }
+    black rook address = page + SHELF_BYTES + (underpromote half to black rook * 64 + promote square to black rook) * size;
+    fill(address, size, 0);
+    checkmate address;
+}
+
+play taken_places(queen<Shelf> shelf) -> black rook {
+    checkmate promote count(shelf.taken[0]) to black rook + promote count(shelf.taken[1]) to black rook;
+}
+
+// The Shelf that this piece of memory is on. Resigns if `take_memory` never gave out this address, or not any more.
+play shelf_of(black rook address) -> queen<Shelf> {
+    black rook page = address / PAGE * PAGE;
+    check (page < first_page || page >= memory_end || is_free(page)) { resign "this memory isn't taken"; }
+    queen<Shelf> shelf = shelf_at(page);
+    black rook inside = address - page - SHELF_BYTES;
+    check (shelf.mark != SHELF || inside >= PAGE) { resign "this memory isn't taken"; }
+    check (shelf.places == 0) {
+        check (inside != 0) { resign "this isn't the start of a piece of memory"; }
+        checkmate shelf;
+    }
+    check (inside % shelf.size != 0) { resign "this isn't the start of a piece of memory"; }
+    black rook place = inside / shelf.size;
+    check (!(underpromote place % 64 to black pawn in shelf.taken[place / 64])) { resign "this memory isn't taken"; }
+    checkmate shelf;
+}
+
+// How many bytes really are there, which can be more than somebody asked for.
+play size_of(black rook address) -> black rook {
+    queen<Shelf> shelf = shelf_of(address);
+    check (shelf.places == 0) { checkmate shelf.size * PAGE - SHELF_BYTES; }
+    checkmate shelf.size;
+}
+
+play give_memory(black rook address) {
+    dont_switch = dont_switch + 1;
+    queen<Shelf> shelf = shelf_of(address);
+    black rook page = address / PAGE * PAGE;
+    check (shelf.places == 0) {
+        black rook amount = shelf.size;
+        shelf.mark = 0;
+        black rook i = 0;
+        perpetual (i < amount) { give_page(page + i * PAGE); i = i + 1; }
+    } else {
+        white rook number = size_number(shelf.size);
+        black rook place = (address - page - SHELF_BYTES) / shelf.size;
+        check (taken_places(shelf) == shelf.places) { put_shelf_first(page, number); }
+        shelf.taken[place / 64] = shelf.taken[place / 64] & ~{underpromote place % 64 to black pawn};
+        check (taken_places(shelf) == 0) {
+            take_shelf_out(page, number);
+            shelf.mark = 0;
+            give_page(page);
+        }
+    }
+    dont_switch = dont_switch - 1;
+}
+
+// Gives a piece of memory another size, and keeps what is in it. 0 if there isn't enough, and then the old one stays.
+play resize_memory(black rook address, black rook bytes) -> black rook {
+    black rook before = size_of(address);
+    check (bytes <= before && bytes * 2 > before) { checkmate address; }
+    black rook new = take_memory(bytes);
+    check (new == 0) { checkmate 0; }
+    check (before > bytes) { before = bytes; }
+    copy(new, address, before);
+    give_memory(address);
+    checkmate new;
 }

@@ -43,6 +43,7 @@ fn hands_out_memory() {
         if size != "12M" {
             pc.send("test\r");
             pc.wait("100 pages and 4 big ones taken and given back");
+            pc.wait("20000 times a piece taken or given back");
         }
     }
 }

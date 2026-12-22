@@ -514,3 +514,13 @@ A program for a bare PC can have 4 MiB, instead of 512 KiB. PwnSlopSy already ha
   that it switches to 32-bit mode for a moment and makes the segments larger. It does so again for each piece, because a BIOS may undo it.
 - All of this still fits into the 512 bytes of the boot sector.
 - `nasm` needed 4 seconds for 2 MiB of book values, one number for each byte. Eight bytes in one number take a third of that.
+
+## Online, step 3: memory for pieces of any size
+
+`take_memory` and `give_memory`. A web page consists of thousands of small things, and a page of 4 KiB for each would be far too much.
+
+- Places of one size share a page, in eight sizes from 32 to 2016 bytes. A few sizes waste some bytes in each place, but a free
+  place always fits the next piece, so memory doesn't end up in useless crumbs.
+- Which places are taken is a `board`, as for whole pages. Many systems write a list into the free places instead. That is
+  shorter, but one piece written past its end would then break the list, and giving something back twice wouldn't be noticed.
+- `take_row` skips boards without a free page now. It looked at every single page before.
