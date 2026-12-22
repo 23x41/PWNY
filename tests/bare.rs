@@ -172,12 +172,16 @@ const SERIAL_GUEST: &str = include_str!("../examples/16_serial_guest.pwny");
 const SERIAL_PRINTED: &str = "AMD-V is on\nguest: Hello from inside!\nguest: I think this is COM1.\n\
     the guest stopped: exit 0x78, hlt at 0x2e, stop number 91\n";
 
-/// The serial port example with another guest, written in 16-bit assembly.
-fn serial_guest(code: &str) -> String {
-    let start = SERIAL_GUEST.find("        \".start:\"").unwrap();
-    let end = SERIAL_GUEST.find("        \".end:\"").unwrap();
+/// An example with another guest, written in 16-bit assembly.
+fn with_guest(example: &str, code: &str) -> String {
+    let start = example.find("        \".start:\"").unwrap();
+    let end = example.find("        \".end:\"").unwrap();
     let lines: String = code.lines().map(|l| format!("\"{}\"\n", l.trim())).collect();
-    format!("{}\".start:\"\n{lines}{}", &SERIAL_GUEST[..start], &SERIAL_GUEST[end..])
+    format!("{}\".start:\"\n{lines}{}", &example[..start], &example[end..])
+}
+
+fn serial_guest(code: &str) -> String {
+    with_guest(SERIAL_GUEST, code)
 }
 
 #[test]
@@ -309,6 +313,172 @@ fn stops_a_guest_it_cannot_serve() {
     boot("outs", &serial_guest("mov dx, 0x3f8\noutsb\nhlt"), want);
     let want = "AMD-V is on\nthe guest stopped: exit 0x7f, crashed at 0x0, stop number 1\n";
     boot("serial_crash", &serial_guest("ud2"), want);
+}
+
+const LOCKED_GUEST: &str = include_str!("../examples/17_locked_guest.pwny");
+const LOCKED_PRINTED: &str = "AMD-V is on\nguest: I have a PC of my own.\n\
+    guest: Now I will break out.\nthe guest stopped: exit 0x400, \
+    outside its memory: 0xa00000 at 0x7c2a, stop number 46\n";
+
+/// Lets the guest reach 32-bit addresses. `at(.label)` is where a label is for the guest.
+const PROTECTED: &str = "
+    lgdt [at(.table)]
+    mov eax, cr0
+    or al, 1
+    mov cr0, eax
+    mov ax, 8
+    mov ds, ax
+    jmp .ready
+    .table: dw 15
+    dd at(.segments)
+    .segments: dq 0, 0x00cf92000000ffff
+    .ready:";
+
+fn locked_guest(code: &str) -> String {
+    let code = code.replace("at(.", "(0x7c00 - .start + .");
+    with_guest(LOCKED_GUEST, &code)
+}
+
+/// Boots the locked guest, and leaves out the last line's numbers of where and when.
+fn locked(test: &str, source: &str, want: &str) {
+    let tail = "    print(\" at \");";
+    let cut = source.find(tail).unwrap();
+    let source = format!("{}    print(\"\\n\");\n}}\n", &source[..cut]);
+    boot(test, &source, &format!("AMD-V is on\n{want}\n"));
+}
+
+#[test]
+fn guest_cannot_reach_the_hypervisor() {
+    boot("locked_guest", LOCKED_GUEST, LOCKED_PRINTED);
+}
+
+#[test]
+fn guest_cannot_reach_the_hypervisor_on_real_amd_v() {
+    if real_amd_v() {
+        boot_on(KVM, "locked_guest_kvm", LOCKED_GUEST, LOCKED_PRINTED);
+    }
+}
+
+#[test]
+fn guest_memory_ends_where_it_should() {
+    for (name, attack, address) in [
+        ("write_past", "mov byte [dword 0x200000], 1", "0x200000"),
+        ("read_past", "mov al, [dword 0x200000]", "0x200000"),
+        ("read_across", "mov eax, [dword 0x1ffffe]", "0x200000"),
+        ("read_hypervisor", "mov eax, [dword 0x10000]\nmov eax, [dword 0x1000000]", "0x1000000"),
+        ("read_top", "mov eax, [dword 0xfffffffc]", "0xfffffffc"),
+    ] {
+        let source = locked_guest(&format!("{PROTECTED}\n{attack}\nhlt"));
+        let want = format!("the guest stopped: exit 0x400, outside its memory: {address}");
+        locked(name, &source, &want);
+    }
+}
+
+#[test]
+fn guest_addresses_are_its_own() {
+    // The same address is free memory for the hypervisor. Both write to it.
+    let guest = "cmp dword [0x8000], 0\njne .stop\nmov dword [0x8000], 1337\nmov dx, 0x3f8\n\
+        mov al, 'y'\nout dx, al\n.stop: hlt";
+    let before = "    black rook reason = 0;\n";
+    let after = "    print(\"the guest stopped";
+    let source = locked_guest(guest)
+        .replace(before, &format!("{before}
+            queen<black bishop> ours = underpromote 0x8000 to queen<black bishop>;
+            queen<black bishop> theirs = underpromote 0x1008000 to queen<black bishop>;
+            *ours = 42;"))
+        .replace(after, &format!("
+            check (*ours != 42 || *theirs != 1337) {{ resign \"mixed up\"; }}
+            {after}"));
+    locked("own_addresses", &source, "guest: y\nthe guest stopped: exit 0x78, hlt");
+}
+
+#[test]
+fn guest_cannot_use_amd_v_itself() {
+    // Without the lock, `vmsave` would write to the hypervisor's memory at 0x900000.
+    let codes = ["vmsave", "vmload", "vmrun", "vmmcall", "stgi", "clgi",
+        "db 0x0f, 0x01, 0xde", "db 0x0f, 0x01, 0xdf"]; // `skinit` and `invlpga`
+    thread::scope(|scope| {
+        for (i, code) in codes.into_iter().enumerate() {
+            scope.spawn(move || {
+                let source = locked_guest(&format!("{PROTECTED}\nmov eax, 0x900000\n{code}\nhlt"));
+                locked(&format!("guest_amd_v_{i}"), &source, "the guest stopped: exit 0x7f, crashed");
+            });
+        }
+    });
+}
+
+#[test]
+fn guest_has_its_own_special_registers() {
+    // Has handlers for errors 6 and 13 that print `u` and `g` and skip the instruction. It turns PAE
+    // on (cr4) before 64-bit mode: in the other order, stopping the guest breaks the hypervisor in
+    // QEMU's imitation of AMD-V, though not in the real one.
+    let guest = "
+        xor sp, sp
+        mov word [6 * 4], at(.unknown)
+        mov word [13 * 4], at(.refused)
+        lidt [at(.interrupts)]
+        mov eax, 0x20
+        mov cr4, eax
+        mov ecx, 0xc0000080
+        rdmsr
+        or eax, edx
+        jnz .stop
+        mov eax, 0x901
+        wrmsr
+        rdmsr
+        cmp eax, 0x901
+        jne .stop
+        mov al, 'e'
+        call .put
+        mov ecx, 0xc0000080
+        mov eax, 0x1000
+        wrmsr
+        mov ecx, 0xc0010117
+        wrmsr
+        rdmsr
+        mov ecx, 0x1b
+        rdmsr
+        invd
+        mov al, 'i'
+        call .put
+        ud2
+        sti
+        mov ecx, 1000000
+        .wait: a32 loop .wait
+        mov al, 's'
+        call .put
+        .stop: hlt
+        .put: mov dx, 0x3f8
+        out dx, al
+        ret
+        .unknown: push ax
+        mov al, 'u'
+        jmp .report
+        .refused: push ax
+        mov al, 'g'
+        .report: push dx
+        call .put
+        pop dx
+        pop ax
+        mov bp, sp
+        add word [bp], 2
+        iret
+        .interrupts: dw 0x3ff
+        dd 0";
+    let want = "guest: eggggius\nthe guest stopped: exit 0x78, hlt";
+    // g: EFER with AMD-V, writing and reading VM_HSAVE_PA, and reading 0x1b
+    locked("special_registers", &locked_guest(guest), want);
+    if real_amd_v() {
+        let want = "AMD-V is on\nguest: eggggius\nthe guest stopped: exit 0x78, hlt at 0x7c7c, stop number 17\n";
+        boot_on(KVM, "special_registers_kvm", &locked_guest(guest), want);
+    }
+}
+
+#[test]
+fn says_when_there_is_no_nested_paging() {
+    let line = 1 + LOCKED_GUEST.lines().position(|l| l.contains("rax: 0x8000000a")).unwrap() + 1;
+    let want = format!("resigns at game.pwny:{line}: this processor has no nested paging\n");
+    boot_on(&["-cpu", "max,-npt"], "no_nested_paging", LOCKED_GUEST, &want);
 }
 
 #[test]

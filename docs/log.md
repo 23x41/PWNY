@@ -151,3 +151,21 @@ through the same loop.
   can't have several files until step 4.
 - The tests check all of the guest's general registers, 1, 2 and 4 byte accesses, long lines, and that
   port instructions the hypervisor doesn't know end the guest with a message.
+
+## Hypervisor step 3: a guest that can't get out
+
+`examples/17_locked_guest.pwny` gives its guest 2 MiB of its own with nested paging. The guest writes to
+the address where the hypervisor describes it, and is stopped before anything changes.
+
+- One entry of 2 MiB is enough for now. Larger guests need more of the same entries.
+- The special registers (MSRs) are blocked too, which wasn't in the plan: a guest could otherwise change
+  the host's settings. It gets its own `EFER`, since it needs that for 64-bit mode.
+- Page tables don't cover everything. `vmsave` writes to real addresses and `invd` drops the host's
+  unsaved writes, so all AMD-V instructions are refused and `invd` is skipped.
+- A guest's interrupt switch no longer affects the real one.
+- The guest now starts at `0x7c00`, where a BIOS would start it.
+- The tests attack: past the end of its memory, across it, far away, and with each AMD-V instruction.
+  Each protection was also switched off once, to see that a test then fails.
+- QEMU's imitation of AMD-V breaks the host if a guest asks for 64-bit mode before PAE. The real one
+  doesn't. `docs/hypervisor.md` has the details.
+- Still open: a guest in an endless loop keeps the processor. That needs the timer.

@@ -42,7 +42,7 @@ mistake it finds in one go. A complete chess move generator written in Pwny gets
 count right. Programs can also start a PC by themselves, with no operating system. A manual explains
 all of it. Next is PwnSlopSy, the operating system. It doesn't exist yet; chapter 25 of the
 manual has the plan. The start of its later hypervisor already works: a bare-metal program runs
-a tiny virtual PC and answers when that prints to its serial port.
+a tiny virtual PC, answers when that prints to its serial port, and keeps it out of its own memory.
 
 - [x] 1. Language spec and example programs
 - [x] 2. Smallest program through every compiler stage
@@ -57,7 +57,8 @@ a tiny virtual PC and answers when that prints to its serial port.
   all steps in [PLANHYPER.md](PLANHYPER.md))
   - [x] Proof: a guest that only does `hlt` runs, and the hypervisor reports why it stopped
   - [x] A guest prints through an imitated serial port
-  - [ ] Nested paging: a guest can't reach the hypervisor's memory
+  - [x] Nested paging: a guest can't reach the hypervisor's memory
+  - [ ] In the language: programs in several files, and global variables
 
 ## Quick start
 
@@ -128,6 +129,13 @@ cargo run -- --bare examples/16_serial_guest.pwny -o serial.img
 qemu-system-x86_64 -cpu max -drive format=raw,file=serial.img -display none -serial stdio
 ```
 
+And this one tries to overwrite the hypervisor, which stops it:
+
+```
+cargo run -- --bare examples/17_locked_guest.pwny -o locked.img
+qemu-system-x86_64 -cpu max -drive format=raw,file=locked.img -display none -serial stdio
+```
+
 QEMU imitates AMD-V there, which works on any PC. On an AMD PC with nested virtualization turned on,
 `-enable-kvm -cpu host` instead of `-cpu max` uses the real one.
 
@@ -166,10 +174,10 @@ Messages are in color in a terminal. Set `NO_COLOR` to turn that off.
 
 ## Examples
 
-All 16 programs in `examples/` compile and run. They start with the smallest program and add one
+All 17 programs in `examples/` compile and run. They start with the smallest program and add one
 idea at a time; `11_1337.pwny`, `12_queens.pwny` and
 `13_perft.pwny` are bigger demos. `14_bare.pwny`,
-`15_hlt_guest.pwny` and `16_serial_guest.pwny` only work with `--bare`.
+`15_hlt_guest.pwny`, `16_serial_guest.pwny` and `17_locked_guest.pwny` only work with `--bare`.
 
 ## Documentation
 

@@ -110,6 +110,7 @@ an expression that reads its result from `rax`, cut to that type.
 
 The code may change every register except `rbp` and `rsp`, and must leave the direction flag clear.
 `bits 16` switches to 16-bit code, for example for a virtual PC; `bits 64` must come before the end.
+A label is at its place in the program, so 16-bit code that gets copied has to work out its own addresses.
 Its own labels should start with a dot and not with `.L`, `.D` or `.E`. A function `name` is
 `fn_name` in assembly; arguments are pushed right to left, 8 bytes each, and the result is in `rax`.
 

@@ -106,7 +106,7 @@ is `translate` in `src/diag.rs`.
 3. Add tests to `tests/compile.rs` for programs that should work and programs that should fail.
    The tests build and run real programs. The `math_*` tests compare every operator with Rust on
    each type's edge values.
-   `tests/bare.rs` starts programs on a virtual PC and reads the serial port. Two tests use the
+   `tests/bare.rs` starts programs on a virtual PC and reads the serial port. A few tests use the
    processor's real AMD-V through KVM and are skipped on PCs that can't do that.
    `tests/fuzz.rs` damages the examples at random and checks that the compiler never crashes and
    that `nasm` accepts its output. After a big change, try more programs:

@@ -3,7 +3,7 @@
 PwnSlopSy will be an operating system written in Pwny. This chapter is its design: what it should do, how, and in which order it will be built.
 
 !!! planned "Nearly all of this is a plan"
-    This is the only chapter that describes something you can't use. One part is real: the first two steps of the hypervisor, in the two sections that start with "What works". The small programs before it are real too and run today, on Linux.
+    This is the only chapter that describes something you can't use. One part is real: the first three steps of the hypervisor, in the three sections that start with "What works". The small programs before it are real too and run today, on Linux.
 
 ## What it will be
 
@@ -115,8 +115,8 @@ If you've read {ref:hardware}, you have already seen simple versions of the seco
 
 {ix:hypervisor (planned)}{ix:CATG64}{ix:InvisOS}A *hypervisor* is a system that runs other operating systems, each in its own virtual PC. After its first version, PwnSlopSy should run two finished ones side by side: CATG64, whose programs can be written as DNA, and InvisOS, whose source is invisible characters. Neither should need changes.
 
-!!! planned "A design with two steps built"
-    This comes from reading the code of all three projects. Only steps 1 and 2 below have been built. Neither CATG64 nor InvisOS has run in it yet.
+!!! planned "A design with three steps built"
+    This comes from reading the code of all three projects. Only steps 1 to 3 below have been built. Neither CATG64 nor InvisOS has run in it yet.
 
 ### Why they fit
 
@@ -167,7 +167,7 @@ From step 4 on, these need the first four steps of the list above: several files
 
 1. A tiny virtual PC that only runs `hlt`, and the hypervisor notices. **Done**, see below. It didn't need the other steps.
 2. One that prints through an imitated COM1. **Done**, see below.
-3. Nested page tables, and a test that a virtual PC can't reach the hypervisor's memory.
+3. Nested page tables, and a test that a virtual PC can't reach the hypervisor's memory. **Done**, see below.
 4. CATG64 up to its shell: PIC, PIT, disk and keyboard.
 5. InvisOS up to its login: CMOS, `rep` on ports, and its screen.
 6. Both at once, with a key to switch between them.
@@ -210,7 +210,7 @@ $ qemu-system-x86_64 -cpu max -drive format=raw,file=guest.img -serial stdio
 With `-enable-kvm -cpu host` in place of `-cpu max`, it uses the real one.
 
 !!! blunder "This guest isn't locked in yet"
-    Without nested page tables, it uses the same memory as the hypervisor and could overwrite it. That is step 3.
+    Without nested page tables, it uses the same memory as the hypervisor and could overwrite it. The third example below changes that.
 
 ### What works: a PC that prints
 
@@ -227,6 +227,28 @@ The two lines after `guest:` come from inside. They took 91 stops, because the g
 After the answer, the guest has to go on as if nothing had happened. So `run` now stores all of its registers after each stop and loads them again before the next start.
 
 To watch every stop, set `LOG` to `true` at the top of the example. Each access gets a line of its own, like `out 0x3f8, 0x48`. What a guest can expect from its PC is written down in `docs/hypervisor.md`.
+
+### What works: a PC that can't get out
+
+In `examples/17_locked_guest.pwny`, the guest gets 2 MiB of memory of its own, and then attacks. It writes to `0xa00000`, where the hypervisor keeps the VMCB:
+
+```pwny file=examples/17_locked_guest.pwny hide bare until="stop number 46"
+```
+
+{ix:nested page tables}The write never happens. The processor sends every address of the guest through the nested page tables, and those have just one entry:
+
+```pwny file=examples/17_locked_guest.pwny take=set_up_memory
+```
+
+Page tables aren't enough, though. These would get around them, so they stop the guest too:
+
+| The guest tries | Why it's a problem | What happens |
+|---|---|---|
+| `wrmsr` | changes the real processor's settings | refused, except for its own EFER |
+| `vmsave` and the rest of AMD-V | writes to real memory, past the tables | refused |
+| `invd` | throws away what the hypervisor just wrote | skipped |
+
+One hole is left: a guest that runs in circles never stops. Ending its turn needs a timer, which comes later.
 
 ## What the first version won't have
 

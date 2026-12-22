@@ -4,13 +4,24 @@ What every host promises its guests. PwnSlopSy, CATG64 and InvisOS will each imp
 language, so it's written down once, here. The plan is in [PLANHYPER.md](../PLANHYPER.md).
 
 **Only what a working program does today is in this file.** It grows with every step. So far that
-program is `examples/16_serial_guest.pwny`.
+program is `examples/17_locked_guest.pwny`.
 
 ## The guest's processor
-- AMD-V only, one processor for each guest.
-- It starts in 16-bit mode with interrupts off. All registers are 0, except what `cs` points to.
+- AMD-V with nested paging only, one processor for each guest.
+- It starts in 16-bit mode with interrupts off. The program starts at `0x7c00`, and all
+  general registers are 0.
 - Its interrupt table is empty, so any fault is a crash.
 - All registers survive a stop: `vmrun` takes care of `rax` and `rsp`, the host of the other 14.
+- It turns only its own interrupts on and off. The host's are not affected. No interrupts reach it yet.
+
+## Memory
+- The guest has its own addresses from 0 up, 2 MiB for now, all 0 at the start except its program.
+- Reaching for anything else ends it, and the host prints the address.
+
+## Special registers (MSRs)
+- All of them stop the guest. It has an `EFER` of its own, where it can set bits 0, 8 and 11 for `syscall`,
+  64-bit mode and pages that can't run. AMD-V looks turned off there, and can't be turned on.
+- Every other one is refused with error 13, as if the processor didn't have it.
 
 ## Why a guest stops
 
@@ -18,6 +29,11 @@ program is `examples/16_serial_guest.pwny`.
 |---|---|---|
 | `0x78` | `hlt` | ends the guest |
 | `0x7b` | `in` or `out`, on any port | imitates the device, then goes on after the instruction |
+| `0x7c` | special register | answers for `EFER`, refuses the others |
+| `0x76` | `invd` | skips it, since it would lose the host's own writes |
+| `0x7a`, `0x80` to `0x86` | instructions of AMD-V | refuses with error 6: `vmsave` could write to the host |
+| `0x8a` to `0x8c` | `monitor`, `mwait` | refuses with error 6 |
+| `0x400` | memory that isn't the guest's | ends the guest and says which address |
 | `0x7f` | crash (triple fault) | ends the guest and says where |
 | any other | | ends the guest and prints the number |
 
@@ -45,13 +61,17 @@ The host prints a guest's text line by line, as `guest: ` and the line. Lines lo
 are split, and `\r` is left out.
 
 ## Log
-With `LOG` set to `true`, the host prints every port access: `out 0x3f8, 0x48`. It's off by default.
+With `LOG` set to `true`, the host prints every port and MSR access: `out 0x3f8, 0x48`. It's off by default.
 
 ## Not there yet
-- **Memory isn't separate.** A guest can read and overwrite the host until nested paging comes in step 3.
-- A guest that never stops by itself, or turns interrupts on, isn't handled.
-- `cpuid` and special registers (MSRs) go to the real processor.
+- A guest that never stops by itself keeps the processor forever. That needs the timer.
+- `cpuid` goes to the real processor, so it also lists what the host refuses, such as AMD-V.
+- `xsetbv` and the debug registers `dr0` to `dr3` go to the real processor. The host uses neither.
+
+## QEMU's imitation of AMD-V
+Under `-cpu max`, a guest that sets 64-bit mode in `EFER` before PAE in `cr4` breaks the host at its next stop.
+The real AMD-V handles both orders, so develop with `-enable-kvm -cpu host`.
 
 ## Tests
-`tests/bare.rs` has the guests that every host must pass: halting, crashing, printing, long lines, and
-all registers and port sizes.
+`tests/bare.rs` has the guests that every host must pass: halting, crashing, printing, long lines,
+all registers and port sizes, and attempts to reach the host.

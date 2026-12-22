@@ -1,6 +1,6 @@
 # Hypervisor plan: three hosts, nine systems
 
-**Status:** step 1 and the serial output of step 2 work (`examples/15_hlt_guest.pwny`, `16_serial_guest.pwny`); the rest is only planned. It builds on chapter 25 of the manual (`MANUALS/src/pwnslopsy.md`).
+**Status:** steps 1 and 2 work (`examples/15_hlt_guest.pwny` to `17_locked_guest.pwny`); the rest is only planned. It builds on chapter 25 of the manual (`MANUALS/src/pwnslopsy.md`).
 
 **Goal:** three separate stacks under Linux/KVM, each one a host with two guests. No running copy hosts its own host.
 - PwnSlopSy runs CATG64 and InvisOS
@@ -15,7 +15,7 @@
 
 ## Phase 1: PwnSlopSy as host
 1. **Proof:** one bare Pwny file turns on SVM, runs a guest that only does `hlt`, and prints the exit code. *Go/no-go for everything below.* **Done.**
-2. Serial output from a guest, then nested paging. Test: a guest can't reach host memory.
+2. Serial output from a guest, then nested paging. Test: a guest can't reach host memory. **Done.**
 3. Language and OS basics: multiple files, globals, crash screen, timer, keyboard, page allocator.
 4. Fake BIOS, PIC, PIT, IDE disk, PS/2, screen. Test: CATG64 (512 MB) reaches `catg>` and runs `ls`.
 5. Add CMOS, `rep` port I/O, the `0x1ce` display and RDRAND. Test: InvisOS (128 MB) reaches its login.
