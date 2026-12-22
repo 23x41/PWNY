@@ -44,6 +44,7 @@ pub struct Pc {
     child: Child,
     serial: UnixStream,
     monitor: UnixStream,
+    pictures: PathBuf,
     /// Everything that came from the serial port.
     pub got: String,
     /// Where `wait` goes on looking.
@@ -82,7 +83,7 @@ impl Pc {
         let (serial, monitor) = (connect("serial"), connect("monitor"));
         serial.set_read_timeout(Some(Duration::from_millis(20))).unwrap();
         monitor.set_read_timeout(Some(Duration::from_secs(5))).unwrap();
-        let mut pc = Pc { child, serial, monitor, got: String::new(), seen: 0 };
+        let mut pc = Pc { child, serial, monitor, pictures: dir.join("picture.ppm"), got: String::new(), seen: 0 };
         pc.answer();
         pc
     }
@@ -173,6 +174,33 @@ impl Pc {
         let letters: Vec<char> = bytes.iter().step_by(2).map(|b| char::from(*b)).collect();
         let rows = letters.chunks(80).map(|r| r.iter().collect::<String>().trim_end().to_string());
         rows.collect::<Vec<_>>().join("\n")
+    }
+
+    /// What a monitor would show: width, height, and three bytes for each pixel.
+    pub fn picture(&mut self) -> (usize, usize, Vec<u8>) {
+        self.order("screendump picture.ppm");
+        let bytes = fs::read(&self.pictures).unwrap();
+        let mut parts = bytes.splitn(4, |b| b.is_ascii_whitespace());
+        let mut number = || String::from_utf8_lossy(parts.next().unwrap()).parse().ok();
+        let (_, width, height): (Option<usize>, _, _) = (number(), number(), number());
+        let (width, height): (usize, usize) = (width.unwrap(), height.unwrap());
+        let start = bytes.len() - width * height * 3;
+        (width, height, bytes[start..].to_vec())
+    }
+
+    /// Waits for a picture that is right.
+    pub fn wait_picture(&mut self, right: impl Fn(&(usize, usize, Vec<u8>)) -> bool) {
+        let start = Instant::now();
+        loop {
+            self.listen();
+            let picture = self.picture();
+            if right(&picture) {
+                return;
+            }
+            let size = (picture.0, picture.1);
+            assert!(start.elapsed() < Duration::from_secs(20), "{size:?}\n{}", self.got);
+            thread::sleep(Duration::from_millis(100));
+        }
     }
 
     pub fn wait_screen(&mut self, text: &str, seconds: u64) {

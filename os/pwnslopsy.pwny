@@ -9,6 +9,7 @@ opening {
     show_memory();
     start_interrupts();
     start_disk();
+    start_display();
     print("Type `help` for the commands.\n");
     shell();
 }

@@ -1,6 +1,6 @@
 # The whole hypervisor plan: PwnSlopSy, CATG64, InvisOS
 
-**Status:** steps 1 to 6 are done; steps 7 to 22 are only planned. `HYPER.md` is the short version.
+**Status:** steps 1 to 8 are done; steps 9 to 22 are only planned. `HYPER.md` is the short version.
 
 **Goal:** nine systems at once, in three separate stacks. Each stack is a QEMU/KVM virtual PC on Linux, with one host and two guests.
 - Stack A: PwnSlopSy runs CATG64 and InvisOS
@@ -28,7 +28,8 @@ No running copy can host its own host, so every stack uses its own copies and it
 - **Fake BIOS:** guests start in real mode at `0x7c00`. `int 10h`, `13h` and `15h` lead to `vmmcall`, and the host answers.
 - **Devices for a first boot:** PIC, PIT, IDE disk, PS/2 keyboard, COM1, screen.
 - **Also for InvisOS:** CMOS clock, `rep insw/outsw`, display ports `0x1ce/0x1cf`, RDRAND passed through.
-- **Later:** mouse, e1000 network card with a virtual switch, sound.
+- **Mouse and graphics:** done, for both.
+- **Later:** e1000 network card with a virtual switch, sound.
 - **Scheduling:** real timer interrupts stop a guest, so a busy one can't freeze the other. A hotkey switches screens.
 
 ## Phase 1: PwnSlopSy as host
@@ -38,8 +39,8 @@ No running copy can host its own host, so every stack uses its own copies and it
 4. Language: programs in several files, and global variables. **Done.**
 5. OS basics: crash screen, timer, keyboard, page allocator. **Done:** `os/`, see `docs/os.md`.
 6. Fake BIOS and first-boot devices. Test: CATG64 reaches `catg>`, runs `ls`, and reads a file from disk. **Done:** all three work.
-7. The InvisOS extras. Test: InvisOS reaches its login and accepts typing.
-8. Both together. Test: both respond while one runs a busy loop.
+7. The InvisOS extras. Test: InvisOS reaches its login and accepts typing. **Done,** with graphics and the mouse for both guests.
+8. Both together. Test: both respond while one runs a busy loop. **Done:** `tests/guests.rs`.
 9. Finish enough of PwnSlopSy (tasks and shell) for it to be a useful guest in phases 2 and 3.
 
 ## Phase 2: CATG64 as host
@@ -75,4 +76,4 @@ The Rust part conflicts with InvisOS's goal that all code be invisible, so it's 
 - Should PwnSlopSy's shell come before the CATG64 host work, as planned here, or can a smaller PwnSlopSy be the guest at first?
 
 ## Start here
-Steps 1 to 6 are done. Step 7 is next. Each finished step gets tests, documentation and a log entry in the same commit, as `CLAUDE.md` asks.
+Steps 1 to 8 are done. Step 9 is next. Each finished step gets tests, documentation and a log entry in the same commit, as `CLAUDE.md` asks.

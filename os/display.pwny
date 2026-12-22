@@ -1,0 +1,234 @@
+// Graphics: the card of the real PC, and the one that every virtual PC has.
+//
+// Both are of the kind that Bochs, QEMU and VirtualBox have: numbered registers behind two ports set
+// the size, and the pixels are ordinary memory. A guest draws directly on the real card while it has
+// the screen, and on a picture of its own at other times.
+import "vm.pwny";
+
+book black rook PICTURE_PAGES = 8;               // big ones: 16 MiB of pixels
+book black rook PICTURE_BYTES = 0x1000000;
+book black rook PICTURE_ADDRESS = 0xe0000000;    // where a guest finds its pixels
+book black rook TEXT_BYTES = 0x40000;            // what the text screen and its letters use of them
+
+// The registers of the card.
+book black rook CARD_WIDTH = 1;
+book black rook CARD_HEIGHT = 2;
+book black rook CARD_DEPTH = 3;
+book black rook CARD_ON = 4;
+
+black rook pixels = 0;                           // of the real card, or 0 if there is none
+black rook saved_text = 0;
+king in_graphics = false;
+black pawn[40] text_setup = [0; 40];             // registers of the text screen
+
+play pci_read(black rook device, black rook place) -> black rook {
+    send32(0xcf8, underpromote 1 << 31 | device << 11 | place to black bishop);
+    checkmate promote receive32(0xcfc) to black rook;
+}
+
+play card_write(black rook number, black rook value) {
+    send16(0x1ce, underpromote number to black knight);
+    send16(0x1cf, underpromote value to black knight);
+}
+
+// Each of three groups has a port for the register's number, and one after it for its value.
+play move_text_setup(king save) {
+    black rook i = 0;
+    perpetual (i < 39) {
+        black knight port = 0x3d4;
+        black rook number = i - 14;
+        check (i < 5) { port = 0x3c4; number = i; }
+        else check (i < 14) { port = 0x3ce; number = i - 5; }
+        send8(port, underpromote number to black pawn);
+        check (save) { text_setup[i] = receive8(port + 1); } else { send8(port + 1, text_setup[i]); }
+        i = i + 1;
+    }
+}
+
+play start_display() {
+    black rook device = 0;
+    perpetual (device < 32) {
+        black rook card = pci_read(device, 0);
+        check (card == 0x11111234 || card == 0xbeef80ee) {
+            send16(0x1ce, 0);
+            black rook address = pci_read(device, 0x10) & ~15;
+            check (receive16(0x1cf) & 0xfff0 == 0xb0c0 && address % BIG_PAGE == 0 && address != 0) {
+                saved_text = take_big_pages(1);
+                check (saved_text == 0) { checkmate; }
+                pixels = address;
+                copy(saved_text, pixels, TEXT_BYTES);
+                move_text_setup(true);
+                text_setup[14 + 17] = text_setup[14 + 17] & 0x7f;    // don't lock the others
+            }
+            checkmate;
+        }
+        device = device + 1;
+    }
+}
+
+// Back to text. What was on the text screen has to be drawn again.
+play leave_graphics() {
+    check (!in_graphics) { checkmate; }
+    in_graphics = false;
+    card_write(CARD_ON, 0);
+    copy(pixels, saved_text, TEXT_BYTES);
+    // The lock of the last group's first eight is in its register 17.
+    send8(0x3d4, 17);
+    send8(0x3d5, text_setup[14 + 17]);
+    move_text_setup(false);
+}
+
+// ---- A guest's card ----
+
+play has_graphics(queen<Vm> vm) -> king { checkmate vm.card[CARD_ON] & 1 != 0; }
+
+// Where the guest's pixels are: its own picture, or the real card.
+play map_picture(queen<Vm> vm, black rook address) {
+    black rook i = 0;
+    perpetual (i < PICTURE_PAGES) {
+        set64(vm.nested + 5 * PAGE + (PICTURE_ADDRESS / BIG_PAGE % 512 + i) * 8, address + i * BIG_PAGE | 0x87);
+        i = i + 1;
+    }
+    set32(vm.vmcb + 0x05c, 1);                   // forget the old place
+}
+
+play show_graphics(queen<Vm> vm) {
+    check (vm.live == 1 || pixels == 0) { checkmate; }
+    vm.live = 1;
+    in_graphics = true;
+    card_write(CARD_ON, 0);
+    card_write(CARD_WIDTH, vm.card[CARD_WIDTH]);
+    card_write(CARD_HEIGHT, vm.card[CARD_HEIGHT]);
+    card_write(CARD_DEPTH, vm.card[CARD_DEPTH]);
+    card_write(CARD_ON, 0xc1);                   // on, all pixels in a row, and keep them
+    check (vm.card[6] != 0) { card_write(6, vm.card[6]); }
+    card_write(8, vm.card[8]);
+    card_write(9, vm.card[9]);
+    copy(pixels, vm.picture, PICTURE_BYTES);
+    map_picture(vm, pixels);
+}
+
+play hide_graphics(queen<Vm> vm) {
+    check (vm.live == 0) { checkmate; }
+    vm.live = 0;
+    copy(vm.picture, pixels, PICTURE_BYTES);
+    map_picture(vm, vm.picture);
+}
+
+play has_screen(queen<Vm> vm) -> king { checkmate focus == underpromote vm.number to white rook; }
+
+play card_read(queen<Vm> vm) -> black rook {
+    black rook number = vm.card_number;
+    check (vm.picture == 0 || number > 10) { checkmate 0xffff; }
+    check (number == 0) { checkmate 0xb0c5; }
+    check (number == 10) { checkmate PICTURE_BYTES / 0x10000; }
+    check (vm.card[CARD_ON] & 2 != 0) {
+        // It asks for the most that is possible.
+        check (number == CARD_WIDTH) { checkmate 2560; }
+        check (number == CARD_HEIGHT) { checkmate 1600; }
+        check (number == CARD_DEPTH) { checkmate 32; }
+    }
+    check (number == 6 && vm.card[6] == 0) { checkmate vm.card[CARD_WIDTH]; }
+    checkmate vm.card[number];
+}
+
+play guest_card_write(queen<Vm> vm, black rook value) {
+    black rook number = vm.card_number;
+    check (vm.picture == 0 || number == 0 || number > 9) { checkmate; }
+    vm.card[number] = value;
+    check (number != CARD_ON) {
+        check (vm.live == 1) { card_write(number, value); }
+        checkmate;
+    }
+    hide_graphics(vm);
+    check (value & 1 == 0) {
+        check (has_screen(vm)) { leave_graphics(); redraw(); }
+        checkmate;
+    }
+    vm.card[6] = 0;
+    vm.card[8] = 0;
+    vm.card[9] = 0;
+    check (value & 0x80 == 0) { fill(vm.picture, PICTURE_BYTES, 0); }
+    check (has_screen(vm)) { show_graphics(vm); }
+}
+
+// The only card in a guest's PC. It looks like VirtualBox's, which more systems know.
+play guest_pci_read(queen<Vm> vm) -> black rook {
+    black rook place = vm.pci & 0xfc;
+    check (vm.picture == 0 || vm.pci & 0x80ffff00 != 0x80001000) { checkmate 0xffffffff; }
+    check (place == 0) { checkmate 0xbeef80ee; }
+    check (place == 4) { checkmate 3; }
+    check (place == 8) { checkmate 0x03000000; }
+    check (place == 0x10) { checkmate PICTURE_ADDRESS | 8; }
+    checkmate 0;
+}
+
+// ---- The same through the BIOS ----
+
+book black rook MODES = 9;
+black knight[18] sizes = [
+    640, 480, 800, 600, 1024, 768, 1280, 720, 1280, 800, 1280, 1024, 1440, 900, 1600, 900, 1920, 1080,
+];
+book black rook FIRST_MODE = 0x140;
+
+play bios_graphics_call(queen<Vm> vm, black rook ax) -> black rook {
+    black rook at = get64(vm.vmcb + ES + 8) + (vm.registers[RDI] & 0xffff);
+    black rook call = ax & 0xff;
+    check (vm.picture == 0 || at + 512 > vm.size) { checkmate 0x0100; }
+    at = vm.memory + at;
+    check (call == 0) {
+        fill(at, 256, 0);
+        set32(at, 0x41534556);                   // "VESA"
+        set16(at + 4, 0x0300);
+        set32(at + 14, 0xf0002000);              // the list that `start_bios` made
+        set16(at + 18, PICTURE_BYTES / 0x10000);
+        checkmate 0x004f;
+    }
+    check (call == 1) {
+        black rook mode = (vm.registers[RCX] & 0x3fff) - FIRST_MODE;
+        check (mode >= MODES) { checkmate 0x014f; }
+        fill(at, 256, 0);
+        black rook width = promote sizes[mode * 2] to black rook;
+        set16(at, 0x9b);                         // color, graphics, and pixels in a row
+        set16(at + 16, width * 4);
+        set16(at + 18, width);
+        set16(at + 20, promote sizes[mode * 2 + 1] to black rook);
+        set8(at + 24, 1);
+        set8(at + 25, 32);
+        set8(at + 26, 1);
+        set8(at + 27, 6);
+        set8(at + 30, 1);
+        set64(at + 31, 0x1808000808081008);      // bits and place of red, green, blue and the rest
+        set32(at + 40, PICTURE_ADDRESS);
+        set16(at + 50, width * 4);
+        checkmate 0x004f;
+    }
+    check (call == 2) {
+        black rook mode = (vm.registers[RBX] & 0x3fff) - FIRST_MODE;
+        vm.card_number = CARD_ON;
+        guest_card_write(vm, 0);
+        check (vm.registers[RBX] & 0x3fff == 3) { checkmate 0x004f; }
+        check (mode >= MODES) { checkmate 0x014f; }
+        vm.card[CARD_WIDTH] = promote sizes[mode * 2] to black rook;
+        vm.card[CARD_HEIGHT] = promote sizes[mode * 2 + 1] to black rook;
+        vm.card[CARD_DEPTH] = 32;
+        guest_card_write(vm, 0x41 | vm.registers[RBX] >> 8 & 0x80);
+        checkmate 0x004f;
+    }
+    checkmate 0x0100;
+}
+
+// The letters of 8 x 16 and the list of sizes, for the guest's BIOS.
+play fill_graphics_bios(queen<Vm> vm) {
+    black rook i = 0;
+    check (saved_text != 0) {
+        // The real card keeps its letters in every fourth byte, 32 rows for each.
+        perpetual (i < 4096) {
+            set8(vm.memory + 0xf1000 + i, get8(saved_text + (i / 16 * 32 + i % 16) * 4 + 2));
+            i = i + 1;
+        }
+    }
+    i = 0;
+    perpetual (i < MODES) { set16(vm.memory + 0xf2000 + i * 2, FIRST_MODE + i); i = i + 1; }
+    set16(vm.memory + 0xf2000 + MODES * 2, 0xffff);
+}

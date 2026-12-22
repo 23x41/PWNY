@@ -211,3 +211,21 @@ PwnSlopSy starts CATG64 from copies of its own images. It reaches `catg>`, runs 
 - Reading the code as a guest that wants out found two holes before the commit: the BIOS could write one
   byte past the guest's memory, and `xsetbv` reached the real processor. Both are closed.
 - PwnSlopSy as its own guest tests BIOS, disk, timer, keyboard and memory without files of other projects.
+
+## Steps 7 and 8 of the hypervisor plan: InvisOS, and both at once
+
+InvisOS starts from copies of its own images, and runs next to CATG64. Alt with F1, F2 and F3 switches. Step 8
+needed no code of its own, only tests, so both are in one commit.
+
+- The display is QEMU's and VirtualBox's: a few registers and plain memory. InvisOS looks for VirtualBox's card
+  by its PCI number, so the guests' card has that. CATG64 asks the BIOS, which uses the same registers.
+- A guest with the screen draws on the real card without being stopped. Copying 8 MB 50 times a second
+  would have cost far more than moving the pixels once at each switch.
+- The text screen shares its memory with the pixels. Its 256 KiB, with the font, are saved at the start and
+  put back when text returns.
+- The mouse was planned for later, but a desktop without one isn't much use. The guest gets the real mouse's moves.
+- Checked by hand on a fresh InvisOS disk: first setup, login, desktop, and the account was still there
+  after ending the guest and starting it again.
+- The test with a drawn picture and a mouse move found that an interrupt left over from setting the mouse up
+  shifted all moves by one byte. The handler now looks whether there is a byte at all.
+- Sound and networking are still missing. Both guests start without them.

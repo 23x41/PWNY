@@ -42,7 +42,7 @@ mistake it finds in one go. A complete chess move generator written in Pwny gets
 count right. Programs can also start a PC by themselves, with no operating system. A manual explains
 all of it. Next is PwnSlopSy, the operating system. Its first parts work: a
 prompt, a crash screen, a timer, the keyboard and memory. It can also run other systems in virtual PCs,
-unchanged: itself, and CATG64. Chapter 25 of the manual has the plan for the rest.
+unchanged: CATG64 and InvisOS at the same time, with their desktops, and itself. Chapter 25 of the manual has the plan for the rest.
 
 - [x] 1. Language spec and example programs
 - [x] 2. Smallest program through every compiler stage
@@ -61,8 +61,8 @@ unchanged: itself, and CATG64. Chapter 25 of the manual has the plan for the res
   - [x] In the language: programs in several files, and global variables
   - [x] The base of PwnSlopSy: crash screen, timer, keyboard, page allocator
   - [x] CATG64 starts as a guest
-  - [ ] InvisOS starts as a guest
-  - [ ] Both at once, with keys to switch between them
+  - [x] InvisOS starts as a guest
+  - [x] Both at once, with keys to switch between them
   - [ ] Tasks and a shell for PwnSlopSy
 
 ## Quick start
@@ -168,8 +168,15 @@ qemu-system-x86_64 -enable-kvm -cpu host -m 2G -serial stdio \
 Type `start inner`. Alt+F1 leads back to the outer one, and Alt+F2 to the guest. In the terminal, Ctrl+]
 leads back.
 
-CATG64 needs no changes for this: `catg64:512=os.img,apps.img`, with the two images that
-its own project makes. If `guests.img` has it, `cargo test --test guests` tests it too. A guest
+CATG64 and InvisOS need no changes for this. With the images that their own projects make, both fit in one
+`guests.img`:
+
+```
+python3 os/pack.py guests.img catg64:512=os.img,apps.img invisos:128=invisos.img.boot,invisos.img
+```
+
+Then `start catg64`, Alt+F1, `start invisos`, and Alt with F1, F2 and F3 switches between all three. If
+`guests.img` has them, `cargo test --test guests` tests them too. A guest
 writes to the copy in `guests.img`, never to the original.
 
 ## Using `pwnyc`

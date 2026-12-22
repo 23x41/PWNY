@@ -29,6 +29,9 @@ fn pack(test: &str, guests: &[(&str, u32, &str)]) -> PathBuf {
     packed
 }
 
+/// A PC whose card has none of the registers that we know, so that everyone stays with text.
+const TEXT: &[&str] = &["-enable-kvm", "-cpu", "host", "-vga", "cirrus"];
+
 fn start(test: &str, processor: &[&str], packed: &Path) -> Pc {
     let drive = format!("format=raw,index=1,snapshot=on,file={}", packed.display());
     let options = [processor, &["-m", "2G", "-drive", &drive]].concat();
@@ -117,6 +120,38 @@ fn says_what_is_missing() {
     pc.wait("this processor has no AMD-V, or it is turned off");
 }
 
+/// A guest draws on the real card while it has the screen. Its picture comes back after a while away.
+#[test]
+fn draws() {
+    if !real_amd_v() {
+        return;
+    }
+    let packed = pack("draws", &[("draw", 32, "tests/guests/draw.pwny")]);
+    let mut pc = start("draws", REAL, &packed);
+    let before = pc.picture();
+    pc.send("start draw\r");
+    pc.wait("[draw] drawn");
+    let right = |(width, height, pixels): &(usize, usize, Vec<u8>)| {
+        (*width, *height) == (640, 480)
+            && (0..480).step_by(37).all(|y| {
+                (0..640).step_by(41).all(|x| {
+                    let color = [(x * 255 / 639) as u8, (y * 255 / 479) as u8, 0];
+                    pixels[(y * 640 + x) * 3..][..3] == color
+                })
+            })
+    };
+    pc.wait_picture(right);
+    pc.press("alt-f1");
+    pc.wait_picture(|(width, height, _)| (*width, *height) == (before.0, before.1));
+    // Our letters are back as well: the first line looks as before.
+    pc.wait_picture(|(width, _, pixels)| pixels[..width * 3 * 16] == before.2[..width * 3 * 16]);
+    pc.press("alt-f2");
+    pc.wait_picture(right);
+    pc.order("mouse_move 5 3");
+    pc.wait("[draw] right 5, down 3");
+    pc.wait("[draw] turned itself off");
+}
+
 /// The packed disk with CATG64 and InvisOS. They are projects of their own, so it isn't in this one.
 fn guests() -> Option<PathBuf> {
     let packed = Path::new(env!("CARGO_MANIFEST_DIR")).join("guests.img");
@@ -130,11 +165,55 @@ fn guests() -> Option<PathBuf> {
 #[test]
 fn runs_catg64() {
     let Some(packed) = guests() else { return };
-    let mut pc = start("catg64", REAL, &packed);
+    let mut pc = start("catg64", TEXT, &packed);
     pc.type_line("start catg64");
     pc.wait_screen("catg>", 30);
     pc.type_line("ls");
     pc.wait_screen("17 entries", 20);
     pc.type_line("cat readme.txt");
     pc.wait_screen("Type a program's name to run it", 20);
+}
+
+#[test]
+fn runs_invisos() {
+    let Some(packed) = guests() else { return };
+    let mut pc = start("invisos", TEXT, &packed);
+    pc.type_line("start invisos");
+    pc.wait_screen("login:", 30);
+    pc.type_line("nobody");
+    pc.wait_screen("login: nobody\nPassword:", 20);
+    pc.type_line("wrong");
+    pc.wait_screen("That name and password are not right.", 20);
+}
+
+/// Both at once and with graphics, while CATG64's moving desktop always has something to do.
+#[test]
+fn runs_both() {
+    let Some(packed) = guests() else { return };
+    let mut pc = start("both", REAL, &packed);
+    pc.send("start catg64\r");
+    pc.wait("disk: CATG64FS");
+    let drawn = |(width, height, _): &(usize, usize, Vec<u8>)| width * height > 1000000;
+    pc.wait_picture(drawn);
+    pc.type_line("gui");
+    pc.wait("gui: ");
+    pc.press("alt-f1");
+    pc.wait_screen("pwny> start catg64\npwny>", 20);
+    pc.type_line("start invisos");
+    pc.wait("disk 0 is the root file system");
+    pc.wait_picture(drawn);
+    std::thread::sleep(Duration::from_secs(3));
+    let empty = pc.picture().2;
+    pc.press("w w w w w w");
+    std::thread::sleep(Duration::from_millis(500));
+    assert!(pc.picture().2 != empty, "InvisOS shows nothing of what was typed");
+    // Back to the desktop, and out of it.
+    pc.press("alt-f2 esc");
+    std::thread::sleep(Duration::from_millis(500));
+    pc.type_line("cat readme.txt");
+    pc.wait("Type a program's name to run it");
+    pc.press("alt-f1");
+    pc.type_line("guests");
+    pc.wait("catg64, 512 MiB: running");
+    pc.wait("invisos, 128 MiB: running");
 }

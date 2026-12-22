@@ -1,0 +1,39 @@
+// A guest that draws: 640 x 480 pixels, red from left to right and green from top to bottom.
+// Then it waits for a move of the mouse, and says what it was.
+play send(black knight port, black knight value) { asm("out dx, ax", rdx: port, rax: value); }
+play card(black knight number, black knight value) { send(0x1ce, number); send(0x1cf, value); }
+play send8(black knight port, black pawn value) { asm("out dx, al", rdx: port, rax: value); }
+play receive8(black knight port) -> black pawn { checkmate asm("in al, dx", rdx: port) to black pawn; }
+// The next byte from the mouse. Keys are thrown away.
+play receive() -> black pawn {
+    perpetual (true) {
+        black pawn status = receive8(0x64);
+        check (status & 1 == 0) { tempo; }
+        black pawn value = receive8(0x60);
+        check (status & 0x20 != 0) { checkmate value; }
+    }
+}
+
+opening {
+    asm("out dx, eax", rdx: 0xcf8, rax: 0x80001010);
+    black rook address = asm("in eax, dx", rdx: 0xcfc) to black rook & 0xfffffff0;
+    card(4, 0); card(1, 640); card(2, 480); card(3, 32); card(4, 0x41);
+    queen<black bishop> pixel = underpromote address to queen<black bishop>;
+    white rook y = 0;
+    perpetual (y < 480) {
+        white rook x = 0;
+        perpetual (x < 640) {
+            pixel[y * 640 + x] = underpromote x * 255 / 639 << 16 | y * 255 / 479 << 8 to black bishop;
+            x = x + 1;
+        }
+        y = y + 1;
+    }
+    print("drawn\n");
+    send8(0x64, 0xd4); send8(0x60, 0xf4);
+    receive();                                   // it says that it heard this
+    receive();
+    print("right "); print_int(promote receive() to white rook);
+    print(", down "); print_int(256 - promote receive() to white rook);
+    print("\n");
+    send(0x604, 0x2000);
+}

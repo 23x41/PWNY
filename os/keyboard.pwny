@@ -53,10 +53,83 @@ play key_arrived(black pawn code) {
     add_key(focus, code);
 }
 
+// The mouse. Each move is 4 bytes: buttons, how far right, how far up, and the wheel.
+black bishop[3][64] moves = [[0; 64]; 3];
+white rook[3] first_move = [0; 3];
+white rook[3] last_move = [0; 3];
+black bishop move = 0;                  // the one that is arriving
+black bishop move_bytes = 0;
+black bishop move_length = 3;           // 4 if the mouse has a wheel
+
+play mouse_arrived(black pawn value) {
+    // The first byte always has this bit. Without it, we're in the middle of a move.
+    check (move_bytes == 0 && value & 8 == 0) { checkmate; }
+    move = move | promote value to black bishop << move_bytes * 8;
+    move_bytes = move_bytes + 1;
+    check (move_bytes < move_length) { checkmate; }
+    white rook next = (last_move[focus] + 1) % 64;
+    check (next != first_move[focus]) {
+        moves[focus][last_move[focus]] = move;
+        last_move[focus] = next;
+    }
+    move = 0;
+    move_bytes = 0;
+}
+
+// The keyboard and the mouse share one port. It can also ring for a byte that was read already, and
+// would then give the old one again.
+play byte_arrived() {
+    black pawn status = receive8(0x64);
+    check (status & 1 == 0) { checkmate; }
+    black pawn value = receive8(0x60);
+    check (status & 0x20 != 0) { mouse_arrived(value); } else { key_arrived(value); }
+}
+
+play move_waits(white rook who) -> king { checkmate first_move[who] != last_move[who]; }
+
+play take_move(white rook who) -> black bishop {
+    black bishop taken = moves[who][first_move[who]];
+    first_move[who] = (first_move[who] + 1) % 64;
+    checkmate taken;
+}
+
+play controller_send(black knight port, black pawn value) {
+    white rook tries = 0;
+    perpetual (receive8(0x64) & 2 != 0 && tries < 10000) { tries = tries + 1; }
+    send8(port, value);
+}
+
+play controller_receive() -> black pawn {
+    white rook tries = 0;
+    perpetual (receive8(0x64) & 1 == 0 && tries < 10000) { tries = tries + 1; }
+    checkmate receive8(0x60);
+}
+
+// Sends a byte to the mouse, and says if it took it.
+play tell_mouse(black pawn value) -> king {
+    controller_send(0x64, 0xd4);
+    controller_send(0x60, value);
+    checkmate controller_receive() == 0xfa;
+}
+
 play start_keyboard() {
     // Empty it, in case something was typed before we listened.
     white rook tries = 0;
     perpetual (receive8(0x64) & 1 != 0 && tries < 100) { receive8(0x60); tries = tries + 1; }
+    // The mouse: on, and with interrupts.
+    controller_send(0x64, 0xa8);
+    controller_send(0x64, 0x20);
+    black pawn settings = controller_receive();
+    controller_send(0x64, 0x60);
+    controller_send(0x60, settings & 0xdf | 3);
+    check (!tell_mouse(0xf6)) { checkmate; }
+    // Setting these three rates is how to ask for the wheel.
+    tell_mouse(0xf3); tell_mouse(200);
+    tell_mouse(0xf3); tell_mouse(100);
+    tell_mouse(0xf3); tell_mouse(80);
+    tell_mouse(0xf2);
+    check (controller_receive() == 3) { move_length = 4; }
+    tell_mouse(0xf4);
 }
 
 // The letter that a key means, or 0. Remembers Shift and Control.

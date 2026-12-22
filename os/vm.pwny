@@ -67,6 +67,8 @@ piece Vm {
     black rook first_answer;
     black rook last_answer;
     black rook mouse_on;
+    black rook mouse_rates;      // the last three; 200, 100 and 80 turn the wheel on
+    black rook mouse_wheel;
     // The first serial port.
     black pawn[8] serial;
     black pawn[2] speed;
@@ -80,6 +82,10 @@ piece Vm {
     black rook crt_number;
     black pawn[32] crt;
     black rook retrace;
+    black rook picture;          // 16 MiB for pixels, or 0 if it has no graphics
+    black rook live;             // 1 while its pixels are the real screen's
+    black rook card_number;
+    black rook[11] card;         // the registers of its graphics card
     Channel[2] channels;
     Drive[4] drives;
 }
@@ -379,10 +385,10 @@ Vm[2] vms = [Vm {
     timers: [Timer { reload: 0, start: 0, access: 0, write_high: 0, read_high: 0, latched: 0, low: 0 }; 3],
     next_ring: 0, speaker: 0, clock_number: 0, a20: 0, pci: 0,
     settings: 0, command: 0, device_command: 0, answers: [0; 64], from_mouse: [0; 64],
-    first_answer: 0, last_answer: 0, mouse_on: 0,
+    first_answer: 0, last_answer: 0, mouse_on: 0, mouse_rates: 0, mouse_wheel: 0,
     serial: [0; 8], speed: [0; 2], typed: [0; 256], first_typed: 0, last_typed: 0,
     line: [0; 82], length: 0, last_letter: 0,
-    crt_number: 0, crt: [0; 32], retrace: 0,
+    crt_number: 0, crt: [0; 32], retrace: 0, picture: 0, live: 0, card_number: 0, card: [0; 11],
     channels: [Channel {
         register: [0; 8], before: [0; 8], status: 0, error: 0, control: 0, sector: 0, left: 0,
         place: 0, writes: 0, data: [0; 512],

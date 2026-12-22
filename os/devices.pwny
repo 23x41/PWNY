@@ -1,5 +1,5 @@
 // The devices of a virtual PC. Each is only as complete as its guests need.
-import "vm.pwny";
+import "display.pwny";
 
 // ---- Interrupt controllers ----
 
@@ -194,6 +194,10 @@ play keyboard_status(queen<Vm> vm) -> black rook {
 
 play to_device(queen<Vm> vm, black rook value, black pawn mouse) {
     check (vm.device_command != 0) {
+        check (mouse == 1 && vm.device_command == 0xf3) {
+            vm.mouse_rates = vm.mouse_rates << 8 & 0xffffff | value;
+            check (vm.mouse_rates == 0xc86450) { vm.mouse_wheel = 1; }
+        }
         vm.device_command = 0;               // the number that belongs to the last command
         answer(vm, 0xfa, mouse);
         checkmate;
@@ -201,9 +205,9 @@ play to_device(queen<Vm> vm, black rook value, black pawn mouse) {
     answer(vm, 0xfa, mouse);
     check (value == 0xff) {
         answer(vm, 0xaa, mouse);
-        check (mouse == 1) { answer(vm, 0, 1); vm.mouse_on = 0; }
+        check (mouse == 1) { answer(vm, 0, 1); vm.mouse_on = 0; vm.mouse_wheel = 0; }
     } else check (value == 0xf2) {
-        check (mouse == 1) { answer(vm, 0, 1); } else { answer(vm, 0xab, 0); answer(vm, 0x41, 0); }
+        check (mouse == 1) { answer(vm, vm.mouse_wheel * 3, 1); } else { answer(vm, 0xab, 0); answer(vm, 0x41, 0); }
     } else check (value == 0xf3 || value == 0xed || value == 0xf0 || value == 0xe8) {
         vm.device_command = value;
     } else check (mouse == 1 && value == 0xf4) {
@@ -540,6 +544,7 @@ play read_byte(queen<Vm> vm, black rook port) -> black rook {
         check (beats() - vm.timers[2].start >= full_count(&vm.timers[2])) { value = value | 0x20; }
         checkmate value;
     }
+    check (port >= 0xcfc && port <= 0xcff) { checkmate guest_pci_read(vm) >> (port - 0xcfc) * 8 & 0xff; }
     check (port == 0x71) { checkmate clock_read(vm); }
     check (port == 0x92) { checkmate vm.a20; }
     check (port >= 0x3c0 && port <= 0x3df) { checkmate screen_read(vm, port); }
@@ -580,6 +585,9 @@ play port_read(queen<Vm> vm, black rook port, black rook size) -> black rook {
         check (port == 0x1f0) { checkmate disk_data_read(vm, 0, size); }
         check (port == 0x170) { checkmate disk_data_read(vm, 1, size); }
         check (port == 0xcf8) { checkmate vm.pci; }
+        check (port >= 0xcfc && port <= 0xcfe) { checkmate guest_pci_read(vm) >> (port - 0xcfc) * 8; }
+        check (port == 0x1ce) { checkmate vm.card_number; }
+        check (port == 0x1cf) { checkmate card_read(vm); }
     }
     black rook value = 0;
     black rook i = 0;
@@ -595,6 +603,13 @@ play port_write(queen<Vm> vm, black rook port, black rook size, black rook value
         check (port == 0x1f0) { disk_data_write(vm, 0, size, value); checkmate; }
         check (port == 0x170) { disk_data_write(vm, 1, size, value); checkmate; }
         check (port == 0xcf8) { vm.pci = value; checkmate; }
+        check (port == 0x1ce) { vm.card_number = value; checkmate; }
+        // How a PC of VirtualBox and one of QEMU are turned off.
+        check (port == 0x4004 && value == 0x3400 || port == 0x604 && value == 0x2000) {
+            end(vm, "turned itself off");
+            checkmate;
+        }
+        check (port == 0x1cf) { guest_card_write(vm, value); checkmate; }
     }
     black rook i = 0;
     perpetual (i < size) {

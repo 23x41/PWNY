@@ -80,7 +80,7 @@ play interrupt_entries() {
 play interrupt(queen<Frame> frame) -> queen<Frame> {
     check (frame.vector < 32) { crash(frame); }
     check (frame.vector == 32) { ticks = ticks + 1; }
-    check (frame.vector == 33) { key_arrived(receive8(0x60)); }
+    check (frame.vector == 33 || frame.vector == 44) { byte_arrived(); }
     // Tell the interrupt controllers that it's done.
     check (frame.vector >= 40) { send8(0xa0, 0x20); }
     send8(0x20, 0x20);
@@ -107,6 +107,7 @@ play show_register(queen<black pawn> name, black rook value) {
 play crash(queen<Frame> frame) {
     serial_only = false;
     canvas = SCREEN;
+    leave_graphics();
     color = CRASH;
     clear_screen();
     print("?? PwnSlopSy has been checkmated: ");
@@ -162,8 +163,8 @@ play start_interrupts() {
     send8(0x21, 32); send8(0xa1, 40);
     send8(0x21, 4); send8(0xa1, 2);
     send8(0x21, 1); send8(0xa1, 1);
-    // Let through the timer and the keyboard.
-    send8(0x21, 0xfc); send8(0xa1, 0xff);
+    // Let through the timer, the keyboard, and from the second one the mouse.
+    send8(0x21, 0xf8); send8(0xa1, 0xef);
     set_timer();
     start_keyboard();
     asm("sti");

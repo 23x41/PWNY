@@ -14,10 +14,11 @@ You can type in the window or in the terminal. Everything it prints appears in b
 | `hardware.pwny` | ports, special registers, copying and filling memory |
 | `screen.pwny` | the text screen and `console`, which `print` calls |
 | `interrupts.pwny` | interrupts, the crash screen and the timer |
-| `keyboard.pwny` | keys, and what they mean |
+| `keyboard.pwny` | keys and what they mean, and the mouse |
 | `memory.pwny` | hands out memory |
 | `disk.pwny` | the real IDE disks, and the packed one with all guests |
 | `vm.pwny` | what a virtual PC consists of, and running its processor |
+| `display.pwny` | graphics: the real card and the guests' |
 | `devices.pwny` | its devices |
 | `bios.pwny` | its BIOS |
 | `guests.pwny` | why it stopped, whose turn it is, and who has the screen |
@@ -46,6 +47,21 @@ that. `take_big_pages` finds 2 MiB pages in a row, which virtual PCs need.
 | `0x100000` to `0x900000` | its stack |
 | `0x900000` | global variables that start with zeros |
 | after that | free pages |
+
+## Guests
+What a guest can expect is in [hypervisor.md](hypervisor.md). How it works here:
+
+- `start` finds the name in the table on the packed disk, takes big pages for its memory, and calls `power_on`.
+- While the shell waits for a key, it calls `idle`, which gives each guest a turn. A turn ends after 4 ms or
+  when the guest sleeps. If all of them sleep, so does the real processor.
+- `enter` does the switch. Our own interrupts stay on, so the timer always gets the processor back.
+- `handle` looks at why the guest stopped. `prepare` gives it a waiting interrupt, or asks for a stop as
+  soon as it can take one.
+- Alt with F1, F2 or F3 is seen in the keyboard's interrupt, so no guest can prevent it. Our own text goes
+  to a copy of the screen while a guest has the real one.
+- A guest's text screen is compared with what is shown 50 times a second, and only changes are copied.
+- For graphics, `show_graphics` and `hide_graphics` move the guest's pixels between the real card and its own
+  memory, by changing eight entries in its nested page tables.
 
 ## Tests
 `tests/os.rs` starts it, types on its keyboard and serial port, and reads both screen and serial port.

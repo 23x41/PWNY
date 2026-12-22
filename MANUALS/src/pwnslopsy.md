@@ -139,7 +139,7 @@ If you've read {ref:hardware}, you have already seen simple versions of the seco
 {ix:hypervisor (planned)}{ix:CATG64}{ix:InvisOS}A *hypervisor* is a system that runs other operating systems, each in its own virtual PC. After its first version, PwnSlopSy should run two finished ones side by side: CATG64, whose programs can be written as DNA, and InvisOS, whose source is invisible characters. Neither should need changes.
 
 !!! planned "Partly built"
-    PwnSlopSy runs CATG64, unchanged. InvisOS comes next, and then the two other directions. The sections that start with "What works" are real.
+    PwnSlopSy runs CATG64 and InvisOS, unchanged and at the same time. The two other directions come next. The sections that start with "What works" are real.
 
 ### Why they fit
 
@@ -275,7 +275,7 @@ One hole is left in this small program: a guest that runs in circles never stops
 
 ### What works: a whole system as a guest
 
-PwnSlopSy puts these pieces together. It gives a guest a PC with a BIOS, a timer, a keyboard, disks and a screen, and CATG64 starts in it without any change: it reaches its prompt, lists its files and shows one. PwnSlopSy can even be its own guest:
+PwnSlopSy puts these pieces together. It gives a guest a PC with a BIOS, a timer, a keyboard, a mouse, disks and a screen. CATG64 and InvisOS start in it without any change, at the same time, each with its desktop. PwnSlopSy can even be its own guest:
 
 ```sh norun
 $ python3 os/pack.py guests.img inner:64=pwnslopsy.img
@@ -293,6 +293,11 @@ $ qemu-system-x86_64 -enable-kvm -cpu host -m 2G \
 
 Alt+F1 always leads back to PwnSlopSy. The keyboard's interrupt looks for it first, so no guest can prevent it.
 
+A guest with graphics draws directly on the real card while it has the screen. When you switch away, its pixels move to a picture in memory. It goes on drawing there and doesn't notice, because only eight entries of its nested page tables change:
+
+```pwny file=os/display.pwny take=hide_graphics
+```
+
 This is what happens during a guest's turn:
 
 ```pwny file=os/guests.pwny take=take_turn
@@ -303,7 +308,7 @@ The timer stops every guest 1000 times a second, even one that has turned interr
 ## What the first version won't have
 
 - **Protection between tasks.** A broken program will be able to crash the whole system.
-- Files on disk, networking, sound and a mouse.
+- Files on disk, networking and sound.
 - More than one processor core.
 - Starting through UEFI, the newer replacement for BIOS.
 
