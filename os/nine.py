@@ -2,11 +2,13 @@
 """Nine systems at once: PwnSlopSy, CATG64 and InvisOS, each as the host of the other two.
 
     python3 os/nine.py CATG64 INVISOS               three windows, until Ctrl+C or all are closed
-    python3 os/nine.py CATG64 INVISOS --test 10     no windows: ask all nine again and again for 10 minutes
+    python3 os/nine.py CATG64 INVISOS --test 10     no windows: ask all nine again and again for 10 minutes,
+                                                    and let each ping the others before and after that
 
 CATG64 and INVISOS are the folders of those two projects. The images are made anew each time, in the folder
 nine/ or the one after --folder, and nothing in the projects' own images changes. What the serial port of
-each PC says is in nine/a/serial.log, nine/b/serial.log and nine/c/serial.log.
+each PC says is in nine/a/serial.log, nine/b/serial.log and nine/c/serial.log. All nine are in one network, in
+which QEMU gives them their addresses. The cables of the second and third PC lead to the first one.
 
 It needs QEMU, an AMD processor with nested virtualization, and 6 GB of free memory.
 """
@@ -28,6 +30,8 @@ QEMU = "qemu-system-x86_64"
 WIDTH, HEIGHT = 1024, 768       # of InvisOS's screen
 ANSWER_TIME = 30                # seconds until a system counts as silent
 PAUSE = 5                       # between two rounds of questions
+TRIES = 3                       # a ping may get lost
+ADDRESS = r"(\d+\.\d+\.\d+\.\d+)"
 KEYS = {" ": "spc", "\n": "ret", "-": "minus", ".": "dot", "/": "slash"}
 MARK = "made-by-nine.py"        # a file in the folder with the images: only such a folder is emptied
 
@@ -108,11 +112,12 @@ class Stack:
 
     def __init__(self, folder, windows):
         self.home, self.shown, self.mark, self.times = os.path.join(folder, self.letter), 0, 0, {}
+        self.addresses = []             # of the host and its guests
         disks = [(name, i) for i, name in enumerate(self.disks)] + [("guests.img", self.guests_at)]
         drives = [part for name, i in disks for part in ("-drive", f"file={name},format=raw,if=ide,index={i}")]
         self.process = subprocess.Popen(
             [QEMU, "-name", f"{self.letter}: {self.host}", "-enable-kvm", "-cpu", "host", "-m", "2G",
-             "-nic", "user,model=e1000", "-rtc", "base=utc", "-serial", "file:serial.log",
+             *self.cable(folder), "-rtc", "base=utc", "-serial", "file:serial.log",
              "-monitor", "unix:monitor,server,nowait", *([] if windows else ["-display", "none"]), *drives],
             cwd=self.home, stdin=subprocess.DEVNULL)
         # The path of a socket has to be short, so it's named from the folder where we are.
@@ -125,6 +130,24 @@ class Stack:
                 time.sleep(0.05)
         self.monitor.settimeout(10)
         self.tell()
+
+    def cable(self, folder):
+        """The card, and where its cable leads. The first PC has a hub: the network that QEMU makes, the other two PCs and
+        its own card are all connected to it."""
+        card = ["-device", f"e1000,netdev=card,mac=52:54:00:12:34:{0x56 + 'abc'.index(self.letter):x}"]
+        if self.letter != "a":
+            end = os.path.join(folder, "a", self.letter)
+            for _ in range(200):
+                if os.path.exists(end):
+                    break
+                time.sleep(0.05)
+            return ["-netdev", f"stream,id=card,server=off,addr.type=unix,addr.path=../a/{self.letter}", *card]
+        hub = ["-netdev", "user,id=out", "-netdev", "hubport,id=card,hubid=0"]
+        for name in ("b", "c"):
+            hub += ["-netdev", f"stream,id={name},server=on,addr.type=unix,addr.path={name}"]
+        for name in ("out", "b", "c"):
+            hub += ["-netdev", f"hubport,id=hub-{name},hubid=0,netdev={name}"]
+        return hub + card
 
     def close(self):
         self.monitor.close()
@@ -150,13 +173,15 @@ class Stack:
         return re.sub(r"\x1b\[[0-9;?]*[A-Za-z]", "", said)
 
     def heard(self, who):
-        """What the host or a guest said since the last question. Hosts may cut a guest's line in two, so the pieces
-        are joined again."""
-        lines = self.text()[self.mark:].split("\n")
-        if who == self.host:
-            return "\n".join(line for line in lines if not line.startswith("["))
-        start = f"[{who}] "
-        return "".join(line[len(start):] for line in lines if line.startswith(start))
+        """What the host or a guest said since the last question. A guest's line may come after something that the host
+        has begun to write, and hosts may cut it in two, so the pieces are joined again."""
+        mine, theirs = [], []
+        for line in self.text()[self.mark:].split("\n"):
+            before, name, after = re.fullmatch(rf"(.*?)(?:\[({'|'.join(self.guests)})\] (.*))?", line).groups()
+            mine.append(before)
+            if name == who:
+                theirs.append(after)
+        return "\n".join(mine) if who == self.host else "".join(theirs)
 
     def hear(self, who, wanted, seconds=ANSWER_TIME, times=1):
         end = time.monotonic() + seconds
@@ -227,6 +252,57 @@ class Stack:
     def ask_host(self):
         self.question(self.host)
 
+    # ---- The network ----
+
+    def find_addresses(self):
+        for place, who in enumerate((self.host, *self.guests)):
+            self.show(place)
+            self.addresses.append(self.find_address(who))
+        self.show(0)
+
+    def find_address(self, who):
+        for _ in range(10):
+            try:
+                if who == "catg64":         # it asks for its address when it first needs one
+                    return self.ask(who, "ping 10.0.2.2 1", f"ip {ADDRESS}/", 15)
+                found = self.ask(who, self.command(who, "net"), f"address {ADDRESS}|(no address|network card\\n)", 5)
+                if found[0]:
+                    return found[0]
+            except TimeoutError:
+                pass
+            time.sleep(1)
+        raise TimeoutError(f"{who} gets no address")
+
+    def command(self, who, line):
+        return line
+
+    def ping(self, who, address):
+        """Whether it got an answer"""
+        line, answer = {"catg64": (f"ping {address} 1", r"(\d+) received"),
+                        "pwnslopsy": (f"ping {address}", rf"{re.escape(address)} (answers after|doesn't answer|.*no answer)"),
+                        "invisos": (f"ping -n 1 {address}", r"(\d+) of 1 answered")}[who]
+        got = self.ask(who, self.command(who, line), answer)
+        if who == "pwnslopsy":
+            self.hear(who, "pwny> ")        # it asks four times
+        return got in ("1", "answers after")
+
+    def ping_all(self, everybody):
+        """Each of the three asks all the others. `everybody` has the three addresses of each PC."""
+        count = 0
+        for place, who in enumerate((self.host, *self.guests)):
+            self.show(place)
+            for letter, addresses in everybody.items():
+                for there, address in enumerate(addresses):
+                    mine = letter == self.letter
+                    # Guests of CATG64 stand still while its shell waits for an answer, so it can't ask them.
+                    if mine and (there == place or self.host == "catg64" and place == 0):
+                        continue
+                    if not any(self.ping(who, address) for _ in range(TRIES)):
+                        raise TimeoutError(f"{who} gets no answer from {address}, which is {letter}'s {there}")
+                    count += 1
+        self.show(0)
+        return count
+
     def round(self):
         """Asks all three, and says how many seconds each took."""
         took = {}
@@ -282,6 +358,10 @@ class C(Stack):
         else:
             super().show(place)
 
+    def command(self, who, line):
+        # Its shell waits for possess, which can run programs too.
+        return f"run {line}" if who == self.host else line
+
     def ask_host(self):
         # possess is a program of InvisOS, and has its console.
         self.ask(self.host, "guests", r"catg64, 512 MiB: on, [^\n]*\npwnslopsy, 128 MiB: on, ")
@@ -326,6 +406,11 @@ def main():
                 stack.show(0)
                 stack.process.wait()
                 return True
+            stack.find_addresses()
+            everybody[stack.letter] = stack.addresses
+            ready.wait(timeout=180)
+            pings = stack.ping_all(everybody)
+            tell(stack, f"{pings} pings to the others were answered")
             ready.wait(timeout=180)
             end = time.monotonic() + given.test * 60
             last = False
@@ -336,13 +421,15 @@ def main():
                 rounds += 1
                 if not last:
                     time.sleep(PAUSE)
+            stack.ping_all(everybody)
+            ready.wait(timeout=180)         # the others may still ask this one
             # The others would have lost their clock or their login.
             stack.mark = 0
             said = stack.text() if stack.host == "catg64" else stack.heard("catg64")
             begins = said.count("disk: CATG64FS")
             if begins != 1:
                 raise TimeoutError(f"catg64 started {begins} times")
-            tell(stack, f"ok, each answered {rounds} times, the slowest after " +
+            tell(stack, f"ok, each answered {rounds} times and pinged the others again, the slowest after " +
                  ", ".join(f"{seconds:.1f} s ({who})" for who, seconds in slowest.items()))
             return True
         except (TimeoutError, OSError, threading.BrokenBarrierError) as error:
@@ -355,8 +442,17 @@ def main():
             if stack:
                 stack.close()
 
-    # The test begins when all nine are there.
-    ready = threading.Barrier(len(STACKS), action=lambda: print("all nine are on", flush=True))
+    # The stacks wait here for each other: when all nine are there, and each time all have pinged all.
+    def together():
+        if not told:
+            told.append(True)
+            every = [address for addresses in everybody.values() for address in addresses]
+            print("all nine are on:", " ".join(f"{letter} {' '.join(everybody[letter])}" for letter in sorted(everybody)), flush=True)
+            if len(set(every)) != 9:
+                raise ValueError("two have the same address")
+
+    everybody, told = {}, []
+    ready = threading.Barrier(len(STACKS), action=together)
     stacks = [threading.Thread(target=lambda kind=kind: results.append(work(kind)), daemon=True) for kind in STACKS]
     results, running = [], []
 

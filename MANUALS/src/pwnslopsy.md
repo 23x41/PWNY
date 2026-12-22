@@ -301,7 +301,7 @@ With the folders of the other two projects, one command starts nine systems in t
 $ python3 os/nine.py ../CATG64 ../InvisOS
 ```
 
-It needs 6 GB of free memory, and InvisOS on its branch `hypervisor`. With `--test 10` it opens no windows, and asks all nine for answers for 10 minutes.
+It needs 6 GB of free memory, and InvisOS on its branch `guest-network`. The three PCs are joined by a cable, so all nine are in one network and can ping each other. Only CATG64 as the host can't reach its own two guests, because they wait while its command runs. With `--test 10` it opens no windows, lets each system ping the others, and asks all nine for answers for 10 minutes.
 
 Alt+F1 always leads back to PwnSlopSy. The keyboard's interrupt looks for it first, so no guest can prevent it.
 

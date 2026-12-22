@@ -1,6 +1,6 @@
 # The whole hypervisor plan: PwnSlopSy, CATG64, InvisOS
 
-**Status:** steps 1 to 21 are done; only step 22 is left. `HYPER.md` is the short version.
+**Status:** all 22 steps are done. `HYPER.md` is the short version.
 
 **Goal:** nine systems at once, in three separate stacks. Each stack is a QEMU/KVM virtual PC on Linux, with one host and two guests.
 - Stack A: PwnSlopSy runs CATG64 and InvisOS
@@ -66,7 +66,7 @@ The Rust part conflicts with InvisOS's goal that all code be invisible, so it's 
 ## Phase 4: all nine
 20. A script starts the three stacks, each with its own images and serial log. **Done:** `os/nine.py`.
 21. Test: all nine answer a command, and keep answering for 10 minutes. **Done:** `os/nine.py --test 10`.
-22. Optional: network cards, so the nine can ping each other.
+22. Optional: network cards, so the nine can ping each other. **Done:** InvisOS's guests have a card too, and `os/nine.py` joins the three PCs.
 
 ## Risks
 - **Silent guest hangs** will probably cost the most time. Compare the exit log with the same guest in plain QEMU.
@@ -80,4 +80,4 @@ The Rust part conflicts with InvisOS's goal that all code be invisible, so it's 
 - Should PwnSlopSy's shell come before the CATG64 host work, as planned here, or can a smaller PwnSlopSy be the guest at first?
 
 ## Start here
-Phases 1 to 3 are done, and so are steps 20 and 21. Only step 22 is left, the network between all nine. PwnSlopSy's and CATG64's guests have a card already, InvisOS's don't. Each finished step gets tests, documentation and a log entry in the same commit, as `CLAUDE.md` asks.
+All four phases are done. Each finished step gets tests, documentation and a log entry in the same commit, as `CLAUDE.md` asks.

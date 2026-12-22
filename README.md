@@ -79,6 +79,7 @@ unchanged and online: CATG64 and InvisOS at the same time, with their desktops, 
   - [x] CATG64 downloads a file as a guest
   - [x] InvisOS too, both at once
 - [x] 13. All nine at once: three PCs, each with one of the systems as the host of the other two
+  - [x] In one network, in which they ping each other
 
 ## Quick start
 
@@ -214,7 +215,7 @@ qemu-system-x86_64 -enable-kvm -cpu host -m 2G -serial stdio \
 There, type `vm start pwnslopsy` and `vm start invisos`. The keys are the same.
 
 All nine at once, three PCs in which each system is the host of the other two, need the folders of the other two
-projects and 6 GB of free memory. InvisOS has to be on its branch `hypervisor`:
+projects and 6 GB of free memory. InvisOS has to be on its branch `guest-network`:
 
 ```
 python3 os/nine.py ../CATG64 ../InvisOS
@@ -223,7 +224,13 @@ python3 os/nine.py ../CATG64 ../InvisOS
 It makes its own images in `nine/`, opens three windows and starts all guests by itself in about 10 seconds. Alt+F1 shows
 the host, and Alt+F2 and Alt+F3 its guests; in InvisOS as the host, `show catg64` does it at the prompt. Root's password
 in InvisOS is `rootpass`. Ctrl+C in the terminal ends everything. The serial logs are `nine/a/serial.log`, and so on for `b` and `c`.
-With `--test 10` there are no windows: it asks all nine for an answer again and again for 10 minutes.
+
+All nine are in one network and get their addresses from QEMU. `net` shows a system's address in PwnSlopSy and InvisOS, and
+CATG64 says its own at its first `ping`. In InvisOS as the host, type `run net` and `run ping 10.0.2.16`, since `possess` has the
+prompt. Only CATG64 as the host can't ping its own two guests, because they wait while its command runs.
+
+With `--test 10` there are no windows: it asks all nine for an answer again and again for 10 minutes, and lets each ping
+the others before and after that.
 
 ## Using `pwnyc`
 
