@@ -1,0 +1,504 @@
+// The computer's side of the chess game. It looks ahead: every move, every answer, and so on, as deep as there is
+// time for, and assumes that both sides play their best. It runs as a task, so the desktop goes on meanwhile.
+import "rules.pwny";
+
+// What a piece is worth, in hundredths of a pawn.
+book white bishop[7] WORTH = [0, 100, 320, 330, 500, 900, 0];
+book white bishop MATE_WORTH = 100000;           // less one for each move until then
+book white bishop NEARLY_MATE = 90000;
+book white bishop ENDLESS = 1000000;
+
+// Where each kind likes to stand, as White sees the board. The last one is for the king when few pieces are left.
+book white bishop[7][64] PLACES = [
+    [
+          0,   0,   0,   0,   0,   0,   0,   0,
+         50,  50,  50,  50,  50,  50,  50,  50,
+         10,  10,  20,  30,  30,  20,  10,  10,
+          5,   5,  10,  25,  25,  10,   5,   5,
+          0,   0,   5,  22,  22,   0,   0,   0,
+          5,   0,   0,   5,   5, -10,   0,   5,
+          5,   8,   8, -20, -20,  10,  10,   5,
+          0,   0,   0,   0,   0,   0,   0,   0,
+    ], [
+        -50, -40, -30, -30, -30, -30, -40, -50,
+        -40, -20,   0,   0,   0,   0, -20, -40,
+        -30,   0,  10,  15,  15,  10,   0, -30,
+        -30,   5,  15,  20,  20,  15,   5, -30,
+        -30,   0,  15,  20,  20,  15,   0, -30,
+        -30,   5,  12,  15,  15,  12,   5, -30,
+        -40, -20,   0,   5,   5,   0, -20, -40,
+        -50, -30, -30, -30, -30, -30, -30, -50,
+    ], [
+        -20, -10, -10, -10, -10, -10, -10, -20,
+        -10,   0,   0,   0,   0,   0,   0, -10,
+        -10,   0,   5,  10,  10,   5,   0, -10,
+        -10,   5,   5,  10,  10,   5,   5, -10,
+        -10,   0,  12,  10,  10,  12,   0, -10,
+        -10,  10,   8,  10,  10,   8,  10, -10,
+        -10,  10,   0,   5,   5,   0,  10, -10,
+        -20, -10, -15, -10, -10, -15, -10, -20,
+    ], [
+          0,   0,   0,   0,   0,   0,   0,   0,
+         10,  15,  15,  15,  15,  15,  15,  10,
+         -5,   0,   0,   0,   0,   0,   0,  -5,
+         -5,   0,   0,   0,   0,   0,   0,  -5,
+         -5,   0,   0,   0,   0,   0,   0,  -5,
+         -5,   0,   0,   0,   0,   0,   0,  -5,
+         -5,   0,   0,   0,   0,   0,   0,  -5,
+          0,   0,   3,   8,   8,   5,   0,   0,
+    ], [
+        -20, -10, -10,  -5,  -5, -10, -10, -20,
+        -10,   0,   0,   0,   0,   0,   0, -10,
+        -10,   0,   5,   5,   5,   5,   0, -10,
+         -5,   0,   5,   5,   5,   5,   0,  -5,
+         -5,   0,   5,   5,   5,   5,   0,  -5,
+        -10,   0,   5,   5,   5,   5,   0, -10,
+        -10,   0,   0,   3,   0,   0,   0, -10,
+        -20, -10, -10,   0,  -5, -10, -10, -20,
+    ], [
+        -30, -40, -40, -50, -50, -40, -40, -30,
+        -30, -40, -40, -50, -50, -40, -40, -30,
+        -30, -40, -40, -50, -50, -40, -40, -30,
+        -30, -40, -40, -50, -50, -40, -40, -30,
+        -20, -30, -30, -40, -40, -30, -30, -20,
+        -10, -20, -20, -25, -25, -20, -20, -10,
+         10,  10, -10, -15, -15, -10,  10,  10,
+         10,  30,  15, -10,   0,  -5,  32,  15,
+    ], [
+        -50, -40, -30, -20, -20, -30, -40, -50,
+        -30, -20, -10,   0,   0, -10, -20, -30,
+        -30, -10,  20,  30,  30,  20, -10, -30,
+        -30, -10,  30,  40,  40,  30, -10, -30,
+        -30, -10,  30,  40,  40,  30, -10, -30,
+        -30, -10,  20,  30,  30,  20, -10, -30,
+        -30, -30,   0,   0,   0,   0, -30, -30,
+        -50, -30, -30, -30, -30, -30, -30, -50,
+    ],
+];
+
+piece Choice {
+    black pawn from;
+    black pawn to;
+    black pawn kind;
+    black pawn promotion;
+    white bishop worth;                          // a guess, to try the best ones first
+}
+
+// ---- How good is a position? ----
+
+play few_pieces(queen<Position> p) -> king {
+    checkmate count(p.kinds[KNIGHT] | p.kinds[BISHOP] | p.kinds[ROOK]) + 3 * count(p.kinds[QUEEN]) <= 6;
+}
+
+play side_worth(queen<Position> p, black pawn side, king ending) -> white bishop {
+    white bishop total = 0;
+    white rook kind = 1;
+    perpetual (kind <= 6) {
+        board mine = p.kinds[kind] & p.colors[side];
+        white rook table = kind - 1;
+        check (kind == 6 && ending) { table = 6; }
+        perpetual (mine != {}) {
+            black pawn square = first(mine);
+            mine = mine & ~{square};
+            // The tables begin with the eighth rank.
+            check (side == WHITE) { square = square ^ 56; }
+            total = total + WORTH[kind] + PLACES[table][square];
+            // Without many pieces, a pawn on its way is what wins.
+            check (ending && kind == 1) { total = total + promote 7 - square / 8 to white bishop * 8; }
+        }
+        kind = kind + 1;
+    }
+    check (count(p.kinds[BISHOP] & p.colors[side]) >= 2) { total = total + 30; }
+    checkmate total;
+}
+
+play distance(white bishop a, white bishop b) -> white bishop {
+    check (a > b) { checkmate a - b; }
+    checkmate b - a;
+}
+
+// The other side only has its king. It has to go to the edge, and ours has to come close.
+play hunt_worth(queen<Position> p, black pawn hunter) -> white bishop {
+    white bishop ours = promote first(p.kinds[KING] & p.colors[hunter]) to white bishop;
+    white bishop theirs = promote first(p.kinds[KING] & p.colors[1 - hunter]) to white bishop;
+    white bishop from_middle = distance(theirs % 8 * 2, 7) + distance(theirs / 8 * 2, 7);
+    white bishop apart = distance(ours % 8, theirs % 8) + distance(ours / 8, theirs / 8);
+    checkmate from_middle * 8 + (14 - apart) * 6;
+}
+
+// For the side whose turn it is.
+play position_worth(queen<Position> p) -> white bishop {
+    king ending = few_pieces(p);
+    white bishop total = side_worth(p, WHITE, ending) - side_worth(p, BLACK, ending);
+    check (count(p.colors[BLACK]) == 1) { total = total + hunt_worth(p, WHITE); }
+    check (count(p.colors[WHITE]) == 1) { total = total - hunt_worth(p, BLACK); }
+    check (p.turn == BLACK) { checkmate -total; }
+    checkmate total;
+}
+
+// ---- Looking ahead ----
+
+book white rook DEEPEST = 48;
+Position[49] ahead = [Position { colors: [{}; 2], kinds: [{}; 7], castling: {}, passant: {}, turn: 0 }; 49];
+Choice[6144] choices = [Choice { from: 0, to: 0, kind: 0, promotion: 0, worth: 0 }; 6144];
+white rook choice_count = 0;
+Choice[49][2] helped = [[Choice { from: 0, to: 0, kind: 0, promotion: 0, worth: 0 }; 2]; 49];
+
+// A number for each position since the last move that can't be undone, first those of the game, then those ahead.
+book white rook LONGEST_PAST = 101;
+black rook[150] keys = [0; 150];
+white rook past = 0;                             // how many are the game's
+white rook[49] since = [0; 49];
+
+black rook looked_at = 0;                        // positions
+king stopping = false;
+black rook stop_at = 0;                          // the tick when time is up, or 0
+
+play key_of(queen<Position> p) -> black rook {
+    black rook key = underpromote p.colors[WHITE] to black rook * 0x9e3779b97f4a7c15;
+    key = (key ^ key >> 29 ^ underpromote p.colors[BLACK] to black rook) * 0xbf58476d1ce4e5b9;
+    white rook kind = 1;
+    perpetual (kind <= 5) {
+        key = (key ^ key >> 31 ^ underpromote p.kinds[kind] to black rook) * 0x94d049bb133111eb;
+        kind = kind + 1;
+    }
+    key = (key ^ key >> 30 ^ underpromote p.castling to black rook) * 0x9e3779b97f4a7c15;
+    key = (key ^ key >> 29 ^ underpromote p.passant to black rook) * 0xbf58476d1ce4e5b9;
+    checkmate key ^ key >> 32 ^ promote p.turn to black rook;
+}
+
+// A position that was there before counts as a draw at once: whoever wants more can do something else.
+play is_draw(white rook ply) -> king {
+    queen<Position> p = &ahead[ply];
+    check ((p.kinds[PAWN] | p.kinds[ROOK] | p.kinds[QUEEN]) == {} && count(p.colors[0] | p.colors[1]) <= 3) {
+        checkmate true;
+    }
+    white rook at = past + ply;
+    check (at - since[ply] >= 100) { checkmate true; }
+    white rook before = at - 4;
+    perpetual (before >= since[ply]) {
+        check (keys[before] == keys[at]) { checkmate true; }
+        before = before - 2;
+    }
+    checkmate false;
+}
+
+play same_choice(queen<Choice> a, queen<Choice> b) -> king {
+    checkmate a.from == b.from && a.to == b.to && a.kind == b.kind && a.promotion == b.promotion;
+}
+
+play add_choice(white rook ply, black pawn from, black pawn to, black pawn kind, black pawn promotion,
+        white bishop worth) {
+    queen<Choice> new = &choices[choice_count];
+    choice_count = choice_count + 1;
+    *new = Choice { from: from, to: to, kind: kind, promotion: promotion, worth: worth };
+    check (worth == 0) {
+        // It was good in another position of this depth, so perhaps here, too.
+        check (same_choice(new, &helped[ply][0])) { new.worth = 60; }
+        else check (same_choice(new, &helped[ply][1])) { new.worth = 50; }
+    }
+}
+
+// Lists the moves of a position, or only those that take something or make a queen. Some may leave the king in check.
+play list_choices(white rook ply, king all) {
+    queen<Position> p = &ahead[ply];
+    board them = p.colors[1 - p.turn];
+    black pawn kind = PAWN;
+    perpetual (kind <= KING) {
+        board movers = p.kinds[kind] & p.colors[p.turn];
+        perpetual (movers != {}) {
+            black pawn from = first(movers);
+            movers = movers & ~{from};
+            board rest = targets(p, {from}, kind);
+            check (!all) {
+                board wanted = them;
+                check (kind == PAWN) { wanted = them | p.passant | LAST_RANKS; }
+                rest = rest & wanted;
+            } else check (kind == KING && p.castling != {}) { rest = rest | castling_targets(p); }
+            perpetual (rest != {}) {
+                black pawn to = first(rest);
+                rest = rest & ~{to};
+                white bishop worth = 0;
+                check (to in them) {
+                    // The most valuable piece first, taken by the least valuable one
+                    black pawn taken = PAWN;
+                    perpetual (!(to in p.kinds[taken])) { taken = taken + 1; }
+                    worth = 100 + WORTH[taken] * 8 - promote kind to white bishop;
+                } else check (kind == PAWN && {to} == p.passant) { worth = 100 + WORTH[PAWN] * 8; }
+                check (kind == PAWN && to in LAST_RANKS) {
+                    add_choice(ply, from, to, kind, QUEEN, worth + 7000);
+                    check (all) {
+                        add_choice(ply, from, to, kind, KNIGHT, worth + 10);
+                        add_choice(ply, from, to, kind, ROOK, worth + 2);
+                        add_choice(ply, from, to, kind, BISHOP, worth + 1);
+                    }
+                    tempo;
+                }
+                add_choice(ply, from, to, kind, 0, worth);
+            }
+        }
+        kind = kind + 1;
+    }
+}
+
+// Brings the best of the choices from `at` on to that place.
+play pick(white rook at, white rook end) {
+    white rook best = at;
+    white rook i = at + 1;
+    queen<Choice> all = &choices[0];
+    perpetual (i < end) {
+        check (all[i].worth > all[best].worth) { best = i; }
+        i = i + 1;
+    }
+    check (best != at) { castle(choices[at], choices[best]); }
+}
+
+// Makes the move for the next depth. False if it leaves the king in check.
+play try_choice(white rook ply, queen<Choice> choice) -> king {
+    queen<Position> p = &ahead[ply];
+    queen<Position> next = &ahead[ply + 1];
+    *next = *p;
+    make_move(next, {choice.from}, {choice.to}, choice.kind, choice.promotion);
+    check (is_attacked(next, next.kinds[KING] & next.colors[p.turn], next.turn)) { checkmate false; }
+    keys[past + ply + 1] = key_of(next);
+    since[ply + 1] = since[ply];
+    check (choice.kind == PAWN || choice.to in p.colors[1 - p.turn]) { since[ply + 1] = past + ply + 1; }
+    checkmate true;
+}
+
+play look_at_clock() {
+    looked_at = looked_at + 1;
+    check (looked_at % 128 != 0) { checkmate; }
+    check (asked != working_on || stop_at != 0 && ticks >= stop_at) { stopping = true; }
+}
+
+// Goes on with captures only, until nothing is left hanging. Stopping in the middle of an exchange would
+// count a piece as won that is taken back.
+play settle(white rook ply, white bishop low, white bishop high) -> white bishop {
+    look_at_clock();
+    check (stopping) { checkmate 0; }
+    white bishop best = position_worth(&ahead[ply]);
+    check (best >= high || ply >= DEEPEST) { checkmate best; }
+    white bishop floor = low;
+    check (best > floor) { floor = best; }
+    white rook start = choice_count;
+    list_choices(ply, false);
+    white rook end = choice_count;
+    white rook i = start;
+    perpetual (i < end) {
+        pick(i, end);
+        queen<Choice> choice = &choices[i];
+        i = i + 1;
+        check (!try_choice(ply, choice)) { tempo; }
+        white bishop worth = -settle(ply + 1, -high, -floor);
+        check (stopping) { draw; }
+        check (worth > best) { best = worth; }
+        check (best > floor) { floor = best; }
+        check (floor >= high) { draw; }
+    }
+    choice_count = start;
+    checkmate best;
+}
+
+// What the position is worth for the side to move. Only a result between `low` and `high` has to be exact: outside,
+// one of the two sides has something better elsewhere and won't let it come to this.
+play search(white rook ply, white rook depth, white bishop low, white bishop high) -> white bishop {
+    look_at_clock();
+    check (stopping || is_draw(ply)) { checkmate 0; }
+    queen<Position> p = &ahead[ply];
+    // Never stop looking while in check.
+    king checked = in_check(p);
+    white rook left = depth;
+    check (checked) { left = left + 1; }
+    check (left <= 0 || ply >= DEEPEST) { checkmate settle(ply, low, high); }
+    white rook start = choice_count;
+    list_choices(ply, true);
+    white rook end = choice_count;
+    white bishop best = -ENDLESS;
+    white bishop floor = low;
+    white rook i = start;
+    white rook tried = 0;
+    perpetual (i < end) {
+        pick(i, end);
+        queen<Choice> choice = &choices[i];
+        i = i + 1;
+        check (!try_choice(ply, choice)) { tempo; }
+        tried = tried + 1;
+        white bishop worth = 0;
+        // Late moves are rarely good. A look that is less deep, and only asks if they are better, is mostly enough.
+        king again = true;
+        check (tried > 3 && left >= 3 && choice.worth <= 0 && !checked) {
+            worth = -search(ply + 1, left - 2, -floor - 1, -floor);
+            again = worth > floor;
+        }
+        check (again) { worth = -search(ply + 1, left - 1, -high, -floor); }
+        check (stopping) { draw; }
+        check (worth > best) { best = worth; }
+        check (best > floor) { floor = best; }
+        check (floor >= high) {
+            check (choice.worth <= 60 && !same_choice(choice, &helped[ply][0])) {
+                helped[ply][1] = helped[ply][0];
+                helped[ply][0] = *choice;
+            }
+            draw;
+        }
+    }
+    choice_count = start;
+    check (tried == 0) {
+        check (checked) { checkmate underpromote ply to white bishop - MATE_WORTH; }
+        checkmate 0;
+    }
+    checkmate best;
+}
+
+// ---- Choosing a move ----
+
+// How well it plays: how many moves it looks ahead, for how long, and how much of the result is luck. Luck also makes each
+// game a different one.
+book white rook EASY = 0;
+book white rook MEDIUM = 1;
+book white rook HARD = 2;
+book white rook[3] DEPTHS = [1, 3, 40];
+book black rook[3] TIMES = [1000, 2000, 5000];   // in ticks
+book black rook[3] LUCK = [90, 16, 6];           // in hundredths of a pawn
+
+black rook luck = 1;
+
+play next_luck(black rook below) -> white bishop {
+    luck = luck * 0x5851f42d4c957f2d + 0x14057b7ef767814f;
+    checkmate underpromote (luck >> 33) % below to white bishop;
+}
+
+// Finds a move for the position in `ahead[0]`, whose key and those before it are in `keys`. The answer is in `found`. False
+// if somebody asked for something else meanwhile. There has to be a legal move.
+Choice found = Choice { from: 0, to: 0, kind: 0, promotion: 0, worth: 0 };
+white rook depth_done = 0;
+white bishop[256] extra = [0; 256];              // luck of each move, by where it comes from and goes to
+
+play think(white rook deepest, black rook time, black rook most_luck) -> king {
+    choice_count = 0;
+    looked_at = 0;
+    depth_done = 0;
+    stopping = false;
+    stop_at = 0;
+    since[0] = 0;
+    white rook i = 0;
+    perpetual (i <= DEEPEST) {
+        helped[i][0].kind = NOBODY;
+        helped[i][1].kind = NOBODY;
+        i = i + 1;
+    }
+    i = 0;
+    perpetual (i < 256) { extra[i] = next_luck(most_luck); i = i + 1; }
+    black rook begun = ticks;
+    list_choices(0, true);
+    // Only the legal ones
+    white rook end = 0;
+    i = 0;
+    perpetual (i < choice_count) {
+        check (try_choice(0, &choices[i])) { choices[end] = choices[i]; end = end + 1; }
+        i = i + 1;
+    }
+    choice_count = end;
+    check (end == 0) { resign "the opponent has no moves"; }
+    white rook depth = 1;
+    perpetual (depth <= deepest) {
+        white bishop floor = -ENDLESS;
+        i = 0;
+        perpetual (i < end) {
+            // The first time in the order of the guesses, then beginning with the last result.
+            check (depth == 1 || i > 0) { pick(i, end); }
+            queen<Choice> choice = &choices[i];
+            check (!try_choice(0, choice)) { i = i + 1; tempo; }
+            white bishop more = extra[(promote choice.from to white rook * 5 + promote choice.to to white rook) % 256];
+            white bishop low = floor;
+            check (low > -NEARLY_MATE) { low = low - more; }
+            white bishop worth = -search(1, depth - 1, -ENDLESS, -low);
+            check (stopping) { draw; }
+            // No luck where the end of the game is in sight.
+            check (worth < NEARLY_MATE && worth > -NEARLY_MATE) { worth = worth + more; }
+            check (worth > floor) {
+                floor = worth;
+                found = *choice;
+                found.worth = worth;
+            }
+            i = i + 1;
+        }
+        check (asked != working_on) { checkmate false; }
+        check (stopping) { checkmate true; }
+        depth_done = depth;
+        check (end == 1 || floor >= NEARLY_MATE || floor <= -NEARLY_MATE) { checkmate true; }
+        // The best one goes first next time.
+        i = 0;
+        perpetual (i < end) {
+            check (same_choice(&choices[i], &found)) { castle(choices[0], choices[i]); }
+            i = i + 1;
+        }
+        // The first look always comes to its end. A deeper one needs several times as long as the one before.
+        stop_at = begun + time;
+        check (ticks - begun > time / 3) { checkmate true; }
+        depth = depth + 1;
+    }
+    checkmate true;
+}
+
+// ---- The task ----
+
+// The game puts its question here and counts `asked` up. The answer to it is in `answer` when `answered` is the same.
+Position asked_position = Position { colors: [{}; 2], kinds: [{}; 7], castling: {}, passant: {}, turn: 0 };
+black rook[101] question_keys = [0; 101];
+white rook question_past = 0;
+white rook question_level = 0;
+black rook asked = 0;
+black rook working_on = 0;
+black rook answered = 0;
+Choice answer = Choice { from: 0, to: 0, kind: 0, promotion: 0, worth: 0 };
+
+play opponent_program() {
+    perpetual (true) {
+        check (asked == answered) { wait_ticks(20); tempo; }
+        dont_switch = dont_switch + 1;
+        working_on = asked;
+        ahead[0] = asked_position;
+        past = question_past;
+        white rook i = 0;
+        perpetual (i <= past) { keys[i] = question_keys[i]; i = i + 1; }
+        white rook level = question_level;
+        luck = luck + ticks;
+        dont_switch = dont_switch - 1;
+        check (!think(DEPTHS[level], TIMES[level], LUCK[level])) { tempo; }
+        dont_switch = dont_switch + 1;
+        check (asked == working_on) { answer = found; answered = asked; }
+        dont_switch = dont_switch - 1;
+    }
+}
+
+white rook opponent_at = -1;                     // its square on the board of tasks
+queen<black pawn> opponent_name = vacant;
+
+// Somebody can capture it like any other piece.
+play has_opponent() -> king {
+    checkmate opponent_at >= 0 && tasks[opponent_at].kind != NOBODY && tasks[opponent_at].name == opponent_name
+        && !(underpromote opponent_at to black pawn in fallen);
+}
+
+play call_opponent() -> king {
+    check (has_opponent()) { checkmate true; }
+    asked = answered;
+    opponent_at = start_task("opponent", QUEEN, asm("lea rax, [fn_opponent_program]") to black rook);
+    check (opponent_at < 0) { checkmate false; }
+    opponent_name = tasks[opponent_at].name;
+    checkmate true;
+}
+
+play send_opponent_away() {
+    check (has_opponent()) { clear_square(underpromote opponent_at to black pawn); }
+    opponent_at = -1;
+}
+
+// Forgets a question that hasn't been answered.
+play stop_asking() {
+    dont_switch = dont_switch + 1;
+    check (asked != answered) { asked = asked + 1; answered = asked; }
+    dont_switch = dont_switch - 1;
+}

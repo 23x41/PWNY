@@ -1,0 +1,81 @@
+// Runs the opponent of PwnSlopSy's chess game on Linux: puzzles, and whole games against itself with the rules of the game
+// on the desktop. The clock stands still here, so it always looks as deep as it is told to.
+import "../../os/apps.pwny";
+
+// The system asks where its memory ends, which only a program for a bare PC has. It isn't used here.
+play _ends() { asm("zeros_end:"); }
+
+play letter(black pawn a) { black pawn[2] text = [a, 0]; print(&text[0]); }
+play print_choice(queen<Choice> choice) {
+    letter('a' + choice.from % 8);
+    letter('1' + choice.from / 8);
+    letter('a' + choice.to % 8);
+    letter('1' + choice.to / 8);
+    check (choice.promotion != 0) { letter(" PNBRQK"[choice.promotion]); }
+}
+
+play puzzle(queen<black pawn> name, queen<black pawn> fen, white rook deepest) {
+    load(&ahead[0], fen);
+    past = 0;
+    keys[0] = key_of(&ahead[0]);
+    check (!think(deepest, 1000, 1)) { resign "stopped"; }
+    print(name);
+    print(": ");
+    print_choice(&found);
+    print("\n");
+}
+
+// Lets it move for whoever's turn it is, in the way that the task does.
+play one_move(white rook deepest, black rook most_luck) {
+    ask_opponent();
+    working_on = asked;
+    ahead[0] = asked_position;
+    past = question_past;
+    white rook i = 0;
+    perpetual (i <= past) { keys[i] = question_keys[i]; i = i + 1; }
+    check (!think(deepest, 1000, most_luck)) { resign "stopped"; }
+    queen<Position> p = &game[played_count];
+    check (!(found.from in p.colors[p.turn]) || kind_on(p, {found.from}) != found.kind) { resign "not its piece"; }
+    check (!(found.to in legal_targets(p, {found.from}, found.kind))) { resign "not a legal move"; }
+    king last = found.kind == PAWN && found.to in LAST_RANKS;
+    check (last != (found.promotion != 0)) { resign "wrong promotion"; }
+    chosen = {found.from};
+    play_move({found.to}, found.promotion);
+}
+
+// Plays from a position to the end, each side as deep as it is told to.
+play whole_game(queen<black pawn> fen, white rook white_depth, white rook black_depth) {
+    load(&game[0], fen);
+    played_count = 0;
+    result = GOING_ON;
+    perpetual (result == GOING_ON && played_count < 300) {
+        check (game[played_count].turn == WHITE) { one_move(white_depth, 16); } else { one_move(black_depth, 16); }
+    }
+    check (result == MATE) {
+        check (game[played_count].turn == WHITE) { print("black wins"); } else { print("white wins"); }
+    } else check (result == GOING_ON) { print("unfinished"); }
+    else { print("draw"); }
+    print(" after ");
+    print_int(played_count);
+    print("\n");
+}
+
+opening {
+    puzzle("mate in one", "6k1/5ppp/8/8/8/8/5PPP/R5K1 w - - 0 1", 3);
+    puzzle("mate in two", "kbK5/pp6/1P6/8/8/8/8/R7 w - - 0 1", 4);
+    puzzle("free queen", "rnb1kbnr/pppp1ppp/8/4p1q1/3P4/8/PPP1PPPP/RNBQKBNR w KQkq - 0 1", 3);
+    puzzle("knight, not queen", "8/2q1P1k1/8/8/8/8/P7/6K1 w - - 0 1", 4);
+    puzzle("for black", "4r1k1/5ppp/8/8/8/8/5PPP/6K1 b - - 0 1", 3);
+    print("queen: ");
+    whole_game("8/8/8/4k3/8/8/8/3QK3 w - - 0 1", 5, 3);
+    print("rook: ");
+    whole_game("8/8/8/4k3/8/8/8/3RK3 w - - 0 1", 6, 3);
+    white rook i = 0;
+    perpetual (i < 4) {
+        print("three against one: ");
+        whole_game(START, 3, 1);
+        print("one against three: ");
+        whole_game(START, 1, 3);
+        i = i + 1;
+    }
+}

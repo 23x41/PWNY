@@ -477,3 +477,19 @@ InvisOS's guests have a network card now, and `os/nine.py` joins its three PCs w
   asked it.
 - PwnSlopSy starts with its desktop now, where keys go to the window in front, which may be a guest's. So the script types at the
   text screen, and turns the desktop on when somebody is there to use it.
+
+## A computer opponent for the chess game
+
+`Two players` in the chess window is a button now, and lets the computer take Black or White.
+
+- It is a task, like any program. A search in the desktop itself would have stopped everything for seconds. One that sleeps
+  between moves is quieter than a new one for each move, which would have printed `is done` every time.
+- The game and the search only share a question and an answer, each with a number. So a move that is taken back while the
+  computer thinks can't be answered by mistake.
+- The search has the usual parts, and no more: a table of known positions would need 1 MiB, and starting with little memory
+  matters more. Rating a position is done anew each time, which is simple and fast enough for 500,000 positions a second.
+- It uses the rules that `perft` checks. The test on Linux checks each of its moves against them once more, and has it play
+  whole games: looking three moves ahead beats one move every time, and a rook is enough to win.
+- The board turns around when you play Black. The board of tasks uses the same drawing functions, so `turned` is only set
+  while the game draws or gets a click.
+- The program is 39 KiB larger. It has 420 KiB now, of 512 that a disk image can hold.

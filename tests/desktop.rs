@@ -256,6 +256,56 @@ fn finds_stalemate() {
     chess.says("Draw by stalemate");
 }
 
+/// The computer plays Black, then White. It is a task like the others, so it can be captured.
+#[test]
+fn plays_against_the_computer() {
+    let mut chess = Chess::open("chess_computer");
+    // Low on the buttons, so that the pointer doesn't cover what they say.
+    let sides = (chess.x + 470, chess.y + 363);
+    let level = (chess.x + 576, chess.y + 363);
+    let back = (chess.x + 540, chess.y + 397);
+    chess.says("Two players");
+    chess.pc.click(sides.0, sides.1);
+    chess.says("You are White");
+    chess.says("Medium");
+    chess.pc.send("tasks\r");
+    chess.pc.wait("d1 queen opponent");
+    // It answers, and its answer goes back together with the move before.
+    chess.play("e2e4");
+    chess.says("e2-e4");
+    chess.says("White to move");
+    chess.play("d2d4");
+    chess.says("d2-d4");
+    chess.says("White to move");
+    chess.pc.click(back.0, back.1);
+    chess.pc.wait_no_text(&chess.letters, "d2-d4");
+    chess.says("e2-e4");
+    chess.says("White to move");
+    chess.pc.click(level.0, level.1);
+    chess.says("Hard");
+    chess.pc.click(level.0, level.1);
+    chess.says("Easy");
+    // With White, it begins, and the board is turned around.
+    chess.pc.click(chess.x + 440, chess.y + 386);
+    chess.pc.wait_no_text(&chess.letters, "e2-e4");
+    chess.pc.click(sides.0, sides.1);
+    chess.says("You are Black");
+    chess.says("Black to move");
+    let turned = |square: &str| {
+        let [file, rank] = square.as_bytes() else { panic!("{square}") };
+        format!("{}{}", char::from(b'a' + b'h' - file), char::from(b'1' + b'8' - rank))
+    };
+    chess.play(&(turned("a7") + &turned("a6")));
+    chess.says("a7-a6");
+    chess.says("Black to move");
+    chess.pc.send("capture d1\r");
+    chess.says("The computer is gone");
+    chess.says("Two players");
+    chess.play("a6a5");
+    chess.says("a6-a5");
+    chess.says("White to move");
+}
+
 #[test]
 fn starts_and_captures_tasks() {
     let (mut pc, letters) = desktop("desktop_tasks");

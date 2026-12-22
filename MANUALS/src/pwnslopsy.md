@@ -153,12 +153,19 @@ A frame can come from anyone and say anything. So every length in it is compared
 
 ## The desktop
 
-{ix:desktop}{ix:graphics}The buttons at the bottom open windows. This one is a chess game for two players at one PC:
+{ix:desktop}{ix:graphics}The buttons at the bottom open windows. This one is a chess game:
 
 ```pwny file=os/pwnslopsy.pwny hide bare noserial ready="pwny> " keys=@198:751,@441:478,@441:382,@441:238,@441:334,@537:526,@489:430,@297:190,@345:286,@489:526,@297:334,@249:238,@249:286,@441:526 until="pwny> " shot=1 caption="The build has played three moves with the mouse. The green marks show where the king can go."
 ```
 
 {ix:chess game}Click on a piece and then on a marked square. Every rule is there: castling, en passant, choosing a new piece for a pawn, stalemate, and draws after 50 moves or by repetition. `Take back` undoes moves, as many as you like.
+
+{ix:chess opponent}`Two players` is a button. Click on it and the computer takes Black, click again and it takes White. The next button sets how well it plays. It tries every move and every answer, a few moves deep, and then has to say how good the position at the end is. This function does that, for the side whose turn it is:
+
+```pwny file=os/opponent.pwny take=position_worth
+```
+
+The computer is a task, a queen on the board of tasks, so the desktop goes on while it thinks. If you are losing, `capture d1` gets rid of it.
 
 | Window | What it shows |
 |---|---|

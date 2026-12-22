@@ -26,6 +26,7 @@ You can type in the window or in the terminal. Everything it prints appears in b
 | `apps.pwny` | what is inside each window |
 | `guest_window.pwny` | virtual PCs in windows, and the list of them |
 | `chess.pwny` | the chess game, and drawing pieces and boards |
+| `opponent.pwny` | the computer that plays against you |
 | `rules.pwny` | the rules of chess, and `perft` to check them |
 | `pieces.pwny` | what the pieces look like, written by `pieces.py` |
 | `network.pwny` | the real network card |
@@ -130,6 +131,24 @@ published counts check exactly what the game uses.
 `game` keeps every position. Taking a move back means going to the one before, and a repetition is found by
 comparing. Playing at most 1000 moves, counting each side's, has to be enough.
 
+The computer's side is a task, a queen called `opponent`, so the desktop goes on while it thinks. It sleeps until `asked` is
+above `answered`. `ask_opponent` puts the position and the numbers of those before it there, and `go_on_with_game` looks for the
+answer 20 times a second. If the game goes on somewhere else, `stop_asking` makes the search stop early. If somebody captures
+the task, the game is one for two players again.
+
+How it finds a move:
+
+- `position_worth` rates a position: the pieces, and where they stand. With few pieces left, other places are good for the
+  king, pawns should go on, and a king that is alone should be driven to the edge.
+- `search` tries every move, every answer, and so on. It leaves out what can't change the result, because one side has something better
+  (alpha-beta). It tries captures first, then moves that were good elsewhere, since a good first move saves the most work.
+- Late moves in the list get a look that is less deep, and the full one only if they turn out well.
+- At the end of a line, `settle` goes on with captures, so that no exchange is judged half-way. A check makes a line longer.
+- `think` looks one move deep, then two, and so on, until its time is up. The last answer of a complete or half-done round counts.
+- A position that was there before counts as a draw. `key_of` turns a position into one number to compare.
+- Easy looks 1 move ahead, Medium 3. Hard has up to 5 seconds, which with KVM is about 6 moves in the middle of a game. All
+  add some luck to what each move is worth, Easy most of all, so no two games are the same.
+
 ## Guests
 What a guest can expect is in [hypervisor.md](hypervisor.md). How it works here:
 
@@ -163,7 +182,7 @@ What a guest can expect is in [hypervisor.md](hypervisor.md). How it works here:
 
 ## Tests
 `tests/os.rs` starts it, types on its keyboard and serial port, and reads both screen and serial port.
-`tests/pc/mod.rs` has the virtual PC for that. `tests/desktop.rs` uses the desktop. It learns the letters
+`tests/pc/mod.rs` has the virtual PC for that. `tests/opponent.rs` runs the chess opponent on Linux. `tests/desktop.rs` uses the desktop. It learns the letters
 from the text screen, and then reads what the desktop shows in pictures of it. `tests/guests.rs` runs guests.
 `tests/network.rs` is the other end of the network cable, with `tests/pc/net.rs`. `tests/virtualbox.rs` starts it in
 VirtualBox, which gets a folder of its own for its settings, so your own PCs don't matter and aren't touched.
