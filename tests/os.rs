@@ -54,9 +54,10 @@ fn keeps_time() {
     let seconds = |pc: &mut Pc| {
         pc.send("time\r");
         pc.wait("time\n");
-        let from = pc.got.len();
         pc.wait(" seconds");
-        pc.got[from - from.min(4)..].split_whitespace().find_map(|w| w.parse::<u64>().ok())
+        // The whole answer can arrive at once, so look back from its end.
+        let (answer, _) = pc.got.rsplit_once(" seconds")?;
+        answer.split_whitespace().last()?.parse::<u64>().ok()
     };
     let before = seconds(&mut pc);
     std::thread::sleep(Duration::from_secs(3));
