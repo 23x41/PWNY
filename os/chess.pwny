@@ -4,6 +4,7 @@ import "question.pwny";
 import "tasks.pwny";
 import "programs/opponent.pwny" to OPPONENT;
 import "pieces.pwny";
+import "saved_games.pwny";
 import "paint.pwny";
 
 book white rook FIELD = 48;                      // dots for each side of a square
@@ -405,7 +406,7 @@ play draw_game(queen<Picture> to) {
         }
     }
     // The last moves, White's and Black's on one line.
-    white rook line = larger((played_count + 1) / 2 - 14, 0);
+    white rook line = larger((played_count + 1) / 2 - 12, 0);
     white rook y = 96;
     perpetual (line * 2 < played_count) {
         draw_number(to, SIDE, y, underpromote line + 1 to black rook, GRAY_INK);
@@ -414,6 +415,7 @@ play draw_game(queen<Picture> to) {
         line = line + 1;
         y = y + 17;
     }
+    draw_saving(to);
     check (computer == NO_SIDE) { draw_button(to, SIDE, 338, 184, "Two players"); }
     else {
         check (computer == BLACK) { draw_button(to, SIDE, 338, 112, "You are White"); }
@@ -437,6 +439,7 @@ play click_chess(white rook x, white rook y) {
 
 play click_game(white rook x, white rook y) {
     queen<Position> p = &game[played_count];
+    check (click_saving(x, y)) { checkmate; }
     remark = vacant;
     check (hits(x, y, SIDE, 338, 112) || computer == NO_SIDE && hits(x, y, SIDE, 338, 184)) {
         change_sides();
@@ -448,7 +451,7 @@ play click_game(white rook x, white rook y) {
         level = (level + 1) % 3;
         checkmate;
     }
-    check (hits(x, y, SIDE, 372, 88)) { new_game(); checkmate; }
+    check (hits(x, y, SIDE, 372, 88)) { new_game(); game_path[0] = 0; checkmate; }
     check (hits(x, y, SIDE + 96, 372, 88)) { take_back(); checkmate; }
     check (promotes_on != {} && y >= 40 && y < 84 && x >= SIDE && x < SIDE + 4 * 46) {
         play_move(promotes_on, KNIGHT + underpromote (x - SIDE) / 46 to black pawn);

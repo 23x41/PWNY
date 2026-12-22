@@ -1,0 +1,300 @@
+// Chess games in files. They are text, such as:
+//
+//   PwnSlopSy chess
+//   computer: black medium
+//   1. e2e4 e7e5
+//   2. g1f3
+//
+// Somebody can write anything into such a file, so every move is checked with the rules before the game on the board changes.
+import "chess.pwny";
+import "field.pwny";
+import "file_commands.pwny";
+import "files_window.pwny";
+
+book black rook LONGEST_SAVED = 16384;
+book queen<black pawn> GAMES = "/chess";
+
+king saving = false;                             // the name is being typed
+king replaces = false;                           // the question whether another game may go was already there
+Field game_field = Field { length: 0, text: [0; 256] };
+black pawn[256] game_path = [0; 256];            // the file of the game on the board, if it has one
+queen<black pawn> game_says = "";
+
+// ---- Saving ----
+
+black pawn[16384] game_text = [0; 16384];
+black rook game_length = 0;
+
+play put_saved(queen<black pawn> text) {
+    white rook i = 0;
+    perpetual (text[i] != 0 && game_length < LONGEST_SAVED) {
+        game_text[game_length] = text[i];
+        game_length = game_length + 1;
+        i = i + 1;
+    }
+}
+
+play put_move(queen<Played> move_made) {
+    black pawn[7] text = [
+        ' ', 'a' + move_made.from % 8, '1' + move_made.from / 8, 'a' + move_made.to % 8, '1' + move_made.to / 8, 0, 0,
+    ];
+    check (move_made.promotion != 0) { text[5] = " pnbrqk"[move_made.promotion]; }
+    put_saved(&text[0]);
+}
+
+play write_game() {
+    game_length = 0;
+    put_saved("PwnSlopSy chess\ncomputer:");
+    check (computer == NO_SIDE) { put_saved(" none"); }
+    else {
+        check (computer == WHITE) { put_saved(" white"); } else { put_saved(" black"); }
+        check (level == EASY) { put_saved(" easy"); }
+        check (level == MEDIUM) { put_saved(" medium"); }
+        check (level == HARD) { put_saved(" hard"); }
+    }
+    white rook i = 1;
+    perpetual (i <= played_count) {
+        check (i % 2 == 1) {
+            put_saved("\n");
+            put_saved(text_of(underpromote i / 2 + 1 to black rook));
+            put_saved(".");
+        }
+        put_move(&played[i]);
+        i = i + 1;
+    }
+    put_saved("\n");
+}
+
+play save_game(queen<black pawn> path) -> king {
+    write_game();
+    Writer writer = Writer { node: 0, place: 0, era: 0, size: 0, waiting: 0, buffer: [0; 4096] };
+    check (!start_writing(&writer)) { checkmate false; }
+    check (!add_to_file(&writer, underpromote &game_text[0] to black rook, game_length)) { stop_writing(&writer); checkmate false; }
+    checkmate finish_writing(&writer, path);
+}
+
+// ---- Loading ----
+
+// The next word of the text, up to 11 letters. A longer one becomes `?`, which is never right. False at the end.
+play next_token(queen<black pawn> text, black rook bytes, queen<black rook> at, queen<black pawn> token) -> king {
+    perpetual (*at < bytes && (text[*at] == ' ' || text[*at] == '\n' || text[*at] == 13)) { *at = *at + 1; }
+    check (*at == bytes) { checkmate false; }
+    white rook length = 0;
+    king fits = true;
+    perpetual (*at < bytes && text[*at] != ' ' && text[*at] != '\n' && text[*at] != 13) {
+        check (length < 11 && text[*at] != 0) { token[length] = text[*at]; length = length + 1; } else { fits = false; }
+        *at = *at + 1;
+    }
+    token[length] = 0;
+    check (!fits) { token[0] = '?'; }
+    checkmate true;
+}
+
+play is_number(queen<black pawn> token) -> king {
+    white rook i = 0;
+    perpetual (token[i] >= '0' && token[i] <= '9') { i = i + 1; }
+    checkmate i > 0 && token[i] == '.' && token[i + 1] == 0;
+}
+
+// Goes through a saved game. Without `really`, it only checks everything, on a board of its own.
+play follow_game(queen<black pawn> text, black rook bytes, king really) -> king {
+    black pawn[12] token = [0; 12];
+    black rook at = 0;
+    check (!next_token(text, bytes, &at, &token[0]) || !same(&token[0], "PwnSlopSy")) { checkmate fail("this isn't a chess game"); }
+    check (!next_token(text, bytes, &at, &token[0]) || !same(&token[0], "chess")) { checkmate fail("this isn't a chess game"); }
+    check (!next_token(text, bytes, &at, &token[0]) || !same(&token[0], "computer:")) { checkmate fail("this isn't a chess game"); }
+    black pawn side = NO_SIDE;
+    white rook strength = MEDIUM;
+    check (!next_token(text, bytes, &at, &token[0])) { checkmate fail("this isn't a chess game"); }
+    check (same(&token[0], "white")) { side = WHITE; }
+    else check (same(&token[0], "black")) { side = BLACK; }
+    else check (!same(&token[0], "none")) { checkmate fail("this isn't a chess game"); }
+    check (side != NO_SIDE) {
+        check (!next_token(text, bytes, &at, &token[0])) { checkmate fail("this isn't a chess game"); }
+        check (same(&token[0], "easy")) { strength = EASY; }
+        else check (same(&token[0], "hard")) { strength = HARD; }
+        else check (!same(&token[0], "medium")) { checkmate fail("this isn't a chess game"); }
+    }
+    check (really) {
+        new_game();
+        level = strength;
+        computer = side;
+        remark = vacant;
+        check (side == NO_SIDE) { send_opponent_away(); }
+        else check (!call_opponent()) { computer = NO_SIDE; remark = "No room for a queen"; }
+    }
+    Position own = game[0];
+    load(&own, START);
+    white rook moves_made = 0;
+    perpetual (next_token(text, bytes, &at, &token[0])) {
+        check (is_number(&token[0])) { tempo; }
+        // Nobody can play on after a draw.
+        check (really && result != GOING_ON) { checkmate true; }
+        queen<Position> p = &own;
+        check (really) { p = &game[played_count]; }
+        king fits = token[0] >= 'a' && token[0] <= 'h' && token[1] >= '1' && token[1] <= '8'
+            && token[2] >= 'a' && token[2] <= 'h' && token[3] >= '1' && token[3] <= '8';
+        check (!fits || moves_made == LONGEST_GAME) { checkmate fail("this isn't a chess game"); }
+        black pawn from = (token[1] - '1') * 8 + token[0] - 'a';
+        black pawn to = (token[3] - '1') * 8 + token[2] - 'a';
+        black pawn kind = kind_on(p, {from});
+        check (!(from in p.colors[p.turn])) { checkmate fail("a move in it isn't allowed"); }
+        check (!(to in legal_targets(p, {from}, kind))) { checkmate fail("a move in it isn't allowed"); }
+        black pawn promotion = 0;
+        check (token[4] == 'n') { promotion = KNIGHT; }
+        check (token[4] == 'b') { promotion = BISHOP; }
+        check (token[4] == 'r') { promotion = ROOK; }
+        check (token[4] == 'q') { promotion = QUEEN; }
+        king becomes = kind == PAWN && to in LAST_RANKS;
+        check (becomes != (promotion != 0) || token[4] != 0 && (promotion == 0 || token[5] != 0)) {
+            checkmate fail("a move in it isn't allowed");
+        }
+        check (really) { chosen = {from}; play_move({to}, promotion); }
+        else { make_move(&own, {from}, {to}, kind, promotion); }
+        moves_made = moves_made + 1;
+    }
+    checkmate true;
+}
+
+// Puts a saved game on the board. If something is wrong with it, the game there stays.
+play load_game(queen<black pawn> path) -> king {
+    Place place = Place { folder: 0, node: 0, kind: 0, size: 0, birth: 0, name: [0; 60] };
+    check (!find(path, &place)) { checkmate false; }
+    check (place.size > LONGEST_SAVED) { checkmate fail("this isn't a chess game"); }
+    black rook got = read_file(place.node, place.birth, 0, underpromote &game_text[0] to black rook, LONGEST_SAVED);
+    check (got == NOT_READ) { checkmate false; }
+    check (!follow_game(&game_text[0], got, false)) { checkmate false; }
+    follow_game(&game_text[0], got, true);
+    copy(underpromote &game_path[0] to black rook, underpromote path to black rook, length_of_name(path) + 1);
+    game_says = "";
+    saving = false;
+    checkmate true;
+}
+
+play is_game(queen<black pawn> name) -> king {
+    white rook length = length_of(name);
+    checkmate length > 6 && same(&name[length - 6], ".chess");
+}
+
+// ---- In the window ----
+
+// The name that the field starts with: the game's own, or the first of game1, game2 and so on that is free.
+play suggest_name() {
+    check (game_path[0] != 0) { set_field(&game_field, &game_path[0]); checkmate; }
+    black rook number = 1;
+    perpetual (true) {
+        set_field(&game_field, "game");
+        queen<black pawn> digits = text_of(number);
+        white rook i = 0;
+        perpetual (digits[i] != 0) { key_field(&game_field, digits[i]); i = i + 1; }
+        black pawn[256] path = [0; 256];
+        Place place = Place { folder: 0, node: 0, kind: 0, size: 0, birth: 0, name: [0; 60] };
+        check (!field_path(&path[0]) || !walk(&path[0], &place, 0) || place.node == 0 || number == 999) { checkmate; }
+        number = number + 1;
+    }
+}
+
+// The path that the field means: in the folder for games, and with `.chess` at the end.
+play field_path(queen<black pawn> path) -> king {
+    Field whole = game_field;
+    check (!is_game(&whole.text[0])) {
+        queen<black pawn> ending = ".chess";
+        white rook i = 0;
+        perpetual (ending[i] != 0) { key_field(&whole, ending[i]); i = i + 1; }
+        check (!is_game(&whole.text[0])) { checkmate fail("the name is too long"); }
+    }
+    checkmate path_from(GAMES, &whole.text[0], path);
+}
+
+play start_saving() {
+    game_says = "";
+    check (!files_on) { game_says = "there is no disk for files"; checkmate; }
+    suggest_name();
+    replaces = false;
+    saving = true;
+}
+
+play finish_saving() {
+    black pawn[256] path = [0; 256];
+    Place place = Place { folder: 0, node: 0, kind: 0, size: 0, birth: 0, name: [0; 60] };
+    check (game_field.length == 0) { saving = false; checkmate; }
+    check (!field_path(&path[0])) { game_says = why; checkmate; }
+    // The folder for games is there from the first one on.
+    check (begins(&path[0], "/chess/") && walk(GAMES, &place, 0) && place.node == 0) { make_folder(GAMES); }
+    check (!walk(&path[0], &place, 0)) { game_says = why; checkmate; }
+    check (place.kind == A_FILE && !replaces && !same(&path[0], &game_path[0])) {
+        game_says = "There is one already. OK again replaces it.";
+        replaces = true;
+        checkmate;
+    }
+    saving = false;
+    check (!save_game(&path[0])) { game_says = why; checkmate; }
+    game_path = path;
+    game_says = "Saved";
+}
+
+play show_games() {
+    game_says = "";
+    check (!files_on) { game_says = "there is no disk for files"; checkmate; }
+    Place place = Place { folder: 0, node: 0, kind: 0, size: 0, birth: 0, name: [0; 60] };
+    check (!walk(GAMES, &place, 0) || place.kind != A_FOLDER) { game_says = "No game was saved yet"; checkmate; }
+    files_ask = NOTHING;
+    enter_shown(GAMES);
+    files_say = "Click twice on a game to go on with it.";
+    open_window(FILES);
+    files_drawn();
+}
+
+play key_chess(black pawn letter) {
+    check (!saving) { checkmate; }
+    check (letter == '\n') { finish_saving(); checkmate; }
+    game_says = "";
+    replaces = false;
+    check (letter == ESCAPE) { saving = false; checkmate; }
+    key_field(&game_field, letter);
+}
+
+// Text in lines of up to 23 letters, divided at spaces.
+play draw_lines(queen<Picture> to, white rook x, white rook y, queen<black pawn> text, black bishop paint) {
+    white rook at = 0;
+    white rook down = 0;
+    perpetual (text[at] != 0) {
+        white rook end = at;
+        white rook space = at;
+        perpetual (text[end] != 0 && end - at < 23) { end = end + 1; check (text[end] == ' ' || text[end] == 0) { space = end; } }
+        check (space == at) { space = end; }
+        draw_plain(to, x, y + down, &text[at], space - at, paint);
+        down = down + 16;
+        at = space;
+        perpetual (text[at] == ' ') { at = at + 1; }
+    }
+}
+
+play draw_saving(queen<Picture> to) {
+    check (saving) {
+        draw_text(to, SIDE, 36, "Save as", INK);
+        draw_field_text(to, SIDE, 54, 184, &game_field);
+        draw_button(to, SIDE, 304, 88, "OK");
+        draw_button(to, SIDE + 96, 304, 88, "Cancel");
+        check (game_says[0] != 0) { fill_box(to, SIDE, 80, 200, 50, PAPER); draw_lines(to, SIDE, 80, game_says, RED_PAINT); }
+        checkmate;
+    }
+    check (game_says[0] != 0 && promotes_on == {}) { draw_lines(to, SIDE, 36, game_says, GRAY_INK); }
+    draw_button(to, SIDE, 304, 88, "Save");
+    draw_button(to, SIDE + 96, 304, 88, "Load");
+}
+
+// True if the click was for one of these buttons.
+play click_saving(white rook x, white rook y) -> king {
+    king left = hits(x, y, SIDE, 304, 88);
+    king right = hits(x, y, SIDE + 96, 304, 88);
+    check (saving) {
+        check (left) { finish_saving(); }
+        check (right) { saving = false; game_says = ""; }
+        checkmate true;                          // the board waits for the name
+    }
+    game_says = "";
+    check (left) { start_saving(); }
+    check (right) { show_games(); }
+    checkmate left || right;
+}

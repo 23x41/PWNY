@@ -236,6 +236,19 @@ A frame can come from anyone and say anything. So every length in it is compared
 
 The computer is a task, a queen on the board of tasks, so the desktop goes on while it thinks. If you are losing, `capture d1` gets rid of it.
 
+{ix:chess game, saving}With a disk for files, `Save` and `Load` keep games for another day. A saved game is a text that you can read, and write yourself in the editor:
+
+```code
+PwnSlopSy chess
+computer: none
+1. e2e4 e7e5
+2. f1c4 b8c6
+3. d1h5 g8f6
+4. h5f7
+```
+
+Anybody could write anything into it. So PwnSlopSy checks every move with the rules, and only puts the game on the board if all of them are allowed.
+
 | Window | What it shows |
 |---|---|
 | Terminal | the shell |

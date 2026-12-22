@@ -560,3 +560,96 @@ fn edits_text() {
     f.pc.wait("pwny> ");
     assert!(files_tool(&["check", &f.disk]).starts_with("no mistakes"));
 }
+
+#[test]
+fn saves_and_loads_chess_games() {
+    let mut f = Files::start("desktop_games");
+    let (x, y) = button(&mut f.pc, &f.letters, "Chess");
+    f.pc.click(x, y);
+    let (x, y) = f.pc.wait_text(&f.letters, "White to move");
+    let Files { pc, letters, disk } = f;
+    let mut chess = Chess { pc, letters, x: x - 424, y: y - 14 };
+    let (save, load) = ((chess.x + 440, chess.y + 304 + 20), (chess.x + 540, chess.y + 304 + 20));
+    let new_game = (chess.x + 440, chess.y + 386);
+    chess.pc.click(load.0, load.1);
+    chess.says("No game was saved yet");
+    // A whole game with a capture, a promotion and castling
+    chess.play("h2h4 g7g5 h4g5 h7h6 g5h6 g8f6 h6h7 h8g8 h7g8");
+    chess.pc.click(chess.x + 424 + 20, chess.y + 60);
+    chess.says("h7xg8=N");
+    chess.play("f6g8 g1f3 a7a6 g2g3 a6a5 f1g2 a5a4 e1g1");
+    chess.says("O-O");
+    chess.pc.click(save.0, save.1);
+    chess.says("game1");
+    chess.pc.press("ret");
+    chess.says("Saved");
+    chess.pc.send("cat /chess/game1.chess\r");
+    chess.pc.wait(
+        "PwnSlopSy chess\ncomputer: none\n1. h2h4 g7g5\n2. h4g5 h7h6\n3. g5h6 g8f6\n4. h6h7 h8g8\n5. h7g8n f6g8\n\
+         6. g1f3 a7a6\n7. g2g3 a6a5\n8. f1g2 a5a4\n9. e1g1\npwny> ",
+    );
+    // Another game against the computer. The name of the first one is taken.
+    chess.pc.click(new_game.0, new_game.1);
+    chess.pc.wait_no_text(&chess.letters, "O-O");
+    chess.pc.click(chess.x + 470, chess.y + 363);
+    chess.says("You are White");
+    chess.pc.click(save.0, save.1);
+    chess.says("game2");
+    chess.pc.press("backspace 1 ret");
+    chess.says("There is one already.");
+    chess.pc.press("backspace x ret");
+    chess.says("Saved");
+    chess.pc.send("cat /chess/gamex.chess\r");
+    chess.pc.wait("PwnSlopSy chess\ncomputer: black medium\npwny> ");
+    // Files that aren't games, or have a move that isn't allowed. The game on the board stays.
+    chess.play("a2a3");
+    chess.says("a2-a3");
+    for (name, moves) in [
+        ("a1", "computer: none 1. e2e5"), ("a2", "computer: none 1. e2e4 e2e3"), ("a3", "computer: none 1. e2e4q"),
+        ("a4", "computer: none 1. e2i9"), ("a5", "computer: red"), ("a6", "computer: none 1. e2e4 aaaaaaaaaaaaaaaa"),
+    ] {
+        chess.pc.send(&format!("write /chess/{name}.chess PwnSlopSy chess {moves}\r"));
+        chess.pc.wait("\npwny> ");
+    }
+    chess.pc.click(load.0, load.1);
+    chess.says("Click twice on a game");
+    for line in 0..6 {
+        let says = if [0, 1, 2].contains(&line) { "a move in it isn't allowed" } else { "this isn't a chess game" };
+        // The letters that `Letters` knows are without the apostrophe.
+        let says = says.split('\'').next().unwrap();
+        chess.pc.click(81 + 150, 96 + 40 + 18 * 16);
+        chess.pc.wait_no_text(&chess.letters, says);
+        for _ in 0..2 {
+            chess.pc.click(81 + 150, 96 + 40 + 18 * line + 9);
+        }
+        chess.says(says);
+    }
+    // The first game again
+    for _ in 0..2 {
+        chess.pc.click(81 + 150, 96 + 40 + 18 * 6 + 9);
+    }
+    chess.says("Two players");
+    chess.says("h7xg8=N");
+    chess.says("O-O");
+    chess.says("Black to move");
+    chess.play("a4a3");
+    chess.says("a4-a3");
+    // Its own name is there, and needs no question.
+    chess.pc.click(save.0, save.1);
+    chess.says("game1.chess");
+    chess.pc.press("ret");
+    chess.says("Saved");
+    chess.pc.send("cat /chess/game1.chess\r");
+    chess.pc.wait("9. e1g1 a4a3\npwny> ");
+    // The one against the computer: it is there again, and answers.
+    chess.pc.click(load.0, load.1);
+    chess.says("Click twice on a game");
+    for _ in 0..2 {
+        chess.pc.click(81 + 150, 96 + 40 + 18 * 7 + 9);
+    }
+    chess.says("You are White");
+    chess.play("e2e4");
+    chess.says("e2-e4");
+    chess.says("White to move");
+    assert!(files_tool(&["check", &disk]).starts_with("no mistakes"));
+}

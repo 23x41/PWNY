@@ -3,6 +3,7 @@ import "apps.pwny";
 import "field.pwny";
 import "file_commands.pwny";
 import "editor.pwny";
+import "saved_games.pwny";
 
 book white rook LIST_TOP = 40;
 book white rook LIST_ROW = 18;
@@ -105,6 +106,13 @@ play open_chosen() {
     black pawn[256] path = [0; 256];
     check (!chosen_path(&path[0])) { files_say = why; checkmate; }
     check (shown_item(chosen_line).kind == A_FOLDER) { enter_shown(&path[0]); checkmate; }
+    check (is_game(&chosen_name[0])) {
+        check (!load_game(&path[0])) { files_say = why; checkmate; }
+        open_window(CHESS);
+        draw_chess(&windows[CHESS].picture);
+        window_changed(CHESS);
+        checkmate;
+    }
     check (!open_editor(&path[0])) { files_say = why; }
 }
 

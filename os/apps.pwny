@@ -145,6 +145,7 @@ play click_app(white rook number, white rook x, white rook y) {
 play key_app(white rook number, black pawn letter) {
     check (number == FILES) { key_files(letter); files_drawn(); }
     check (number == EDITOR) { key_editor(letter); }
+    check (number == CHESS) { key_chess(letter); draw_chess(&windows[CHESS].picture); window_changed(CHESS); }
 }
 
 // The mouse's wheel was turned by so many lines.

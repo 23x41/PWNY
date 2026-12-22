@@ -39,6 +39,7 @@ You can type in the window or in the terminal. Everything it prints appears in b
 | `field.pwny` | a field to type in, a scroll bar, and text with strange letters |
 | `guest_window.pwny` | virtual PCs in windows, and the list of them |
 | `chess.pwny` | the chess game, and drawing pieces and boards |
+| `saved_games.pwny` | chess games in files |
 | `opponent.pwny`, `question.pwny` | the computer that plays against you, and what it and the game tell each other |
 | `kinds.pwny` | the numbers for the kinds of pieces |
 | `rules.pwny` | the rules of chess, and `perft` to check them |
@@ -233,6 +234,10 @@ The computer's side is a task, a queen called `opponent`, so the desktop goes on
 above `answered`. `ask_opponent` puts the position and the numbers of those before it there, and `go_on_with_game` looks for the
 answer 20 times a second. If the game goes on somewhere else, `stop_asking` makes the search stop early. If somebody captures
 the task, the game is one for two players again.
+
+`saved_games.pwny` writes a game as text: who plays, and the moves such as `e2e4` or `h7g8q`. `follow_game` goes through such a file twice. The first
+time it checks every word and every move on a board of its own, and only if all of it is right, the second time plays the moves in the window. So a wrong
+file never harms the game that is there. A name that ends with `.chess` opens in the chess window, from Files too.
 
 How it finds a move:
 

@@ -591,3 +591,13 @@ Files shows a folder, and the editor changes texts of up to 256 KiB.
 - The first version of Files opened a file that didn't exist, if a copy went to another folder and the next click came quickly. The test found it. The name that
   a command is going to make is remembered separately now, until it is really there.
 - The mouse wheel had been read since the desktop's first day, but nobody used it.
+
+## Online, step 9: saving chess games
+
+`Save` and `Load` in the chess window. This ends phase 2, files.
+
+- A game is saved as its moves and not as its position. Then moves can still be taken back, repetitions still count, and people can read it.
+- The moves are written as `e2e4`. PGN, which other chess programs use, writes `e4` or `Nbd2`, and one has to work out which piece that means. It could
+  come later as a way to exchange games.
+- A saved game is checked completely before anything on the board changes.
+- `Load` opens the Files window instead of a list of its own.

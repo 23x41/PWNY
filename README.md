@@ -41,7 +41,7 @@ functions, pointers, arrays, structs, strings and the built-in `board` type, and
 mistake it finds in one go. A complete chess move generator written in Pwny gets every published
 count right. Programs can also start a PC by themselves, with no operating system. A manual explains
 all of it. PwnSlopSy, the operating system, runs programs as chess pieces on a board and has
-a shell to start and capture them. It has a desktop with windows and a chess game, for two players or against the computer, and a
+a shell to start and capture them. It keeps files on a disk of their own. It has a desktop with windows, a text editor and a chess game, for two players or against the computer, and a
 network, with `ping` and names. It can also run other systems in virtual PCs,
 unchanged and online: CATG64 and InvisOS at the same time, with their desktops, and itself. CATG64 can do the same for InvisOS and PwnSlopSy, and InvisOS for CATG64 and PwnSlopSy. Chapter 25 of the manual explains it and has the plan for the rest.
 
@@ -97,6 +97,7 @@ unchanged and online: CATG64 and InvisOS at the same time, with their desktops, 
   - [x] Files and folders on a disk of their own, which a crash can't damage
   - [x] Commands for files: `ls`, `cd`, `cat`, `write`, `mkdir`, `cp`, `mv`, `rm`, `df` and `format`
   - [x] A window for files, and a small text editor
+  - [x] Chess games can be saved and loaded
 
 ## Quick start
 
@@ -199,6 +200,9 @@ that PwnSlopSy doesn't know, or with less than about 32 MiB, it starts with text
 To play chess against the computer, open `Chess` and click on `Two players`. Then you are White, and after another click
 Black. The button next to it sets how well it plays: Easy, Medium or Hard, which thinks for up to 5 seconds. Add `-enable-kvm -cpu host`
 instead of `-cpu max` to QEMU's command, and it sees further ahead in that time.
+
+With a disk for files (see below), `Save` keeps the game in the folder `/chess`, and `Load` shows all saved ones. A game is a text file with moves such as `e2e4`,
+so you can also write one yourself. If a move in it isn't allowed, the game isn't loaded.
 
 QEMU gives the PC a network card without being asked, and through it an address. `ping 10.0.2.2` asks QEMU
 itself, `ping example.com` somebody far away, and `host example.com` only looks for the address. Linux has to

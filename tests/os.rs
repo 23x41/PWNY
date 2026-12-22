@@ -356,10 +356,11 @@ fn types_long_lines() {
     pc.wait("pwny> ");
     pc.send(&"a".repeat(200));
     pc.wait(&"a".repeat(200));
-    assert_eq!(pc.screen().trim_end(), format!("pwny> {}\n{}\n{}", "a".repeat(74), "a".repeat(80), "a".repeat(46)));
+    // The serial port gets each letter before the screen does.
+    pc.wait_screen(&format!("pwny> {}\n{}\n{}\n", "a".repeat(74), "a".repeat(80), "a".repeat(46)), 20);
     pc.send(&"\x7f".repeat(199));
     pc.wait(&"\x08 \x08".repeat(199));
-    assert_eq!(pc.screen().trim_end(), "pwny> a");
+    pc.wait_screen("pwny> a\n\n\n", 20);
     // More than fits is ignored.
     pc.send(&"b".repeat(700));
     pc.wait(&"b".repeat(589));
