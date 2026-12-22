@@ -156,10 +156,12 @@ fn draws() {
 }
 
 /// The packed disk with CATG64 and InvisOS. They are projects of their own, so it isn't in this one.
+/// `PWNY_GUESTS` can name another one, for example while a PC is using `guests.img`.
 fn guests() -> Option<PathBuf> {
-    let packed = Path::new(env!("CARGO_MANIFEST_DIR")).join("guests.img");
+    let usual = Path::new(env!("CARGO_MANIFEST_DIR")).join("guests.img");
+    let packed = std::env::var_os("PWNY_GUESTS").map_or(usual, PathBuf::from);
     if fs::metadata(&packed).is_err() {
-        eprintln!("skipped: no guests.img, see README.md");
+        eprintln!("skipped: no {}, see README.md", packed.display());
         return None;
     }
     real_amd_v().then_some(packed)

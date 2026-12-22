@@ -11,6 +11,7 @@ opening {
     start_interrupts();
     start_disk();
     start_display();
+    start_network();
     print("Type `help` for the commands.\n");
     shell();
 }

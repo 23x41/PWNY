@@ -21,6 +21,7 @@ You can type in the window or in the terminal. Everything it prints appears in b
 | `disk.pwny` | the real IDE disks, and the packed one with all guests |
 | `vm.pwny` | what a virtual PC consists of, and running its processor |
 | `display.pwny` | graphics: the real card and the guests' |
+| `network.pwny` | the real network card |
 | `devices.pwny` | its devices |
 | `bios.pwny` | its BIOS |
 | `guests.pwny` | why it stopped, whose turn it is, and who has the screen |
@@ -69,6 +70,15 @@ that. `take_big_pages` finds 2 MiB pages in a row, which virtual PCs need.
 | `0x900000` | global variables that start with zeros |
 | after that | free pages |
 
+## Network
+`start_network` looks for an Intel 82540EM, which QEMU and VirtualBox give their PCs, and turns it on. Without one,
+`net` stays 0 and everything else works as before. `net` in the shell shows the card.
+
+- Frames wait in two rings in our memory, 64 on their way in and 16 on their way out. The card reads and writes
+  them by itself.
+- The card never interrupts. `idle` calls `poll_network`, so frames are looked at whenever the shell waits for
+  a key. Nothing that handles frames can be interrupted by another part of the system that does.
+
 ## Guests
 What a guest can expect is in [hypervisor.md](hypervisor.md). How it works here:
 
@@ -87,3 +97,4 @@ What a guest can expect is in [hypervisor.md](hypervisor.md). How it works here:
 ## Tests
 `tests/os.rs` starts it, types on its keyboard and serial port, and reads both screen and serial port.
 `tests/pc/mod.rs` has the virtual PC for that. `tests/guests.rs` runs guests.
+`tests/network.rs` is the other end of the network cable, with `tests/pc/net.rs`.

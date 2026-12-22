@@ -68,6 +68,13 @@ unchanged: CATG64 and InvisOS at the same time, with their desktops, and itself.
 - [x] 10. CATG64 as a hypervisor for InvisOS and PwnSlopSy, both at once (in the CATG64 project, on its
   branch `hypervisor`)
 - [ ] 11. InvisOS as a hypervisor for CATG64 and PwnSlopSy
+- [ ] 12. Networking for PwnSlopSy and its guests
+  - [x] PwnSlopSy finds the network card, and receives frames
+  - [ ] An address by DHCP, `ping`, and names
+  - [ ] A network card for each guest
+  - [ ] Guests reach each other
+  - [ ] CATG64 downloads a file as a guest
+  - [ ] InvisOS too, both at once
 
 ## Quick start
 
@@ -78,7 +85,7 @@ Starting bare-metal programs needs `qemu-system-x86_64`. The tests need that and
 cargo run -- examples/01_mate.pwny -o mate
 ./mate; echo $?        # 42
 cargo test                 # everything
-cargo test --test compile  # or one part: compile, bare, os, guests, fuzz or manual
+cargo test --test compile  # or one part: compile, bare, os, network, guests, fuzz or manual
 ```
 
 For the 1337 demo, a Mandelbrot set drawn with whole numbers only:
@@ -158,7 +165,7 @@ qemu-system-x86_64 -cpu max -m 256M -drive format=raw,file=pwnslopsy.img -serial
 ```
 
 Type `help` in the window or in the terminal. `programs` lists what you can start, for example `start tour`,
-and `board` shows it as a piece on its square. [docs/os.md](docs/os.md) explains how it works.
+`board` shows it as a piece on its square, and `net` shows the network card. [docs/os.md](docs/os.md) explains how it works.
 
 It can run other systems, each in a virtual PC. This needs an AMD processor and Linux with KVM.
 `os/pack.py` puts their disks together, with a name and the memory in MiB for each. Here PwnSlopSy is
@@ -181,7 +188,8 @@ python3 os/pack.py guests.img catg64:512=os.img,apps.img invisos:128=invisos.img
 ```
 
 Then `start catg64`, Alt+F1, `start invisos`, and Alt with F1, F2 and F3 switches between all three. If
-`guests.img` has them, `cargo test --test guests` tests them too. A guest
+`guests.img` has them, `cargo test --test guests` tests them too. While a PC is using `guests.img`, name
+a copy: `PWNY_GUESTS=/path/to/copy.img cargo test --test guests`. A guest
 writes to the copy in `guests.img`, never to the original.
 
 CATG64 can be the host instead. With the kernel from its branch `hypervisor`:

@@ -106,6 +106,7 @@ opening {
 | `start tour` | starts a program or a virtual PC |
 | `capture b1`, `capture tour` | ends a task: its piece leaves the board |
 | `show catg64` | shows the screen of a virtual PC |
+| `net` | shows the network card, and how many frames came and went |
 | `memory` | shows how much memory is free |
 | `time` | shows the time since the start, and the clock |
 | `clear`, `restart` | empty the screen, start the PC again |
@@ -288,7 +289,8 @@ The timer stops every guest 1000 times a second, even one that has turned interr
 ## What it doesn't have
 
 - **Protection between tasks.** A broken program can still crash the whole system.
-- Files on disk, networking and sound.
+- Files on disk and sound.
+- Networking, so far: it finds the network card and receives frames, but does nothing with them.
 - More than one processor core.
 - Starting through UEFI, the newer replacement for BIOS.
 

@@ -141,6 +141,7 @@ play do_command() {
         print("start     a program or a virtual PC: start NAME\n");
         print("show      the screen of a virtual PC: show NAME, and Alt+F1 leads back\n");
         print("capture   end one: capture NAME, or capture SQUARE\n");
+        print("net       the network card, and what came and went\n");
         print("memory    how much is free\n");
         print("time      since the start, and on the clock\n");
         print("clear     empty the screen\n");
@@ -150,6 +151,8 @@ play do_command() {
         print("restart   start the PC again\n");
     } else check (same(text, "memory")) {
         show_memory();
+    } else check (same(text, "net")) {
+        show_network();
     } else check (same(text, "time")) {
         show_time();
     } else check (same(text, "clear")) {

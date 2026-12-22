@@ -261,3 +261,18 @@ where the two hosts differ.
 - CATG64's own screen has pixels, not letters. A guest's text is drawn with its font, and its picture is kept in
   memory while a guest has the screen.
 - Its timer runs 10 times as fast while there are guests, or they would only be stopped 100 times a second.
+
+## Networking, step 1: the real card
+
+PwnSlopSy finds an Intel 82540EM, turns it on, and takes in frames. `net` shows the card and counts them.
+
+- This card, because QEMU and VirtualBox both have it, and CATG64 and InvisOS already have drivers for it. The
+  same registers will be those of the guests' cards.
+- No interrupts. The system already looks after its guests all the time, and one more thing to look at
+  costs one read of memory. An interrupt could come while a frame is being handled.
+- The driver waits until the card says that its reset is done, instead of a fixed time. A card that
+  another PwnSlopSy imitates needs up to a millisecond for that.
+- The tests hold the other end of the cable: QEMU sends each frame as a message on a socket. So they need no
+  internet, and can send broken frames later.
+- `PWNY_GUESTS` names the packed disk for the tests. QEMU locks a disk that a running PC writes to, so
+  `cargo test` failed whenever somebody was using `guests.img`.

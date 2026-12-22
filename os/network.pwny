@@ -1,0 +1,180 @@
+// The real network card: Intel's 82540EM, which QEMU and VirtualBox give their PCs. Its registers are
+// ordinary memory. Frames wait in two rings in our own memory, which the card reads and writes by itself.
+//
+// Nothing here uses interrupts. `idle` looks for new frames whenever the system has time.
+import "display.pwny";
+
+// The registers of such a card. A guest's card has the same ones, see `card.pwny`.
+book black rook NET_CONTROL = 0;
+book black rook NET_STATUS = 0x08;
+book black rook NET_NO_INTERRUPTS = 0xd8;
+book black rook NET_RECEIVE = 0x100;
+book black rook NET_SEND = 0x400;
+book black rook NET_SEND_GAP = 0x410;
+book black rook NET_RECEIVE_RING = 0x2800;
+book black rook NET_SEND_RING = 0x3800;
+book black rook NET_MULTICAST = 0x5200;
+book black rook NET_ADDRESS = 0x5400;
+// In a ring's registers: how long it is, the card's place in it, and the driver's.
+book black rook RING_BYTES = 0x08;
+book black rook RING_CARD = 0x10;
+book black rook RING_DRIVER = 0x18;
+
+book black rook NET_RESET = 1 << 26;             // in NET_CONTROL
+book black rook LINK = 1 << 1;                   // in NET_STATUS: the cable is in
+
+book black rook RECEIVED = 64;                   // how many frames each ring has room for
+book black rook SENT = 16;
+book black rook BUFFER = 2048;
+book black rook SHORTEST = 60;                   // a frame, without the checksum at its end
+book black rook LONGEST_FRAME = 1514;
+book black rook TO_ALL = 0xffffffffffff;
+
+black rook net = 0;                              // where the card's registers are, or 0 without a card
+black rook own_mac = 0;                          // its address, with the first byte lowest
+black rook receive_ring = 0;                     // each entry has 16 bytes: where the frame is, and its state
+black rook send_ring = 0;
+black rook received_at = 0;                      // memory for the frames
+black rook sent_at = 0;
+black rook next_received = 0;
+black rook next_sent = 0;
+black rook frames_received = 0;
+black rook frames_sent = 0;
+
+play get48(black rook address) -> black rook { checkmate get32(address) | get16(address + 4) << 32; }
+
+play set48(black rook address, black rook value) {
+    set32(address, value);
+    set16(address + 4, value >> 32);
+}
+
+play pci_write(black rook device, black rook place, black rook value) {
+    send32(0xcf8, underpromote 1 << 31 | device << 11 | place to black bishop);
+    send32(0xcfc, underpromote value to black bishop);
+}
+
+play set_ring(black rook registers, black rook address, black rook entries, black rook driver) {
+    set32(registers, address);
+    set32(registers + 4, address >> 32);
+    set32(registers + RING_BYTES, entries * 16);
+    set32(registers + RING_CARD, 0);
+    set32(registers + RING_DRIVER, driver);
+}
+
+// Finds the card and turns it on. Without one, `net` stays 0.
+play start_network() {
+    black rook device = 0;
+    black rook found = 0;
+    perpetual (device < 32) {
+        black rook card = pci_read(device, 0);
+        check (card == 0x100e8086 || card == 0x100f8086 || card == 0x10048086) { draw; }
+        device = device + 1;
+    }
+    check (device == 32) { checkmate; }
+    pci_write(device, 4, pci_read(device, 4) & 0xffff | 6);      // its registers, and its way to memory
+    found = pci_read(device, 0x10) & ~15;
+    check (found == 0) { checkmate; }
+    black rook memory = take_row(1 + (RECEIVED + SENT) * BUFFER / PAGE);
+    check (memory == 0) { checkmate; }
+
+    set32(found + NET_NO_INTERRUPTS, 0xffffffff);
+    set32(found + NET_CONTROL, get32(found + NET_CONTROL) | NET_RESET);
+    // It says when it's done. A card that never does is broken.
+    black rook start = ticks;
+    perpetual (get32(found + NET_CONTROL) & NET_RESET != 0) {
+        check (ticks - start > 100) { checkmate; }
+    }
+    set32(found + NET_NO_INTERRUPTS, 0xffffffff);
+    set32(found + NET_CONTROL, get32(found + NET_CONTROL) | 0x60);    // cable on, find the speed
+    own_mac = get48(found + NET_ADDRESS);
+    black rook i = 0;
+    perpetual (i < 128) { set32(found + NET_MULTICAST + i * 4, 0); i = i + 1; }
+
+    receive_ring = memory;
+    send_ring = memory + RECEIVED * 16;
+    received_at = memory + PAGE;
+    sent_at = received_at + RECEIVED * BUFFER;
+    i = 0;
+    perpetual (i < RECEIVED) { set64(receive_ring + i * 16, received_at + i * BUFFER); i = i + 1; }
+    i = 0;
+    perpetual (i < SENT) {
+        set64(send_ring + i * 16, sent_at + i * BUFFER);
+        set64(send_ring + i * 16 + 8, 1 << 32);                  // as if it had been sent
+        i = i + 1;
+    }
+    set_ring(found + NET_RECEIVE_RING, receive_ring, RECEIVED, RECEIVED - 1);
+    set_ring(found + NET_SEND_RING, send_ring, SENT, 0);
+    set32(found + NET_RECEIVE, 0x04008002);      // on, with frames to all, without the checksums at the end
+    set32(found + NET_SEND_GAP, 0x0060200a);
+    set32(found + NET_SEND, 0x0004010a);         // on, with the usual limits
+    net = found;
+}
+
+play has_cable() -> king { checkmate net != 0 && get32(net + NET_STATUS) & LINK != 0; }
+
+// Hands a frame to the card. It is lost if the card doesn't get rid of the earlier ones.
+play send_frame(black rook frame, black rook bytes) {
+    check (net == 0 || bytes > LONGEST_FRAME) { checkmate; }
+    black rook entry = send_ring + next_sent * 16;
+    black rook start = ticks;
+    perpetual (get8(entry + 12) & 1 == 0) {
+        check (ticks - start > 5) { checkmate; }
+    }
+    black rook to_card = sent_at + next_sent * BUFFER;
+    copy(to_card, frame, bytes);
+    black rook length = bytes;
+    check (length < SHORTEST) { fill(to_card + length, SHORTEST - length, 0); length = SHORTEST; }
+    set64(entry + 8, length | 0x0b << 24);       // all of it, add the checksum, and say when it's done
+    next_sent = (next_sent + 1) % SENT;
+    frames_sent = frames_sent + 1;
+    set32(net + NET_SEND_RING + RING_DRIVER, next_sent);
+}
+
+// The length of the frame that waits at `next_received`, or 0 if there is none.
+play frame_waits() -> black rook {
+    check (net == 0) { checkmate 0; }
+    perpetual (true) {
+        black rook state = get64(receive_ring + next_received * 16 + 8);
+        check (state >> 32 & 1 == 0) { checkmate 0; }
+        // Broken ones, and those in several parts, don't count.
+        black rook length = state & 0xffff;
+        check (state >> 33 & 1 == 1 && state >> 40 & 0xff == 0 && length >= 14 && length <= LONGEST_FRAME) {
+            checkmate length;
+        }
+        frame_done();
+    }
+}
+
+// Gives the place of the frame that waited back to the card.
+play frame_done() {
+    set64(receive_ring + next_received * 16 + 8, 0);
+    set32(net + NET_RECEIVE_RING + RING_DRIVER, next_received);
+    next_received = (next_received + 1) % RECEIVED;
+    frames_received = frames_received + 1;
+}
+
+play print_mac(black rook mac) {
+    black rook i = 0;
+    perpetual (i < 6) {
+        check (i > 0) { print(":"); }
+        print_digits(mac >> i * 8 & 0xff, 2);
+        i = i + 1;
+    }
+}
+
+play show_network() {
+    check (net == 0) { print("no network card that we know\n"); checkmate; }
+    print("card ");
+    print_mac(own_mac);
+    check (!has_cable()) { print(", without a cable"); }
+    print(", ");
+    print_count(frames_received);
+    print(" frames received, ");
+    print_count(frames_sent);
+    print(" sent\n");
+}
+
+// Takes everything that has arrived.
+play poll_network() {
+    perpetual (frame_waits() > 0) { frame_done(); }
+}

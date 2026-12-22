@@ -1,6 +1,8 @@
 //! A virtual PC for tests: starts a disk image, types, and reads the screen and the serial port.
 #![allow(dead_code)]
 
+pub mod net;
+
 use std::io::{Read, Write};
 use std::os::unix::net::UnixStream;
 use std::path::{Path, PathBuf};
