@@ -123,6 +123,9 @@ its `invis-box`; the devices and the BIOS are a program, `possess`:
   its next stop. The real AMD-V handles both orders, so use `-enable-kvm -cpu host`.
 
 ## Tests
+`os/nine.py --test 10` runs all three hosts at once, each with the other two as guests, and asks all nine for answers for
+10 minutes.
+
 `tests/guests.rs` runs PwnSlopSy inside PwnSlopSy, a guest that never rests, one that leaves its memory,
 one that draws, one that fills its network card's rings with nonsense, a download by CATG64, and CATG64 and InvisOS, also both at once and online, if `guests.img` is there. `tests/bare.rs` has the small guests for the examples.
 

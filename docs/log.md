@@ -355,3 +355,16 @@ A test in the InvisOS project starts CATG64, PwnSlopSy, and both together, and t
   one shows its desktop.
 - It showed that Alt+F2 does nothing at the prompt of `possess`, where the keyboard is an ordinary terminal's. The
   manual there now says so.
+
+## All nine at once (plan steps 20 and 21)
+
+`os/nine.py` starts three PCs. In each, one of the three systems is the host of the other two.
+
+- It makes every image anew in a folder of its own. So no system finds the changes of an earlier run, and nobody's
+  own images are written to. It only empties a folder that it made itself.
+- It types at the PCs like a person, through QEMU's keyboard and mouse, and reads the serial ports. No system has anything
+  in it for this.
+- With `--test 10`, all nine answered for 10 minutes: 80 to 82 times each, always within 0.5 seconds. PwnSlopSy's clock
+  must not go back, InvisOS must still know who logged in, and CATG64 must have started only once, so a system
+  that starts again by itself is noticed.
+- It isn't part of `cargo test`, which knows nothing about the other two projects.

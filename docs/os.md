@@ -28,6 +28,7 @@ You can type in the window or in the terminal. Everything it prints appears in b
 | `bios.pwny` | its BIOS |
 | `guests.pwny` | why it stopped, whose turn it is, and who has the screen |
 | `pack.py` | packs the guests' disks into one image |
+| `nine.py` | starts all three hosts at once, each with the other two as guests, or tests them |
 | `shell.pwny` | the prompt and its commands |
 
 ## Interrupts
