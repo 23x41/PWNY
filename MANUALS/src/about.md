@@ -10,7 +10,7 @@ The text is in `MANUALS/src` in the project. One command turns it into this PDF:
 $ python3 MANUALS/build.py
 ```
 
-Before it writes a single page, the build compiles every program, runs it and takes its real output. The boards are drawn from bits that a Pwny program worked out, and the pictures of the screen come from a virtual PC. If a program doesn't do what its text says, there's no PDF.
+Before it writes a single page, the build compiles every program, runs it and takes its real output. The boards are drawn from bits that a Pwny program worked out, and the pictures of the screen come from a virtual PC. If a program doesn't do what its text says, there's no PDF. GitHub checks the same on every push.
 
 The knight on the cover is made of the source code of the move generator.
 
@@ -50,6 +50,7 @@ Please report it at `https://github.com/23x41/PWNY/issues`. The page number and 
 | 26 | December 2026 | One command starts nine systems at once ({ref:pwnslopsy}) |
 | 27 | December 2026 | The nine systems are in one network ({ref:pwnslopsy}) |
 | 28 | December 2026 | A computer opponent for the chess game ({ref:pwnslopsy}) |
+| 29 | December 2026 | GitHub tests every program in this manual on every push |
 
 ## Type and tools
 

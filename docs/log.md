@@ -493,3 +493,13 @@ InvisOS's guests have a network card now, and `os/nine.py` joins its three PCs w
 - The board turns around when you play Black. The board of tasks uses the same drawing functions, so `turned` is only set
   while the game draws or gets a click.
 - The program is 39 KiB larger. It has 420 KiB now, of 512 that a disk image can hold.
+
+## Online, step 1: tests on GitHub
+
+GitHub runs the tests on every push, in three jobs: the compiler, the small PCs and the manual.
+
+- The plan for everything that follows is `PLANNET.md`.
+- Guests and VirtualBox are skipped there, since the runners have no nested AMD-V. Whoever changes those has to run `cargo test`
+  on a PC that has it.
+- Three jobs side by side take as long as the slowest one, and say at once which part is broken.
+- The small PCs run two at a time. Each is imitated by QEMU without help from the processor, and a runner has only a few.

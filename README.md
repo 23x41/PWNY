@@ -88,6 +88,8 @@ unchanged and online: CATG64 and InvisOS at the same time, with their desktops, 
   - [x] Virtual PCs in windows, in QEMU
 - [x] 14. All nine at once: three PCs, each with one of the systems as the host of the other two
   - [x] In one network, in which they ping each other
+- [ ] 15. PwnSlopSy online: files, TCP, network tools, TLS 1.3 and a web browser (all steps in [PLANNET.md](PLANNET.md))
+  - [x] GitHub runs the tests on every push
 
 ## Quick start
 
@@ -310,6 +312,12 @@ All 18 programs in `examples/` compile and run. They start with the smallest pro
 idea at a time; `11_1337.pwny`, `12_queens.pwny` and
 `13_perft.pwny` are bigger demos, and `18_two_files.pwny` imports a file from `examples/lib/`. `14_bare.pwny`,
 `15_hlt_guest.pwny`, `16_serial_guest.pwny` and `17_locked_guest.pwny` only work with `--bare`.
+
+## Tests
+
+`cargo test` runs everything. What a PC can't do is skipped, and says so with `cargo test -- --nocapture`: guests need an AMD processor
+with nested virtualization, and one test needs VirtualBox. GitHub runs the rest on every push, as described in
+[tests.yml](.github/workflows/tests.yml).
 
 ## Documentation
 

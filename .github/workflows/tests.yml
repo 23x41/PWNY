@@ -1,0 +1,32 @@
+# Runs on every push. Guests need an AMD processor with nested virtualization and VirtualBox needs a real PC, so
+# those tests skip themselves here.
+name: tests
+on: [push, pull_request]
+permissions:
+  contents: read
+env:
+  CARGO_TERM_COLOR: never
+jobs:
+  tests:
+    runs-on: ubuntu-24.04
+    # Ubuntu's QEMU 8.2 is too old: guests of its imitated AMD-V crash while they start.
+    container: debian:trixie
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - name: compiler
+            run: cargo test --locked --lib --bins --test compile --test fuzz --test opponent
+          - name: small PCs
+            # A runner has few processors, and each test starts a PC.
+            run: cargo test --locked --test bare --test os --test network --test desktop --test guests -- --test-threads 2
+          - name: manual
+            run: cargo test --locked --test manual -- --nocapture
+    name: ${{ matrix.name }}
+    steps:
+      - uses: actions/checkout@v4
+      - run: apt-get update -q && apt-get install -yq --no-install-recommends binutils cargo nasm python3 qemu-system-x86 seabios
+      - run: ${{ matrix.run }}
+      - if: failure()
+        run: find target/tmp -name '*.ppm' -size +0 | head; qemu-system-x86_64 --version
