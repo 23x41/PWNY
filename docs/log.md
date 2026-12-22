@@ -345,3 +345,13 @@ InvisOS runs CATG64 and PwnSlopSy, alone and together. The code is in its own pr
   guests take about an eighth of one processor.
 - InvisOS as its own guest found two mistakes that the other two hid: a BIOS call that changed a segment register was
   lost when an interrupt came with it, and each sector written cost a whole block on the real disk.
+
+## InvisOS as a host, tested (plan step 19)
+
+A test in the InvisOS project starts CATG64, PwnSlopSy, and both together, and types at them.
+
+- Three machines run side by side, each with its own copy of the packed disk, so the test takes about a minute.
+- It asks for answers, not only for prompts: a file from CATG64's disk, and the time from PwnSlopSy, also while the other
+  one shows its desktop.
+- It showed that Alt+F2 does nothing at the prompt of `possess`, where the keyboard is an ordinary terminal's. The
+  manual there now says so.

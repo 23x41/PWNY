@@ -109,6 +109,7 @@ its `invis-box`; the devices and the BIOS are a program, `possess`:
 - The guest with the screen draws in memory, and `possess` copies that to the real screen. A picture smaller than
   the screen is in the middle, and no larger sizes are offered.
 - There is no network card yet.
+- Alt+F2 and Alt+F3 only work while a guest has the screen. At the prompt, `show` does it.
 - The commands are `guests`, `start`, `show`, `end`, `count` and `leave`.
 - A stop costs 7 to 8 microseconds with QEMU between. CATG64 shows its prompt after 3 seconds instead of 1.9.
 
@@ -125,4 +126,5 @@ one that draws, one that fills its network card's rings with nonsense, a downloa
 CATG64's `tests/hvtest.py` does the same for the other host, with small guests of its own. PwnSlopSy and InvisOS
 are added if `HV_GUESTS` names a packed disk that has them.
 
-InvisOS's `scripts/guest_test.py` has small guests too. CATG64 and PwnSlopSy were only tried by hand there.
+InvisOS's `scripts/guest_test.py` has small guests too, and `scripts/systems_test.py` runs CATG64 and PwnSlopSy, if
+`INVISOS_GUESTS` names a packed disk that has them.

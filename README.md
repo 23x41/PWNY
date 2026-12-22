@@ -67,10 +67,10 @@ unchanged and online: CATG64 and InvisOS at the same time, with their desktops, 
   - [x] Tasks and a shell for PwnSlopSy
 - [x] 10. CATG64 as a hypervisor for InvisOS and PwnSlopSy, both at once (in the CATG64 project, on its
   branch `hypervisor`)
-- [ ] 11. InvisOS as a hypervisor for CATG64 and PwnSlopSy (in the InvisOS project, on its branch `hypervisor`)
+- [x] 11. InvisOS as a hypervisor for CATG64 and PwnSlopSy (in the InvisOS project, on its branch `hypervisor`)
   - [x] A device that runs guests, its driver, and `possess`, which imitates the PC
   - [x] Fast enough, measured
-  - [ ] An automatic test with CATG64, PwnSlopSy, and both together
+  - [x] An automatic test with CATG64, PwnSlopSy, and both together
 - [x] 12. Networking for PwnSlopSy and its guests
   - [x] PwnSlopSy finds the network card, and receives frames
   - [x] An address by DHCP, `ping`, and names

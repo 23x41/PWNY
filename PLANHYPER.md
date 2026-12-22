@@ -57,7 +57,7 @@ The code is in the CATG64 project, on its branch `hypervisor`: `lib/svm.*`, `lib
 16. Implement it in `invis-box`, which does the `vmrun`. Guest memory stays outside `invis-vm`'s own. **Done.**
 17. Write the driver and VM manager in Veil. All device imitation lives there. **Done.**
 18. Measure exits per second. If it's too slow, move only the timer and interrupt controller into `invis-box`. **Done.** It is fast enough, so nothing moved.
-19. Test: CATG64 reaches `catg>`, PwnSlopSy reaches its shell, then both together. It works by hand; the automatic test is still to be written.
+19. Test: CATG64 reaches `catg>`, PwnSlopSy reaches its shell, then both together. **Done**, all three, in its `scripts/systems_test.py`.
 
 The code is in the InvisOS project, on its branch `hypervisor`: `crates/invis-box/src/guest.rs`, `modules/vessel.veil`, and `possess` with its three libraries.
 
@@ -80,4 +80,4 @@ The Rust part conflicts with InvisOS's goal that all code be invisible, so it's 
 - Should PwnSlopSy's shell come before the CATG64 host work, as planned here, or can a smaller PwnSlopSy be the guest at first?
 
 ## Start here
-Phases 1 and 2 are done, and so are steps 15 to 18. Step 19, a test of InvisOS with the real systems, is next. Each finished step gets tests, documentation and a log entry in the same commit, as `CLAUDE.md` asks.
+Phases 1 to 3 are done. Step 20, a script that starts all three stacks, is next. Each finished step gets tests, documentation and a log entry in the same commit, as `CLAUDE.md` asks.
