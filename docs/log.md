@@ -615,3 +615,19 @@ PwnSlopSy connects to others. `nc` sends words to a port and shows the answer, a
 - The checksum adds eight bytes at a time now. It was two, and a call for each byte.
 - The test is the other side and decides about every message: it loses, doubles and mixes them, both sides connect at the same moment, and the numbers
   start again at 0 in the middle. Another test downloads from a real Linux.
+
+## Online, step 11: fast connections
+
+Larger windows, slow start, repairs before the time is up, and SACK, which wasn't in the plan.
+
+- Without SACK, only one lost message can be repaired for each round trip. A full queue loses 50 at once, so a download stood still for seconds. I tried it.
+- To see such things, there is a line on Linux where time is only counted (`tests/tcp/line.pwny`). An hour on it takes a moment, and the same seed always
+  does the same. That led to four corrections: a full queue leaves more than 16 gaps, what is sent again can get lost too, a message that
+  overtakes another isn't a loss, and after a long silence old answers must not count as new ones.
+- The random lines also found a way for two sides to stop understanding each other for good: both went back after a silence, their answers then carried old
+  places, and neither listened to old news. Empty messages always carry the highest place now.
+- I also planted mistakes to see whether the random lines find them. At first they missed most, because nobody ever read too slowly. Now some readers fall asleep.
+- Compared with Linux on a real line that `netem` makes bad (20 ms, and 1 of 100 frames gets lost), PwnSlopSy gets 10 MB from Linux in 6 to 8 seconds, and Linux
+  gets it from Linux in 9. Without losses it takes 1.4 seconds.
+- CUBIC, which Linux uses, would only be faster than this for sending on long and very fast lines.
+- The network card's ring has room for 256 frames instead of 64. The system looks at it once in a thousandth of a second, and a fast sender fills 64 in less.

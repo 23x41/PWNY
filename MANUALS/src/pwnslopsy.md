@@ -234,6 +234,13 @@ The numbers of bytes have 32 bits. After 4 GiB they start again at 0, so 5 can c
 ```pwny file=os/tcp.pwny take=later
 ```
 
+{ix:slow start}How much can be on its way at once? Nobody knows, because nobody knows the whole line. So a connection begins with a little and sends twice as much after each answer. At some point a queue on the way is full, and something gets lost. From then on it takes half of that, and only tries slowly whether there is room for more. This function decides, each time that `bytes` have arrived:
+
+```pwny file=os/tcp.pwny take=allow_more
+```
+
+Everybody does it this way, so thousands of connections can share a line, and none of them has to be told.
+
 A frame can come from anyone and say anything. So every length in it is compared with what really arrived before it is used.
 
 ## The desktop

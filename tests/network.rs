@@ -188,7 +188,7 @@ fn connects_and_repeats() {
     net.send(&[&PC[..], &US, &[8, 6, 0, 1, 8, 0, 6, 4, 0, 2], &US, &OUR_ADDRESS, &PC, &PC_ADDRESS, &[0; 18]].concat());
     let nobody = Peer { net: &net, ports: (80, 0), place: 0, wanted: 0, room: 0 };
     let lost = nobody.hear(&mut pc);
-    assert_eq!((lost.says, &lost.options[..]), (START, &[2, 4, 5, 0xb4][..]));
+    assert_eq!((lost.says, &lost.options[..]), (START, &[2, 4, 5, 0xb4, 1, 3, 3, 4, 1, 1, 4, 2][..]));
     // A wrong answer to it is refused. So is one that ends it without knowing our place.
     let mut wrong = Peer { net: &net, ports: (80, lost.port), place: 7, wanted: lost.place, room: 9 };
     wrong.send(START, &[]);
@@ -255,6 +255,60 @@ fn connects_and_repeats() {
     assert_eq!((gone.says, gone.place), (RESET, peer.wanted));
 }
 
+/// Many gaps, a line that loses something, and how much is on its way at once.
+#[test]
+fn fills_gaps_and_slows_down() {
+    let (net, mut pc) = online("net_gaps");
+    net.ask_for_pc(&mut pc);
+    let options = &[2, 4, 0, 64, 1, 3, 3, 0, 1, 1, 4, 2][..];
+    let answer_to = |pc: &mut Pc, port: u16| {
+        let mut peer = Peer { net: &net, ports: (port, 0), place: 0, wanted: 0, room: 60000 };
+        let ask = peer.hear(pc);
+        (peer.ports.1, peer.wanted, peer.place) = (ask.port, ask.place.wrapping_add(1), 1);
+        net.send(&peer.segment(0, START | ANSWER, options, &[]));
+        peer
+    };
+
+    // Every second letter is missing, more often than there is room to remember. It says which parts it has, the newest first.
+    pc.send("nc 10.9.8.1 90 gaps\r");
+    let mut peer = answer_to(&mut pc, 90);
+    while peer.hear(&mut pc).data != b"gaps\n" {}
+    peer.wanted = peer.wanted.wrapping_add(5);
+    peer.send(0, &[]);
+    let text: Vec<u8> = (0..300).map(|i| b'a' + (i % 26) as u8).collect();
+    for i in 0..150 {
+        peer.send_at(2 + 2 * i, ANSWER, &text[2 * i as usize + 1..][..1]);
+        let heard = loop {
+            let heard = peer.hear(&mut pc);
+            if heard.data.is_empty() {
+                break heard;
+            }
+        };
+        let newest = 2 + 2 * i.min(127);
+        assert_eq!((heard.answer, heard.options[3]), (1, 2 + 8 * (i as u8 + 1).min(4)));
+        assert_eq!(heard.options[4..12], [newest.to_be_bytes(), (newest + 1).to_be_bytes()].concat());
+    }
+    peer.send_at(1, ANSWER | END, &text);
+    pc.wait(std::str::from_utf8(&text).unwrap());
+
+    // 570 letters are 9 messages, since we only take 64 at a time. We say that all but the first and the fourth have arrived.
+    let words = "x".repeat(550);
+    pc.send(&format!("nc 10.9.8.1 91 {words}\r"));
+    let mut peer = answer_to(&mut pc, 91);
+    let first: Vec<_> = std::iter::from_fn(|| Some(peer.hear(&mut pc))).filter(|s| !s.data.is_empty()).take(9).collect();
+    assert_eq!((first[0].data.len(), first[8].data.len()), (64, 551 - 8 * 64));
+    let at = |i: usize| first[i].place.to_be_bytes();
+    let start = std::time::Instant::now();
+    let options = [&[1, 1, 5, 18][..], &at(4), &at(8), &at(1), &at(3)].concat();
+    net.send(&peer.segment(1, ANSWER, &options, &[]));
+    let again: Vec<_> = std::iter::from_fn(|| Some(peer.hear(&mut pc))).filter(|s| !s.data.is_empty()).take(2).collect();
+    assert_eq!((again[0].place, again[1].place), (first[0].place, first[3].place));
+    println!("both again after {:?}", start.elapsed());
+    peer.wanted = peer.wanted.wrapping_add(551);
+    peer.send(END, b"thanks\n");
+    pc.wait("thanks\npwny> ");
+}
+
 /// What can go wrong with a connection, and what the user hears about it.
 #[test]
 fn says_why_a_connection_ended() {
@@ -282,7 +336,7 @@ fn says_why_a_connection_ended() {
     peer.send_at(4999, START | ANSWER, &[]);
     assert_eq!(peer.hear(&mut pc).data, b"");
     for _ in 0..3 {
-        assert_eq!(peer.hear(&mut pc).data, b"0");
+        while peer.hear(&mut pc).data != b"0" {}
         peer.send(0, &[]);
     }
     let mut all = Vec::new();

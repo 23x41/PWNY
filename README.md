@@ -99,6 +99,7 @@ unchanged and online: CATG64 and InvisOS at the same time, with their desktops, 
   - [x] A window for files, and a small text editor
   - [x] Chess games can be saved and loaded
   - [x] TCP: connections to others, and `nc` to try them
+  - [x] Connections find out how much a line can take, and fill several gaps at once
 
 ## Quick start
 
@@ -110,7 +111,7 @@ if it is installed.
 cargo run -- examples/01_mate.pwny -o mate
 ./mate; echo $?        # 42
 cargo test                 # everything
-cargo test --test compile  # or one part: compile, bare, os, desktop, network, guests, files,
+cargo test --test compile  # or one part: compile, bare, os, desktop, network, tcp, guests, files,
                            # virtualbox, fuzz or manual
 ```
 

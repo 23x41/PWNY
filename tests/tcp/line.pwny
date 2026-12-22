@@ -1,0 +1,268 @@
+// Two sides of a TCP connection on Linux, with a line in between that a test can make as bad as it likes. Time is only counted here,
+// so an hour passes in a moment, and the same numbers always give the same result.
+//
+// One line of input: SEED BYTES BACK DELAY MIXED LOST DOUBLED SPEED QUEUE FORGED
+//   BYTES go one way and BACK the other. DELAY is in ms and one way, MIXED is how much longer a frame can take. LOST and DOUBLED
+//   are frames of 1000. SPEED is in bytes for each ms, and QUEUE the bytes that can wait for the line (0: no limits for both).
+//   FORGED are frames of 1000 whose header somebody has changed. Then the data may be wrong, but nothing else.
+// With all of them from BYTES on left out, SEED decides about them.
+import "../../os/tcp.pwny";
+
+black rook ticks = 0;
+black rook dont_switch = 0;
+black rook own_address = 0x0a090801;
+king roomy = true;
+
+play linux(black rook number, black rook a, black rook b, black rook c) -> black rook {
+    checkmate asm("push r10" "mov r10, 0x22" "mov r8, -1" "xor r9, r9" "syscall" "pop r10", rax: number, rdi: a, rsi: b, rdx: c) to black rook;
+}
+play take_memory(black rook bytes) -> black rook {
+    // Behind it is a page that nobody may touch.
+    check (bytes % 4096 != 0) { resign "not whole pages"; }
+    black rook at = linux(9, 0, bytes + 8192, 3);
+    linux(10, at + 4096 + bytes, 4096, 0);
+    set64(at, bytes + 8192);
+    checkmate at + 4096;
+}
+play give_memory(black rook at) { linux(11, at - 4096, get64(at - 4096), 0); }
+
+black rook luck = 1;
+play random(black rook below) -> black rook {
+    luck = luck * 0x5851f42d4c957f2d + 0x14057b7ef767814f;
+    checkmate (luck >> 33) % below;
+}
+play fill_random(black rook at, black rook bytes) -> king {
+    black rook i = 0;
+    perpetual (i < bytes) { set8(at + i, random(256)); i = i + 1; }
+    checkmate true;
+}
+
+play known_mac(black rook _address) -> black rook { checkmate 1; }
+play ask_for_mac(black rook _address) { }
+play much_memory() -> king { checkmate roomy; }
+
+// ---- The line ----
+
+piece Under { black rook arrives; black rook bytes; black rook place; }
+book black rook PLACES = 8192;
+Under[8192] under = [Under { arrives: 0, bytes: 0, place: 0 }; 8192];
+Under[8192] arriving = [Under { arrives: 0, bytes: 0, place: 0 }; 8192];
+black rook under_count = 0;
+black rook under_data = 0;
+black rook[8192] free_places = [0; 8192];         // in `under_data`
+black rook free_count = 0;
+black pawn[2048] arrived_frame = [0; 2048];
+black rook[2] line_free = [0; 2];                // when the line has sent everything so far, in units of 1/1024 ms
+black rook delay = 0;
+black rook mixed = 0;
+black rook lost = 0;
+black rook doubled = 0;
+black rook speed = 0;
+black rook queue = 0;
+black rook forged = 0;
+king sleepy = false;
+black rook sent = 0;
+black rook dropped = 0;
+
+play put_under_way(black rook at, black rook bytes, black rook arrives) {
+    check (under_count == PLACES || free_count == 0) { resign "too much on the way"; }
+    free_count = free_count - 1;
+    black rook place = free_places[free_count];
+    copy(under_data + place * 2048, at, bytes);
+    under[under_count] = Under { arrives: arrives, bytes: bytes, place: place };
+    under_count = under_count + 1;
+}
+
+play add_up(black rook at, black rook bytes, black rook sum) -> black rook {
+    black rook total = sum;
+    black rook i = 0;
+    perpetual (i + 1 < bytes) { total = total + get16b(at + i); i = i + 2; }
+    check (i < bytes) { total = total + (get8(at + i) << 8); }
+    perpetual (total > 0xffff) { total = (total & 0xffff) + (total >> 16); }
+    checkmate total;
+}
+
+play send_packet(black rook frame, black rook _mac, black rook address, black rook _kind, black rook bytes) {
+    check (bytes > 1480) { resign "too large for a frame"; }
+    // Only the two addresses of the IP header matter here.
+    set32b(frame + 26, own_address);
+    set32b(frame + 30, address);
+    sent = sent + 1;
+    check (random(1000) < lost) { dropped = dropped + 1; checkmate; }
+    black rook starts = ticks * 1024;
+    check (speed > 0) {
+        black rook way = get16b(frame + INSIDE) & 1;
+        check (line_free[way] > starts) { starts = line_free[way]; }
+        check ((starts - ticks * 1024) * speed / 1024 > queue) { dropped = dropped + 1; checkmate; }
+        starts = starts + (bytes + 58) * 1024 / speed;
+        line_free[way] = starts;
+    }
+    black rook times = 1;
+    check (random(1000) < doubled) { times = 2; }
+    check (random(1000) < forged) { forge(frame, bytes); }
+    perpetual (times > 0) {
+        times = times - 1;
+        black rook arrives = starts / 1024 + 1 + delay;
+        check (mixed > 0 && random(4) == 0) { arrives = arrives + random(mixed); }
+        put_under_way(frame, 34 + bytes, arrives);
+    }
+}
+
+// Changes a few bytes of the header, mostly a little, and makes the checksum right again. Not the ports, or nobody would look at it.
+play forge(black rook frame, black rook bytes) {
+    black rook at = frame + INSIDE;
+    black rook header = (get8(at + 12) >> 4) * 4;
+    black rook times = 1 + random(4);
+    perpetual (times > 0) {
+        times = times - 1;
+        black rook place = at + 4 + random(header - 4);
+        check (random(2) == 0) { set8(place, random(256)); } else { set8(place, get8(place) ^ 1 << random(8)); }
+    }
+    check (random(3) == 0) { black rook place = at + 4 + random(2) * 4; set32b(place, get32b(place) + random(100000) - 50000); }
+    set16b(at + 16, 0);
+    set16b(at + 16, ~add_up(at, bytes, add_up(frame + 26, 8, TCP + bytes)));
+}
+
+// What has to be right whatever arrives.
+play look_at_all() {
+    black rook i = 0;
+    perpetual (i < 2) {
+        queen<Connection> c = &connections[i];
+        i = i + 1;
+        check (c.state == FREE) { tempo; }
+        check (c.out_used > c.out_room || c.in_used > c.in_room || c.out_start >= c.out_room || c.in_start >= c.in_room) { resign "a buffer is wrong"; }
+        check (c.early.amount > MOST_PARTS || c.known.amount > MOST_PARTS || c.largest < 64 || c.largest > LARGEST_PART) { resign "a number is wrong"; }
+    }
+}
+
+// Everything that arrives in this ms.
+play deliver() {
+    black rook i = 0;
+    black rook stays = 0;
+    black rook arrived = 0;
+    perpetual (i < under_count) {
+        Under next = under[i];
+        i = i + 1;
+        check (next.arrives > ticks) { under[stays] = next; stays = stays + 1; tempo; }
+        arriving[arrived] = next;
+        arrived = arrived + 1;
+    }
+    under_count = stays;
+    i = 0;
+    perpetual (i < arrived) {
+        Under next = arriving[i];
+        black rook frame = underpromote &arrived_frame[0] to black rook;
+        copy(frame, under_data + next.place * 2048, next.bytes);
+        free_places[free_count] = next.place;
+        free_count = free_count + 1;
+        receive_tcp(1, frame + 14, frame + INSIDE, next.bytes - INSIDE);
+        look_at_all();
+        i = i + 1;
+    }
+}
+
+// ---- The two sides ----
+
+piece Side { black rook number; black rook seed; black rook sends; black rook sent; black rook gets; black rook got; king ended; black rook wakes; }
+black pawn[40000] part = [0; 40000];
+
+play byte_at(black rook seed, black rook i) -> black rook { checkmate (i * 167 ^ i >> 8) + seed & 0xff; }
+
+play use(queen<Side> side) {
+    queen<Connection> c = connection_named(side.number);
+    check (c == vacant) { checkmate; }
+    check (forged > 0 && (c.state == BROKEN || ticks > 20000)) { leave_connection(c); side.number = 0; checkmate; }
+    check (c.state == BROKEN) { print(c.broken); print("\n"); resign "the connection broke"; }
+    black rook at = underpromote &part[0] to black rook;
+    // Sometimes a lot at once, sometimes a little, sometimes nothing.
+    perpetual (side.sent < side.sends && random(8) > 0) {
+        black rook bytes = lower_of(random(40000) + 1, side.sends - side.sent);
+        black rook i = 0;
+        perpetual (i < bytes) { set8(at + i, byte_at(side.seed, side.sent + i)); i = i + 1; }
+        black rook took = put_bytes(c, at, bytes);
+        side.sent = side.sent + took;
+        check (took < bytes) { draw; }
+    }
+    check (side.sent == side.sends && !c.ends) { end_sending(c); }
+    // Now and then it reads nothing for a while, so that its buffer gets full.
+    check (sleepy && ticks >= side.wakes && random(300) == 0) { side.wakes = ticks + random(3000); }
+    perpetual (ticks >= side.wakes && random(8) > 0) {
+        black rook bytes = take_bytes(c, at, random(40000) + 1);
+        check (bytes == 0) { draw; }
+        black rook i = 0;
+        perpetual (i < bytes) {
+            check (forged == 0 && get8(at + i) != byte_at(7 - side.seed, side.got + i)) { resign "a wrong byte arrived"; }
+            i = i + 1;
+        }
+        side.got = side.got + bytes;
+    }
+    check (nothing_more(c) && !side.ended) {
+        check (forged == 0 && side.got != side.gets) { resign "something is missing at the end"; }
+        side.ended = true;
+    }
+    check (side.ended && c.end_answered) { leave_connection(c); side.number = 0; }
+}
+
+black pawn[100] input = [0; 100];
+white rook input_at = 0;
+play next_number_in() -> black rook {
+    black rook number = 0;
+    perpetual (input[input_at] == ' ') { input_at = input_at + 1; }
+    perpetual (input[input_at] >= '0' && input[input_at] <= '9') { number = number * 10 + promote input[input_at] - '0' to black rook; input_at = input_at + 1; }
+    checkmate number;
+}
+
+play show(queen<black pawn> what, black rook number) { print(what); print_int(underpromote number to white rook); }
+
+opening {
+    linux(0, 0, underpromote &input[0] to black rook, 99);
+    luck = next_number_in() * 977 + 1;
+    black rook bytes = next_number_in();
+    black rook back = next_number_in();
+    delay = next_number_in();
+    mixed = next_number_in();
+    lost = next_number_in();
+    doubled = next_number_in();
+    speed = next_number_in();
+    queue = next_number_in();
+    forged = next_number_in();
+    check (bytes == 0) {
+        bytes = random(2) * random(400000) + random(3000);
+        back = random(2) * random(400000) + random(3000);
+        delay = random(2) * random(80);
+        mixed = random(2) * random(60);
+        lost = random(2) * random(120);
+        doubled = random(2) * random(100);
+        speed = random(2) * (100 + random(5000));
+        queue = 5000 + random(100000);
+        forged = random(2) * random(100);
+        sleepy = random(2) == 0;
+        show("bytes ", bytes); show(" back ", back); show(" delay ", delay); show(" mixed ", mixed); show(" lost ", lost);
+        show(" doubled ", doubled); show(" speed ", speed); show(" queue ", queue); show(" forged ", forged); print(": ");
+    }
+    roomy = random(4) > 0 || speed > 0;
+    under_data = take_memory(PLACES * 2048);
+    perpetual (free_count < PLACES) { free_places[free_count] = free_count; free_count = free_count + 1; }
+    ticks = 1;
+    // Both call each other, since here is nobody who only listens.
+    Side a = Side { number: connect(own_address, 2001), seed: 3, sends: bytes, sent: 0, gets: back, got: 0, ended: false, wakes: 0 };
+    Side b = Side { number: connect(own_address, 1000), seed: 4, sends: back, sent: 0, gets: bytes, got: 0, ended: false, wakes: 0 };
+    connection_named(a.number).own_port = 1000;
+    connection_named(b.number).own_port = 2001;
+    perpetual (a.number != 0 || b.number != 0) {
+        deliver();
+        use(&a);
+        use(&b);
+        run_tcp();
+        ticks = ticks + 1;
+        check (ticks > 3600000) { resign "it takes more than an hour"; }
+    }
+    black rook took = ticks;
+    // Afterwards nothing may be left of either.
+    perpetual (taken_connections != {}) { deliver(); run_tcp(); ticks = ticks + 1; check (ticks > took + 700000) { resign "a connection stays for ever"; } }
+    show("took ", took);
+    show(" ms, ", bytes * 1000 / took / 1024);
+    show(" KiB a second, ", sent);
+    show(" frames, ", dropped);
+    print(" lost\n");
+}

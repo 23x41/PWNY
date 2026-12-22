@@ -23,8 +23,8 @@ book black rook RING_DRIVER = 0x18;
 book black rook NET_RESET = 1 << 26;             // in NET_CONTROL
 book black rook LINK = 1 << 1;                   // in NET_STATUS: the cable is in
 
-book black rook RECEIVED = 64;                   // how many frames each ring has room for
-book black rook SENT = 16;
+book black rook RECEIVED = 256;                  // how many frames each ring has room for
+book black rook SENT = 64;
 book black rook BUFFER = 2048;
 book black rook SHORTEST = 60;                   // a frame, without the checksum at its end
 book black rook LONGEST_FRAME = 1514;
@@ -74,7 +74,7 @@ play start_network() {
     pci_write(device, 4, pci_read(device, 4) & 0xffff | 6);      // its registers, and its way to memory
     found = pci_read(device, 0x10) & ~15;
     check (found == 0) { checkmate; }
-    black rook memory = take_row(1 + (RECEIVED + SENT) * BUFFER / PAGE);
+    black rook memory = take_row(2 + (RECEIVED + SENT) * BUFFER / PAGE);
     check (memory == 0) { checkmate; }
 
     set32(found + NET_NO_INTERRUPTS, 0xffffffff);
@@ -92,7 +92,7 @@ play start_network() {
 
     receive_ring = memory;
     send_ring = memory + RECEIVED * 16;
-    received_at = memory + PAGE;
+    received_at = memory + 2 * PAGE;
     sent_at = received_at + RECEIVED * BUFFER;
     i = 0;
     perpetual (i < RECEIVED) { set64(receive_ring + i * 16, received_at + i * BUFFER); i = i + 1; }

@@ -27,10 +27,10 @@ book black rook OPEN = 4;
 book black rook RESTING = 5;                     // both have ended it, but late messages may still come
 book black rook BROKEN = 6;                      // `broken` says why
 
-book black rook MOST_PARTS = 16;
+book black rook MOST_PARTS = 128;               // a full queue on the way loses every second message, so there can be many gaps
 book black rook LARGEST_PART = 1460;             // of the data, in one frame
-book black rook IN_ROOM = 65535;
-book black rook OUT_ROOM = 65536;
+book black rook OUR_SHIFT = 4;                   // we say how much room there is in units of 16 bytes
+book black rook FIRST_ROOM = 14600;              // so much may be on its way before the first answer
 book black rook SHORTEST_WAIT = 200;             // ticks until something is sent again
 book black rook LONGEST_WAIT = 60000;
 book black rook REST = 60000;
@@ -38,6 +38,7 @@ book black rook MOST_TRIES = 10;
 
 // Data that came too early: from one place to before another.
 piece EarlyPart { black rook from; black rook end; }
+piece EarlyParts { EarlyPart[128] part; black rook amount; }
 
 piece Connection {
     black rook state;
@@ -54,6 +55,7 @@ piece Connection {
 
     // What we send. `out` is a ring that begins with the first byte that hasn't been answered.
     black rook out;
+    black rook out_room;
     black rook out_start;
     black rook out_used;
     black rook answered;                         // the place of that byte
@@ -75,6 +77,7 @@ piece Connection {
 
     // What we get. `into` is a ring that begins with the first byte that nobody has taken.
     black rook into;
+    black rook in_room;
     black rook in_start;
     black rook in_used;
     black rook wanted;                           // the place of the next byte
@@ -83,8 +86,23 @@ piece Connection {
     king end_known;                              // where the other side's last byte is
     black rook end_place;
     king in_ended;                               // and everything up to there has arrived
-    EarlyPart[16] early;
-    black rook early_count;
+    EarlyParts early;
+    EarlyPart twice;                             // came again although it was there. The other side hears about it once
+
+    // How much the line can take. Nobody says so: we send more and more until something gets lost.
+    black rook allowed;                          // so much may be on its way
+    black rook calm;                             // from here on, more only slowly
+    black rook same_answers;                     // in a row. Three mean that something was lost
+    EarlyParts known;                            // what the other side has beyond the first gap
+    king repairs;                                // something was lost, and is sent again
+    black rook repaired;                         // up to here
+    black rook repaired_when;                    // what was sent next, when the first gap was filled the last time
+    black rook repair_end;                       // it's over when everything before this was answered
+    black rook repairs_at;                       // a gap may also close by itself, and this is the tick when we stop waiting for that. Or 0
+    black rook sent_at;
+    black rook their_shift;
+    king knows_shift;                            // the other side takes sizes in larger units
+    king knows_parts;                            // it says which parts came early
 }
 
 Connection[64] connections = [Connection {
@@ -92,7 +110,9 @@ Connection[64] connections = [Connection {
     heard_at: 0, next_try: 0, tries: 0, out: 0, out_start: 0, out_used: 0, answered: 0, next_place: 0, highest: 0,
     their_room: 0, room_place: 0, room_answer: 0, largest: 0, ends: false, ends_first: false, end_answered: false, repeat_at: 0,
     wait: 0, trip: 0, wobble: 0, timed_place: 0, timed_at: 0, into: 0, in_start: 0, in_used: 0, wanted: 0, promised: 0,
-    answers_due: 0, end_known: false, end_place: 0, in_ended: false, early: [EarlyPart { from: 0, end: 0 }; 16], early_count: 0,
+    answers_due: 0, end_known: false, end_place: 0, in_ended: false, early: EarlyParts { part: [EarlyPart { from: 0, end: 0 }; 128], amount: 0 },
+    twice: EarlyPart { from: 0, end: 0 }, allowed: 0, calm: 0, same_answers: 0, known: EarlyParts { part: [EarlyPart { from: 0, end: 0 }; 128], amount: 0 }, repairs: false,
+    repaired: 0, repaired_when: 0, repair_end: 0, repairs_at: 0, sent_at: 0, their_shift: 0, knows_shift: false, knows_parts: false, in_room: 0, out_room: 0,
 }; 64];
 board taken_connections = {};                    // each is a square
 black rook next_number = 1;
@@ -143,8 +163,12 @@ play new_connection() -> queen<Connection> {
     queen<Connection> new = &connections[place];
     black rook start = underpromote new to black rook;
     fill(start, underpromote &connections[1] to black rook - underpromote &connections[0] to black rook, 0);
-    new.out = take_memory(OUT_ROOM);
-    new.into = take_memory(IN_ROOM);
+    // The other side has to wait when a buffer is full. The longer the way, the more is on it.
+    new.in_room = 0x10000;
+    new.out_room = 0x10000;
+    check (much_memory()) { new.in_room = 0x80000; new.out_room = 0x40000; }
+    new.out = take_memory(new.out_room);
+    new.into = take_memory(new.in_room);
     new.number = next_number * 64 + promote place to black rook;
     check (new.out == 0 || new.into == 0) { forget_connection(new); checkmate vacant; }
     next_number = next_number + 1;
@@ -157,6 +181,9 @@ play new_connection() -> queen<Connection> {
     fill_random(underpromote &new.answered to black rook, 4);
     new.next_place = new.answered;
     new.highest = new.answered;
+    new.calm = ~0;
+    new.knows_shift = true;                      // we ask for both
+    new.knows_parts = true;
     checkmate new;
 }
 
@@ -211,9 +238,9 @@ play break_all_connections(queen<black pawn> broken) {
 play put_bytes(queen<Connection> c, black rook from, black rook bytes) -> black rook {
     check (c.state == BROKEN || c.state == RESTING || c.ends) { checkmate 0; }
     dont_switch = dont_switch + 1;
-    black rook amount = lower_of(bytes, OUT_ROOM - c.out_used);
-    black rook at = (c.out_start + c.out_used) % OUT_ROOM;
-    black rook part = lower_of(amount, OUT_ROOM - at);
+    black rook amount = lower_of(bytes, c.out_room - c.out_used);
+    black rook at = (c.out_start + c.out_used) % c.out_room;
+    black rook part = lower_of(amount, c.out_room - at);
     copy(c.out + at, from, part);
     copy(c.out, from + part, amount - part);
     c.out_used = c.out_used + amount;
@@ -225,13 +252,13 @@ play put_bytes(queen<Connection> c, black rook from, black rook bytes) -> black 
 play take_bytes(queen<Connection> c, black rook to, black rook most) -> black rook {
     dont_switch = dont_switch + 1;
     black rook amount = lower_of(most, c.in_used);
-    black rook part = lower_of(amount, IN_ROOM - c.in_start);
+    black rook part = lower_of(amount, c.in_room - c.in_start);
     copy(to, c.into + c.in_start, part);
     copy(to + part, c.into, amount - part);
-    c.in_start = (c.in_start + amount) % IN_ROOM;
+    c.in_start = (c.in_start + amount) % c.in_room;
     c.in_used = c.in_used - amount;
     // Say that there is room again, but not for every few bytes.
-    check (c.state == OPEN && !c.in_ended && from_to(c.promised, c.wanted + IN_ROOM - c.in_used) >= lower_of(IN_ROOM / 2, 2 * LARGEST_PART)) {
+    check (c.state == OPEN && !c.in_ended && from_to(c.promised, c.wanted + c.in_room - c.in_used) >= lower_of(c.in_room / 2, 2 * LARGEST_PART)) {
         c.answers_due = higher_of(c.answers_due, 1);
     }
     dont_switch = dont_switch - 1;
@@ -253,7 +280,7 @@ play leave_connection(queen<Connection> c) {
     check (c.state == BROKEN || c.state == FINDING || c.state == CALLING) { forget_connection(c); }
     else check (c.state == RESTING && !c.ends_first) { forget_connection(c); }
     else check (c.state == RESTING) { give_memory(c.out); give_memory(c.into); c.out = 0; c.into = 0; }
-    else check (c.in_used > 0) { send_segment(c, SAYS_RESET | SAYS_ANSWER, c.next_place, 0); forget_connection(c); }
+    else check (c.in_used > 0) { send_segment(c, SAYS_RESET | SAYS_ANSWER, c.highest, 0); forget_connection(c); }
     else { end_sending(c); c.heard_at = ticks; }
     dont_switch = dont_switch - 1;
 }
@@ -272,7 +299,29 @@ play finish_segment(black rook frame, black rook mac, black rook address, black 
     send_packet(frame, mac, address, TCP, bytes);
 }
 
-// Sends `bytes` from the buffer, starting at `place`.
+// Says which parts have come early, the newest first (SACK). There is room for four. What came twice goes before them (RFC 2883), so
+// that the other side learns that it was too impatient.
+play write_parts(queen<Connection> c, black rook at) -> black rook {
+    black rook to = at + 4;
+    check (c.twice.from != c.twice.end) {
+        set32b(to, c.twice.from);
+        set32b(to + 4, c.twice.end);
+        c.twice.end = c.twice.from;
+        to = to + 8;
+    }
+    black rook i = c.early.amount;
+    perpetual (i > 0 && to < at + 36) {
+        i = i - 1;
+        set32b(to, c.early.part[i].from);
+        set32b(to + 4, c.early.part[i].end);
+        to = to + 8;
+    }
+    set32b(at, 0x01010500 | to - at - 2);
+    checkmate to - at;
+}
+
+// Sends `bytes` from the buffer, starting at `place`. An empty message has the highest place: an older one would look like old news,
+// and nobody would listen to what it says.
 play send_segment(queen<Connection> c, black rook says, black rook place, black rook bytes) {
     black rook frame = underpromote &segment[0] to black rook;
     black rook at = frame + INSIDE;
@@ -281,22 +330,30 @@ play send_segment(queen<Connection> c, black rook says, black rook place, black 
     set16b(at + 2, c.port);
     set32b(at + 4, place);
     set32b(at + 8, 0);
-    black rook room = IN_ROOM - c.in_used;
+    black rook room = c.in_room - c.in_used;
+    check (says & SAYS_START != 0) {
+        room = lower_of(room, 0xffff);
+        set32b(at + header, 0x02040000 | LARGEST_PART);
+        header = header + 4;
+        check (c.knows_shift) { set32b(at + header, 0x01030300 | OUR_SHIFT); header = header + 4; }
+        check (c.knows_parts) { set32b(at + header, 0x01010402); header = header + 4; }
+    } else {
+        check (c.knows_shift) { room = room >> OUR_SHIFT; }
+        room = lower_of(room, 0xffff);
+        check (c.knows_parts && (c.early.amount > 0 || c.twice.from != c.twice.end) && bytes == 0) { header = header + write_parts(c, at + header); }
+    }
     check (says & SAYS_ANSWER != 0) {
         set32b(at + 8, c.wanted);
         c.promised = c.wanted + room & LAST_PLACE;
-    }
-    check (says & SAYS_START != 0) {
-        set32b(at + header, 0x02040000 | LARGEST_PART);
-        header = header + 4;
+        check (c.knows_shift && says & SAYS_START == 0) { c.promised = c.wanted + (room << OUR_SHIFT) & LAST_PLACE; }
     }
     set8(at + 12, header / 4 << 4);
     set8(at + 13, says);
-    set16b(at + 14, lower_of(room, 0xffff));
+    set16b(at + 14, room);
     set32b(at + 16, 0);
     check (bytes > 0) {
-        black rook from = (c.out_start + from_to(c.answered, place)) % OUT_ROOM;
-        black rook part = lower_of(bytes, OUT_ROOM - from);
+        black rook from = (c.out_start + from_to(c.answered, place)) % c.out_room;
+        black rook part = lower_of(bytes, c.out_room - from);
         copy(at + header, c.out + from, part);
         copy(at + header + part, c.out, bytes - part);
     }
@@ -321,22 +378,113 @@ play refuse_segment(black rook mac, black rook address, black rook at, black roo
     finish_segment(frame, mac, address, TCP_HEADER);
 }
 
-// How much may be on its way at once.
-play send_room(queen<Connection> c) -> black rook { checkmate lower_of(c.their_room, 4 * c.largest); }
+// ---- How much the line can take ----
 
-// Sends what is in the buffer, as far as the other side has room.
+// How much the other side has beyond the first gap. If it doesn't say, each repeated answer stands for one message.
+play beyond_gap(queen<Connection> c) -> black rook {
+    check (!c.knows_parts) { checkmate lower_of(c.same_answers * c.largest, from_to(c.answered, c.next_place)); }
+    black rook sum = 0;
+    black rook i = 0;
+    perpetual (i < c.known.amount) { sum = sum + from_to(c.known.part[i].from, c.known.part[i].end); i = i + 1; }
+    checkmate sum;
+}
+
+// The next gap at or after `place`: where it begins, and in `end` where it ends. If there is none, both are the same.
+play next_gap(queen<Connection> c, black rook place, queen<black rook> end) -> black rook {
+    black rook start = place;
+    check (!c.knows_parts) { *end = c.answered + lower_of(c.largest, c.out_used) & LAST_PLACE; check (later(start, *end)) { *end = start; } checkmate start; }
+    *end = start;
+    black rook i = 0;
+    perpetual (i < c.known.amount) {
+        queen<EarlyPart> part = &c.known.part[i];
+        i = i + 1;
+        // Inside a part: go on behind it, and look at all of them again.
+        check (!later(part.from, start) && later(part.end, start)) { start = part.end; *end = start; i = 0; tempo; }
+        check (later(part.from, start) && (*end == start || later(*end, part.from))) { *end = part.from; }
+    }
+    checkmate start;
+}
+
+// How much is on its way and hasn't arrived or been lost, as far as we know.
+play on_the_way(queen<Connection> c) -> black rook {
+    black rook all = from_to(c.answered, c.next_place);
+    black rook gone = beyond_gap(c);
+    check (c.repairs) {
+        black rook at = c.repaired;
+        perpetual (true) {
+            black rook end = 0;
+            at = next_gap(c, at, &end);
+            check (end == at) { draw; }
+            gone = gone + from_to(at, end);
+            at = end;
+        }
+    }
+    checkmate all - lower_of(all, gone);
+}
+
+play slow_down(queen<Connection> c) {
+    c.calm = higher_of(lower_of(c.allowed, from_to(c.answered, c.next_place)) / 2, 2 * c.largest);
+}
+
+// Something was lost: from now on only half as much, and first the gaps.
+play start_repairs(queen<Connection> c) {
+    c.repairs = true;
+    c.repairs_at = 0;
+    c.repaired = c.answered;
+    c.repair_end = c.highest;
+    slow_down(c);
+    c.allowed = c.calm;
+    c.timed_at = 0;
+}
+
+// `bytes` have arrived, so the line can take what we sent, and maybe more.
+play allow_more(queen<Connection> c, black rook bytes, black rook under_way) {
+    // Only if we have used at least most of it.
+    check (c.allowed > 2 * under_way) { checkmate; }
+    check (c.allowed < c.calm) { c.allowed = c.allowed + bytes; }
+    else { c.allowed = c.allowed + higher_of(c.largest * bytes / c.allowed, 1); }
+    c.allowed = lower_of(c.allowed, c.out_room);
+}
+
+// Sends what is missing on the other side. False if there is nothing, or no room for it.
+play send_repair(queen<Connection> c) -> king {
+    check (!c.repairs) { checkmate false; }
+    check (later(c.answered, c.repaired)) { c.repaired = c.answered; }
+    // What we sent again can get lost too. Then the first gap is still there when something has arrived that was sent after it.
+    check (c.repaired != c.answered && c.known.amount > 0 && later(c.known.part[c.known.amount - 1].end, c.repaired_when)) { c.repaired = c.answered; }
+    black rook end = 0;
+    black rook place = next_gap(c, c.repaired, &end);
+    black rook bytes = lower_of(from_to(place, end), c.largest);
+    // The first one goes out in any case.
+    check (bytes == 0 || place != c.answered && on_the_way(c) >= c.allowed) { checkmate false; }
+    c.repaired = place + bytes & LAST_PLACE;
+    check (place == c.answered) { c.repaired_when = c.next_place; }
+    c.repeat_at = ticks + c.wait;
+    send_segment(c, SAYS_ANSWER, place, bytes);
+    checkmate true;
+}
+
+// Sends what is in the buffer, as far as the other side and the line have room.
 play send_data(queen<Connection> c, king try_anyway) {
     perpetual (c.state == OPEN && !c.end_answered) {
+        check (send_repair(c)) { tempo; }
+        // Going through everything again after a long silence: leave out what is there already.
+        black rook until = 0;
+        check (c.next_place != c.highest && c.known.amount > 0) { c.next_place = next_gap(c, c.next_place, &until); }
         black rook under_way = from_to(c.answered, c.next_place);
         check (under_way > c.out_used) { checkmate; }            // the end was sent too
+        check (under_way == 0 && ticks - c.sent_at > c.wait) { c.allowed = lower_of(c.allowed, first_room(c)); }
         black rook left = c.out_used - under_way;
-        black rook room = send_room(c);
+        black rook room = c.their_room - lower_of(c.their_room, under_way);
+        // The first two repeated answers let a new message out each, since they may be all that comes.
+        black rook allowed = c.allowed + lower_of(c.same_answers, 2) * c.largest;
+        room = lower_of(room, allowed - lower_of(allowed, on_the_way(c)));
         // Somebody without room is asked with a single byte from time to time.
-        check (room == 0 && try_anyway && under_way == 0) { room = 1; }
-        room = room - lower_of(room, under_way);
+        check (c.their_room == 0 && try_anyway && under_way == 0) { room = 1; }
         black rook bytes = lower_of(lower_of(left, room), c.largest);
         // Not a small part now, if a whole one is possible soon.
         check (bytes < left && bytes < c.largest && under_way > 0) { checkmate; }
+        check (c.next_place != c.highest && later(until, c.next_place)) { bytes = lower_of(bytes, from_to(c.next_place, until)); }
         king with_end = c.ends && bytes == left;
         check (bytes == 0 && !with_end) { checkmate; }
         black rook place = c.next_place;
@@ -350,9 +498,12 @@ play send_data(queen<Connection> c, king try_anyway) {
         check (later(c.next_place, c.highest)) { c.highest = c.next_place; }
         check (c.repeat_at == 0) { c.repeat_at = ticks + c.wait; }
         c.answers_due = 0;
+        c.sent_at = ticks;
         send_segment(c, says, place, bytes);
     }
 }
+
+play first_room(queen<Connection> c) -> black rook { checkmate lower_of(10 * c.largest, higher_of(2 * c.largest, FIRST_ROOM)); }
 
 play wait_longer(queen<Connection> c) {
     c.tries = c.tries + 1;
@@ -364,7 +515,7 @@ play wait_longer(queen<Connection> c) {
 play run_connection(queen<Connection> c) {
     check (c.state == FREE || c.state == BROKEN) { checkmate; }
     check (c.state == RESTING) {
-        check (c.answers_due > 0) { c.answers_due = 0; send_segment(c, SAYS_ANSWER, c.next_place, 0); }
+        check (c.answers_due > 0) { c.answers_due = 0; send_segment(c, SAYS_ANSWER, c.highest, 0); }
         check (!c.used && ticks >= c.next_try) { forget_connection(c); }
         checkmate;
     }
@@ -400,19 +551,30 @@ play run_connection(queen<Connection> c) {
         checkmate;
     }
     // Somebody who sees the same answer several times knows that something is missing.
-    perpetual (c.answers_due > 1) { c.answers_due = c.answers_due - 1; send_segment(c, SAYS_ANSWER, c.next_place, 0); }
+    perpetual (c.answers_due > 1) { c.answers_due = c.answers_due - 1; send_segment(c, SAYS_ANSWER, c.highest, 0); }
     check (c.repeat_at != 0 && ticks >= c.repeat_at) {
         check (c.tries == MOST_TRIES) { break_connection(c, "the other side doesn't answer any more"); checkmate; }
         wait_longer(c);
+        // A long silence. Start again with a single message.
+        check (c.their_room > 0) {
+            check (c.tries == 1) { slow_down(c); }
+            c.allowed = c.largest;
+        }
+        c.repairs = false;
+        c.repairs_at = 0;
+        c.repair_end = c.highest;
+        c.known.amount = 0;
+        c.same_answers = 0;
         c.next_place = c.answered;
         c.repeat_at = 0;
         send_data(c, true);
     } else {
+        check (c.repairs_at != 0 && ticks >= c.repairs_at) { start_repairs(c); }
         send_data(c, false);
         // Nothing is on its way, but only because there is no room.
         check (c.repeat_at == 0 && c.out_used > 0) { c.repeat_at = ticks + c.wait; }
     }
-    check (c.answers_due > 0) { c.answers_due = 0; send_segment(c, SAYS_ANSWER, c.next_place, 0); }
+    check (c.answers_due > 0) { c.answers_due = 0; send_segment(c, SAYS_ANSWER, c.highest, 0); }
     // The other side has all of it, but doesn't end its own part.
     check (c.state == OPEN && !c.used && c.end_answered && ticks - c.heard_at > REST) { forget_connection(c); }
 }
@@ -431,6 +593,8 @@ play run_tcp() {
 
 // What the other side says about itself with its first message.
 play read_options(queen<Connection> c, black rook at, black rook header) {
+    c.knows_shift = false;
+    c.knows_parts = false;
     black rook i = TCP_HEADER;
     perpetual (i + 1 < header) {
         black rook kind = get8(at + i);
@@ -439,8 +603,12 @@ play read_options(queen<Connection> c, black rook at, black rook header) {
         black rook length = get8(at + i + 1);
         check (length < 2 || i + length > header) { checkmate; }
         check (kind == 2 && length == 4) { c.largest = lower_of(higher_of(get16b(at + i + 2), 64), LARGEST_PART); }
+        check (kind == 3 && length == 3) { c.knows_shift = true; c.their_shift = lower_of(get8(at + i + 2), 14); }
+        check (kind == 4 && length == 2) { c.knows_parts = true; }
         i = i + length;
     }
+    // Nothing has arrived yet, so the ring can still get smaller. More than this can't be said without a shift.
+    check (!c.knows_shift) { c.in_room = lower_of(c.in_room, 0xffff); }
 }
 
 // The answer to a timed message has come, so we know how long to wait for the next ones.
@@ -456,19 +624,91 @@ play learn_time(queen<Connection> c) {
     c.timed_at = 0;
 }
 
-// `answer` is the place up to which the other side has everything.
-play receive_answer(queen<Connection> c, black rook answer, black rook place, black rook room) {
+// Remembers that the bytes from one place to another are there, and joins what touches. All of them are after `base`. False if there
+// are too many parts.
+play note_part(queen<EarlyParts> parts, black rook base, black rook from, black rook end) -> king {
+    black rook start = from_to(base, from);
+    black rook stop = from_to(base, end);
+    black rook i = 0;
+    perpetual (i < parts.amount) {
+        queen<EarlyPart> part = &parts.part[i];
+        black rook a = from_to(base, part.from);
+        black rook b = from_to(base, part.end);
+        check (a > stop || b < start) { i = i + 1; tempo; }
+        start = lower_of(start, a);
+        stop = higher_of(stop, b);
+        parts.amount = parts.amount - 1;
+        // The newest one has to stay last.
+        black rook k = i;
+        perpetual (k < parts.amount) { parts.part[k] = parts.part[k + 1]; k = k + 1; }
+    }
+    check (parts.amount == MOST_PARTS) { checkmate false; }
+    parts.part[parts.amount] = EarlyPart { from: base + start & LAST_PLACE, end: base + stop & LAST_PLACE };
+    parts.amount = parts.amount + 1;
+    checkmate true;
+}
+
+// The other side says what it has beyond the first gap. Everything there has to be something that we have sent.
+play read_parts(queen<Connection> c, black rook at, black rook header) {
+    black rook i = TCP_HEADER;
+    perpetual (i + 1 < header) {
+        black rook kind = get8(at + i);
+        check (kind == 0) { checkmate; }
+        check (kind == 1) { i = i + 1; tempo; }
+        black rook length = get8(at + i + 1);
+        check (length < 2 || i + length > header) { checkmate; }
+        black rook k = 2;
+        perpetual (kind == 5 && k + 8 <= length) {
+            black rook from = get32b(at + i + k);
+            black rook end = get32b(at + i + k + 4);
+            k = k + 8;
+            check (later(from, c.answered) && later(end, from) && !later(end, c.highest)) { note_part(&c.known, c.answered, from, end); }
+        }
+        i = i + length;
+    }
+}
+
+// Forgets the parts that are answered now.
+play drop_known(queen<Connection> c) {
+    black rook i = 0;
+    perpetual (i < c.known.amount) {
+        queen<EarlyPart> part = &c.known.part[i];
+        check (later(part.from, c.answered)) { i = i + 1; tempo; }
+        c.known.amount = c.known.amount - 1;
+        *part = c.known.part[c.known.amount];
+    }
+}
+
+// `answer` is the place up to which the other side has everything. `empty` means that the message says nothing else, so that
+// it's a sign that something is missing.
+play receive_answer(queen<Connection> c, black rook answer, black rook place, black rook room, king empty) {
     check (later(answer, c.answered)) {
         black rook bytes = from_to(c.answered, answer);
+        black rook under_way = from_to(c.answered, c.next_place);
+        black rook known = beyond_gap(c);
+        c.repairs_at = 0;
+        // Answers from beyond the gap that this one closes don't count for the next gap.
+        c.same_answers = c.same_answers - lower_of(c.same_answers, bytes / c.largest);
+        black rook all = bytes;
         check (bytes > c.out_used) { c.end_answered = true; bytes = c.out_used; }
-        c.out_start = (c.out_start + bytes) % OUT_ROOM;
+        c.out_start = (c.out_start + bytes) % c.out_room;
         c.out_used = c.out_used - bytes;
         c.answered = answer;
         check (later(answer, c.next_place)) { c.next_place = answer; }
         check (c.timed_at != 0 && !later(c.timed_place, answer)) { learn_time(c); }
+        drop_known(c);
+        // Some of it may have been there for long. Only what is new says something about the line.
+        check (!c.repairs) { allow_more(c, all - lower_of(all, known - lower_of(known, beyond_gap(c))), under_way); }
+        check (!c.repairs || !later(c.repair_end, answer)) { c.repairs = false; c.same_answers = 0; }
         c.tries = 0;
         c.repeat_at = 0;
         check (c.next_place != answer) { c.repeat_at = ticks + c.wait; }
+    } else check (empty && answer == c.answered && room == c.their_room && c.next_place != answer) {
+        c.same_answers = c.same_answers + 1;
+    }
+    // Not for something that was lost before the last repairs.
+    check (!c.repairs && (c.same_answers >= 3 || beyond_gap(c) > 3 * c.largest) && !later(c.repair_end, c.answered)) {
+        check (c.repairs_at == 0) { c.repairs_at = ticks + c.trip / 32; }
     }
     // An older message may come after a newer one, and then says nothing about the room.
     check (later(place, c.room_place) || place == c.room_place && !later(c.room_answer, answer)) {
@@ -482,48 +722,28 @@ play receive_answer(queen<Connection> c, black rook answer, black rook place, bl
     }
 }
 
-// Remembers that the bytes from one place to another are there already, and joins what touches. False if there are too many parts.
-play note_early(queen<Connection> c, black rook from, black rook end) -> king {
-    black rook start = from_to(c.wanted, from);
-    black rook stop = from_to(c.wanted, end);
-    black rook i = 0;
-    perpetual (i < c.early_count) {
-        queen<EarlyPart> part = &c.early[i];
-        black rook a = from_to(c.wanted, part.from);
-        black rook b = from_to(c.wanted, part.end);
-        check (a > stop || b < start) { i = i + 1; tempo; }
-        start = lower_of(start, a);
-        stop = higher_of(stop, b);
-        c.early_count = c.early_count - 1;
-        *part = c.early[c.early_count];
-    }
-    check (c.early_count == MOST_PARTS) { checkmate false; }
-    c.early[c.early_count] = EarlyPart { from: c.wanted + start & LAST_PLACE, end: c.wanted + stop & LAST_PLACE };
-    c.early_count = c.early_count + 1;
-    checkmate true;
-}
-
 // Bytes for the buffer. `from` isn't before what we want.
 play receive_data(queen<Connection> c, black rook at, black rook from, black rook bytes) {
     black rook ahead = from_to(c.wanted, from);
-    black rook room = IN_ROOM - c.in_used;
+    black rook room = c.in_room - c.in_used;
     check (ahead >= room) { checkmate; }
     black rook amount = lower_of(bytes, room - ahead);
     // Early bytes wait in the ring too, at their own place.
-    check (ahead > 0 && !note_early(c, from, from + amount & LAST_PLACE)) { checkmate; }
-    black rook to = (c.in_start + c.in_used + ahead) % IN_ROOM;
-    black rook part = lower_of(amount, IN_ROOM - to);
+    check (ahead > 0 && !note_part(&c.early, c.wanted, from, from + amount & LAST_PLACE)) { checkmate; }
+    black rook to = (c.in_start + c.in_used + ahead) % c.in_room;
+    black rook part = lower_of(amount, c.in_room - to);
     copy(c.into + to, at, part);
     copy(c.into, at + part, amount - part);
     check (ahead > 0) { checkmate; }
     black rook end = from + amount & LAST_PLACE;
     // What came early may go on from here.
     black rook i = 0;
-    perpetual (i < c.early_count) {
-        check (later(c.early[i].from, end)) { i = i + 1; tempo; }
-        check (later(c.early[i].end, end)) { end = c.early[i].end; }
-        c.early_count = c.early_count - 1;
-        c.early[i] = c.early[c.early_count];
+    perpetual (i < c.early.amount) {
+        queen<EarlyPart> early = &c.early.part[i];
+        check (later(early.from, end)) { i = i + 1; tempo; }
+        check (later(early.end, end)) { end = early.end; }
+        c.early.amount = c.early.amount - 1;
+        *early = c.early.part[c.early.amount];
         i = 0;
     }
     c.in_used = c.in_used + from_to(c.wanted, end);
@@ -549,7 +769,7 @@ play receive_tcp(black rook mac, black rook ip, black rook at, black rook bytes)
     check (c.state == CALLING) { receive_first(c, mac, address, at, header, length); checkmate; }
 
     // Does any of it belong to what we can take now? Everything else gets an answer that says what we want.
-    black rook room = IN_ROOM - c.in_used;
+    black rook room = c.in_room - c.in_used;
     king in_place = from_to(c.wanted, place) < room || place == c.wanted;
     check (length > 0 && !in_place) { in_place = room > 0 && later(place + length & LAST_PLACE, c.wanted) && !later(place, c.wanted); }
     check (says & SAYS_RESET != 0) {
@@ -571,20 +791,30 @@ play receive_tcp(black rook mac, black rook ip, black rook at, black rook bytes)
         check (length == 0) { c.next_try = ticks + 500; }
     }
     check (says & SAYS_ANSWER == 0 || says & SAYS_START != 0) { checkmate; }
+    check (data > 0 && c.state == OPEN && later(c.wanted, place) && !c.in_ended) {
+        c.twice = EarlyPart { from: place, end: place + lower_of(data, from_to(place, c.wanted)) & LAST_PLACE };
+    }
     // It can't have what was never sent. An answer from long ago says nothing either.
     check (later(answer, c.highest)) { c.answers_due = higher_of(c.answers_due, 1); checkmate; }
     check (!in_place) { checkmate; }
     c.heard_at = ticks;
     check (c.state == ANSWERING) {
         check (answer != c.next_place) { refuse_segment(mac, address, at, length); checkmate; }
-        opened(c, answer, place, get16b(at + 14));
+        opened(c, answer, place, get16b(at + 14) << c.their_shift);
     }
-    receive_answer(c, answer, place, get16b(at + 14));
+    // Whoever says which parts it has only counts if that is something new. Otherwise it may just have got something twice.
+    king empty = length == 0;
+    check (c.knows_parts) {
+        black rook before = beyond_gap(c);
+        read_parts(c, at, header);
+        check (beyond_gap(c) == before) { empty = false; }
+    }
+    receive_answer(c, answer, place, get16b(at + 14) << c.their_shift, empty);
 
     check (length > 0 && !c.in_ended) {
         check (!c.used && data > 0 && later(place + data & LAST_PLACE, c.wanted)) {
             // Nobody will ever read this.
-            send_segment(c, SAYS_RESET, c.next_place, 0);
+            send_segment(c, SAYS_RESET, c.highest, 0);
             forget_connection(c);
             checkmate;
         }
@@ -599,7 +829,7 @@ play receive_tcp(black rook mac, black rook ip, black rook at, black rook bytes)
     check (c.in_ended && c.end_answered && c.state == OPEN) {
         // Whoever ended it first stays for a while, in case the last answer gets lost.
         check (c.ends_first || c.used) { c.state = RESTING; c.next_try = ticks + REST; }
-        else { check (c.answers_due > 0) { send_segment(c, SAYS_ANSWER, c.next_place, 0); } forget_connection(c); }
+        else { check (c.answers_due > 0) { send_segment(c, SAYS_ANSWER, c.highest, 0); } forget_connection(c); }
     }
 }
 
@@ -609,6 +839,8 @@ play opened(queen<Connection> c, black rook answer, black rook place, black rook
     c.answered = answer;
     c.next_place = answer;
     c.highest = answer;
+    c.repair_end = answer;
+    c.allowed = first_room(c);
     c.tries = 0;
     c.their_room = room;
     c.room_place = place;
