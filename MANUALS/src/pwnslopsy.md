@@ -1,9 +1,32 @@
 # The plan for PwnSlopSy
 
-PwnSlopSy will be an operating system written in Pwny. This chapter is its design: what it should do, how, and in which order it will be built.
+PwnSlopSy is an operating system written in Pwny. It has only just begun. This chapter shows what works, and is the plan for the rest: what it should do, how, and in which order it will be built.
 
 !!! planned "Nearly all of this is a plan"
-    This is the only chapter that describes something you can't use. One part is real: the first three steps of the hypervisor, in the three sections that start with "What works". The small programs before it are real too and run today, on Linux.
+    This is the only chapter that describes something you can't use. What is real has a section that starts with "What works". The small programs are real too and run today, on Linux.
+
+## What works: the first PwnSlopSy
+
+You can start it and type on it. It's in the folder `os`, in six files:
+
+```pwny file=os/pwnslopsy.pwny bare noserial ready="pwny> " keys=h,e,l,p,ret,m,e,m,o,r,y,ret until="free of 128\npwny" shot=1 caption="PwnSlopSy, photographed while the build typed help and memory."
+```
+
+```sh norun
+$ pwnyc --bare os/pwnslopsy.pwny -o pwnslopsy.img
+$ qemu-system-x86_64 -cpu max -drive format=raw,file=pwnslopsy.img
+```
+
+- **Interrupts:** the keyboard and the timer call the processor. While nothing happens, it sleeps.
+- **The crash screen:** `crash` shows it. It says what went wrong and where, instead of starting the PC again.
+- **Memory:** the boards of free pages from further down in this chapter are real now, for up to 3 GiB.
+
+This is how a page is taken off the board:
+
+```pwny file=os/memory.pwny take=take_page
+```
+
+`docs/os.md` in the project explains each file.
 
 ## What it will be
 
@@ -102,9 +125,9 @@ The move generator, the eight queens and the other examples should run as its fi
 {ix:roadmap}The steps, in order. Each one gets tested, documented and added to this manual before the next one starts.
 
 1. **Two additions to the language:** programs in several files, and global variables. An operating system needs both. **Done**: {ref:variables}.
-2. **Screen and crashes:** text that scrolls, and a crash screen that says what went wrong, where today the PC just restarts.
-3. **Timer and keyboard:** hardware that can interrupt the program, a clock, and typing.
-4. **Memory:** find out how much there is, then hand out pages and take them back.
+2. **Screen and crashes:** text that scrolls, and a crash screen that says what went wrong. **Done.**
+3. **Timer and keyboard:** hardware that can interrupt the program, a clock, and typing. **Done**, except for the time of day.
+4. **Memory:** find out how much there is, then hand out pages and take them back. **Done.**
 5. **Tasks:** start, switch, pause and end them, with turns by piece value.
 6. **The shell.**
 7. **Programs to run in it.**

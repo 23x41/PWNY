@@ -1,0 +1,104 @@
+// The text screen, and everything that is printed. A copy of all text goes to the serial port.
+import "hardware.pwny";
+
+book white rook ROWS = 25;
+book white rook COLUMNS = 80;
+
+piece Cell { black pawn letter; black pawn color; }
+book queen<Cell> SCREEN = underpromote 0xb8000 to queen<Cell>;
+
+book black pawn PLAIN = 7;       // light gray
+book black pawn BRIGHT = 15;     // white
+book black pawn GOLD = 14;
+book black pawn GREEN = 10;
+book black pawn CRASH = 0x4f;    // white on red
+
+white rook row = 0;
+white rook column = 0;
+black pawn color = PLAIN;
+
+// While a virtual PC has the screen, our own text only goes to the serial port.
+king screen_is_ours = true;
+
+play clear_screen() {
+    white rook i = 0;
+    perpetual (i < ROWS * COLUMNS) {
+        SCREEN[i] = Cell { letter: ' ', color: color };
+        i = i + 1;
+    }
+    row = 0;
+    column = 0;
+    show_cursor();
+}
+
+play show_cursor() {
+    black knight place = underpromote row * COLUMNS + column to black knight;
+    send8(0x3d4, 14);
+    send8(0x3d5, underpromote place >> 8 to black pawn);
+    send8(0x3d4, 15);
+    send8(0x3d5, underpromote place to black pawn);
+}
+
+play new_line() {
+    column = 0;
+    row = row + 1;
+    check (row == ROWS) {
+        row = ROWS - 1;
+        copy(0xb8000, 0xb8000 + 160, 160 * 24);
+        white rook i = 0;
+        perpetual (i < COLUMNS) {
+            SCREEN[row * COLUMNS + i] = Cell { letter: ' ', color: color };
+            i = i + 1;
+        }
+    }
+}
+
+play serial_put(black pawn letter) {
+    black rook patience = 100000;
+    perpetual (receive8(0x3fd) & 0x20 == 0 && patience > 0) { patience = patience - 1; }
+    send8(0x3f8, letter);
+}
+
+// `print`, `print_int` and `resign` send every letter here.
+play console(black pawn letter) {
+    serial_put(letter);
+    check (!screen_is_ours) { checkmate; }
+    check (letter == '\n') {
+        new_line();
+    } else check (letter == 8) {
+        // Backspace: one place back, on the same line.
+        check (column > 0) { column = column - 1; }
+    } else {
+        SCREEN[row * COLUMNS + column] = Cell { letter: letter, color: color };
+        column = column + 1;
+        check (column == COLUMNS) { new_line(); }
+    }
+    show_cursor();
+}
+
+play print_colored(queen<black pawn> text, black pawn with) {
+    black pawn before = color;
+    color = with;
+    print(text);
+    color = before;
+}
+
+play print_digits(black rook value, white rook digits) {
+    white rook left = digits;
+    perpetual (left > 0) {
+        left = left - 1;
+        black rook digit = value >> underpromote left * 4 to black rook & 15;
+        console("0123456789abcdef"[digit]);
+    }
+}
+
+play print_hex(black rook value) {
+    white rook digits = 1;
+    perpetual (digits < 16 && value >> underpromote digits * 4 to black rook != 0) {
+        digits = digits + 1;
+    }
+    print("0x");
+    print_digits(value, digits);
+}
+
+play print_count(black rook value) { print_int(underpromote value to white rook); }

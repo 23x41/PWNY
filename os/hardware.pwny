@@ -1,0 +1,53 @@
+// Ports and special registers of the processor.
+
+play send8(black knight port, black pawn value) { asm("out dx, al", rdx: port, rax: value); }
+play send16(black knight port, black knight value) { asm("out dx, ax", rdx: port, rax: value); }
+play send32(black knight port, black bishop value) { asm("out dx, eax", rdx: port, rax: value); }
+
+play receive8(black knight port) -> black pawn {
+    checkmate asm("in al, dx", rdx: port) to black pawn;
+}
+
+play receive16(black knight port) -> black knight {
+    checkmate asm("in ax, dx", rdx: port) to black knight;
+}
+
+play receive32(black knight port) -> black bishop {
+    checkmate asm("in eax, dx", rdx: port) to black bishop;
+}
+
+play read_msr(black bishop number) -> black rook {
+    checkmate asm("rdmsr" "shl rdx, 32" "or rax, rdx", rcx: number) to black rook;
+}
+
+play write_msr(black bishop number, black rook value) {
+    asm("wrmsr", rcx: number, rax: value, rdx: value >> 32);
+}
+
+// A counter of the processor that runs at a steady speed, billions of times a second.
+play cycles() -> black rook {
+    checkmate asm("rdtsc" "shl rdx, 32" "or rax, rdx") to black rook;
+}
+
+// A byte that the clock's chip keeps with its battery.
+play cmos(black pawn number) -> black pawn {
+    send8(0x70, number);
+    checkmate receive8(0x71);
+}
+
+play restart() {
+    send8(0x64, 0xfe);
+    stop();
+}
+
+play stop() {
+    perpetual (true) { asm("cli" "hlt"); }
+}
+
+play fill(black rook address, black rook bytes, black pawn value) {
+    asm("rep stosb", rdi: address, rcx: bytes, rax: value);
+}
+
+play copy(black rook to_address, black rook from_address, black rook bytes) {
+    asm("rep movsb", rdi: to_address, rsi: from_address, rcx: bytes);
+}

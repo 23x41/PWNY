@@ -40,8 +40,8 @@ Steps 1 to 7 are done. `pwnyc` compiles programs with variables, math, condition
 functions, pointers, arrays, structs, strings and the built-in `board` type, and reports every
 mistake it finds in one go. A complete chess move generator written in Pwny gets every published
 count right. Programs can also start a PC by themselves, with no operating system. A manual explains
-all of it. Next is PwnSlopSy, the operating system. It doesn't exist yet; chapter 25 of the
-manual has the plan. The start of its later hypervisor already works: a bare-metal program runs
+all of it. Next is PwnSlopSy, the operating system. Its first parts work: a
+prompt, a crash screen, a timer, the keyboard and memory. Chapter 25 of the manual has the plan. The start of its later hypervisor already works: a bare-metal program runs
 a tiny virtual PC, answers when that prints to its serial port, and keeps it out of its own memory.
 
 - [x] 1. Language spec and example programs
@@ -59,7 +59,11 @@ a tiny virtual PC, answers when that prints to its serial port, and keeps it out
   - [x] A guest prints through an imitated serial port
   - [x] Nested paging: a guest can't reach the hypervisor's memory
   - [x] In the language: programs in several files, and global variables
-  - [ ] The base of PwnSlopSy: crash screen, timer, keyboard, page allocator
+  - [x] The base of PwnSlopSy: crash screen, timer, keyboard, page allocator
+  - [ ] CATG64 starts as a guest
+  - [ ] InvisOS starts as a guest
+  - [ ] Both at once, with keys to switch between them
+  - [ ] Tasks and a shell for PwnSlopSy
 
 ## Quick start
 
@@ -70,7 +74,7 @@ Starting bare-metal programs needs `qemu-system-x86_64`. The tests need that and
 cargo run -- examples/01_mate.pwny -o mate
 ./mate; echo $?        # 42
 cargo test                 # everything
-cargo test --test compile  # or one part: compile, bare, fuzz or manual
+cargo test --test compile  # or one part: compile, bare, os, fuzz or manual
 ```
 
 For the 1337 demo, a Mandelbrot set drawn with whole numbers only:
@@ -142,6 +146,15 @@ QEMU imitates AMD-V there, which works on any PC. On an AMD PC with nested virtu
 
 All of this has only been tried on a virtual PC so far, not a real one.
 
+## PwnSlopSy
+
+```
+cargo run -- --bare os/pwnslopsy.pwny -o pwnslopsy.img
+qemu-system-x86_64 -cpu max -m 256M -drive format=raw,file=pwnslopsy.img -serial stdio
+```
+
+Type `help` in the window or in the terminal. [docs/os.md](docs/os.md) explains how it works.
+
 ## Using `pwnyc`
 
 ```
@@ -186,5 +199,6 @@ idea at a time; `11_1337.pwny`, `12_queens.pwny` and
   [How it's built](MANUALS/README.md)
 - [Language spec](docs/spec.md): what Pwny means, with working parts marked
 - [Compiler guide](docs/compiler.md): how `pwnyc` is built and how to extend it
+- [PwnSlopSy guide](docs/os.md): the files of the operating system and how they work
 - [Hypervisor contract](docs/hypervisor.md): what a virtual PC can expect from its host, so far
 - [Project log](docs/log.md): what each step added and why

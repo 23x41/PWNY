@@ -1,0 +1,177 @@
+// Interrupts: the hardware calls the processor, or the processor itself found a mistake.
+import "screen.pwny";
+import "keyboard.pwny";
+
+// What the processor was doing, in the order in which `interrupt_entries` saves it.
+piece Frame {
+    black rook r15; black rook r14; black rook r13; black rook r12;
+    black rook r11; black rook r10; black rook r9; black rook r8;
+    black rook rbp; black rook rdi; black rook rsi; black rook rdx;
+    black rook rcx; black rook rbx; black rook rax;
+    black rook vector; black rook error;
+    black rook rip; black rook cs; black rook rflags; black rook rsp; black rook ss;
+}
+
+book black rook TICKS_PER_SECOND = 1000;
+book black rook PIT_SPEED = 1193182;
+
+// Times the timer has rung since the start.
+black rook ticks = 0;
+
+black rook[96] idt = [0; 96];          // 48 entries of 16 bytes
+black knight[8] idt_pointer = [0; 8];
+
+// One entry for each interrupt. All of them save the registers, call `interrupt`, and go on where
+// it says. Never called from Pwny.
+play interrupt_entries() {
+    asm("align 16"
+        "..@entries:"
+        "%assign vector 0"
+        "%rep 48"
+        "align 16"
+        "%if vector != 8 && (vector < 10 || vector > 14) && vector != 17 && vector != 21 && vector != 29 && vector != 30"
+        "push 0"                // the others come with an error number
+        "%endif"
+        "push vector"
+        "jmp ..@common"
+        "%assign vector vector + 1"
+        "%endrep"
+        "..@common:"
+        "push rax"
+        "push rbx"
+        "push rcx"
+        "push rdx"
+        "push rsi"
+        "push rdi"
+        "push rbp"
+        "push r8"
+        "push r9"
+        "push r10"
+        "push r11"
+        "push r12"
+        "push r13"
+        "push r14"
+        "push r15"
+        "cld"
+        "mov rax, rsp"
+        "push rax"
+        "call fn_interrupt"
+        "mov rsp, rax"
+        "pop r15"
+        "pop r14"
+        "pop r13"
+        "pop r12"
+        "pop r11"
+        "pop r10"
+        "pop r9"
+        "pop r8"
+        "pop rbp"
+        "pop rdi"
+        "pop rsi"
+        "pop rdx"
+        "pop rcx"
+        "pop rbx"
+        "pop rax"
+        "add rsp, 16"
+        "iretq");
+}
+
+// Handles an interrupt, and gives back what to go on with.
+play interrupt(queen<Frame> frame) -> queen<Frame> {
+    check (frame.vector < 32) { crash(frame); }
+    check (frame.vector == 32) { ticks = ticks + 1; }
+    check (frame.vector == 33) { key_arrived(receive8(0x60)); }
+    // Tell the interrupt controllers that it's done.
+    check (frame.vector >= 40) { send8(0xa0, 0x20); }
+    send8(0x20, 0x20);
+    checkmate frame;
+}
+
+play name_of(black rook vector) -> queen<black pawn> {
+    check (vector == 0) { checkmate "division by zero"; }
+    check (vector == 3) { checkmate "breakpoint"; }
+    check (vector == 6) { checkmate "unknown instruction"; }
+    check (vector == 8) { checkmate "error while handling an error"; }
+    check (vector == 13) { checkmate "not allowed"; }
+    check (vector == 14) { checkmate "no memory at this address"; }
+    checkmate "processor error";
+}
+
+play show_register(queen<black pawn> name, black rook value) {
+    print(name);
+    print(" ");
+    print_digits(value, 16);
+}
+
+// The crash screen. The PC stops here.
+play crash(queen<Frame> frame) {
+    screen_is_ours = true;
+    color = CRASH;
+    clear_screen();
+    print("?? PwnSlopSy has been checkmated: ");
+    print(name_of(frame.vector));
+    print("\n\n  error ");
+    print_count(frame.vector);
+    print(", number ");
+    print_hex(frame.error);
+    print(", at ");
+    print_hex(frame.rip);
+    check (frame.vector == 14) {
+        print(", reaching for ");
+        print_hex(asm("mov rax, cr2") to black rook);
+    }
+    print("\n\n");
+    show_register("  rax", frame.rax); show_register("  rbx", frame.rbx);
+    show_register("  rcx", frame.rcx); print("\n");
+    show_register("  rdx", frame.rdx); show_register("  rsi", frame.rsi);
+    show_register("  rdi", frame.rdi); print("\n");
+    show_register("  rbp", frame.rbp); show_register("  rsp", frame.rsp);
+    show_register("   r8", frame.r8); print("\n");
+    show_register("   r9", frame.r9); show_register("  r10", frame.r10);
+    show_register("  r11", frame.r11); print("\n");
+    show_register("  r12", frame.r12); show_register("  r13", frame.r13);
+    show_register("  r14", frame.r14); print("\n\n");
+    print("Turn the PC off and on to play again.\n");
+    stop();
+}
+
+play set_timer() {
+    black rook count = PIT_SPEED / TICKS_PER_SECOND;
+    send8(0x43, 0x34);
+    send8(0x40, underpromote count to black pawn);
+    send8(0x40, underpromote count >> 8 to black pawn);
+}
+
+play start_interrupts() {
+    black rook vector = 0;
+    black rook entries = asm("lea rax, [..@entries]") to black rook;
+    perpetual (vector < 48) {
+        black rook entry = entries + vector * 16;
+        idt[vector * 2] = entry & 0xffff | 8 << 16 | 0x8e00 << 32 | (entry >> 16 & 0xffff) << 48;
+        idt[vector * 2 + 1] = entry >> 32;
+        vector = vector + 1;
+    }
+    black rook table = underpromote &idt[0] to black rook;
+    idt_pointer[3] = 48 * 16 - 1;
+    *(underpromote &idt_pointer[4] to queen<black rook>) = table;
+    asm("lidt [rax]", rax: &idt_pointer[3]);
+
+    // Both interrupt controllers: hardware gets the numbers from 32 on.
+    send8(0x20, 0x11); send8(0xa0, 0x11);
+    send8(0x21, 32); send8(0xa1, 40);
+    send8(0x21, 4); send8(0xa1, 2);
+    send8(0x21, 1); send8(0xa1, 1);
+    // Let through the timer and the keyboard.
+    send8(0x21, 0xfc); send8(0xa1, 0xff);
+    set_timer();
+    start_keyboard();
+    asm("sti");
+}
+
+// Sleeps until any interrupt comes.
+play nap() { asm("sti" "hlt"); }
+
+play wait_ticks(black rook amount) {
+    black rook end = ticks + amount;
+    perpetual (ticks < end) { nap(); }
+}

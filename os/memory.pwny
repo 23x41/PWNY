@@ -1,0 +1,98 @@
+// Hands out memory in pages of 4 KiB. A page is a square: one board remembers 64 of them, and a
+// square on the board means that the page is free.
+import "screen.pwny";
+
+book black rook PAGE = 4096;
+book black rook BIG_PAGE = 0x200000;             // 512 pages, 8 boards
+
+// Up to 3 GiB. Above that, a PC keeps its devices.
+book black rook MOST = 0xc0000000;
+board[12288] free_pages = [{}; 12288];
+
+black rook first_page = 0;       // the first address that was ever free
+black rook memory_end = 0;
+black rook free_count = 0;
+
+// Finds the PC's memory. The clock's chip knows how much there is.
+play start_memory() {
+    black rook above = promote cmos(0x35) to black rook << 8 | promote cmos(0x34) to black rook;
+    memory_end = 0x1000000 + (above << 16);
+    check (above == 0) {
+        // Less than 16 MiB: this counts KiB above the first MiB.
+        above = promote cmos(0x31) to black rook << 8 | promote cmos(0x30) to black rook;
+        memory_end = 0x100000 + above * 1024;
+    }
+    check (memory_end > MOST) { memory_end = MOST; }
+    first_page = (asm("mov eax, zeros_end") to black rook + PAGE - 1) / PAGE * PAGE;
+    black rook page = first_page;
+    perpetual (page + PAGE <= memory_end) {
+        give_page(page);
+        page = page + PAGE;
+    }
+}
+
+play is_free(black rook address) -> king {
+    black rook page = address / PAGE;
+    checkmate underpromote page % 64 to black pawn in free_pages[page / 64];
+}
+
+// Gives a page back.
+play give_page(black rook address) {
+    check (address % PAGE != 0 || address < first_page || address >= memory_end) {
+        resign "this isn't a page of memory";
+    }
+    check (is_free(address)) { resign "this page is free already"; }
+    black rook page = address / PAGE;
+    free_pages[page / 64] = free_pages[page / 64] | {underpromote page % 64 to black pawn};
+    free_count = free_count + 1;
+}
+
+// Takes a page off the board and empties it.
+play take_page() -> black rook {
+    black rook i = first_page / PAGE / 64;
+    perpetual (i < 12288) {
+        check (free_pages[i] != {}) {
+            black pawn square = first(free_pages[i]);
+            free_pages[i] = free_pages[i] & ~{square};
+            free_count = free_count - 1;
+            black rook address = (i * 64 + promote square to black rook) * PAGE;
+            fill(address, PAGE, 0);
+            checkmate address;
+        }
+        i = i + 1;
+    }
+    resign "out of memory";
+}
+
+// Takes `amount` big pages in a row, for a virtual PC. Gives back 0 if there aren't enough.
+play take_big_pages(black rook amount) -> black rook {
+    black rook in_row = 0;
+    black rook big = 0;
+    perpetual (big < 12288 / 8) {
+        king whole = true;
+        black rook i = 0;
+        perpetual (i < 8) {
+            check (free_pages[big * 8 + i] != ~{}) { whole = false; }
+            i = i + 1;
+        }
+        check (whole) { in_row = in_row + 1; } else { in_row = 0; }
+        big = big + 1;
+        check (in_row == amount) {
+            black rook start = big - amount;
+            i = start * 8;
+            perpetual (i < big * 8) { free_pages[i] = {}; i = i + 1; }
+            free_count = free_count - amount * 512;
+            fill(start * BIG_PAGE, amount * BIG_PAGE, 0);
+            checkmate start * BIG_PAGE;
+        }
+    }
+    checkmate 0;
+}
+
+play give_big_pages(black rook address, black rook amount) {
+    black rook page = 0;
+    perpetual (page < amount * 512) {
+        give_page(address + page * PAGE);
+        page = page + 1;
+    }
+}

@@ -1,0 +1,13 @@
+// PwnSlopSy, an operating system written in Pwny. Build with `pwnyc --bare`.
+import "shell.pwny";
+
+opening {
+    clear_screen();
+    print_colored("PwnSlopSy", GOLD);
+    print("\n");
+    start_memory();
+    show_memory();
+    start_interrupts();
+    print("Type `help` for the commands.\n");
+    shell();
+}

@@ -1,0 +1,90 @@
+// The keyboard. Keys wait in a line until somebody reads them. Everyone who can have the screen has
+// a line of their own: 0 is PwnSlopSy itself, and the others are for virtual PCs.
+import "hardware.pwny";
+
+book queen<black pawn> KEYS = "\0\01234567890-=\0\tqwertyuiop[]\n\0asdfghjkl;'`\0\\zxcvbnm,./\0*\0 ";
+book queen<black pawn> SHIFTED =
+    "\0\0!@#$%^&*()_+\0\tQWERTYUIOP{}\n\0ASDFGHJKL:\"~\0|ZXCVBNM<>?\0*\0 ";
+book black pawn ESCAPE = 27;
+book black pawn BACKSPACE = 8;
+book black pawn UP = 128;
+book black pawn DOWN = 129;
+book black pawn RIGHT = 131;
+book black pawn LEFT = 130;
+
+book white rook LINE = 256;
+black pawn[3][256] waiting = [[0; 256]; 3];
+white rook[3] first_key = [0; 3];       // where the next one is taken
+white rook[3] last_key = [0; 3];        // where the next one is put
+
+// Who gets the keys now, and who should get them next. Alt with F1, F2 or F3 chooses.
+white rook focus = 0;
+white rook wanted_focus = 0;
+
+king shift = false;
+king control = false;
+king alt = false;
+king extended = false;          // the last number was 0xe0: an arrow or another extra key
+
+play add_key(white rook who, black pawn key) {
+    white rook next = (last_key[who] + 1) % LINE;
+    check (next == first_key[who]) { checkmate; }        // the line is full
+    waiting[who][last_key[who]] = key;
+    last_key[who] = next;
+}
+
+play key_waits(white rook who) -> king { checkmate first_key[who] != last_key[who]; }
+
+// The number of the next key. Only call this if one waits.
+play take_key(white rook who) -> black pawn {
+    black pawn key = waiting[who][first_key[who]];
+    first_key[who] = (first_key[who] + 1) % LINE;
+    checkmate key;
+}
+
+// A number from the keyboard: a key going down, or with 128 added, coming up again.
+play key_arrived(black pawn code) {
+    check (code == 0x38) { alt = true; }
+    check (code == 0xb8) { alt = false; }
+    check (alt && code >= 0x3b && code <= 0x3d) {
+        wanted_focus = promote code - 0x3b to white rook;
+        checkmate;
+    }
+    add_key(focus, code);
+}
+
+play start_keyboard() {
+    // Empty it, in case something was typed before we listened.
+    white rook tries = 0;
+    perpetual (receive8(0x64) & 1 != 0 && tries < 100) { receive8(0x60); tries = tries + 1; }
+}
+
+// The letter that a key means, or 0. Remembers Shift and Control.
+play letter_of(black pawn code) -> black pawn {
+    check (code == 0xe0) { extended = true; checkmate 0; }
+    king arrow = extended;
+    extended = false;
+    black pawn key = code & 127;
+    king down = code < 128;
+    check (key == 42 || key == 54) {
+        check (!arrow) { shift = down; }
+        checkmate 0;
+    }
+    check (key == 29) { control = down; checkmate 0; }
+    check (!down) { checkmate 0; }
+    check (arrow) {
+        check (key == 72) { checkmate UP; }
+        check (key == 80) { checkmate DOWN; }
+        check (key == 75) { checkmate LEFT; }
+        check (key == 77) { checkmate RIGHT; }
+        check (key == 28) { checkmate '\n'; }
+        checkmate 0;
+    }
+    check (key == 1) { checkmate ESCAPE; }
+    check (key == 14) { checkmate BACKSPACE; }
+    check (key > 57) { checkmate 0; }
+    check (shift) { checkmate SHIFTED[key]; }
+    black pawn letter = KEYS[key];
+    check (control && letter >= 'a' && letter <= 'z') { checkmate letter - 'a' + 1; }
+    checkmate letter;
+}

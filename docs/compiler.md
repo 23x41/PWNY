@@ -115,6 +115,7 @@ is `translate` in `src/diag.rs`.
    each type's edge values.
    `tests/bare.rs` starts programs on a virtual PC and reads the serial port. A few tests use the
    processor's real AMD-V through KVM and are skipped on PCs that can't do that.
+   `tests/os.rs` starts PwnSlopSy and uses it (`docs/os.md`).
    `tests/fuzz.rs` damages the examples at random and checks that the compiler never crashes and
    that `nasm` accepts its output. After a big change, try more programs:
    `PWNY_FUZZ_CASES=50000 cargo test --test fuzz`.

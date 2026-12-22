@@ -182,3 +182,16 @@ too big for one file, and its parts share state that doesn't belong to any funct
   no hidden code that runs before the `opening`.
 - Globals that start with zeros take no room in a bare-metal image. They are above the stack, at 9 MiB.
 - `import` is a new reserved word, so programs can't use it as a name any more.
+
+## Step 5 of the hypervisor plan: the base of PwnSlopSy
+
+`os/` has the first real part of the operating system: text screen, interrupts, crash screen, timer,
+keyboard, memory, and a prompt with a few commands. `docs/os.md` describes the files.
+
+- All 48 interrupts share one path that saves every register. The handler gives back the frame to go on
+  with, so switching tasks will later need no new assembly.
+- Free memory is kept in boards: a square is a page. Pages of 2 MiB can be taken in a row, for guests.
+- The size of memory comes from the clock's chip instead of the BIOS, so the boot sector stays as it was.
+- Everything printed also goes to the serial port, and text from there counts as typed. That makes tests
+  and work in a terminal easy.
+- There is no guard below the stack. It has 8 MiB, and running out of it still destroys what's below.
