@@ -98,6 +98,7 @@ unchanged and online: CATG64 and InvisOS at the same time, with their desktops, 
   - [x] Commands for files: `ls`, `cd`, `cat`, `write`, `mkdir`, `cp`, `mv`, `rm`, `df` and `format`
   - [x] A window for files, and a small text editor
   - [x] Chess games can be saved and loaded
+  - [x] TCP: connections to others, and `nc` to try them
 
 ## Quick start
 
@@ -207,6 +208,14 @@ so you can also write one yourself. If a move in it isn't allowed, the game isn'
 QEMU gives the PC a network card without being asked, and through it an address. `ping 10.0.2.2` asks QEMU
 itself, `ping example.com` somebody far away, and `host example.com` only looks for the address. Linux has to
 allow QEMU to ping: `cat /proc/sys/net/ipv4/ping_group_range` should show a range with your group in it.
+
+`nc HOST PORT WORDS` connects to a port, sends the words, and shows what comes back. In the words, `\n` starts a new line. This asks for a web page:
+
+```
+nc example.com 80 GET / HTTP/1.0\nHost: example.com\n
+```
+
+`nc --hash` shows only how much came, how fast, and its SHA-256. Escape ends a connection. `help network` lists these commands.
 
 ### Files
 

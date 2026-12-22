@@ -169,3 +169,117 @@ pub fn serve(body: String) -> u16 {
     });
     port
 }
+
+pub const END: u8 = 1;
+pub const START: u8 = 2;
+pub const RESET: u8 = 4;
+pub const ANSWER: u8 = 16;
+
+/// A TCP message, as the PC sent it.
+#[derive(Debug, Clone)]
+pub struct Segment {
+    pub port: u16,
+    pub to_port: u16,
+    pub place: u32,
+    pub answer: u32,
+    pub says: u8,
+    pub room: u16,
+    pub options: Vec<u8>,
+    pub data: Vec<u8>,
+}
+
+impl Segment {
+    /// Checks everything that has to be right in any case.
+    pub fn read(frame: &[u8]) -> Option<Segment> {
+        if frame.len() < 54 || frame[12..14] != [8, 0] || frame[23] != 6 {
+            return None;
+        }
+        let total = u16::from_be_bytes([frame[16], frame[17]]) as usize;
+        let tcp = &frame[34..14 + total];
+        assert_eq!(checksum(&frame[14..34]), 0, "the checksum of IP");
+        let sum = [&frame[26..34], &[0, 6], &(tcp.len() as u16).to_be_bytes(), tcp].concat();
+        assert_eq!(checksum(&sum), 0, "the checksum of TCP");
+        let number = |at: usize| u32::from_be_bytes(tcp[at..at + 4].try_into().unwrap());
+        let header = usize::from(tcp[12] >> 4) * 4;
+        Some(Segment {
+            port: (number(0) >> 16) as u16,
+            to_port: number(0) as u16,
+            place: number(4),
+            answer: number(8),
+            says: tcp[13],
+            room: (number(12) & 0xffff) as u16,
+            options: tcp[20..header].to_vec(),
+            data: tcp[header..].to_vec(),
+        })
+    }
+}
+
+/// Our side of a connection with the PC, where a test decides about every single message.
+pub struct Peer<'a> {
+    pub net: &'a Net,
+    /// Ours, and the PC's.
+    pub ports: (u16, u16),
+    /// The place of our next byte, and of the PC's.
+    pub place: u32,
+    pub wanted: u32,
+    pub room: u16,
+}
+
+impl<'a> Peer<'a> {
+    pub fn segment(&self, place: u32, says: u8, options: &[u8], data: &[u8]) -> Vec<u8> {
+        let mut tcp = Vec::new();
+        tcp.extend(self.ports.0.to_be_bytes());
+        tcp.extend(self.ports.1.to_be_bytes());
+        tcp.extend(place.to_be_bytes());
+        tcp.extend(if says & ANSWER != 0 { self.wanted } else { 0 }.to_be_bytes());
+        tcp.extend([(20 + options.len() as u8) / 4 << 4, says]);
+        tcp.extend(self.room.to_be_bytes());
+        tcp.extend([0; 4]);
+        tcp.extend(options);
+        tcp.extend(data);
+        let sum = checksum(&[&OUR_ADDRESS[..], &PC_ADDRESS, &[0, 6], &(tcp.len() as u16).to_be_bytes(), &tcp].concat());
+        tcp[16..18].copy_from_slice(&sum.to_be_bytes());
+        packet(PC, PC_ADDRESS, 6, &tcp)
+    }
+
+    /// Sends data from `place`, whatever we have sent before.
+    pub fn send_at(&self, place: u32, says: u8, data: &[u8]) {
+        self.net.send(&self.segment(place, says, &[], data));
+    }
+
+    /// Sends the next data.
+    pub fn send(&mut self, says: u8, data: &[u8]) {
+        self.send_at(self.place, ANSWER | says, data);
+        self.place = self.place.wrapping_add(data.len() as u32 + u32::from(says & END));
+    }
+
+    /// The next message from the PC to our port.
+    pub fn hear(&self, pc: &mut Pc) -> Segment {
+        let port = self.ports.0;
+        let frame = self.net.wait(pc, |f| Segment::read(f).is_some_and(|s| s.to_port == port));
+        Segment::read(&frame).unwrap()
+    }
+
+    /// The PC has everything up to our place.
+    pub fn hear_answer(&self, pc: &mut Pc) -> Segment {
+        loop {
+            let heard = self.hear(pc);
+            if heard.answer == self.place {
+                return heard;
+            }
+        }
+    }
+
+    /// Waits for the PC to connect to `port`, and agrees. We begin at `place`.
+    pub fn accept(net: &'a Net, pc: &mut Pc, port: u16, place: u32) -> Peer<'a> {
+        let mut peer = Peer { net, ports: (port, 0), place, wanted: 0, room: 60000 };
+        let first = peer.hear(pc);
+        assert_eq!((first.says, first.data.len()), (START, 0));
+        peer.ports.1 = first.port;
+        peer.wanted = first.place.wrapping_add(1);
+        net.send(&peer.segment(place, START | ANSWER, &[2, 4, 5, 0xb4], &[]));
+        peer.place = place.wrapping_add(1);
+        peer.hear_answer(pc);
+        peer
+    }
+}

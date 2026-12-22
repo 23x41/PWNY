@@ -46,6 +46,8 @@ You can type in the window or in the terminal. Everything it prints appears in b
 | `pieces.pwny` | what the pieces look like, written by `pieces.py` |
 | `network.pwny` | the real network card |
 | `internet.pwny` | ARP, IP, ping, UDP, DHCP and names |
+| `tcp.pwny` | connections |
+| `network_commands.pwny` | the commands for connections |
 | `card.pwny` | its network card, and the switch that connects all of them |
 | `devices.pwny` | its devices |
 | `bios.pwny` | its BIOS |
@@ -191,7 +193,32 @@ The commands are in `file_commands.pwny`:
 - DHCP starts by itself and asks again after 1, 2, 4, 8 and then every 16 seconds. It starts anew after half of
   the time that the address is lent for.
 
-What it doesn't have: TCP, IPv6, packets in several parts, and answers of DNS that need TCP.
+What it doesn't have: IPv6, packets in several parts, and answers of DNS that need TCP.
+
+### Connections
+`tcp.pwny` has up to 64 connections. `connect` starts one and gives back its number, and `connection_named` finds it again. Its user only uses its two
+buffers, with `put_bytes` and `take_bytes`. Nobody waits in there:
+
+- `receive_tcp` looks at a message right when it arrives. It moves data into the buffer and remembers in `answers_due` that the other side needs an answer.
+- `run_tcp` runs after that, in every `poll_network`. It sends answers and data, and repeats what nobody has answered in time.
+- `leave_connection` says that the user needs it no more. What is in the buffer still goes out. If the other side sends something that nobody will read, it hears
+  that the connection is gone.
+
+| State | Meaning |
+|---|---|
+| `FINDING` | asks for the card that leads there |
+| `CALLING` | has asked, and nobody has answered yet |
+| `ANSWERING` | both have asked |
+| `OPEN` | data can go both ways. `ends`, `end_answered` and `in_ended` say who has finished |
+| `RESTING` | both have finished. It stays for a minute, in case the last answer got lost |
+| `BROKEN` | it didn't work, and `broken` says why |
+
+- Both buffers are rings. Data that comes too early is put at its own place in the ring at once, and `early` remembers from where to where, for up to 16 parts.
+- How long to wait for an answer follows from how long earlier ones took (RFC 6298), at least 200 ms. It doubles every time that nobody answers.
+- If the other side has no room, it gets a single byte from time to time, so that a lost message about new room does no harm.
+- Everything begins at a random place, and a reset only counts at exactly the right place (RFC 5961). So nobody who can't see the frames can put bytes
+  into a connection or end it.
+- While `poll_network` runs, no task can play, since tasks could change the same connections.
 
 ## The desktop
 The system starts with it, if there is a graphics card that `start_display` knows and at least 24 MiB are free. The
@@ -290,5 +317,6 @@ from the text screen, and then reads what the desktop shows in pictures of it. `
 The commands for files are in `tests/os.rs`, and also a PC that is turned off again and again while it copies.
 `tests/files.rs` uses the files on Linux, with a disk in memory (`tests/files/disk.pwny`). It stops after every single write and looks at
 what is left, also with some of the last writes missing, and it tries disks with wrong bytes.
-`tests/network.rs` is the other end of the network cable, with `tests/pc/net.rs`. `tests/virtualbox.rs` starts it in
+`tests/network.rs` is the other end of the network cable, with `tests/pc/net.rs`. `Peer` in there is the other side of a TCP connection, and decides about every
+single message. `tests/virtualbox.rs` starts it in
 VirtualBox, which gets a folder of its own for its settings, so your own PCs don't matter and aren't touched.

@@ -59,6 +59,7 @@ Please report it at `https://github.com/23x41/PWNY/issues`. The page number and 
 | 35 | December 2026 | PwnSlopSy has commands for files ({ref:pwnslopsy}) |
 | 36 | December 2026 | PwnSlopSy has a window for files and a text editor ({ref:pwnslopsy}) |
 | 37 | December 2026 | Chess games can be saved and loaded ({ref:pwnslopsy}) |
+| 38 | December 2026 | PwnSlopSy connects to others with TCP ({ref:pwnslopsy}) |
 
 ## Type and tools
 

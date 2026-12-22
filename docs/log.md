@@ -601,3 +601,17 @@ Files shows a folder, and the editor changes texts of up to 256 KiB.
   come later as a way to exchange games.
 - A saved game is checked completely before anything on the board changes.
 - `Load` opens the Files window instead of a list of its own.
+
+## Online, step 10: TCP
+
+PwnSlopSy connects to others. `nc` sends words to a port and shows the answer, and `nc --hash` measures.
+
+- `nc` belongs to step 18. But without any command nobody could use or see this, so its first part is here already.
+- Everything that is sent comes from one place, `run_tcp`, and what arrives only leaves notes for it. My first idea was to answer right away. But PwnSlopSy can
+  connect to itself, and then answers to answers would run inside each other.
+- Early data goes straight into the ring where it belongs. A list of waiting messages is what most systems have, and it needs memory that somebody
+  from outside decides about. Here it's always 64 KiB.
+- For now at most four messages are on their way. How many a line can take is step 11.
+- The checksum adds eight bytes at a time now. It was two, and a call for each byte.
+- The test is the other side and decides about every message: it loses, doubles and mixes them, both sides connect at the same moment, and the numbers
+  start again at 0 in the middle. Another test downloads from a real Linux.

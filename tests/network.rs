@@ -2,7 +2,7 @@
 
 mod pc;
 
-use pc::net::{checksum, icmp, packet, udp, Net, ALL, CABLE, PC, PC_ADDRESS, US};
+use pc::net::{checksum, icmp, packet, serve, udp, Net, Peer, ALL, ANSWER, CABLE, END, OUR_ADDRESS, PC, PC_ADDRESS, RESET, START, US};
 use pc::{build, Pc, IMITATED};
 
 const OS: &str = "os/pwnslopsy.pwny";
@@ -122,9 +122,10 @@ fn survives_broken_frames() {
     };
     for i in 0..4000 {
         let data: Vec<u8> = (0..next(1400)).map(|_| next(256) as u8).collect();
-        let mut frame = match i % 4 {
+        let mut frame = match i % 5 {
             0 => packet(PC, PC_ADDRESS, 1, &icmp([&[8, 0, 0, 0][..], &data].concat())),
             1 => udp(PC, PC_ADDRESS, (53, 49152 + next(16384) as u16), &data),
+            3 => Peer { net: &net, ports: (80, 50000), place: 1, wanted: 1, room: 9 }.segment(1, next(64) as u8, &[], &data),
             2 => udp(ALL, [255; 4], (67, 68), &data),
             _ => [&PC[..], &US, &[8, 6, 0, 1, 8, 0, 6, 4, 0, 1], &data].concat(),
         };
@@ -164,4 +165,188 @@ fn gets_an_address_from_qemu() {
     // Itself, too.
     pc.send("ping 10.0.2.15\r");
     pc.wait("10.0.2.15 answers after less than 1 ms");
+}
+
+fn online<'a>(name: &str) -> (Net, Pc) {
+    let image = build(name, OS);
+    let net = Net::new(&image);
+    let mut pc = Pc::start(&image, &[IMITATED, CABLE].concat());
+    pc.wait("pwny> ");
+    net.give_address(&mut pc);
+    (net, pc)
+}
+
+/// TCP: what is lost, doubled, mixed up or wrong doesn't matter.
+#[test]
+fn connects_and_repeats() {
+    let (net, mut pc) = online("net_tcp");
+
+    // It asks for our card first, and the first message gets lost.
+    pc.send("nc 10.9.8.1 80 hello world\\n\r");
+    let ask = net.wait(&mut pc, |f| f[12..14] == [8, 6] && f[20..22] == [0, 1]);
+    assert_eq!(ask[38..42], OUR_ADDRESS);
+    net.send(&[&PC[..], &US, &[8, 6, 0, 1, 8, 0, 6, 4, 0, 2], &US, &OUR_ADDRESS, &PC, &PC_ADDRESS, &[0; 18]].concat());
+    let nobody = Peer { net: &net, ports: (80, 0), place: 0, wanted: 0, room: 0 };
+    let lost = nobody.hear(&mut pc);
+    assert_eq!((lost.says, &lost.options[..]), (START, &[2, 4, 5, 0xb4][..]));
+    // A wrong answer to it is refused. So is one that ends it without knowing our place.
+    let mut wrong = Peer { net: &net, ports: (80, lost.port), place: 7, wanted: lost.place, room: 9 };
+    wrong.send(START, &[]);
+    let refused = wrong.hear(&mut pc);
+    assert_eq!((refused.says, refused.place), (RESET, lost.place));
+    wrong.send(RESET, &[]);
+    // Our places are about to start again at 0.
+    let mut peer = Peer::accept(&net, &mut pc, 80, 0xffff_fff0);
+    assert_eq!(peer.wanted, lost.place.wrapping_add(1), "it began at another place");
+
+    // The words, and again because nobody answered.
+    for _ in 0..2 {
+        let heard = peer.hear(&mut pc);
+        assert_eq!((heard.place, &heard.data[..]), (peer.wanted, &b"hello world\n\n"[..]));
+    }
+    peer.wanted = peer.wanted.wrapping_add(13);
+
+    // The third part first, then the second, the fourth with some of the third, and the first two twice.
+    let text = b"one two three four five six seven\n";
+    let at = |i: usize| peer.place.wrapping_add(i as u32);
+    for (from, end) in [(8, 14), (4, 8), (12, 19), (24, 34)] {
+        peer.send_at(at(from), ANSWER, &text[from..end]);
+        assert_eq!(peer.hear(&mut pc).answer, peer.place);
+    }
+    for _ in 0..2 {
+        peer.send_at(at(0), ANSWER, &text[..4]);
+        assert_eq!(peer.hear(&mut pc).answer, at(19));
+    }
+    // Nonsense: far away, for something it never sent, and from somebody who guesses.
+    peer.send_at(at(0x100000), ANSWER, b"far");
+    assert_eq!(peer.hear(&mut pc).answer, at(19));
+    peer.wanted = peer.wanted.wrapping_add(1000);
+    peer.send_at(at(19), ANSWER, b"never");
+    peer.wanted = peer.wanted.wrapping_sub(1000);
+    assert_eq!(peer.hear(&mut pc).answer, at(19));
+    peer.send_at(at(20), RESET, &[]);
+    assert_eq!(peer.hear(&mut pc).answer, at(19));
+    peer.send_at(at(19), START, &[]);
+    assert_eq!(peer.hear(&mut pc).answer, at(19));
+    peer.send_at(at(0), ANSWER, &text[..34]);
+    peer.place = at(34);
+    peer.hear_answer(&mut pc);
+    pc.wait("one two three four five six seven\n");
+
+    // The end comes before the last words.
+    let place = peer.place;
+    peer.send_at(place.wrapping_add(5), ANSWER | END, &[]);
+    peer.send(0, b"done\n");
+    peer.place = peer.place.wrapping_add(1);
+    pc.wait("done\npwny> ");
+    let end = loop {
+        let heard = peer.hear_answer(&mut pc);
+        if heard.says & END != 0 {
+            break heard;
+        }
+    };
+    assert_eq!(end.place, peer.wanted);
+    // Its end is repeated until we answer, and after that there is no such connection.
+    assert_eq!(peer.hear_answer(&mut pc).says & END, END);
+    peer.wanted = peer.wanted.wrapping_add(1);
+    peer.send(0, &[]);
+    peer.send(0, b"anybody there?");
+    let gone = peer.hear(&mut pc);
+    assert_eq!((gone.says, gone.place), (RESET, peer.wanted));
+}
+
+/// What can go wrong with a connection, and what the user hears about it.
+#[test]
+fn says_why_a_connection_ended() {
+    let (net, mut pc) = online("net_ends");
+    net.ask_for_pc(&mut pc);
+
+    pc.send("nc 10.9.8.1 81\r");
+    let nobody = Peer { net: &net, ports: (81, 0), place: 0, wanted: 0, room: 0 };
+    let ask = nobody.hear(&mut pc);
+    Peer { net: &net, ports: (81, ask.port), place: 0, wanted: ask.place.wrapping_add(1), room: 0 }.send(RESET, &[]);
+    pc.wait("the other side refuses it\npwny> ");
+
+    pc.send("nc 10.9.8.1 82 words\r");
+    let mut peer = Peer::accept(&net, &mut pc, 82, 1000);
+    peer.send(0, b"half a li");
+    pc.wait("half a li");
+    peer.send(RESET, &[]);
+    pc.wait("\nthe other side has ended it\npwny> ");
+
+    // Without room, it asks with one byte from time to time. Then there is room for 5, and then for all.
+    pc.send("nc 10.9.8.1 83 0123456789\r");
+    let mut peer = Peer { net: &net, ports: (83, 0), place: 5000, wanted: 0, room: 0 };
+    let ask = peer.hear(&mut pc);
+    (peer.ports.1, peer.wanted) = (ask.port, ask.place.wrapping_add(1));
+    peer.send_at(4999, START | ANSWER, &[]);
+    assert_eq!(peer.hear(&mut pc).data, b"");
+    for _ in 0..3 {
+        assert_eq!(peer.hear(&mut pc).data, b"0");
+        peer.send(0, &[]);
+    }
+    let mut all = Vec::new();
+    peer.room = 5;
+    while all.len() < 11 {
+        peer.send(0, &[]);
+        let heard = peer.hear(&mut pc);
+        assert_eq!(heard.place, peer.wanted);
+        assert!(heard.data.len() <= 5);
+        peer.wanted = peer.wanted.wrapping_add(heard.data.len() as u32);
+        all.extend(heard.data);
+    }
+    assert_eq!(all, b"0123456789\n");
+    // Escape ends it from this side. Then nobody reads what we send.
+    peer.send(0, &[]);
+    pc.send("\x1b");
+    pc.wait("stopped\npwny> ");
+    assert_eq!(peer.hear(&mut pc).says, END | ANSWER | 8);
+    peer.send(0, b"still here");
+    assert_eq!(peer.hear(&mut pc).says & RESET, RESET);
+
+    // Both ask at the same time.
+    pc.send("nc 10.9.8.1 84 both\r");
+    let mut peer = Peer { net: &net, ports: (84, 0), place: 77, wanted: 0, room: 60000 };
+    let ask = peer.hear(&mut pc);
+    peer.ports.1 = ask.port;
+    peer.send_at(77, START, &[]);
+    peer.place = 78;
+    assert_eq!(peer.hear(&mut pc).says, START | ANSWER);
+    peer.wanted = ask.place.wrapping_add(1);
+    peer.send_at(77, START | ANSWER, &[]);
+    while peer.hear_answer(&mut pc).data != b"both\n" {}
+    peer.wanted = peer.wanted.wrapping_add(5);
+    peer.send(END, b"yes\n");
+    pc.wait("yes\npwny> ");
+
+    for (line, says) in [
+        ("nc 10.9.8.1 0", "0 isn't a port"),
+        ("nc 10.9.8.1 65536", "65536 isn't a port"),
+        ("nc 10.9.8.1", "nc HOST PORT WORDS"),
+        ("nc 10.9.8.200 80", "nobody here knows the way there"),
+    ] {
+        pc.send(&format!("{line}\r"));
+        pc.wait(says);
+    }
+}
+
+/// Linux as the other side, through QEMU's own network.
+#[test]
+fn downloads_from_linux() {
+    let options = [IMITATED, &["-nic", "user,model=e1000"]].concat();
+    let image = build("net_download", OS);
+    let body: String = (0..150_000).map(|i| format!("{:07}\n", i * 7919 % 10_000_000)).collect();
+    let answer = format!("HTTP/1.0 200 OK\r\nContent-Length: {}\r\n\r\n{body}", body.len());
+    let file = image.with_file_name("answer");
+    std::fs::write(&file, &answer).unwrap();
+    let sum = std::process::Command::new("sha256sum").arg(&file).output().unwrap();
+    let port = serve(body);
+    let mut pc = Pc::start(&image, &options);
+    pc.wait("pwny> ");
+    pc.send(&format!("nc --hash 10.0.2.2 {port} GET / HTTP/1.0\\r\\n\\r\r"));
+    pc.wait(&format!("{} bytes in ", answer.len()));
+    pc.wait(&String::from_utf8_lossy(&sum.stdout[..64]));
+    // Nothing is left of it.
+    pc.send("test\r");
+    pc.wait("taken and given back");
 }

@@ -1,0 +1,137 @@
+// The commands for connections.
+import "internet.pwny";
+import "file_commands.pwny";
+import "crypto/sha256.pwny";
+
+book black rook AT_ONCE = 16384;                 // bytes that a command takes out of a connection at a time
+
+play help_network() {
+    print("net       the network card, and our address\n");
+    print("ping      see if somebody answers: ping NAME, or ping 10.0.2.2\n");
+    print("host      the address of a name: host NAME\n");
+    print("nc        send words to a port and see what comes back: nc HOST PORT WORDS\n");
+    print("          Escape ends it. nc --hash only counts what comes\n");
+}
+
+// Has somebody pressed Escape or Ctrl+C? Every other key waits for the prompt.
+play wants_stop() -> king {
+    black pawn letter = next_letter();
+    check (letter == ESCAPE || letter == 3) { print("stopped\n"); checkmate true; }
+    checkmate false;
+}
+
+// Text from somebody else, who could have put anything into it.
+play print_foreign(black rook at, black rook bytes) {
+    black rook i = 0;
+    perpetual (i < bytes) {
+        black pawn letter = underpromote get8(at + i) to black pawn;
+        check (letter == '\t') { print("    "); }
+        else check (letter == '\n' || letter >= ' ' && letter < 127) { console(letter); }
+        else check (letter != 13) { console('?'); }
+        i = i + 1;
+        check (i % 4096 == 0) { idle(); }
+    }
+}
+
+// `80` as a number. 0 if it isn't a port.
+play read_port(queen<black pawn> text) -> black rook {
+    black rook port = 0;
+    white rook i = 0;
+    perpetual (text[i] >= '0' && text[i] <= '9' && i < 6) { port = port * 10 + promote text[i] - '0' to black rook; i = i + 1; }
+    check (text[i] != 0 || port > 0xffff) { checkmate 0; }
+    checkmate port;
+}
+
+// Turns `\n` and `\r` into the letters they stand for, and gives back how long the text is then.
+play read_escapes(queen<black pawn> text) -> black rook {
+    white rook from = 0;
+    white rook to = 0;
+    perpetual (text[from] != 0) {
+        black pawn letter = text[from];
+        black pawn next = text[from + 1];
+        check (letter == '\\' && (next == 'n' || next == 'r' || next == '\\')) {
+            check (next == 'n') { letter = '\n'; }
+            check (next == 'r') { letter = 13; }
+            from = from + 1;
+        }
+        text[to] = letter;
+        from = from + 1;
+        to = to + 1;
+    }
+    text[to] = 0;
+    checkmate underpromote to to black rook;
+}
+
+// Connects, and waits for that. 0, with a message, if it doesn't work.
+play connect_to(queen<black pawn> host, queen<black pawn> port_text) -> black rook {
+    black rook port = read_port(port_text);
+    check (port == 0) { print(port_text); print(" isn't a port. They go from 1 to 65535\n"); checkmate 0; }
+    black rook address = find_address(host);
+    check (address == 0) { checkmate 0; }
+    black rook number = connect(address, port);
+    check (number == 0) { print("there is no room for another connection\n"); checkmate 0; }
+    queen<Connection> c = connection_named(number);
+    perpetual (c.state != OPEN && c.state != RESTING) {
+        check (c.state == BROKEN) { print(c.broken); print("\n"); }
+        check (c.state == BROKEN || wants_stop()) { leave_connection(c); checkmate 0; }
+        idle();
+    }
+    checkmate number;
+}
+
+// `nc HOST PORT WORDS`: sends the words, and shows what comes back. With `--hash` it only says how much that was.
+play talk() {
+    king hash = word_count > 1 && !word_quoted[1] && same(word(1), "--hash");
+    white rook at = 1;
+    check (hash) { at = 2; }
+    check (word_count < at + 2) { print("nc HOST PORT WORDS, or nc --hash HOST PORT WORDS\n"); checkmate; }
+    black rook memory = take_memory(AT_ONCE);
+    check (memory == 0) { print("not enough memory\n"); checkmate; }
+    black rook number = connect_to(word(at), word(at + 1));
+    check (number == 0) { give_memory(memory); checkmate; }
+    queen<Connection> c = connection_named(number);
+    white rook i = at + 2;
+    perpetual (i < word_count) {
+        // The buffer is new and empty, and a line is short.
+        put_bytes(c, underpromote word(i) to black rook, read_escapes(word(i)));
+        i = i + 1;
+        check (i < word_count) { put_bytes(c, underpromote " " to black rook, 1); } else { put_bytes(c, underpromote "\n" to black rook, 1); }
+    }
+    Sha256 sha = Sha256 { state: [0; 8], block: [0; 64], bytes: 0 };
+    sha256_start(&sha);
+    black rook start = ticks;
+    black pawn last = '\n';
+    perpetual (!nothing_more(c)) {
+        black rook got = take_bytes(c, memory, AT_ONCE);
+        check (got == 0) { check (wants_stop()) { draw; } idle(); tempo; }
+        check (hash) { sha256_add(&sha, memory, got); } else { print_foreign(memory, got); }
+        last = underpromote get8(memory + got - 1) to black pawn;
+        poll_network();
+    }
+    check (!hash && last != '\n') { print("\n"); }
+    check (c.state == BROKEN) { print(c.broken); print("\n"); }
+    leave_connection(c);
+    check (hash) { show_hash(&sha, ticks - start); }
+    give_memory(memory);
+}
+
+play show_hash(queen<Sha256> sha, black rook took) {
+    black rook bytes = sha.bytes;
+    black pawn[32] result = [0; 32];
+    sha256_end(sha, underpromote &result[0] to black rook);
+    print_count(bytes);
+    print(" bytes in ");
+    print_count(took);
+    print(" ms, ");
+    print_count(bytes * TICKS_PER_SECOND / (took + 1) / 1024);
+    print(" KiB a second\n");
+    white rook i = 0;
+    perpetual (i < 32) { print_digits(promote result[i] to black rook, 2); i = i + 1; }
+    print("\n");
+}
+
+// False if this is no command for connections.
+play do_network_command(queen<black pawn> text) -> king {
+    check (is_command(text, "nc")) { check (split_words(text)) { talk(); } checkmate true; }
+    checkmate false;
+}

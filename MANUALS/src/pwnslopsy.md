@@ -134,7 +134,7 @@ opening {
 
 | Command | What it does |
 |---|---|
-| `help` | lists the commands |
+| `help`, `help network` | lists the commands |
 | `board`, `tasks` | show the tasks as pieces on squares, or as a list |
 | `programs` | lists the programs that can be started |
 | `guests` | lists the virtual PCs, which come later in this chapter |
@@ -144,6 +144,7 @@ opening {
 | `net` | shows the network card, and the address it got |
 | `ping 10.0.2.2`, `ping example.com` | asks somebody to answer, four times |
 | `host example.com` | finds the address of a name |
+| `nc example.com 80 hello` | connects to a port, sends words, and shows the answer |
 | `memory` | shows how much memory is free |
 | `ls`, `cat` and others | use files, see below |
 | `time`, `date` | show the time since the start, and the clock in Greenwich |
@@ -216,6 +217,21 @@ Everything travels in *frames* of up to 1514 bytes. The card writes them into me
 Each kind of question has its own layer inside the frame, like boxes in boxes. A ping is an ICMP message in an IP packet in an Ethernet frame. All numbers in them have their highest byte first, the other way around than in x86 memory, so small functions turn them:
 
 ```pwny file=os/bytes.pwny take=get16b
+```
+
+### Connections
+
+{ix:TCP}{ix:connection}A frame can get lost, and two frames can arrive in the wrong order. Web pages and most other things need every byte, once, in the right order. *TCP* makes that out of frames: every byte has a number, and the other side keeps saying up to which one it has everything. What isn't answered in time is sent again.
+
+`nc` connects to another computer. Computers have 65535 numbered doors, called {ix:port}*ports*, and web servers wait behind number 80. This asks one for a page:
+
+```sh norun
+pwny> nc example.com 80 GET / HTTP/1.0\nHost: example.com\n
+```
+
+The numbers of bytes have 32 bits. After 4 GiB they start again at 0, so 5 can come after 4 billion. This function knows that. It counts from `b` on, and whatever is less than half of all numbers ahead is later:
+
+```pwny file=os/tcp.pwny take=later
 ```
 
 A frame can come from anyone and say anything. So every length in it is compared with what really arrived before it is used.
@@ -492,7 +508,7 @@ The timer stops every guest 1000 times a second, even one that has turned interr
 ## What it doesn't have
 
 - Sound.
-- Connections with TCP, which web pages need. Its guests have them.
+- A web browser, and encrypted connections. Its guests can load web pages.
 - More than one processor core.
 - Starting through UEFI, the newer replacement for BIOS.
 

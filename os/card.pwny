@@ -157,17 +157,21 @@ play pass_frame(black rook from, black rook frame, black rook bytes) {
     check (from != 0 && (to_all || to == own_mac)) { receive_frame(frame, bytes); }
 }
 
-// Handles what has arrived from outside.
+// Handles what has arrived from outside, and sends what is due.
 play poll_network() {
+    // Tasks can use connections too, so none of them may play in the middle of this.
+    dont_switch = dont_switch + 1;
     run_dhcp();
     black rook most = RECEIVED;
     perpetual (most > 0) {
         most = most - 1;
         black rook bytes = frame_waits();
-        check (bytes == 0) { checkmate; }
+        check (bytes == 0) { draw; }
         pass_frame(OUTSIDE, received_at + next_received * BUFFER, bytes);
         frame_done();
     }
+    run_tcp();
+    dont_switch = dont_switch - 1;
 }
 
 play show_cards() {

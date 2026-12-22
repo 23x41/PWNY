@@ -1,12 +1,12 @@
-// PwnSlopSy's own place in the network: ARP, IPv4, answers to pings, UDP, DHCP and names.
+// PwnSlopSy's own place in the network: ARP, IPv4, answers to pings, UDP, DHCP and names. TCP is in tcp.pwny.
 //
 // Addresses are numbers with the first byte highest, so 10.0.2.15 is 0x0a00020f. What arrives is handled
 // at once in `receive_frame`, which never waits. Only commands wait, and they go on calling `idle`.
 import "network.pwny";
+import "tcp.pwny";
 
-// Where things are in a frame: Ethernet has 14 bytes, IP 20, and then comes what it carries.
+// Where things are in a frame: Ethernet has 14 bytes, IP 20, and then comes what it carries, at INSIDE.
 book black rook IP = 14;
-book black rook INSIDE = 34;
 
 book black rook ICMP = 1;
 book black rook UDP = 17;
@@ -19,6 +19,7 @@ black rook name_server = 0;
 // Frames on their way out. Answers have a place of their own, so that they never disturb a command.
 black pawn[1536] question = [0; 1536];
 black pawn[1536] answer_frame = [0; 1536];
+black pawn[64] arp_frame = [0; 64];
 
 // Who has which address nearby.
 piece Neighbor { black rook address; black rook mac; }
@@ -27,10 +28,15 @@ black rook next_neighbor = 0;
 
 // The sum that IP, ICMP and UDP use, on top of `sum`. It is 0xffff if the checksum inside is right.
 play add_up(black rook at, black rook bytes, black rook sum) -> black rook {
-    black rook total = sum;
-    black rook i = 0;
-    perpetual (i + 1 < bytes) { total = total + get16b(at + i); i = i + 2; }
-    check (i < bytes) { total = total + (get8(at + i) << 8); }
+    // The order of the two bytes only matters at the end, so this takes eight at a time.
+    black rook total = asm("xor eax, eax" "shr rcx, 3" "jz .end" ".next: add rax, [rsi]" "adc rax, 0" "add rsi, 8" "dec rcx" "jnz .next" ".end:",
+        rsi: at, rcx: bytes) to black rook;
+    total = (total & 0xffffffff) + (total >> 32);
+    black rook i = bytes & ~7;
+    perpetual (i + 1 < bytes) { total = total + get16(at + i); i = i + 2; }
+    check (i < bytes) { total = total + get8(at + i); }
+    perpetual (total > 0xffff) { total = (total & 0xffff) + (total >> 16); }
+    total = (total >> 8 | (total & 0xff) << 8) + sum;
     perpetual (total > 0xffff) { total = (total & 0xffff) + (total >> 16); }
     checkmate total;
 }
@@ -123,20 +129,37 @@ play receive_arp(black rook frame, black rook bytes) {
     }
 }
 
-// Finds the card to send to: that of `address` itself, or the gateway's. 0 if nobody answers.
-play find_mac(black rook address) -> black rook {
+// Whom to send to: `address` itself if it's nearby, and otherwise the gateway. 0 if there is no way.
+play next_on_way(black rook address) -> black rook {
+    check ((address ^ own_address) & network_mask != 0) { checkmate gateway; }
+    checkmate address;
+}
+
+// The card that leads to an address, or 0 if we have to ask for it first.
+play known_mac(black rook address) -> black rook {
+    check (own_address == 0) { checkmate 0; }
     check (address == own_address) { checkmate own_mac; }
-    black rook to = address;
-    check ((address ^ own_address) & network_mask != 0) { to = gateway; }
+    black rook to = next_on_way(address);
     check (to == 0) { checkmate 0; }
+    checkmate neighbor_mac(to);
+}
+
+play ask_for_mac(black rook address) {
+    black rook to = next_on_way(address);
+    check (to != 0 && own_address != 0) { send_arp(underpromote &arp_frame[0] to black rook, 1, 0, to); }
+}
+
+// The same, but it waits for the answer. 0 if nobody answers.
+play find_mac(black rook address) -> black rook {
     black rook tries = 0;
-    perpetual (tries < 3 && neighbor_mac(to) == 0) {
-        send_arp(underpromote &question[0] to black rook, 1, 0, to);
+    perpetual (tries < 3 && known_mac(address) == 0) {
+        check (next_on_way(address) == 0) { checkmate 0; }
+        ask_for_mac(address);
         black rook end = ticks + 1000;
-        perpetual (ticks < end && neighbor_mac(to) == 0) { idle(); }
+        perpetual (ticks < end && known_mac(address) == 0) { idle(); }
         tries = tries + 1;
     }
-    checkmate neighbor_mac(to);
+    checkmate known_mac(address);
 }
 
 // ---- What arrives ----
@@ -159,6 +182,7 @@ play receive_ip(black rook frame, black rook bytes) {
     black rook kind = get8(at + 9);
     black rook to = get32b(at + 16);
     king ours = own_address != 0 && to == own_address;
+    check (kind == TCP && ours) { receive_tcp(get48(frame + 6), at, at + header, total - header); }
     check (kind == ICMP && ours) { receive_icmp(frame, at + header, total - header); }
     // An answer of DHCP can already have the address that we are only going to get.
     check (kind == UDP && (ours || to == 0xffffffff || own_address == 0)) {
@@ -316,6 +340,7 @@ play receive_dhcp(black rook at, black rook bytes) {
         send_dhcp(address, server);
     }
     check (kind == 5 && dhcp_state == TAKING && address != 0) {
+        check (address != own_address) { break_all_connections("our address has changed"); }
         own_address = address;
         network_mask = mask;
         gateway = way;
