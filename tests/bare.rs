@@ -514,22 +514,7 @@ fn says_when_there_is_no_nested_paging() {
 /// More than the BIOS can reach. The global variables that start with 0 come after it.
 #[test]
 fn loads_a_large_program() {
-    let source = "
-        book black rook[131072] FIRST = [0x1111111111111111; 131072];
-        book black rook[131072] LAST = [0x2222222222222222; 131072];
-        black rook[131072] zeros = [0; 131072];
-        play sum(queen<black rook> all) -> black rook {
-            black rook total = 0;
-            white rook i = 0;
-            perpetual (i < 131072) { total = total + (all[i] & 0xff); i = i + 1; }
-            checkmate total;
-        }
-        opening {
-            check (sum(&FIRST[0]) == 131072 * 0x11) { print(\"first \"); }
-            check (sum(&LAST[0]) == 131072 * 0x22) { print(\"last \"); }
-            check (sum(&zeros[0]) == 0) { print(\"zeros\\n\"); }
-        }";
-    boot("two_megabytes", source, "first last zeros\n");
+    boot("two_megabytes", include_str!("large.pwny"), "first last zeros\n");
 }
 
 #[test]

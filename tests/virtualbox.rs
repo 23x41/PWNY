@@ -153,6 +153,17 @@ fn starts_in_virtualbox() {
     here.wait_picture(is_desktop);
 }
 
+/// More than the BIOS can reach at once.
+#[test]
+fn starts_a_large_program() {
+    let image = build("virtualbox_large", "tests/large.pwny");
+    assert!(fs::metadata(&image).unwrap().len() > 2 << 20);
+    let Some(here) = VirtualBox::start(&image) else { return };
+    worked(here.setup(&image));
+    here.manage(&["startvm", "PwnSlopSy", "--type", "headless"]);
+    here.wait("first last zeros\n");
+}
+
 #[test]
 fn leaves_other_pcs_alone() {
     let image = build("virtualbox_other", "os/pwnslopsy.pwny");

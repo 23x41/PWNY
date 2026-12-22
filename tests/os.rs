@@ -118,13 +118,13 @@ fn tasks_take_turns() {
     // A bishop is worth three pawns.
     pc.send("start primes\r");
     pc.wait("bishop to c1");
-    std::thread::sleep(Duration::from_millis(1500));
+    std::thread::sleep(Duration::from_millis(600));
     pc.send("tasks\r");
     pc.wait("c1 bishop primes, has played ");
     pc.wait("b2 pawn circles, has played ");
     pc.wait("pwny> ");
     let before = (played(&pc.got, "primes"), played(&pc.got, "b2 pawn"));
-    std::thread::sleep(Duration::from_millis(1500));
+    std::thread::sleep(Duration::from_millis(600));
     pc.send("tasks\r");
     pc.wait("c1 bishop primes, has played ");
     pc.wait("b2 pawn circles, has played ");
