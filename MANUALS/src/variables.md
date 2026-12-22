@@ -87,9 +87,25 @@ opening {
 
 This is a warning ({ix:warnings}`?!`, a dubious move), so the program is built. To keep it, write `_bonus`.
 
-## There are no changing globals
+## Variables for all functions
 
-A function can't see variables made in `opening` or in another function. What a function needs, you give it: as a parameter ({ref:functions}), or as a queen if the function should change it ({ref:queens}).
+A function can't see variables made in `opening` or in another function. What a function needs, you usually give it: as a parameter ({ref:functions}), or as a queen if the function should change it ({ref:queens}).
+
+A {ix:global variables}*global variable* stands outside of everything, and every function can read and change it:
+
+```pwny want="2"
+white rook moves = 0;
+
+play move() { moves = moves + 1; }
+
+opening {
+    move();
+    move();
+    print_int(moves);
+}
+```
+
+Its starting value has to be known before the program runs, so it can use numbers and `book` values, but not a function or another variable. Use globals for things there is only one of, like the score. Too many of them make it hard to see who changes what.
 
 For values that never change, there is {ix:`book`}`book`. It goes outside of everything, and every function can read it:
 
@@ -98,6 +114,23 @@ book white rook SQUARES = 8 * 8;
 
 opening { print_int(SQUARES); }
 ```
+
+## More than one file
+
+{ix:`import`}{ix:several files}When a program grows, put parts of it into files of their own. `import` brings them in, and has to come first in the file:
+
+```pwny file=examples/18_two_files.pwny want="3 captures, 10 : 9"
+```
+
+This is the other file, `examples/lib/score.pwny`. It has no `opening`, because a program can only have one:
+
+```pwny file=examples/lib/score.pwny part
+```
+
+- You only give `pwnyc` the main file. It finds the others, starting from the folder of the file with the `import`.
+- All files share their names, so a function can only be defined in one of them.
+- Importing a file twice is fine. It's used once, and two files may import each other.
+- A `book` value can only use ones from above it. What a file imports counts as above.
 
 ```exercises
 var-swap | Swap two variables without `castle`. How many more do you need?

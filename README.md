@@ -58,7 +58,8 @@ a tiny virtual PC, answers when that prints to its serial port, and keeps it out
   - [x] Proof: a guest that only does `hlt` runs, and the hypervisor reports why it stopped
   - [x] A guest prints through an imitated serial port
   - [x] Nested paging: a guest can't reach the hypervisor's memory
-  - [ ] In the language: programs in several files, and global variables
+  - [x] In the language: programs in several files, and global variables
+  - [ ] The base of PwnSlopSy: crash screen, timer, keyboard, page allocator
 
 ## Quick start
 
@@ -174,9 +175,9 @@ Messages are in color in a terminal. Set `NO_COLOR` to turn that off.
 
 ## Examples
 
-All 17 programs in `examples/` compile and run. They start with the smallest program and add one
+All 18 programs in `examples/` compile and run. They start with the smallest program and add one
 idea at a time; `11_1337.pwny`, `12_queens.pwny` and
-`13_perft.pwny` are bigger demos. `14_bare.pwny`,
+`13_perft.pwny` are bigger demos, and `18_two_files.pwny` imports a file from `examples/lib/`. `14_bare.pwny`,
 `15_hlt_guest.pwny`, `16_serial_guest.pwny` and `17_locked_guest.pwny` only work with `--bare`.
 
 ## Documentation

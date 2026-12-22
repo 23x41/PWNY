@@ -37,7 +37,6 @@ The rest of the theme helps you remember things. {ix:pawn}Pawns are small number
 
 Pwny is young, and it's better to know this now than to find out later.
 
-- A program can't be split over several files, and has no global variables that change.
 - There are no numbers with decimals.
 - There is no library for files or networks.
 - Programs run on 64-bit Intel and AMD processors only.

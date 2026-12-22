@@ -8,3 +8,4 @@
 /perft
 *.img
 __pycache__/
+!/examples/lib/

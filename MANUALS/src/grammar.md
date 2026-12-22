@@ -5,12 +5,15 @@ This is the exact shape of every Pwny program, for people who write tools or wan
 {ix:grammar}How to read it: text in quotes stands for itself. `A | B` is one or the other, `[ A ]` is optional, and `{ A }` is any number of times, also none.
 
 ```code
-program     = { piece | book | function | opening } ;          exactly one opening
+program     = { import } { piece | book | global | function | opening } ;
+                                                     one opening in all files together
+import      = "import" STRING ";" ;
 opening     = "opening" block ;
 function    = "play" NAME "(" [ params ] ")" [ "->" type ] block ;
 params      = type NAME { "," type NAME } [ "," ] ;
 piece       = "piece" NAME "{" type NAME ";" { type NAME ";" } "}" ;
 book        = "book" type NAME "=" expr ";" ;
+global      = type NAME "=" expr ";" ;
 
 type        = element { "[" INT "]" } ;
 element     = ( "white" | "black" ) ( "pawn" | "knight" | "bishop" | "rook" )

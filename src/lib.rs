@@ -5,38 +5,58 @@ mod diag;
 mod ir;
 mod lexer;
 mod parser;
+mod source;
 
 pub use diag::{Diag, Severity, Span};
+pub use source::Source;
 
-/// Compiles source text to assembly, also returning any warnings. If there are blunders, returns
-/// all of them in source order instead.
+use std::path::Path;
+
+/// The assembly and any warnings, or all blunders in source order.
+pub type Compiled = Result<(String, Vec<Diag>), Vec<Diag>>;
+
+/// Compiles source text to assembly. `read` is called for each imported file. The `Source` that
+/// comes back is needed to show messages.
 ///
-/// `file` is the name programs mention when they resign. Deeply nested source uses a lot of stack,
-/// so call this from a thread with `STACK_SIZE` bytes.
+/// Deeply nested source uses a lot of stack, so call this from a thread with `STACK_SIZE` bytes.
 pub fn compile(
-    file: &str,
-    source: &str,
+    path: &Path,
+    text: &str,
     target: Target,
-) -> Result<(String, Vec<Diag>), Vec<Diag>> {
-    let (tokens, mut blunders) = lexer::lex(source);
+    read: &dyn Fn(&Path) -> Result<String, String>,
+) -> (Source, Compiled) {
+    let source::Loaded { source, tokens, blunders } = source::load(path, text, read);
+    let result = compile_tokens(&source, tokens, blunders, target);
+    (source, result)
+}
+
+fn compile_tokens(
+    source: &Source,
+    tokens: Vec<lexer::Token>,
+    mut blunders: Vec<Diag>,
+    target: Target,
+) -> Compiled {
     let program = match parser::parse(tokens) {
         Ok(program) if blunders.is_empty() => program,
-        Ok(_) => return Err(blunders),
+        Ok(_) => {
+            blunders.sort_by_key(|d| d.span.start);
+            return Err(blunders);
+        }
         Err(more) => {
             // A bad token often confuses the rest of its line, so one message per line is enough.
-            let line = |d: &Diag| source[..d.span.start].matches('\n').count();
+            let line = |d: &Diag| source.text[..d.span.start].matches('\n').count();
             let bad_lines: Vec<usize> = blunders.iter().map(line).collect();
             blunders.extend(more.into_iter().filter(|d| !bad_lines.contains(&line(d))));
             blunders.sort_by_key(|d| d.span.start);
             return Err(blunders);
         }
     };
-    let (module, mut warnings) = ir::lower(&program, file, source, target).map_err(|mut blunders| {
+    let (module, mut warnings) = ir::lower(&program, source, target).map_err(|mut blunders| {
         blunders.sort_by_key(|d| d.span.start);
         blunders
     })?;
     warnings.sort_by_key(|d| d.span.start);
-    Ok((codegen::generate(&module, file, target), warnings))
+    Ok((codegen::generate(&module, target), warnings))
 }
 
 /// What the program will run on.

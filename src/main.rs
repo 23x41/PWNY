@@ -79,12 +79,12 @@ fn options() -> Result<Options, String> {
 fn run(options: &Options) -> Result<(), String> {
     let name = options.input.display().to_string();
     let source = fs::read_to_string(&options.input).map_err(|e| format!("{name}: {e}"))?;
-    // Only the file's own name goes into the program, not where it was on this computer.
-    let file = options.input.file_name().unwrap_or_default().to_string_lossy();
     let color = std::io::stderr().is_terminal() && env::var_os("NO_COLOR").is_none();
-    let (asm, warnings) = pwnyc::compile(&file, &source, options.target).map_err(|blunders| {
+    let read = |path: &Path| fs::read_to_string(path).map_err(|e| e.to_string());
+    let (source, result) = pwnyc::compile(&options.input, &source, options.target, &read);
+    let (asm, warnings) = result.map_err(|blunders| {
         let shown = blunders.iter().take(MAX_SHOWN);
-        let mut text: String = shown.map(|d| d.render(&name, &source, color) + "\n").collect();
+        let mut text: String = shown.map(|d| d.render(&source, color) + "\n").collect();
         let count = blunders.len();
         if count > MAX_SHOWN {
             text += &format!("and {} more\n", count - MAX_SHOWN);
@@ -92,7 +92,7 @@ fn run(options: &Options) -> Result<(), String> {
         text + &format!("{count} blunder{}, nothing was built", if count == 1 { "" } else { "s" })
     })?;
     for warning in warnings {
-        eprintln!("{}", warning.render(&name, &source, color));
+        eprintln!("{}", warning.render(&source, color));
     }
     if options.assembly_only {
         return write(&options.output, &asm);

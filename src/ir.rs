@@ -5,6 +5,7 @@
 //! in memory over several slots, and an operand for one is its address.
 
 use crate::diag::{translation_hint, Diag, Span};
+use crate::source::Source;
 use crate::Target;
 use crate::parser::{Body, Expr, ExprKind, Function, Name, Piece, Program, Stmt, StmtKind, Type};
 
@@ -32,6 +33,8 @@ pub enum Inst {
     StringAddress { dst: usize, id: StrId },
     /// The address of an entry in `Module::data`.
     DataAddress { dst: usize, id: usize },
+    /// The address of an entry in `Module::globals`.
+    GlobalAddress { dst: usize, id: usize },
     Load { ty: Type, dst: usize, address: Operand, offset: u64 },
     Store { ty: Type, address: Operand, offset: u64, src: Operand },
     /// Copy bytes one at a time from the lowest address up.
@@ -44,8 +47,8 @@ pub enum Inst {
     PrintInt(Operand),
     /// Print the zero-terminated string at this address.
     PrintAt(Operand),
-    /// Assembly text from line `line` of the source. Its result is left in `rax`.
-    Asm { code: String, line: usize, inputs: Vec<(String, Operand)>, ty: Type, dst: usize },
+    /// Assembly text from line `line` of `file`. Its result is left in `rax`.
+    Asm { code: String, file: String, line: usize, inputs: Vec<(String, Operand)>, ty: Type, dst: usize },
     Return(Operand),
     Exit(Operand),
     /// Print the message to stderr and exit with status 1.
@@ -68,6 +71,15 @@ pub struct Module {
     pub strings: Vec<Vec<u8>>,
     /// Arrays and pieces from the book, which never change.
     pub data: Vec<Vec<u8>>,
+    /// Global variables, with the values they start with.
+    pub globals: Vec<Global>,
+}
+
+#[derive(Debug)]
+pub enum Global {
+    Bytes(Vec<u8>),
+    /// The address of a string.
+    Text(StrId),
 }
 
 enum BookValue {
@@ -75,6 +87,8 @@ enum BookValue {
     Text(Vec<u8>),
     /// Index into `Module::data`.
     Data(usize),
+    /// Index into `Module::globals`. The value itself isn't known while compiling.
+    Global(usize),
 }
 
 struct Book {
@@ -182,8 +196,7 @@ fn in_memory(ty: &Type) -> bool {
 /// Checks and lowers a whole program. Returns it with any warnings, or every blunder found.
 pub fn lower(
     program: &Program,
-    file: &str,
-    source: &str,
+    source: &Source,
     target: Target,
 ) -> Result<(Module, Vec<Diag>), Vec<Diag>> {
     let mut blunders = Vec::new();
@@ -252,7 +265,7 @@ pub fn lower(
         // The code can't be checked properly against broken definitions.
         return Err(blunders);
     }
-    let mut module = Module { functions: Vec::new(), strings: Vec::new(), data: Vec::new() };
+    let mut module = Module { functions: Vec::new(), strings: Vec::new(), data: Vec::new(), globals: Vec::new() };
     let mut warnings = Vec::new();
     let mut books = Vec::new();
     for book in &program.books {
@@ -263,7 +276,6 @@ pub fn lower(
             addressed: &[],
             function: None,
             target,
-            file,
             source,
             strings: &mut module.strings,
             blunders: &mut blunders,
@@ -277,7 +289,12 @@ pub fn lower(
             next_label: 0,
             code: Vec::new(),
         };
-        let value = lowerer.book(book, &mut module.data).unwrap_or_else(|mut diag| {
+        let result = if book.global {
+            lowerer.global(book, &mut module.globals)
+        } else {
+            lowerer.book(book, &mut module.data)
+        };
+        let value = result.unwrap_or_else(|mut diag| {
             let later = program.books.iter().any(|b| {
                 diag.message == format!("no variable named `{}`", b.name.text)
             });
@@ -299,7 +316,6 @@ pub fn lower(
             addressed: &body.addressed,
             function,
             target,
-            file,
             source,
             strings: &mut module.strings,
             blunders: &mut blunders,
@@ -364,8 +380,7 @@ struct Lowerer<'a> {
     books: &'a [Book],
     function: Option<&'a Function>,
     target: Target,
-    file: &'a str,
-    source: &'a str,
+    source: &'a Source,
     strings: &'a mut Vec<Vec<u8>>,
     blunders: &'a mut Vec<Diag>,
     /// Unknown names already reported in this function.
@@ -470,7 +485,23 @@ impl Lowerer<'_> {
         Ok(BookValue::Data(data.len() - 1))
     }
 
-    /// The book value a name means, unless a variable has the same name.
+    /// Works out what a global variable starts with.
+    fn global(
+        &mut self,
+        global: &crate::parser::Book,
+        globals: &mut Vec<Global>,
+    ) -> Result<BookValue, Diag> {
+        let (size, _) = self.layout(&global.ty, global.name.span)?;
+        let mut data = Vec::new();
+        globals.push(match self.book(global, &mut data)? {
+            BookValue::Number(n) => Global::Bytes(n.to_le_bytes()[..size as usize].to_vec()),
+            BookValue::Text(text) => Global::Text(self.string(text)),
+            _ => Global::Bytes(data.pop().expect("arrays and pieces are data")),
+        });
+        Ok(BookValue::Global(globals.len() - 1))
+    }
+
+    /// The book value or global variable a name means, unless a variable has the same name.
     fn find_book(&self, name: &str) -> Option<&Book> {
         if self.lookup(name).is_some() {
             return None;
@@ -486,6 +517,7 @@ impl Lowerer<'_> {
         }
         match &root.kind {
             ExprKind::Var(name) => match self.find_book(name) {
+                Some(Book { value: BookValue::Global(_), .. }) => Ok(()),
                 // Following a pointer from the book is fine.
                 Some(book) if in_memory(&book.ty) || std::ptr::eq(root, target) => {
                     Err(Diag::blunder(target.span, format!("`{name}` is a book value"))
@@ -548,8 +580,8 @@ impl Lowerer<'_> {
     }
 
     fn resign(&mut self, span: Span, reason: &[u8]) {
-        let line = self.source[..span.start].matches('\n').count() + 1;
-        let mut message = format!("resigns at {}:{line}: ", self.file).into_bytes();
+        let (file, line) = self.source.name_and_line(span.start);
+        let mut message = format!("resigns at {file}:{line}: ").into_bytes();
         message.extend_from_slice(reason);
         message.push(b'\n');
         let id = self.string(message);
@@ -886,7 +918,7 @@ impl Lowerer<'_> {
                                 self.code.push(Inst::StringAddress { dst, id });
                                 return Ok((Operand::Slot(dst), ty));
                             }
-                            BookValue::Data(_) => {}
+                            BookValue::Data(_) | BookValue::Global(_) => {}
                         }
                     }
                 }
@@ -1103,12 +1135,21 @@ impl Lowerer<'_> {
         match &expr.kind {
             ExprKind::Var(name) => {
                 if let Some(book) = self.find_book(name) {
-                    let BookValue::Data(id) = book.value else {
-                        let message = format!("`{name}` is a book value, so it isn't stored anywhere");
-                        return Err(Diag::blunder(expr.span, message));
+                    let (ty, global, id) = match book.value {
+                        BookValue::Data(id) => (book.ty.clone(), false, id),
+                        BookValue::Global(id) => (book.ty.clone(), true, id),
+                        _ => {
+                            let message =
+                                format!("`{name}` is a book value, so it isn't stored anywhere");
+                            return Err(Diag::blunder(expr.span, message));
+                        }
                     };
-                    let (ty, dst) = (book.ty.clone(), self.slot());
-                    self.code.push(Inst::DataAddress { dst, id });
+                    let dst = self.slot();
+                    self.code.push(if global {
+                        Inst::GlobalAddress { dst, id }
+                    } else {
+                        Inst::DataAddress { dst, id }
+                    });
                     return Ok((Place::Memory { address: Operand::Slot(dst), offset: 0 }, ty));
                 }
                 let (slot, ty) = self.var(name, expr.span)?;
@@ -1326,9 +1367,10 @@ impl Lowerer<'_> {
         if let Some(ty) = result.as_ref().filter(|ty| in_memory(ty)) {
             return Err(Diag::blunder(expr.span, format!("a `{ty}` doesn't fit in `rax`")));
         }
-        let line = self.source[..expr.span.start].matches('\n').count() + 1;
+        let (file, line) = self.source.name_and_line(expr.span.start);
+        let file = file.to_string();
         let (dst, ty) = (self.slot(), result.clone().unwrap_or(BLACK_ROOK));
-        self.code.push(Inst::Asm { code: code.clone(), line, inputs: operands, ty, dst });
+        self.code.push(Inst::Asm { code: code.clone(), file, line, inputs: operands, ty, dst });
         Ok(result.clone().map(|ty| (Operand::Slot(dst), ty)))
     }
 

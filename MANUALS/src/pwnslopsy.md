@@ -101,7 +101,7 @@ The move generator, the eight queens and the other examples should run as its fi
 
 {ix:roadmap}The steps, in order. Each one gets tested, documented and added to this manual before the next one starts.
 
-1. **Two additions to the language:** programs in several files, and global variables. An operating system needs both.
+1. **Two additions to the language:** programs in several files, and global variables. An operating system needs both. **Done**: {ref:variables}.
 2. **Screen and crashes:** text that scrolls, and a crash screen that says what went wrong, where today the PC just restarts.
 3. **Timer and keyboard:** hardware that can interrupt the program, a clock, and typing.
 4. **Memory:** find out how much there is, then hand out pages and take them back.

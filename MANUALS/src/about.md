@@ -27,6 +27,7 @@ Please report it at `https://github.com/23x41/PWNY/issues`. The page number and 
 | 3 | December 2026 | The first step of the hypervisor works: it runs a virtual PC that only halts ({ref:pwnslopsy}) |
 | 4 | December 2026 | The second step works too: a virtual PC prints through an imitated serial port |
 | 5 | December 2026 | The third step: a virtual PC has memory of its own and can't reach the hypervisor |
+| 6 | December 2026 | Programs in several files with `import`, and global variables ({ref:variables}) |
 
 ## Type and tools
 

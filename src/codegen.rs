@@ -2,7 +2,7 @@
 //!
 //! Callers push arguments right to left and remove them afterwards; results come back in `rax`.
 
-use crate::ir::{Func, Inst, Module, Operand};
+use crate::ir::{Func, Global, Inst, Module, Operand};
 use crate::parser::Type;
 use crate::Target;
 use std::fmt::Write;
@@ -258,7 +258,7 @@ bits 64
 section .text start=512 vstart=0x10000
 ";
 
-pub fn generate(module: &Module, file: &str, target: Target) -> String {
+pub fn generate(module: &Module, target: Target) -> String {
     let mut asm = match target {
         Target::Linux => String::from("section .text\nglobal _start\n"),
         Target::Bare => String::from(BOOT_SECTOR),
@@ -266,7 +266,7 @@ pub fn generate(module: &Module, file: &str, target: Target) -> String {
     asm.push_str("bits 64\ndefault rel\n");
     // The opening comes first, so a bare-metal program starts at its first byte.
     for function in module.functions.iter().rev() {
-        Generator { asm: &mut asm, function, file, target, divisions: 0 }.function();
+        Generator { asm: &mut asm, function, target, divisions: 0 }.function();
     }
     match target {
         Target::Linux => {
@@ -291,10 +291,36 @@ pub fn generate(module: &Module, file: &str, target: Target) -> String {
         let _ = writeln!(asm, "    align 8, db 0\ndata_{id}:");
         write_bytes(&mut asm, bytes);
     }
+    if target == Target::Linux && !module.globals.is_empty() {
+        asm.push_str("\nsection .data\n");
+    }
+    let empty = |g: &Global| matches!(g, Global::Bytes(b) if b.iter().all(|b| *b == 0));
+    for (id, global) in module.globals.iter().enumerate().filter(|(_, g)| !empty(g)) {
+        let _ = writeln!(asm, "    align 8, db 0\nglobal_{id}:");
+        match global {
+            Global::Bytes(bytes) => write_bytes(&mut asm, bytes),
+            Global::Text(text) => {
+                let _ = writeln!(asm, "    dq str_{text}");
+            }
+        }
+    }
+    let mut zeros = String::new();
+    for (id, global) in module.globals.iter().enumerate().filter(|(_, g)| empty(g)) {
+        if let Global::Bytes(bytes) = global {
+            let _ = writeln!(zeros, "    alignb 8\nglobal_{id}: resb {}", bytes.len());
+        }
+    }
+    if target == Target::Linux && !zeros.is_empty() {
+        let _ = writeln!(asm, "\nsection .bss\n{zeros}");
+    }
     asm.push_str(match target {
         Target::Linux => "\nsection .note.GNU-stack noalloc noexec nowrite progbits\n",
         Target::Bare => "program_end:\n    times (512 - ($ - $$) % 512) % 512 db 0\n",
     });
+    if target == Target::Bare {
+        // Not in the image: the program clears this memory when it starts.
+        let _ = writeln!(asm, "section .bss nobits start=0x900000 align=8\nzeros:\n{zeros}zeros_end:");
+    }
     asm
 }
 
@@ -308,7 +334,6 @@ fn write_bytes(asm: &mut String, bytes: &[u8]) {
 struct Generator<'a> {
     asm: &'a mut String,
     function: &'a Func,
-    file: &'a str,
     target: Target,
     divisions: usize,
 }
@@ -347,7 +372,15 @@ impl Generator<'_> {
                 let _ = writeln!(self.asm, "\nfn_{name}:");
                 self.line("push rbp");
             }
-            None => self.asm.push_str("\n_start:\n"),
+            None => {
+                self.asm.push_str("\n_start:\n");
+                if self.target == Target::Bare {
+                    self.line("mov edi, zeros");
+                    self.line("mov ecx, zeros_end - zeros");
+                    self.line("xor eax, eax");
+                    self.line("rep stosb");
+                }
+            }
         }
         self.line("mov rbp, rsp");
         let locals = self.function.slots - self.function.params;
@@ -393,12 +426,16 @@ impl Generator<'_> {
                 self.line(format!("lea rax, [data_{id}]"));
                 self.store(*dst);
             }
-            Inst::Asm { code, line, inputs, ty, dst } => {
+            Inst::GlobalAddress { dst, id } => {
+                self.line(format!("lea rax, [global_{id}]"));
+                self.store(*dst);
+            }
+            Inst::Asm { code, file, line, inputs, ty, dst } => {
                 for (register, value) in inputs {
                     self.load(register, *value);
                 }
                 // Makes nasm report mistakes in this code at its place in the Pwny source.
-                let file = self.file.replace(char::is_control, "?");
+                let file = file.replace(char::is_control, "?");
                 let _ = writeln!(self.asm, "%line {line}+0 {file}\n{code}");
                 self.extend(ty);
                 self.store(*dst);

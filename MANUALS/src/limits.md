@@ -11,8 +11,8 @@ What Pwny can't do, all in one place. Anything with "yet" may come later.
 | The largest number | 18,446,744,073,709,551,615 (`black rook`) |
 | Squares in a board | 64 |
 | Size of one array or piece | 1 MiB (1,048,576 bytes) |
-| All variables together on Linux | 8 MiB, the usual size of the {ix:stack}stack |
-| All variables together with `--bare` | 8 MiB |
+| Variables inside functions together on Linux | 8 MiB, the usual size of the {ix:stack}stack |
+| Variables inside functions together with `--bare` | 8 MiB |
 | A program for `--bare` | 512 KiB |
 | Blocks and parentheses inside each other | 1,000 |
 | Blunders shown at once | 20 |
@@ -20,8 +20,6 @@ What Pwny can't do, all in one place. Anything with "yet" may come later.
 
 ## Not there yet
 
-- Programs in more than one file
-- Global variables that change
 - A built-in way to read input or files ({ref:cookbook} has recipes for both)
 - Memory you can ask for while the program runs
 - An optimizer

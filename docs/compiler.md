@@ -8,6 +8,9 @@ A program passes through the three phases of a chess game.
    list of simple instructions (the intermediate form, or IR).
 3. **Endgame: produce a program.** `src/codegen.rs` turns the IR into NASM assembly.
 
+`src/source.rs` reads the main file and everything it imports, and joins them into one text with one
+list of tokens, so the phases see a single program. It also turns a span back into a file and line.
+
 `src/lib.rs` runs the phases. `src/main.rs` is the `pwnyc` command: it reads the options, prints
 messages, then calls `nasm` and `ld` in a temporary directory. `src/diag.rs` formats errors and warnings.
 
@@ -60,6 +63,10 @@ This covers values that fit in one slot. Arrays and pieces are described under M
 agree with the generated code. The `math_*` tests check both. A `book` value is lowered like any
 other expression and is valid if no instructions are left. For arrays and pieces, the leftover
 writes are carried out by the compiler, giving the bytes to store in the program.
+
+A global variable's starting value is worked out in the same way. It is then stored in `.data`, or in
+`.bss` if it's all zeros. Bare-metal programs clear that part themselves, at 9 MiB, so it takes no room in
+the disk image.
 
 ## Bare metal
 

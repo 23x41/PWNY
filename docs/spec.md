@@ -1,4 +1,4 @@
-# Pwny language spec (draft 5)
+# Pwny language spec (draft 6)
 
 Source files end in `.pwny` and are UTF-8. `//` starts a comment that runs to the end of the line.
 Sections marked **[works]** are implemented in `pwnyc`; everything else is design.
@@ -7,6 +7,12 @@ Sections marked **[works]** are implemented in `pwnyc`; everything else is desig
 A program has exactly one `opening { ... }`, where it starts. `checkmate N;` inside it ends the
 program with exit status N (a `white bishop`; Linux keeps only the low 8 bits). Reaching the end of
 `opening` exits with 0.
+
+## Several files **[works]**
+`import "lib/score.pwny";` brings in another file. Imports come before everything else in a file, and
+their paths start at that file's folder. All files share one set of names, and only one of them has the
+`opening`. Each file is used once, however often it is imported, and files may import each other.
+Imported files count as standing above the file that imports them, which matters for book values.
 
 ## Types **[works]**
 
@@ -50,6 +56,11 @@ variables, array elements, fields or pointer targets. Assigning an array or piec
 
 `underpromote` also turns a `queen` into a `black rook` holding its address, a `black rook` into a
 `queen`, and one kind of `queen` into another. So `underpromote 0xb8000 to queen<black knight>` points at that address.
+
+## Global variables **[works]**
+`white rook moves = 0;` outside any function declares a variable that every function can use, and that
+lasts as long as the program. Its starting value must be known while compiling, like a book value's,
+and can't use other variables. A variable inside a function may have the same name and then hides it.
 
 ## Book values **[works]**
 `book board FILE_A = {a1, a2, a3, a4, a5, a6, a7, a8};` outside any function names a value that is
@@ -136,6 +147,7 @@ and no interrupt handlers: a CPU fault restarts the machine.
 | `0x10000` up to `0x90000` | the program, at most 512 KiB |
 | `0xb8000` | text screen, 80 by 25 |
 | `0x100000` to `0x900000` | stack, growing down |
-| `0x900000` and up | free, as far as the PC has memory |
+| `0x900000` and up | global variables that start as all zeros; the label `zeros_end` in `asm` is their end |
+| after that | free, as far as the PC has memory |
 
 Memory is all writable, including the program, book values and address 0.

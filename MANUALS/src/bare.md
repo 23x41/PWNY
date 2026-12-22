@@ -62,11 +62,11 @@ The first 9 MiB of memory while your program runs.
 
 {ix:memory map}Every address means itself here, and nothing is protected. You can write to address 0, to `book` values, even over your own program. That's the freedom, and it's also the risk.
 
-The memory above `0x900000` is free to use, up to however much the PC has (QEMU gives it 128 MiB unless you ask for more). Between `0x7e00` and `0x10000` there are another 32 KiB free.
+The memory above `0x900000` is free to use after the global variables that start with 0, up to however much the PC has (QEMU gives it 128 MiB unless you ask for more). Between `0x7e00` and `0x10000` there are another 32 KiB free.
 
-## Variables for everyone
+## Variables at a fixed address
 
-{ix:variables, shared on bare metal}Pwny has no changing global variables yet. On Linux you pass a queen around. Without an operating system there is another way: pick a free address and keep your things there.
+{ix:variables, at a fixed address}Global variables ({ref:variables}) work here too. But sometimes something has to be at a certain address, because the hardware or another program expects it there. A `book` queen does that:
 
 ```pwny bare until="3 moves"
 piece Game { white rook moves; king white_to_play; }

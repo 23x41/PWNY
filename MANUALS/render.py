@@ -20,7 +20,7 @@ PWNY_TOKENS = re.compile(r"""
   | (?P<number>\b(?:0x[0-9a-fA-F_]+|\d[\d_]*)\b)
   | (?P<square>\b[a-h][1-8]\b)
   | (?P<type>\b(?:white|black|pawn|knight|bishop|rook|queen|king|board)\b)
-  | (?P<keyword>\b(?:opening|play|piece|book|asm|check|else|perpetual|draw|tempo|checkmate|resign
+  | (?P<keyword>\b(?:opening|play|piece|import|book|asm|check|else|perpetual|draw|tempo|checkmate|resign
         |castle|promote|underpromote|in|to)\b)
   | (?P<constant>\b(?:true|false|vacant)\b)
   | (?P<call>\b[A-Za-z_]\w*(?=\())

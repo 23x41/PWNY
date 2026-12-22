@@ -13,7 +13,7 @@ The whole compiler is a few thousand lines of Rust that use no other libraries. 
 
 **The endgame** writes assembly. `codegen.rs` turns every step into a few instructions for the processor. {ix:`nasm`}`nasm` then makes machine code from those, and {ix:`ld`}`ld` makes a Linux program of that. For `--bare`, `nasm` writes the whole disk image.
 
-`diag.rs` prints the messages, and knows the words of other languages.
+`source.rs` reads the files and joins them, `diag.rs` prints the messages, and knows the words of other languages.
 
 ## The steps in the middle
 

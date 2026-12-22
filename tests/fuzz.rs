@@ -44,10 +44,12 @@ const EXAMPLES: &[&str] = &[
     include_str!("../examples/15_hlt_guest.pwny"),
     include_str!("../examples/16_serial_guest.pwny"),
     include_str!("../examples/17_locked_guest.pwny"),
+    include_str!("../examples/lib/score.pwny"),
+    include_str!("../examples/18_two_files.pwny"),
 ];
 
 const WORDS: &[&str] = &[
-    "opening", "play", "piece", "book", "asm", "'a'", "'", "check", "else", "perpetual", "draw", "tempo", "checkmate", "resign",
+    "opening", "play", "piece", "book", "import", "\"fuzz.pwny\"", "asm", "'a'", "'", "check", "else", "perpetual", "draw", "tempo", "checkmate", "resign",
     "castle", "promote", "underpromote", "to", "white", "black", "pawn", "knight", "bishop", "rook",
     "queen", "king", "board", "in", "true", "false", "vacant", "print", "print_int", "count", "first",
     "x", "Move", "m", "scores", "e4", "h8", "0", "1", "64", "0xffffffffffffffff", "99999999999999999999",
@@ -103,22 +105,24 @@ fn noise(random: &mut Random) -> String {
     program
 }
 
-fn fuzz(name: &'static str, seed: u64, make: fn(&mut Random) -> String) {
-    let cases = std::env::var("PWNY_FUZZ_CASES").map_or(CASES, |n| n.parse().unwrap());
+fn fuzz(name: &'static str, seed: u64, times: usize, make: fn(&mut Random) -> String) {
+    let cases = std::env::var("PWNY_FUZZ_CASES").map_or(CASES, |n| n.parse().unwrap()) * times;
     let run = move || {
         let mut random = Random(seed);
         let mut accepted = Vec::new();
         for _ in 0..cases {
             let source = make(&mut random);
             let result = catch_unwind(AssertUnwindSafe(|| {
-                let result = pwnyc::compile("fuzz.pwny", &source, Target::Linux);
+                let missing = |_: &Path| Err("not found".to_string());
+                let (files, result) =
+                    pwnyc::compile(Path::new("fuzz.pwny"), &source, Target::Linux, &missing);
                 let diags = match &result {
                     Ok((_, warnings)) => warnings,
                     Err(blunders) => blunders,
                 };
                 assert!(result.is_ok() || !diags.is_empty(), "rejected without a reason");
                 for diag in diags {
-                    diag.render("fuzz.pwny", &source, false);
+                    diag.render(&files, false);
                 }
                 result.ok()
             }));
@@ -152,20 +156,21 @@ fn fuzz(name: &'static str, seed: u64, make: fn(&mut Random) -> String) {
 
 #[test]
 fn damaged_programs_1() {
-    fuzz("damaged_1", 1337, damage);
+    fuzz("damaged_1", 1337, 1, damage);
 }
 
 #[test]
 fn damaged_programs_2() {
-    fuzz("damaged_2", 31337, damage);
+    fuzz("damaged_2", 31337, 1, damage);
 }
 
 #[test]
 fn damaged_programs_3() {
-    fuzz("damaged_3", 64, damage);
+    fuzz("damaged_3", 64, 1, damage);
 }
 
 #[test]
 fn random_words() {
-    fuzz("noise", 8, noise);
+    // Very few of these are valid programs, so it takes more of them to find some.
+    fuzz("noise", 8, 10, noise);
 }

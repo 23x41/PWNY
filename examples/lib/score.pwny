@@ -1,0 +1,20 @@
+// The score of a game, for any program that imports this file.
+
+white rook white_points = 0;
+white rook black_points = 0;
+
+// Points for a captured piece. White captures what is black.
+play capture(king by_white, white rook points) {
+    check (by_white) {
+        white_points = white_points + points;
+    } else {
+        black_points = black_points + points;
+    }
+}
+
+play print_score() {
+    print_int(white_points);
+    print(" : ");
+    print_int(black_points);
+    print("\n");
+}

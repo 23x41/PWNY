@@ -53,6 +53,29 @@ why: This sign has no meaning outside of strings and comments.
 fix: Remove it. If you pasted the code from a web page, look for curly quotes or odd dashes.
 ```
 
+```message whole
+code: import "score.pwny";\n opening { }
+says: can't import `score.pwny`: No such file or directory (os error 2)
+hint: the path starts at the folder of this file
+why: There is no such file, or it's in another folder.
+fix: Check the name. For a file in a folder next to this one, write `"lib/score.pwny"`.
+```
+
+```message whole
+code: import "notes.txt";\n opening { }
+says: `notes.txt` is not a .pwny file
+why: Only Pwny source files can be imported.
+fix: Import a file whose name ends in `.pwny`.
+```
+
+```message whole
+code: opening { }\n import "score.pwny";
+says: this `import` is in the wrong place
+hint: write `import "file.pwny";` before everything else in the file
+why: Something comes before this `import`, or it isn't written as in the hint.
+fix: Move it to the top of the file.
+```
+
 ## Grammar
 
 ```message
@@ -606,7 +629,7 @@ These are about files and options, not about your code.
 | Message | Meaning and fix |
 |---|---|
 | `game.txt is not a .pwny file` | The name of the source file has to end in `.pwny`. |
-| `only one source file is supported` | A program is one file for now. |
+| `only one source file is supported` | Give only the main file. It brings in the others with `import`. |
 | `unknown option --fast` | See {ref:command} for the options there are. |
 | `-o needs a file name` | Write the name after it: `-o game`. |
 | `the output would overwrite the source file` | Choose another name after `-o`. |

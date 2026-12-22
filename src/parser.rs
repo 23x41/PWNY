@@ -45,6 +45,7 @@ impl fmt::Display for Type {
 #[derive(Debug)]
 pub struct Program {
     pub pieces: Vec<Piece>,
+    /// Book values and global variables, in source order.
     pub books: Vec<Book>,
     /// Every mention of a piece as a type, to check that it exists.
     pub piece_uses: Vec<Name>,
@@ -61,6 +62,8 @@ pub struct Piece {
 /// A named value that is worked out while compiling.
 #[derive(Debug)]
 pub struct Book {
+    /// True for a global variable, which only starts with this value.
+    pub global: bool,
     pub ty: Type,
     pub name: Name,
     pub value: Expr,
@@ -140,7 +143,7 @@ pub enum ExprKind {
 }
 
 const RESERVED: &[&str] = &[
-    "opening", "play", "piece", "book", "asm", "check", "else", "perpetual", "draw", "tempo", "checkmate",
+    "opening", "play", "piece", "book", "import", "asm", "check", "else", "perpetual", "draw", "tempo", "checkmate",
     "resign", "castle", "promote", "underpromote", "white", "black", "pawn", "knight", "bishop",
     "rook", "queen", "king", "board", "in", "true", "false", "vacant",
 ];
@@ -328,12 +331,17 @@ impl Parser {
                 }
                 "book" => {
                     self.advance();
-                    self.book().map(|b| books.push(b))
+                    self.book(false).map(|b| books.push(b))
                 }
+                "import" => {
+                    let diag = Diag::blunder(self.peek().span, "this `import` is in the wrong place");
+                    Err(diag.hint("write `import \"file.pwny\";` before everything else in the file"))
+                }
+                _ if translation_hint(&word).is_none() && self.at_declaration() => self.book(true).map(|b| books.push(b)),
                 _ => {
                     let wanted = match first_opening {
-                        Some(_) => "`play`, `piece`, `book` or the end of the file",
-                        None => "`opening`, `play`, `piece` or `book`",
+                        Some(_) => "`play`, `piece`, `book`, a global variable or the end of the file",
+                        None => "`opening`, `play`, `piece`, `book` or a global variable",
                     };
                     let mut diag = self.unexpected(wanted);
                     diag.hint = translation_hint(&word);
@@ -371,14 +379,17 @@ impl Parser {
         Ok(Piece { name, fields })
     }
 
-    fn book(&mut self) -> Result<Book, Diag> {
+    fn book(&mut self, global: bool) -> Result<Book, Diag> {
         let ty = self.ty()?;
-        let name = self.name("a name for the book value")?;
+        let name = self.name(if global { "a variable name" } else { "a name for the book value" })?;
+        if global && self.at(";") {
+            return Err(self.unexpected("`=`").hint("variables need a starting value"));
+        }
         self.expect("=")?;
         let value = self.expression()?;
         self.expect(";")?;
         self.addressed.clear();
-        Ok(Book { ty, name, value })
+        Ok(Book { global, ty, name, value })
     }
 
     fn asm(&mut self) -> Result<ExprKind, Diag> {
@@ -457,6 +468,17 @@ impl Parser {
             i += 3;
         }
         self.word().is_some() && matches!(tok(i), Some(Tok::Ident(w)) if w != "in")
+    }
+
+    /// True where a variable is declared.
+    fn at_declaration(&self) -> bool {
+        match self.word() {
+            Some(
+                "white" | "black" | "king" | "pawn" | "knight" | "bishop" | "rook" | "board" | "queen",
+            ) => true,
+            Some(word) => !RESERVED.contains(&word) && self.at_piece_type(),
+            None => false,
+        }
     }
 
     fn element_type(&mut self) -> Result<Type, Diag> {
@@ -564,11 +586,7 @@ impl Parser {
                 let body = self.block()?;
                 return Ok(Stmt { kind: StmtKind::Perpetual { cond, body }, span });
             }
-            _ if matches!(
-                word.as_str(),
-                "white" | "black" | "king" | "pawn" | "knight" | "bishop" | "rook" | "board" | "queen"
-            ) || !RESERVED.contains(&word.as_str()) && self.at_piece_type() =>
-            {
+            _ if self.at_declaration() => {
                 let ty = self.ty()?;
                 let name = self.name("a variable name")?;
                 if self.at(";") {

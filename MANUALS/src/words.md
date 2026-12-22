@@ -1,6 +1,6 @@
 # Every word
 
-These 28 words, and the names of the 64 squares, belong to Pwny. You can't use them as names. Everything else is yours.
+These 29 words, and the names of the 64 squares, belong to Pwny. You can't use them as names. Everything else is yours.
 
 ## The parts of a program
 
@@ -10,6 +10,7 @@ These 28 words, and the names of the 64 squares, belong to Pwny. You can't use t
 | `play` | Defines a function: `play name(...) { }` | To play a move |
 | `piece` | Describes a type with several fields | What you move |
 | `book` | Names a value that never changes | Openings learned by heart |
+| `import` | Brings in another file: `import "lib/score.pwny";` | |
 | `asm` | Puts assembly into the program | |
 
 ## Deciding and moving on

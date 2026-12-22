@@ -1,5 +1,7 @@
 //! Compiler messages, marked with chess annotations.
 
+use crate::source::Source;
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Span {
     pub start: usize,
@@ -41,9 +43,10 @@ impl Diag {
         self
     }
 
-    pub fn render(&self, file: &str, source: &str, color: bool) -> String {
+    pub fn render(&self, source: &Source, color: bool) -> String {
+        let (file, line_no) = source.path_and_line(self.span.start);
+        let (all, source) = (source, source.text.as_str());
         let line_start = source[..self.span.start].rfind('\n').map_or(0, |i| i + 1);
-        let line_no = source[..line_start].matches('\n').count() + 1;
         let line = source[line_start..].lines().next().unwrap_or("");
         let before = &source[line_start..self.span.start];
         let column = before.chars().count() + 1;
@@ -67,8 +70,9 @@ impl Diag {
             "^".repeat(width)
         );
         if let Some((span, what)) = self.see {
-            let line = source[..span.start].matches('\n').count() + 1;
-            out.push_str(&format!("{gutter} ! {what} on line {line}\n"));
+            let (other, line) = all.path_and_line(span.start);
+            let place = if other == file { String::new() } else { format!(" of {other}") };
+            out.push_str(&format!("{gutter} ! {what} on line {line}{place}\n"));
         }
         if let Some(hint) = &self.hint {
             out.push_str(&format!("{gutter} ! {hint}\n"));

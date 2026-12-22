@@ -169,3 +169,16 @@ the address where the hypervisor describes it, and is stopped before anything ch
 - QEMU's imitation of AMD-V breaks the host if a guest asks for 64-bit mode before PAE. The real one
   doesn't. `docs/hypervisor.md` has the details.
 - Still open: a guest in an endless loop keeps the processor. That needs the timer.
+
+## Step 4 of the hypervisor plan: several files and global variables
+
+`import "file.pwny";` and variables outside of functions. The operating system needs both: it will be
+too big for one file, and its parts share state that doesn't belong to any function.
+
+- Imported files share all names. There are no namespaces, which keeps the language small.
+- The compiler joins all files into one text. Checks and code generation didn't have to change for that,
+  and messages work out the file from the position.
+- A global looks like any other variable. Its starting value has to be known while compiling, so there is
+  no hidden code that runs before the `opening`.
+- Globals that start with zeros take no room in a bare-metal image. They are above the stack, at 9 MiB.
+- `import` is a new reserved word, so programs can't use it as a name any more.

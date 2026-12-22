@@ -113,6 +113,24 @@ fn resigning_and_custom_console() {
     boot("console", source, "IBMsftjhot!bu!hbnf/qxoz;4;!jotjef!dpotpmf\u{b}");
 }
 
+#[test]
+fn global_variables_without_linux() {
+    let source = r#"
+        white rook moves = 40;
+        white rook[100000] zeros = [0; 100000];
+        opening {
+            white rook i = 0;
+            perpetual (i < 100000) {
+                check (zeros[i] != 0) { resign "leftovers"; }
+                zeros[i] = i;
+                i = i + 1;
+            }
+            moves = moves + zeros[2];
+            print_int(moves);
+        }"#;
+    boot("bare_globals", source, "42");
+}
+
 const HLT_GUEST: &str = include_str!("../examples/15_hlt_guest.pwny");
 const HLT_STOPPED: &str = "AMD-V is on\nthe guest stopped: exit 0x78, hlt at 0x0\n";
 

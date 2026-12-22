@@ -1,0 +1,21 @@
+// A program in two files, with global variables that all functions share.
+import "lib/score.pwny";
+
+book white rook PAWN = 1;
+book white rook QUEEN = 9;
+
+white rook moves = 0;
+
+play move(king by_white, white rook points) {
+    moves = moves + 1;
+    capture(by_white, points);
+}
+
+opening {
+    move(true, PAWN);
+    move(false, QUEEN);
+    move(true, QUEEN);
+    print_int(moves);
+    print(" captures, ");
+    print_score();
+}

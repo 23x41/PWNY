@@ -667,3 +667,108 @@ fn book_blunders() {
     blunder("b_text", "book queen<black pawn>[1] A = [\"x\"]; opening {}", "before the program runs");
     blunder("b_const", "const int A = 5;", "this is `book`");
 }
+
+#[test]
+fn global_variables() {
+    win("globals", r#"
+        piece Clock { black pawn hours; white rook ticks; }
+        book white rook START = 40;
+        white rook moves = START + 2;
+        king white_to_move = true;
+        board pawns = {a2, b2};
+        black knight[3] counts = [1, 2, 3];
+        Clock clock = Clock { hours: 2, ticks: -7 };
+        queen<black pawn> name = "white";
+        queen<Clock> other = vacant;
+        white bishop[70000] big = [0; 70000];
+        white pawn small = -1;
+        play step() -> white rook { moves = moves + 1; checkmate moves; }
+        opening {
+            step();
+            print_int(step());
+            white_to_move = !white_to_move;
+            check (!white_to_move && a2 in pawns) { print(name); }
+            name = "black"; print(name);
+            castle(counts[0], counts[2]);
+            counts[1] = 65535;
+            print_int(promote counts[0] to white rook + promote counts[1] to white rook);
+            other = &clock;
+            other.ticks = other.ticks * 2;
+            print_int(clock.ticks); print_int(promote clock.hours to white rook);
+            check (big[69999] == 0) { big[69999] = 5; }
+            print_int(promote big[69999] to white rook);
+            queen<white pawn> p = &small; *p = -128;
+            print_int(promote small to white rook);
+            white rook moves = 1; moves = moves + 1; print_int(moves);
+            print_int(step());
+        }"#, "44whiteblack65538-1425-128245", 0);
+    blunder("g_none", "white rook x; opening {}", "variables need a starting value");
+    blunder("g_call", "play f() -> king { checkmate true; } king x = f(); opening {}", "before the program runs");
+    blunder("g_other", "white rook a = 1; white rook b = a; opening {}", "before the program runs");
+    blunder("g_book", "white rook a = 1; book white rook B = a; opening {}", "before the program runs");
+    blunder("g_twice", "book king A = true; king A = true; opening {}", "already defined");
+    blunder("g_type", "king a = 5; opening {}", "expected a `king`");
+    blunder("g_index", "king[2] a = [true; 2]; opening { a[2] = true; }", "outside the array");
+}
+
+/// Compiles `files`, of which the first is the main one, in a folder of their own.
+fn play_files(test: &str, files: &[(&str, &str)]) -> (Output, Option<Output>) {
+    let dir = workdir(test);
+    for (name, source) in files {
+        let path = dir.join(name);
+        fs::create_dir_all(path.parent().unwrap()).unwrap();
+        fs::write(path, source).unwrap();
+    }
+    let out = Command::new(env!("CARGO_BIN_EXE_pwnyc"))
+        .current_dir(&dir)
+        .arg(files[0].0)
+        .output()
+        .unwrap();
+    let program = dir.join(files[0].0).with_extension("");
+    let result = program.exists().then(|| Command::new(&program).output().unwrap());
+    (out, result)
+}
+
+#[test]
+fn several_files() {
+    let (out, result) = play_files("two_files", &[
+        ("game.pwny", include_str!("../examples/18_two_files.pwny")),
+        ("lib/score.pwny", include_str!("../examples/lib/score.pwny")),
+    ]);
+    assert_eq!(String::from_utf8_lossy(&out.stderr), "");
+    assert_eq!(String::from_utf8_lossy(&result.unwrap().stdout), "3 captures, 10 : 9\n");
+
+    // Files can import each other, and each is used once. Paths start at the importing file.
+    let (out, result) = play_files("circle", &[
+        ("game.pwny", "import \"lib/a.pwny\";\nimport \"./lib/b.pwny\";\nopening { a(); }"),
+        ("lib/a.pwny", "import \"b.pwny\"; play a() { b(N); }"),
+        ("lib/b.pwny", "import \"a.pwny\";\nimport \"../game.pwny\";\nbook white rook N = 1;\n\nplay b(white rook n) {\n check (n == 0) { resign \"done\"; } b(n - 1); }"),
+    ]);
+    assert_eq!(String::from_utf8_lossy(&out.stderr), "");
+    let result = result.unwrap();
+    assert_eq!(String::from_utf8_lossy(&result.stderr), "resigns at b.pwny:6: done\n");
+}
+
+#[test]
+fn blunders_name_their_file() {
+    let fails = |test: &str, files: &[(&str, &str)], wanted: &[&str]| {
+        let (out, result) = play_files(test, files);
+        let err = String::from_utf8_lossy(&out.stderr).into_owned();
+        assert!(result.is_none(), "should not compile");
+        for text in wanted {
+            assert!(err.contains(text), "{text}\n---\n{err}");
+        }
+    };
+    let main = "import \"lib/a.pwny\";\nplay f() {}\nopening { x = 1; }";
+    fails("f_code", &[("game.pwny", main), ("lib/a.pwny", "\nplay g() { y = 1; }")],
+        &["--> lib/a.pwny:2:12", "--> game.pwny:3:11", "2 blunders"]);
+    fails("f_twice", &[("game.pwny", main), ("lib/a.pwny", "\nplay f() {}")],
+        &["--> game.pwny:2:6", "it is first defined on line 2 of lib/a.pwny"]);
+    fails("f_grammar", &[("game.pwny", main), ("lib/a.pwny", "play g() {\n")], &["expected `}`", "to close the `{` on line 1 of lib/a.pwny"]);
+    fails("f_letters", &[("game.pwny", main), ("lib/a.pwny", "book white rook N = 5 @ 3;")],
+        &["--> lib/a.pwny:1:23", "`@` is not part of Pwny"]);
+    fails("f_missing", &[("game.pwny", main)], &["--> game.pwny:1:8", "can't import `lib/a.pwny`"]);
+    fails("f_kind", &[("game.pwny", "import \"notes.txt\"; opening {}")], &["`notes.txt` is not a .pwny file"]);
+    fails("f_late", &[("game.pwny", "opening {}\nimport \"a.pwny\";")], &["--> game.pwny:2:1", "wrong place"]);
+    fails("f_opening", &[("game.pwny", main), ("lib/a.pwny", "opening {}")], &["only have one `opening`"]);
+}

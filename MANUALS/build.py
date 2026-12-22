@@ -26,7 +26,7 @@ from pathlib import Path
 HERE = Path(__file__).resolve().parent
 ROOT = HERE.parent
 PWNYC = Path(os.environ.get("PWNYC", ROOT / "target/debug/pwnyc"))
-EDITION = "Edition 5"
+EDITION = "Edition 6"
 DATE = "December 2026"
 
 # Key, piece, chess symbol, value, title, what it covers, color, chapter files.
@@ -170,6 +170,8 @@ class Examples:
 
     def compile(self, folder, name, source, *options):
         (folder / name).write_text(source)
+        if "import " in source:
+            shutil.copytree(ROOT / "examples/lib", folder / "lib", dirs_exist_ok=True)
         return run([PWNYC, name, *options], folder)
 
     def run_pwny(self, block):
@@ -414,7 +416,7 @@ def check_messages(examples):
     """Every message in the compiler's source must appear in the manual."""
     shown = [b.result["says"] for b in examples.all("message")]
     missing = []
-    for name in ("lexer", "parser", "ir"):
+    for name in ("source", "lexer", "parser", "ir"):
         source = (ROOT / f"src/{name}.rs").read_text()
         source = re.sub(r"//[^\n]*", "", source)
         found = re.findall(r'Diag::(?:blunder|dubious)\((?:(?!\.hint|\.see)[^;])*?"((?:[^"\\]|\\.)*)"', source)
