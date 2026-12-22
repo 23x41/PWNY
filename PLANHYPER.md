@@ -1,6 +1,6 @@
 # The whole hypervisor plan: PwnSlopSy, CATG64, InvisOS
 
-**Status:** step 1 is done; steps 2 to 22 are only planned. `HYPER.md` is the short version.
+**Status:** steps 1 and 2 are done; steps 3 to 22 are only planned. `HYPER.md` is the short version.
 
 **Goal:** nine systems at once, in three separate stacks. Each stack is a QEMU/KVM virtual PC on Linux, with one host and two guests.
 - Stack A: PwnSlopSy runs CATG64 and InvisOS
@@ -33,7 +33,7 @@ No running copy can host its own host, so every stack uses its own copies and it
 
 ## Phase 1: PwnSlopSy as host
 1. **Proof:** one bare Pwny file runs a guest that only does `hlt` and reports the exit. *If this fails, stop and rethink.* **Done:** `examples/15_hlt_guest.pwny`.
-2. A guest prints through an imitated COM1.
+2. A guest prints through an imitated COM1. **Done:** `examples/16_serial_guest.pwny`.
 3. Nested paging. Test: a guest that touches host memory is stopped.
 4. Language: programs in several files, and global variables.
 5. OS basics: crash screen, timer, keyboard, page allocator.
@@ -75,4 +75,4 @@ The Rust part conflicts with InvisOS's goal that all code be invisible, so it's 
 - Should PwnSlopSy's shell come before the CATG64 host work, as planned here, or can a smaller PwnSlopSy be the guest at first?
 
 ## Start here
-Step 1 is done and needed no compiler changes. Step 2 is next. Each finished step gets tests, documentation and a log entry in the same commit, as `CLAUDE.md` asks.
+Steps 1 and 2 are done and needed no compiler changes. Step 3 is next. Each finished step gets tests, documentation and a log entry in the same commit, as `CLAUDE.md` asks.

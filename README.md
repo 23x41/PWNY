@@ -41,8 +41,8 @@ functions, pointers, arrays, structs, strings and the built-in `board` type, and
 mistake it finds in one go. A complete chess move generator written in Pwny gets every published
 count right. Programs can also start a PC by themselves, with no operating system. A manual explains
 all of it. Next is PwnSlopSy, the operating system. It doesn't exist yet; chapter 25 of the
-manual has the plan. One piece of its later hypervisor already works: a bare-metal program that runs
-a tiny virtual PC and notices when it halts.
+manual has the plan. The start of its later hypervisor already works: a bare-metal program runs
+a tiny virtual PC and answers when that prints to its serial port.
 
 - [x] 1. Language spec and example programs
 - [x] 2. Smallest program through every compiler stage
@@ -56,7 +56,8 @@ a tiny virtual PC and notices when it halts.
 - [ ] 9. PwnSlopSy as a hypervisor that runs CATG64 and InvisOS (design in chapter 25 of the manual,
   all steps in [PLANHYPER.md](PLANHYPER.md))
   - [x] Proof: a guest that only does `hlt` runs, and the hypervisor reports why it stopped
-  - [ ] A guest prints through an imitated serial port
+  - [x] A guest prints through an imitated serial port
+  - [ ] Nested paging: a guest can't reach the hypervisor's memory
 
 ## Quick start
 
@@ -120,6 +121,13 @@ cargo run -- --bare examples/15_hlt_guest.pwny -o guest.img
 qemu-system-x86_64 -cpu max -drive format=raw,file=guest.img -display none -serial stdio
 ```
 
+In the next one, the virtual PC prints two lines to a serial port that the hypervisor imitates:
+
+```
+cargo run -- --bare examples/16_serial_guest.pwny -o serial.img
+qemu-system-x86_64 -cpu max -drive format=raw,file=serial.img -display none -serial stdio
+```
+
 QEMU imitates AMD-V there, which works on any PC. On an AMD PC with nested virtualization turned on,
 `-enable-kvm -cpu host` instead of `-cpu max` uses the real one.
 
@@ -158,10 +166,10 @@ Messages are in color in a terminal. Set `NO_COLOR` to turn that off.
 
 ## Examples
 
-All 15 programs in `examples/` compile and run. They start with the smallest program and add one
+All 16 programs in `examples/` compile and run. They start with the smallest program and add one
 idea at a time; `11_1337.pwny`, `12_queens.pwny` and
-`13_perft.pwny` are bigger demos. `14_bare.pwny` and
-`15_hlt_guest.pwny` only work with `--bare`.
+`13_perft.pwny` are bigger demos. `14_bare.pwny`,
+`15_hlt_guest.pwny` and `16_serial_guest.pwny` only work with `--bare`.
 
 ## Documentation
 
@@ -169,4 +177,5 @@ idea at a time; `11_1337.pwny`, `12_queens.pwny` and
   [How it's built](MANUALS/README.md)
 - [Language spec](docs/spec.md): what Pwny means, with working parts marked
 - [Compiler guide](docs/compiler.md): how `pwnyc` is built and how to extend it
+- [Hypervisor contract](docs/hypervisor.md): what a virtual PC can expect from its host, so far
 - [Project log](docs/log.md): what each step added and why

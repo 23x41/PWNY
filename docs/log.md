@@ -133,3 +133,21 @@ both with QEMU's imitation of AMD-V and with the real one through KVM.
   without AMD-V. Most use QEMU's imitation, so they work on any PC. One uses KVM and is skipped
   where that isn't possible.
 - The guest still shares memory with the hypervisor. Nested page tables come in step 3.
+
+## Hypervisor step 2: a guest that prints
+
+In `examples/16_serial_guest.pwny`, a guest sets up COM1, waits until it's ready and prints two lines.
+Every port access stops it, the hypervisor answers, and the guest goes on. All later devices will work
+through the same loop.
+
+- All ports stop the guest, not only known ones. It can't reach real hardware through a port.
+- The guest's text is collected into lines that start with `guest: `, so it can't be confused with the
+  hypervisor's own.
+- The guest is written as 16-bit assembly inside an `asm` and copied to its place. That is easier to
+  read and change than numbers.
+- `LOG` prints every access. It's off by default because each letter takes two stops.
+- `docs/hypervisor.md` starts the contract that all three hosts will follow. It only lists what works.
+- The compiler needed no changes. The example repeats parts of `15_hlt_guest.pwny`, because programs
+  can't have several files until step 4.
+- The tests check all of the guest's general registers, 1, 2 and 4 byte accesses, long lines, and that
+  port instructions the hypervisor doesn't know end the guest with a message.

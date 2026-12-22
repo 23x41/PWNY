@@ -25,6 +25,7 @@ Please report it at `https://github.com/23x41/PWNY/issues`. The page number and 
 | 1 | December 2026 | The first edition: the language, the compiler, bare metal, and the plan for PwnSlopSy |
 | 2 | December 2026 | The plan for PwnSlopSy also has a later step: a hypervisor for CATG64 and InvisOS |
 | 3 | December 2026 | The first step of the hypervisor works: it runs a virtual PC that only halts ({ref:pwnslopsy}) |
+| 4 | December 2026 | The second step works too: a virtual PC prints through an imitated serial port |
 
 ## Type and tools
 

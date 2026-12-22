@@ -3,7 +3,7 @@
 PwnSlopSy will be an operating system written in Pwny. This chapter is its design: what it should do, how, and in which order it will be built.
 
 !!! planned "Nearly all of this is a plan"
-    This is the only chapter that describes something you can't use. One part is real: the first step of the hypervisor, in "What works: a PC that only halts". The small programs before it are real too and run today, on Linux.
+    This is the only chapter that describes something you can't use. One part is real: the first two steps of the hypervisor, in the two sections that start with "What works". The small programs before it are real too and run today, on Linux.
 
 ## What it will be
 
@@ -115,8 +115,8 @@ If you've read {ref:hardware}, you have already seen simple versions of the seco
 
 {ix:hypervisor (planned)}{ix:CATG64}{ix:InvisOS}A *hypervisor* is a system that runs other operating systems, each in its own virtual PC. After its first version, PwnSlopSy should run two finished ones side by side: CATG64, whose programs can be written as DNA, and InvisOS, whose source is invisible characters. Neither should need changes.
 
-!!! planned "A design with one step built"
-    This comes from reading the code of all three projects. Only step 1 below has been built. Neither CATG64 nor InvisOS has run in it yet.
+!!! planned "A design with two steps built"
+    This comes from reading the code of all three projects. Only steps 1 and 2 below have been built. Neither CATG64 nor InvisOS has run in it yet.
 
 ### Why they fit
 
@@ -166,7 +166,7 @@ CATG64's compiler always writes the same bytes for the two operations its networ
 From step 4 on, these need the first four steps of the list above: several files and global variables, crashes, the timer and keyboard, and memory.
 
 1. A tiny virtual PC that only runs `hlt`, and the hypervisor notices. **Done**, see below. It didn't need the other steps.
-2. One that prints through an imitated COM1.
+2. One that prints through an imitated COM1. **Done**, see below.
 3. Nested page tables, and a test that a virtual PC can't reach the hypervisor's memory.
 4. CATG64 up to its shell: PIC, PIT, disk and keyboard.
 5. InvisOS up to its login: CMOS, `rep` on ports, and its screen.
@@ -211,6 +211,22 @@ With `-enable-kvm -cpu host` in place of `-cpu max`, it uses the real one.
 
 !!! blunder "This guest isn't locked in yet"
     Without nested page tables, it uses the same memory as the hypervisor and could overwrite it. That is step 3.
+
+### What works: a PC that prints
+
+In `examples/16_serial_guest.pwny`, the guest prints to {ix:COM1, imitated}COM1, the serial port, as it would on any PC. But there is no port. Every `in` and `out` stops the guest, and Pwny answers in its place:
+
+```pwny file=examples/16_serial_guest.pwny hide bare until="stop number 91"
+```
+
+The two lines after `guest:` come from inside. They took 91 stops, because the guest asks before each letter whether the port is ready. This is how the hypervisor answers:
+
+```pwny file=examples/16_serial_guest.pwny take=port_read
+```
+
+After the answer, the guest has to go on as if nothing had happened. So `run` now stores all of its registers after each stop and loads them again before the next start.
+
+To watch every stop, set `LOG` to `true` at the top of the example. Each access gets a line of its own, like `out 0x3f8, 0x48`. What a guest can expect from its PC is written down in `docs/hypervisor.md`.
 
 ## What the first version won't have
 

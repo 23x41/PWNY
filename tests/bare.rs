@@ -131,16 +131,24 @@ fn notices_that_a_guest_halts() {
     boot("hlt_guest", HLT_GUEST, HLT_STOPPED);
 }
 
-/// The other tests use QEMU's imitation of AMD-V. This one uses the real thing.
-#[test]
-fn notices_that_a_guest_halts_on_real_amd_v() {
+/// Most tests use QEMU's imitation of AMD-V. The ones that ask this use the real thing.
+fn real_amd_v() -> bool {
     let nested = fs::read_to_string("/sys/module/kvm_amd/parameters/nested").unwrap_or_default();
     let kvm = fs::OpenOptions::new().read(true).write(true).open("/dev/kvm");
     if !matches!(nested.trim(), "1" | "Y") || kvm.is_err() {
         eprintln!("skipped: needs an AMD processor, nested virtualization and access to /dev/kvm");
-        return;
+        return false;
     }
-    boot_on(&["-enable-kvm", "-cpu", "host"], "hlt_guest_kvm", HLT_GUEST, HLT_STOPPED);
+    true
+}
+
+const KVM: &[&str] = &["-enable-kvm", "-cpu", "host"];
+
+#[test]
+fn notices_that_a_guest_halts_on_real_amd_v() {
+    if real_amd_v() {
+        boot_on(KVM, "hlt_guest_kvm", HLT_GUEST, HLT_STOPPED);
+    }
 }
 
 #[test]
@@ -158,6 +166,149 @@ fn says_when_there_is_no_amd_v() {
     let line = 1 + HLT_GUEST.lines().position(|l| l.contains("& 4 == 0")).unwrap() + 1;
     let want = format!("resigns at game.pwny:{line}: this processor has no AMD-V\n");
     boot_on(&["-cpu", "max,-svm"], "no_amd_v", HLT_GUEST, &want);
+}
+
+const SERIAL_GUEST: &str = include_str!("../examples/16_serial_guest.pwny");
+const SERIAL_PRINTED: &str = "AMD-V is on\nguest: Hello from inside!\nguest: I think this is COM1.\n\
+    the guest stopped: exit 0x78, hlt at 0x2e, stop number 91\n";
+
+/// The serial port example with another guest, written in 16-bit assembly.
+fn serial_guest(code: &str) -> String {
+    let start = SERIAL_GUEST.find("        \".start:\"").unwrap();
+    let end = SERIAL_GUEST.find("        \".end:\"").unwrap();
+    let lines: String = code.lines().map(|l| format!("\"{}\"\n", l.trim())).collect();
+    format!("{}\".start:\"\n{lines}{}", &SERIAL_GUEST[..start], &SERIAL_GUEST[end..])
+}
+
+#[test]
+fn guest_prints_through_an_imitated_serial_port() {
+    boot("serial_guest", SERIAL_GUEST, SERIAL_PRINTED);
+}
+
+#[test]
+fn guest_prints_through_an_imitated_serial_port_on_real_amd_v() {
+    if real_amd_v() {
+        boot_on(KVM, "serial_guest_kvm", SERIAL_GUEST, SERIAL_PRINTED);
+    }
+}
+
+#[test]
+fn guest_registers_and_ports_behave_like_a_pc() {
+    // Prints a letter for each check that passes, and halts at the first one that doesn't.
+    let guest = "
+        mov ebx, 0x11111111
+        mov ecx, 0x22222222
+        mov esi, 0x33333333
+        mov edi, 0x44444444
+        mov ebp, 0x55555555
+        mov esp, 0x66666666
+        mov dx, 0x60
+        mov eax, 0x12345678
+        in al, dx
+        cmp eax, 0x123456ff
+        jne .stop
+        mov dx, 0x3f8
+        mov al, 'a'
+        out dx, al
+        mov dx, 0x60
+        mov eax, 0x12345678
+        in ax, dx
+        cmp eax, 0x1234ffff
+        jne .stop
+        in eax, dx
+        cmp eax, 0xffffffff
+        jne .stop
+        mov dx, 0x3f8
+        mov al, 'b'
+        out dx, al
+        mov dx, 0x3fb
+        mov al, 0x83
+        out dx, al
+        mov dx, 0x3f8
+        mov ax, 0x1234
+        out dx, ax
+        xor ax, ax
+        in ax, dx
+        cmp ax, 0x1234
+        jne .stop
+        mov dx, 0x3fb
+        in al, dx
+        cmp al, 0x83
+        jne .stop
+        mov al, 3
+        out dx, al
+        mov dx, 0x3f8
+        mov al, 'c'
+        out dx, al
+        cmp ebx, 0x11111111
+        jne .stop
+        cmp ecx, 0x22222222
+        jne .stop
+        cmp edx, 0x3f8
+        jne .stop
+        cmp esi, 0x33333333
+        jne .stop
+        cmp edi, 0x44444444
+        jne .stop
+        cmp ebp, 0x55555555
+        jne .stop
+        cmp esp, 0x66666666
+        jne .stop
+        mov al, 'd'
+        out dx, al
+        .stop: hlt";
+    // 16-bit code can't use r8 to r15, so the hypervisor sets and checks them.
+    let source = serial_guest(guest);
+    let (before, after) = ("    black rook reason = 0;\n", "    print(\"the guest stopped");
+    assert!(source.contains(before) && source.contains(after));
+    let source = source
+        .replace(before, &format!("{before}
+            white rook r = 6;
+            perpetual (r < 14) {{
+                REGISTERS[r] = 0x0123456789abcde0 + underpromote r to black rook;
+                r = r + 1;
+            }}"))
+        .replace(after, &format!("
+            r = 6;
+            perpetual (r < 14) {{
+                check (REGISTERS[r] != 0x0123456789abcde0 + underpromote r to black rook) {{
+                    resign \"lost a register\";
+                }}
+                r = r + 1;
+            }}
+            {after}"))
+        .replace("print_hex(get64(0x578))", "print(\"the end\")");
+    let want = "AMD-V is on\nguest: abcd\nthe guest stopped: exit 0x78, hlt at the end, stop number 13\n";
+    boot("guest_registers", &source, want);
+}
+
+#[test]
+fn long_guest_lines_are_split() {
+    let guest = "mov cx, 170\nmov dx, 0x3f8\nmov al, 'x'\n.again: out dx, al\nloop .again\nhlt";
+    let (full, rest) = ("x".repeat(80), "x".repeat(10));
+    let want = format!(
+        "AMD-V is on\nguest: {full}\nguest: {full}\nguest: {rest}\n\
+        the guest stopped: exit 0x78, hlt at 0xb, stop number 171\n"
+    );
+    boot("long_line", &serial_guest(guest), &want);
+}
+
+#[test]
+fn logs_every_stop_when_asked() {
+    let guest = "mov dx, 0x3f8\nmov al, 'x'\nout dx, al\nin ax, 0x60\nhlt";
+    let source = serial_guest(guest).replace("LOG = false", "LOG = true");
+    let want = "AMD-V is on\n  out 0x3f8, 0x78\n  in 0x60, 0xffff\nguest: x\n\
+        the guest stopped: exit 0x78, hlt at 0x8, stop number 3\n";
+    boot("log", &source, want);
+}
+
+#[test]
+fn stops_a_guest_it_cannot_serve() {
+    let want = "AMD-V is on\nthe guest stopped: exit 0x7b, unknown port instruction at 0x3, \
+        stop number 1\n";
+    boot("outs", &serial_guest("mov dx, 0x3f8\noutsb\nhlt"), want);
+    let want = "AMD-V is on\nthe guest stopped: exit 0x7f, crashed at 0x0, stop number 1\n";
+    boot("serial_crash", &serial_guest("ud2"), want);
 }
 
 #[test]

@@ -1,0 +1,317 @@
+// A hypervisor that gives its virtual PC a serial port. The guest thinks it talks to COM1; really
+// every byte stops it, and this program answers. Build with `pwnyc --bare`. Needs AMD-V.
+// 15_hlt_guest.pwny is the smaller version to read first.
+
+// Prints a line for every time the guest stops.
+book king LOG = false;
+
+// Free memory above the stack.
+book black rook VMCB = 0xa00000;       // describes the virtual PC
+book black rook HOST_SAVE = 0xa01000;  // where the processor keeps our own state meanwhile
+book black rook PORT_MAP = 0xa02000;   // 3 pages with a bit for each port: 1 stops the guest
+book black rook GUEST = 0xa10000;      // the virtual PC's program
+
+// The guest's rbx, rcx, rdx, rsi, rdi, rbp and r8 to r15. The VMCB has its rax and rsp.
+book queen<black rook> REGISTERS = underpromote 0xa05000 to queen<black rook>;
+
+// The imitated serial port.
+piece Serial {
+    black pawn[8] registers;   // what the guest wrote to ports 0x3f8 to 0x3ff
+    black pawn[2] divisor;     // the speed, which hides behind the first two ports
+    black pawn length;
+    black pawn[81] line;       // what the guest has printed since its last new line
+}
+book queen<Serial> SERIAL = underpromote 0xa06000 to queen<Serial>;
+book black knight COM1 = 0x3f8;
+
+// Special registers of the processor.
+book black bishop EFER = 0xc0000080;
+book black bishop VM_CR = 0xc0010114;
+book black bishop VM_HSAVE_PA = 0xc0010117;
+book black rook SVME = 1 << 12;        // in EFER: AMD-V is on
+
+// Why a virtual PC stopped.
+book black rook EXIT_HLT = 0x78;
+book black rook EXIT_PORT = 0x7b;
+book black rook EXIT_SHUTDOWN = 0x7f;
+
+// A segment register, the way a VMCB stores it.
+piece Segment {
+    black knight selector;
+    black knight attributes;
+    black bishop limit;
+    black rook base;
+}
+
+play read_msr(black bishop number) -> black rook {
+    checkmate asm("rdmsr" "shl rdx, 32" "or rax, rdx", rcx: number) to black rook;
+}
+
+play write_msr(black bishop number, black rook value) {
+    asm("wrmsr", rcx: number, rax: value, rdx: value >> 32);
+}
+
+play set32(black rook offset, black bishop value) {
+    *(underpromote VMCB + offset to queen<black bishop>) = value;
+}
+
+play set64(black rook offset, black rook value) {
+    *(underpromote VMCB + offset to queen<black rook>) = value;
+}
+
+play get64(black rook offset) -> black rook {
+    checkmate *(underpromote VMCB + offset to queen<black rook>);
+}
+
+play set_segment(black rook offset, black knight attributes, black rook base) {
+    *(underpromote VMCB + offset to queen<Segment>) =
+        Segment { selector: 0, attributes: attributes, limit: 0xffff, base: base };
+}
+
+play fill_page(black rook address, black rook value) {
+    queen<black rook> page = underpromote address to queen<black rook>;
+    white rook i = 0;
+    perpetual (i < 512) {
+        page[i] = value;
+        i = i + 1;
+    }
+}
+
+play print_hex(black rook value) {
+    print("0x");
+    white rook shift = 60;
+    perpetual (shift > 0 && value >> underpromote shift to black rook == 0) { shift = shift - 4; }
+    perpetual (shift >= 0) {
+        black rook digit = value >> underpromote shift to black rook & 15;
+        black pawn[2] letter = ["0123456789abcdef"[digit], 0];
+        print(&letter[0]);
+        shift = shift - 4;
+    }
+}
+
+play turn_on() {
+    check (asm("cpuid", rax: 0x80000000) to black bishop < 0x8000000a) {
+        resign "this processor has no AMD-V";
+    }
+    check (asm("cpuid" "mov eax, ecx", rax: 0x80000001) to black bishop & 4 == 0) {
+        resign "this processor has no AMD-V";
+    }
+    check (read_msr(VM_CR) & 16 != 0) { resign "the BIOS has turned AMD-V off"; }
+    write_msr(EFER, read_msr(EFER) | SVME);
+    fill_page(HOST_SAVE, 0);
+    write_msr(VM_HSAVE_PA, HOST_SAVE);
+}
+
+// The guest's program, in 16-bit assembly. It is copied to GUEST and never runs here.
+play load_guest() {
+    fill_page(GUEST, 0);
+    asm("lea rsi, [.start]"
+        "mov ecx, .end - .start"
+        "rep movsb"
+        "jmp .end"
+        "bits 16"
+        ".start:"
+        "mov dx, 0x3fb"             // choose the speed: 115200
+        "mov al, 0x80"
+        "out dx, al"
+        "mov dx, 0x3f8"
+        "mov al, 1"
+        "out dx, al"
+        "mov dx, 0x3fb"             // 8 bits for each letter
+        "mov al, 3"
+        "out dx, al"
+        "mov si, .text - .start"
+        ".next:"
+        "mov dx, 0x3fd"             // wait until the port is ready
+        ".wait:"
+        "in al, dx"
+        "test al, 0x20"
+        "jz .wait"
+        "cs lodsb"                  // send the next letter
+        "test al, al"
+        "jz .done"
+        "mov dx, 0x3f8"
+        "out dx, al"
+        "jmp .next"
+        ".done:"
+        "hlt"
+        ".text: db 'Hello from inside!', 13, 10, 'I think this is COM1.', 13, 10, 0"
+        ".end:"
+        "bits 64", rdi: GUEST);
+}
+
+// A processor in 16-bit mode, as after switching a PC on, about to run the byte at GUEST.
+play set_up() {
+    fill_page(underpromote REGISTERS to black rook, 0);
+    fill_page(underpromote SERIAL to black rook, 0);
+    fill_page(PORT_MAP, ~0);           // every port stops the guest
+    fill_page(PORT_MAP + 4096, ~0);
+    fill_page(PORT_MAP + 8192, ~0);
+
+    fill_page(VMCB, 0);
+    // What stops the virtual PC.
+    set32(0x00c, 1 << 24 | 1 << 27 | 1 << 31);   // hlt, ports, and a crash
+    set32(0x010, 1);                   // vmrun; the processor insists on this one
+    set64(0x040, PORT_MAP);
+    set32(0x058, 1);                   // its number (ASID); 0 is us
+
+    // Its processor.
+    set_segment(0x400, 0x93, 0);       // es
+    set_segment(0x410, 0x9b, GUEST);   // cs: code
+    set_segment(0x420, 0x93, 0);       // ss
+    set_segment(0x430, 0x93, 0);       // ds
+    // The tables for segments (0x460) and interrupts (0x480) stay empty, so a mistake is a crash.
+    // Otherwise the guest would find the BIOS's interrupt table at address 0.
+    set64(0x4d0, SVME);                // efer; the processor insists on this too
+    set64(0x558, 0x10);                // cr0: no protection, no paging
+    set64(0x560, 0x400);               // dr7
+    set64(0x568, 0xffff0ff0);          // dr6
+    set64(0x570, 2);                   // rflags: interrupts off
+    set64(0x578, 0);                   // rip: the first byte of cs
+}
+
+// Runs the virtual PC until something stops it. `vmrun` takes care of rax and rsp only, so all
+// other registers are loaded before and stored after.
+play run() {
+    asm("clgi"
+        "push rbp"
+        "push rdi"
+        "mov rbx, [rdi]"
+        "mov rcx, [rdi + 8]"
+        "mov rdx, [rdi + 16]"
+        "mov rsi, [rdi + 24]"
+        "mov rbp, [rdi + 40]"
+        "mov r8, [rdi + 48]"
+        "mov r9, [rdi + 56]"
+        "mov r10, [rdi + 64]"
+        "mov r11, [rdi + 72]"
+        "mov r12, [rdi + 80]"
+        "mov r13, [rdi + 88]"
+        "mov r14, [rdi + 96]"
+        "mov r15, [rdi + 104]"
+        "mov rdi, [rdi + 32]"
+        "vmrun"
+        "xchg rdi, [rsp]"           // our address back, the guest's rdi on the stack
+        "mov [rdi], rbx"
+        "mov [rdi + 8], rcx"
+        "mov [rdi + 16], rdx"
+        "mov [rdi + 24], rsi"
+        "mov [rdi + 40], rbp"
+        "mov [rdi + 48], r8"
+        "mov [rdi + 56], r9"
+        "mov [rdi + 64], r10"
+        "mov [rdi + 72], r11"
+        "mov [rdi + 80], r12"
+        "mov [rdi + 88], r13"
+        "mov [rdi + 96], r14"
+        "mov [rdi + 104], r15"
+        "pop qword [rdi + 32]"
+        "pop rbp"
+        "stgi", rax: VMCB, rdi: REGISTERS);
+}
+
+// Prints what the guest has written so far as one line of our own.
+play finish_line() {
+    SERIAL.line[SERIAL.length] = 0;
+    SERIAL.length = 0;
+    print("guest: ");
+    print(&SERIAL.line[0]);
+    print("\n");
+}
+
+play guest_prints(black pawn letter) {
+    check (letter == 13) { checkmate; }          // back to the start of the line
+    check (letter == '\n') { finish_line(); checkmate; }
+    check (SERIAL.length == 80) { finish_line(); }
+    SERIAL.line[SERIAL.length] = letter;
+    SERIAL.length = SERIAL.length + 1;
+}
+
+// The guest sends a byte to a port. Ports without a device ignore it.
+play port_write(black knight port, black pawn value) {
+    check (port < COM1 || port > COM1 + 7) { checkmate; }
+    black knight which = port - COM1;
+    king speed = SERIAL.registers[3] & 0x80 != 0;
+    check (speed && which < 2) {
+        SERIAL.divisor[which] = value;
+    } else check (which == 0) {
+        guest_prints(value);
+    } else {
+        SERIAL.registers[which] = value;
+    }
+}
+
+// The guest reads a byte from a port. Without a device, all bits are 1, as on a real PC.
+play port_read(black knight port) -> black pawn {
+    check (port < COM1 || port > COM1 + 7) { checkmate 0xff; }
+    black knight which = port - COM1;
+    king speed = SERIAL.registers[3] & 0x80 != 0;
+    check (speed && which < 2) { checkmate SERIAL.divisor[which]; }
+    check (which == 0) { checkmate 0; }       // nobody types to the guest yet
+    check (which == 2) {                      // no interrupt waiting; is the buffer on?
+        check (SERIAL.registers[2] & 1 != 0) { checkmate 0xc1; }
+        checkmate 1;
+    }
+    check (which == 5) { checkmate 0x60; }    // always ready for the next letter
+    check (which == 6) { checkmate 0xb0; }    // somebody is connected
+    checkmate SERIAL.registers[which];
+}
+
+// Carries out the `in` or `out` that stopped the guest. False if it's a kind we don't know.
+play handle_port() -> king {
+    black rook info = get64(0x078);
+    check (info & 4 != 0) { checkmate false; }    // `ins` and `outs`
+    king reads = info & 1 != 0;
+    black rook size = info >> 4 & 7;              // 1, 2 or 4 bytes
+    black knight port = underpromote info >> 16 to black knight;
+    black rook rax = get64(0x5f8);
+    // A wider access is one byte for each of the ports in a row.
+    black rook i = 0;
+    perpetual (i < size) {
+        black knight here = port + underpromote i to black knight;
+        black rook shift = i * 8;
+        check (reads) {
+            rax = rax & ~(0xff << shift) | promote port_read(here) to black rook << shift;
+        } else {
+            port_write(here, underpromote rax >> shift to black pawn);
+        }
+        i = i + 1;
+    }
+    check (reads && size == 4) { rax = rax & 0xffffffff; }
+    set64(0x5f8, rax);
+    set64(0x578, get64(0x080));                   // go on after the instruction
+    check (LOG) {
+        check (reads) { print("  in "); } else { print("  out "); }
+        print_hex(promote port to black rook);
+        print(", ");
+        print_hex(rax & (1 << size * 8) - 1);
+        print("\n");
+    }
+    checkmate true;
+}
+
+opening {
+    turn_on();
+    print("AMD-V is on\n");
+    load_guest();
+    set_up();
+    black rook reason = 0;
+    white rook stops = 0;
+    perpetual (true) {
+        run();
+        stops = stops + 1;
+        reason = get64(0x070);
+        check (reason != EXIT_PORT || !handle_port()) { draw; }
+    }
+    check (SERIAL.length > 0) { finish_line(); }
+    print("the guest stopped: exit ");
+    print_hex(reason);
+    check (reason == EXIT_HLT) { print(", hlt"); }
+    check (reason == EXIT_PORT) { print(", unknown port instruction"); }
+    check (reason == EXIT_SHUTDOWN) { print(", crashed"); }
+    print(" at ");
+    print_hex(get64(0x578));
+    print(", stop number ");
+    print_int(stops);
+    print("\n");
+}
