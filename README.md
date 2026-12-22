@@ -95,6 +95,7 @@ unchanged and online: CATG64 and InvisOS at the same time, with their desktops, 
   - [x] Every task has memory of its own, and only the system may touch the hardware
   - [x] The date, and random numbers that are good enough for keys
   - [x] Files and folders on a disk of their own, which a crash can't damage
+  - [x] Commands for files: `ls`, `cd`, `cat`, `write`, `mkdir`, `cp`, `mv`, `rm`, `df` and `format`
 
 ## Quick start
 
@@ -213,8 +214,25 @@ qemu-system-x86_64 -cpu max -m 256M -serial stdio \
     -drive format=raw,file=pwnslopsy.img -drive format=raw,index=2,file=files.img
 ```
 
-It says `Files: 63 of 64 MiB free` while it starts. So far it only finds the disk and puts it in order after a crash. The commands for
-files come next. With the PC off, `python3 os/files.py list files.img` shows what is on the disk, `get files.img / FOLDER` copies everything from it,
+It says `Files: 63 of 64 MiB free` while it starts. These commands use the files, and `help files` lists them:
+
+| Command | What it does |
+|---|---|
+| `ls`, `ls docs` | shows what is in a folder |
+| `cd docs`, `cd ..` | goes to another folder, which the prompt then shows |
+| `cat note.txt` | shows a file |
+| `write note.txt some words` | makes a file with one line |
+| `mkdir docs` | makes a folder |
+| `cp note.txt docs`, `cp -r docs copy` | copies a file, or a folder with everything in it |
+| `mv note.txt docs` | moves something, or gives it another name |
+| `rm note.txt`, `rm -r docs` | removes a file, or a folder with everything in it |
+| `df` | says how much room is left |
+| `format`, `format 3` | lists the disks, or makes a blank one ready for files |
+
+A name with spaces needs quotes. `cp`, `mv` and `write` replace a file that has the name already. `format` refuses a disk with something on it, unless
+you add `erase`, and never touches the disks of PwnSlopSy itself and of the virtual PCs.
+
+With the PC off, `python3 os/files.py list files.img` shows what is on the disk, `get files.img / FOLDER` copies everything from it,
 and `check` looks for mistakes.
 
 ### In VirtualBox

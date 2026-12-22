@@ -1,6 +1,6 @@
 # PwnSlopSy goes online: TCP, TLS 1.3, tools and a web browser
 
-**Status:** steps 1 to 6 are done. `[x]` marks finished steps, and `docs/log.md` says how each was built.
+**Status:** steps 1 to 7 are done. `[x]` marks finished steps, and `docs/log.md` says how each was built.
 
 **Goal:** PwnSlopSy opens `https://` pages in its own browser, checks who the server is, and has a full set of network tools. All of it in Pwny.
 
@@ -22,7 +22,7 @@
 
 ## Phase 2: Files
 6. [x] (M) A file system on a second disk: folders, names, sizes. A crash while writing must not damage other files.
-7. [ ] (S) Commands: `ls`, `cat`, `cp`, `mv`, `rm`, `mkdir`, `df`.
+7. [x] (S) Commands: `ls`, `cat`, `cp`, `mv`, `rm`, `mkdir`, `df`.
 8. [ ] (M) A Files window and a small text editor.
 9. [ ] (S) Chess games can be saved and loaded.
 

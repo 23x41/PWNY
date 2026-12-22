@@ -4,20 +4,22 @@ import "memory.pwny";
 import "guests.pwny";
 import "programs.pwny";
 import "drives.pwny";
+import "file_commands.pwny";
 
-book white rook LONGEST = 77;
-black pawn[80] line = [0; 80];
+book white rook LONGEST = 590;                   // enough for two long paths
+black pawn[600] line = [0; 600];
 white rook length = 0;
 
 // Buttons on the desktop don't do their work themselves: they type a command. So it runs like any other, after the
 // one that is running now, and everybody can see what it was.
 book black pawn EMPTY_LINE = 21;                 // Ctrl+U
-black pawn[256] ordered = [0; 256];
+book white rook ORDERED = 1500;
+black pawn[1500] ordered = [0; 1500];
 white rook first_ordered = 0;
 white rook last_ordered = 0;
 
 play order_letter(black pawn letter) {
-    white rook next = (last_ordered + 1) % 256;
+    white rook next = (last_ordered + 1) % ORDERED;
     check (next == first_ordered) { checkmate; }
     ordered[last_ordered] = letter;
     last_ordered = next;
@@ -25,7 +27,8 @@ play order_letter(black pawn letter) {
 
 play order_command(queen<black pawn> command, queen<black pawn> about) {
     // Not half of it, if somebody clicks very fast.
-    check ((first_ordered - last_ordered + 255) % 256 < 64) { checkmate; }
+    white rook letters = length_of(command) + length_of(about) + 2;
+    check ((first_ordered - last_ordered + ORDERED - 1) % ORDERED < letters) { checkmate; }
     order_letter(EMPTY_LINE);
     white rook i = 0;
     perpetual (command[i] != 0) { order_letter(command[i]); i = i + 1; }
@@ -38,7 +41,7 @@ play order_command(queen<black pawn> command, queen<black pawn> about) {
 play next_letter() -> black pawn {
     check (first_ordered != last_ordered) {
         black pawn letter = ordered[first_ordered];
-        first_ordered = (first_ordered + 1) % 256;
+        first_ordered = (first_ordered + 1) % ORDERED;
         checkmate letter;
     }
     check (focus == 0 && serial_waits()) {
@@ -47,17 +50,31 @@ play next_letter() -> black pawn {
         check (letter == 127) { checkmate BACKSPACE; }
         checkmate letter;
     }
-    check (shell_has_keys() && key_waits(0)) { checkmate letter_of(take_key(0)); }
+    check (shell_has_keys() && key_waits(0)) {
+        black pawn letter = letter_of(take_key(0));
+        check (letter < 128) { checkmate letter; }         // not the arrows
+    }
     checkmate 0;
 }
 
-play prompt() { print_colored("pwny> ", GOLD); }
+// `pwny> `, or `pwny /folder> `
+play prompt() {
+    check (current_folder[1] == 0) { print_colored("pwny> ", GOLD); checkmate; }
+    print_colored("pwny ", GOLD);
+    print_colored(&current_folder[0], GOLD);
+    print_colored("> ", GOLD);
+}
+
+play prompt_length() -> white rook {
+    check (current_folder[1] == 0) { checkmate 6; }
+    checkmate 7 + length_of(&current_folder[0]);
+}
 
 // Shows what tasks have printed, above the line that is being typed.
 play show_output() {
     check (output_first == output_last) { checkmate; }
     white rook i = 0;
-    perpetual (i < length + 6) { console(BACKSPACE); console(' '); console(BACKSPACE); i = i + 1; }
+    perpetual (i < length + prompt_length()) { console(BACKSPACE); console(' '); console(BACKSPACE); i = i + 1; }
     perpetual (output_first != output_last) {
         console(output[output_first]);
         output_first = (output_first + 1) % OUTPUT;
@@ -134,7 +151,7 @@ play read_line() {
             }
             tempo;
         }
-        check (letter >= ' ' && letter < 127 && length < LONGEST) {
+        check (letter >= ' ' && letter != 127 && length < LONGEST) {
             line[length] = letter;
             length = length + 1;
             console(letter);
@@ -230,6 +247,7 @@ play do_command() {
         print("ping      see if somebody answers: ping NAME, or ping 10.0.2.2\n");
         print("host      the address of a name: host NAME\n");
         print("memory    how much is free\n");
+        print("files     ls, cd, cat, write, mkdir, cp, mv, rm, df and format: see `help files`\n");
         print("date      the day and the time in Greenwich\n");
         print("random    32 bytes that nobody can guess\n");
         print("time      since the start, and on the clock\n");
@@ -239,6 +257,8 @@ play do_command() {
         print("log       print everything the virtual PCs ask of us, or stop that\n");
         print("crash     see the crash screen\n");
         print("restart   start the PC again\n");
+    } else check (same(text, "help files")) {
+        help_files();
     } else check (same(text, "memory")) {
         show_memory();
     } else check (same(text, "net")) {
@@ -286,7 +306,7 @@ play do_command() {
         show_address(&line[5]);
     } else check (same(text, "restart")) {
         restart();
-    } else {
+    } else check (!do_file_command(text)) {
         print("no command named `");
         print(text);
         print("`, try `help`\n");
@@ -294,6 +314,7 @@ play do_command() {
 }
 
 play shell() {
+    current_folder[0] = '/';
     perpetual (true) {
         prompt();
         read_line();

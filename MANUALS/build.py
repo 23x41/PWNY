@@ -26,7 +26,7 @@ from pathlib import Path
 HERE = Path(__file__).resolve().parent
 ROOT = HERE.parent
 PWNYC = Path(os.environ.get("PWNYC", ROOT / "target/debug/pwnyc"))
-EDITION = "Edition 34"
+EDITION = "Edition 35"
 DATE = "December 2026"
 
 # Key, piece, chess symbol, value, title, what it covers, color, chapter files.

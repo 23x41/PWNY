@@ -145,6 +145,7 @@ opening {
 | `ping 10.0.2.2`, `ping example.com` | asks somebody to answer, four times |
 | `host example.com` | finds the address of a name |
 | `memory` | shows how much memory is free |
+| `ls`, `cat` and others | use files, see below |
 | `time`, `date` | show the time since the start, and the clock in Greenwich |
 | `random` | shows 32 random bytes that nobody can guess |
 | `desktop`, `text` | show the desktop, and go back to text |
@@ -163,7 +164,30 @@ $ qemu-system-x86_64 -cpu max -drive format=raw,file=pwnslopsy.img \
     -drive format=raw,index=2,file=files.img
 ```
 
-PwnSlopSy says `Files: 63 of 64 MiB free` while it starts. So far it only looks after the disk; the commands for files come next. Without such a disk, everything else works as before.
+PwnSlopSy says `Files: 63 of 64 MiB free` while it starts. Without such a disk, everything else works as before. These are the commands:
+
+| Command | What it does |
+|---|---|
+| `ls`, `ls docs` | shows what is in a folder |
+| `cd docs`, `cd ..` | goes to another folder, or to the one around it |
+| `cat note.txt` | shows a file, at most its first 64 KiB |
+| `write note.txt some words` | makes a file with one line |
+| `mkdir docs` | makes a folder |
+| `cp note.txt docs`, `cp -r docs copy` | copies a file, or a folder with everything in it |
+| `mv note.txt docs` | moves something, or gives it another name |
+| `rm note.txt`, `rm -r docs` | removes a file, or a folder with everything in it |
+| `df` | says how much room is left |
+| `format`, `format 3` | lists the disks, or makes one ready for files |
+
+The prompt shows the folder you're in, such as `pwny /docs>`. {ix:path}A *path* says where something is: `/docs/note.txt` starts at the outermost folder, and `note.txt` in yours. A name with spaces needs quotes, as in `cat "my file"`.
+
+!!! blunder "Gone is gone"
+    `cp`, `mv` and `write` replace a file that has the name already, and nothing brings back what `rm` removed. `format` refuses a disk with something on it. With `erase` after the number it doesn't.
+
+This function sorts the names for `ls`. It's called {ix:Shellsort}Shellsort: first it compares names that are far apart, then closer ones, and at the end neighbors:
+
+```pwny file=os/file_commands.pwny take=sort_listing
+```
 
 A disk is like memory: blocks of 4 KiB, and one square on a board for each. But memory is empty after a crash, and a disk isn't. If the PC stops while a file is being saved, a block could be used and free at the same time.
 

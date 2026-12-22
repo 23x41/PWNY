@@ -567,3 +567,14 @@ A file system on a second disk, up to 4 GiB. `os/files.py` makes and reads such 
   plays them back up to each point, leaves out some of those that no flush has made sure of, and then looks at everything. To see that this
   finds mistakes, I built six on purpose, such as a missing flush. It found all of them.
 - A PC in VirtualBox gets a disk for files from the start, and keeps it when the image is new.
+
+## Online, step 7: commands for files
+
+`ls`, `cd`, `cat`, `write`, `mkdir`, `cp`, `mv`, `rm`, `df` and `format`, with quotes for names with spaces.
+
+- `cd` and `format` weren't in the plan. Without `cd`, every path has to be typed from the start. Without `format`, a disk for files needs Python on another system.
+- `format` is the most dangerous command, so it asks for `erase` unless the disk is blank, and a blank first MiB isn't enough to be blank.
+- `cp -r` and `rm -r` go by paths and not by the numbers of nodes. The desktop goes on while they run, and a number could belong to something else by then.
+- A line can have 590 letters now, for two long paths. So Backspace leads back to the row above, and the line for buttons is longer and checks whether a
+  whole command fits. It only checked for 64 letters before.
+- A test turns the PC off in the middle of copying, five times with the same disk, and then `files.py` looks for mistakes.

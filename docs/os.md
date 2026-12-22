@@ -27,6 +27,7 @@ You can type in the window or in the terminal. Everything it prints appears in b
 | `disk.pwny` | the real IDE disks, and the packed one with all guests |
 | `drives.pwny` | what is on each of the four IDE disks, and which one has the files |
 | `files.pwny` | files and folders on a disk |
+| `file_commands.pwny` | the commands for files, and the folder that the shell is in |
 | `files.py` | makes, reads and checks such disks on other systems |
 | `vm.pwny` | what a virtual PC consists of, and running its processor |
 | `display.pwny` | graphics: the real card and the guests' |
@@ -160,6 +161,16 @@ Files are on a disk of their own, up to 4 GiB of it. `start_files` looks at all 
 - Every number that comes from the disk is checked before use. If one can't be right, `undo` forgets what was changed so far, and `why` says what happened.
 - `files.pwny` doesn't know which disk it is on. `drives.pwny` has `move_file_block` and `flush_files` for the real one.
 
+The commands are in `file_commands.pwny`:
+
+- `full_path` turns what somebody typed into a path from `/`, with up to 255 letters. Everything else only knows such paths. `split_words` divides a line, and
+  knows quotes.
+- `list_folder` reads a folder into memory and sorts it. `cp -r` and `rm -r` do that for each folder and then look up every path again, so
+  nothing goes wrong if somebody changes the folder meanwhile.
+- `copy_file` moves 64 KiB at a time and calls `idle` in between, so the desktop and the guests go on.
+- `format` looks at a disk again right before it writes. A disk is blank if its first MiB and 257 other places have only zeros. The disks
+  that PwnSlopSy started from and that has the guests can't be formatted at all.
+
 ## Network
 `start_network` looks for an Intel 82540EM, which QEMU and VirtualBox give their PCs, and turns it on. Without one,
 `net` stays 0 and everything else works as before. `net` in the shell shows the card.
@@ -262,6 +273,7 @@ What a guest can expect is in [hypervisor.md](hypervisor.md). How it works here:
 `tests/os.rs` starts it, types on its keyboard and serial port, and reads both screen and serial port.
 `tests/pc/mod.rs` has the virtual PC for that. `tests/opponent.rs` runs the chess opponent on Linux. `tests/desktop.rs` uses the desktop. It learns the letters
 from the text screen, and then reads what the desktop shows in pictures of it. `tests/guests.rs` runs guests.
+The commands for files are in `tests/os.rs`, and also a PC that is turned off again and again while it copies.
 `tests/files.rs` uses the files on Linux, with a disk in memory (`tests/files/disk.pwny`). It stops after every single write and looks at
 what is left, also with some of the last writes missing, and it tries disks with wrong bytes.
 `tests/network.rs` is the other end of the network cable, with `tests/pc/net.rs`. `tests/virtualbox.rs` starts it in

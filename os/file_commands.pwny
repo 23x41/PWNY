@@ -1,0 +1,536 @@
+// The commands for files, and the folder that the shell is in.
+import "drives.pwny";
+import "guests.pwny";
+
+book white rook LONGEST_PATH = 255;
+black pawn[256] current_folder = [0; 256];         // `shell` begins in `/`
+
+// ---- Paths ----
+
+// Adds a name to a path. False if it gets too long; then the path is as before.
+play add_name(queen<black pawn> path, queen<black pawn> name) -> king {
+    white rook end = underpromote length_of_name(path) to white rook;
+    white rook length = underpromote length_of_name(name) to white rook;
+    white rook slash = 1;
+    check (end == 1) { slash = 0; }              // `/` itself
+    check (end + slash + length > LONGEST_PATH) { checkmate fail("the path is too long"); }
+    path[end] = '/';
+    copy(underpromote &path[end + slash] to black rook, underpromote name to black rook, underpromote length + 1 to black rook);
+    checkmate true;
+}
+
+// Takes the last name away again. `/` stays as it is.
+play drop_name(queen<black pawn> path) {
+    white rook end = underpromote length_of_name(path) to white rook;
+    perpetual (end > 1 && path[end - 1] != '/') { end = end - 1; }
+    check (end > 1) { end = end - 1; }
+    path[end] = 0;
+}
+
+play last_name(queen<black pawn> path) -> queen<black pawn> {
+    white rook at = underpromote length_of_name(path) to white rook;
+    perpetual (at > 0 && path[at - 1] != '/') { at = at - 1; }
+    checkmate &path[at];
+}
+
+// Turns what somebody typed into a path from `/`, without `.` and `..`. `to` has 256 bytes.
+play full_path(queen<black pawn> text, queen<black pawn> to) -> king {
+    to[0] = '/';
+    to[1] = 0;
+    check (text[0] != '/') {
+        copy(underpromote to to black rook, underpromote &current_folder[0] to black rook, 256);
+    }
+    white rook at = 0;
+    perpetual (true) {
+        perpetual (text[at] == '/') { at = at + 1; }
+        check (text[at] == 0) { checkmate true; }
+        black pawn[60] name = [0; 60];
+        white rook length = 0;
+        perpetual (text[at] != 0 && text[at] != '/') {
+            check (length == LONGEST_NAME) { checkmate fail("the name is too long"); }
+            name[length] = text[at];
+            length = length + 1;
+            at = at + 1;
+        }
+        check (same(&name[0], ".")) { tempo; }
+        check (same(&name[0], "..")) { drop_name(to); tempo; }
+        check (!add_name(to, &name[0])) { checkmate false; }
+    }
+}
+
+// ---- Listings ----
+
+// What is in a folder, in memory: folders first, and sorted by name.
+piece Listing { black rook address; black rook amount; black rook room; }
+book black rook LISTED_BYTES = 96;
+
+play listed(queen<Listing> list, black rook number) -> queen<Listed> {
+    checkmate underpromote list.address + number * LISTED_BYTES to queen<Listed>;
+}
+
+play forget_listing(queen<Listing> list) {
+    check (list.address != 0) { give_memory(list.address); }
+    list.address = 0;
+    list.amount = 0;
+    list.room = 0;
+}
+
+play comes_before(queen<Listed> a, queen<Listed> b) -> king {
+    check (a.kind != b.kind) { checkmate a.kind == A_FOLDER; }
+    white rook i = 0;
+    perpetual (a.name[i] == b.name[i] && a.name[i] != 0) { i = i + 1; }
+    checkmate a.name[i] < b.name[i];
+}
+
+// Shellsort: like sorting cards in your hand, but first with ones that are far apart.
+play sort_listing(queen<Listing> list) {
+    black rook gap = list.amount / 2;
+    perpetual (gap > 0) {
+        black rook i = gap;
+        perpetual (i < list.amount) {
+            black rook at = i;
+            perpetual (at >= gap && comes_before(listed(list, at), listed(list, at - gap))) {
+                castle(*listed(list, at), *listed(list, at - gap));
+                at = at - gap;
+            }
+            i = i + 1;
+        }
+        gap = gap / 2;
+    }
+}
+
+// Lists a folder. The listing has to be empty or from an earlier call. If this is false, it is empty.
+play list_folder(queen<black pawn> path, queen<Listing> list) -> king {
+    forget_listing(list);
+    Place place = Place { folder: 0, node: 0, kind: 0, size: 0, birth: 0, name: [0; 60] };
+    check (!find(path, &place)) { checkmate false; }
+    check (place.kind != A_FOLDER) { checkmate fail("this is a file, not a folder"); }
+    Listed next = Listed { node: 0, kind: 0, size: 0, changed: 0, name: [0; 60] };
+    black rook at = 0;
+    perpetual (next_in_folder(place.node, &at, &next)) {
+        check (list.amount == list.room) {
+            black rook larger_one = take_memory((list.room * 2 + 32) * LISTED_BYTES);
+            check (larger_one == 0) { forget_listing(list); checkmate fail("there isn't enough memory for the list"); }
+            copy(larger_one, list.address, list.amount * LISTED_BYTES);
+            check (list.address != 0) { give_memory(list.address); }
+            list.address = larger_one;
+            list.room = list.room * 2 + 32;
+        }
+        *listed(list, list.amount) = next;
+        list.amount = list.amount + 1;
+    }
+    check (why[0] != 0) { forget_listing(list); checkmate false; }
+    sort_listing(list);
+    checkmate true;
+}
+
+// ---- The words of a command ----
+
+black pawn[1024] word_text = [0; 1024];
+white rook[300] word_at = [0; 300];
+king[300] word_quoted = [false; 300];
+white rook word_count = 0;
+
+play word(white rook number) -> queen<black pawn> { checkmate &word_text[word_at[number]]; }
+
+// Divides a line at its spaces. Between "..." or '...' a space is a letter like any other.
+play split_words(queen<black pawn> text) -> king {
+    word_count = 0;
+    white rook at = 0;
+    white rook end = 0;
+    perpetual (true) {
+        perpetual (text[at] == ' ') { at = at + 1; }
+        check (text[at] == 0) { checkmate true; }
+        word_at[word_count] = end;
+        word_quoted[word_count] = false;
+        black pawn quote = 0;
+        perpetual (text[at] != 0 && (quote != 0 || text[at] != ' ')) {
+            black pawn letter = text[at];
+            at = at + 1;
+            check (letter == quote) { quote = 0; tempo; }
+            check (quote == 0 && (letter == '"' || letter == '\'')) { quote = letter; word_quoted[word_count] = true; tempo; }
+            word_text[end] = letter;
+            end = end + 1;
+        }
+        check (quote != 0) { print("there is no second "); console(quote); print(" for the first one\n"); checkmate false; }
+        word_text[end] = 0;
+        end = end + 1;
+        word_count = word_count + 1;
+    }
+}
+
+play is_command(queen<black pawn> text, queen<black pawn> name) -> king {
+    check (!begins(text, name)) { checkmate false; }
+    black pawn next = text[length_of_name(name)];
+    checkmate next == 0 || next == ' ';
+}
+
+// ---- The commands ----
+
+play say_why(queen<black pawn> about) {
+    print(about);
+    print(": ");
+    print(why);
+    print("\n");
+}
+
+play how_to(queen<black pawn> text) { print("it goes like this: "); print(text); print("\n"); }
+
+play print_right(black rook value, white rook width) {
+    white rook digits = 1;
+    black rook left = value;
+    perpetual (left >= 10) { left = left / 10; digits = digits + 1; }
+    perpetual (digits < width) { print(" "); digits = digits + 1; }
+    print_count(value);
+}
+
+play print_listed(queen<Listed> item) {
+    check (item.kind == A_FOLDER) { print("      folder"); } else { print_right(item.size, 12); }
+    print("  ");
+    print_date(item.changed);
+    print("  ");
+    print(&item.name[0]);
+    check (item.kind == A_FOLDER) { print("/"); }
+    print("\n");
+}
+
+// `ls`, or `ls PATH`
+play show_folder(queen<black pawn> path) {
+    Place place = Place { folder: 0, node: 0, kind: 0, size: 0, birth: 0, name: [0; 60] };
+    check (!find(path, &place)) { say_why(path); checkmate; }
+    check (place.kind == A_FILE) {
+        print_right(place.size, 12);
+        print(" bytes  ");
+        print(path);
+        print("\n");
+        checkmate;
+    }
+    Listing list = Listing { address: 0, amount: 0, room: 0 };
+    check (!list_folder(path, &list)) { say_why(path); checkmate; }
+    black rook i = 0;
+    perpetual (i < list.amount) {
+        print_listed(listed(&list, i));
+        i = i + 1;
+        check (i % 64 == 0) { idle(); }
+    }
+    check (list.amount == 0) { print("nothing is in here\n"); }
+    forget_listing(&list);
+}
+
+book black rook PIECE = 65536;                   // so much of a file at a time
+
+// `cat FILE`: its first 64 KiB
+play show_file(queen<black pawn> path) {
+    Place place = Place { folder: 0, node: 0, kind: 0, size: 0, birth: 0, name: [0; 60] };
+    check (!find(path, &place)) { say_why(path); checkmate; }
+    check (place.kind == A_FOLDER) { fail("this is a folder, `ls` shows it"); say_why(path); checkmate; }
+    black rook memory = take_memory(PIECE);
+    check (memory == 0) { print("not enough memory\n"); checkmate; }
+    black rook got = read_file(place.node, place.birth, 0, memory, PIECE);
+    check (got == NOT_READ) { say_why(path); give_memory(memory); checkmate; }
+    queen<black pawn> text = underpromote memory to queen<black pawn>;
+    black rook i = 0;
+    perpetual (i < got) {
+        black pawn letter = text[i];
+        check (letter == '\t') { print("    "); }
+        else check (letter == '\n' || letter >= ' ' && letter < 127) { console(letter); }
+        else check (letter != 13) { console('?'); }
+        i = i + 1;
+        check (i % 4096 == 0) { idle(); }
+    }
+    check (got > 0 && text[got - 1] != '\n') { print("\n"); }
+    check (place.size > got) { print("... and "); print_count(place.size - got); print(" bytes more\n"); }
+    give_memory(memory);
+}
+
+// Copies one file. `memory` has room for a PIECE. The rest of the system goes on meanwhile.
+play copy_file(queen<black pawn> from, queen<black pawn> to, black rook memory) -> king {
+    Place place = Place { folder: 0, node: 0, kind: 0, size: 0, birth: 0, name: [0; 60] };
+    check (!find(from, &place)) { checkmate false; }
+    Writer writer = Writer { node: 0, place: 0, era: 0, size: 0, waiting: 0, buffer: [0; 4096] };
+    check (!start_writing(&writer)) { checkmate false; }
+    black rook done = 0;
+    perpetual (true) {
+        black rook got = read_file(place.node, place.birth, done, memory, PIECE);
+        check (got == NOT_READ || !add_to_file(&writer, memory, got)) { stop_writing(&writer); checkmate false; }
+        done = done + got;
+        check (got < PIECE) { draw; }
+        idle();
+    }
+    checkmate finish_writing(&writer, to);
+}
+
+// Copies a folder and everything in it. Both paths have 256 bytes. They are the same again afterwards, if all went well.
+play copy_folder(queen<black pawn> from, queen<black pawn> to, black rook memory) -> king {
+    check (!make_folder(to)) { checkmate false; }
+    Listing list = Listing { address: 0, amount: 0, room: 0 };
+    check (!list_folder(from, &list)) { checkmate false; }
+    black rook i = 0;
+    king good = true;
+    perpetual (good && i < list.amount) {
+        queen<Listed> item = listed(&list, i);
+        good = add_name(from, &item.name[0]);
+        check (good) {
+            good = add_name(to, &item.name[0]);
+            check (good) {
+                check (item.kind == A_FOLDER) { good = copy_folder(from, to, memory); } else { good = copy_file(from, to, memory); }
+                drop_name(to);
+            }
+            // The path stays at what went wrong.
+            check (good) { drop_name(from); idle(); }
+        }
+        i = i + 1;
+    }
+    forget_listing(&list);
+    checkmate good;
+}
+
+// If the target is a folder, `from` gets its place inside.
+play target_path(queen<black pawn> from, queen<black pawn> to) -> king {
+    Place place = Place { folder: 0, node: 0, kind: 0, size: 0, birth: 0, name: [0; 60] };
+    check (!walk(to, &place, 0)) { checkmate false; }
+    check (place.kind == A_FOLDER && !same(from, to)) { checkmate add_name(to, last_name(from)); }
+    checkmate true;
+}
+
+play copy_command(queen<black pawn> from, queen<black pawn> to, king with_folders) {
+    Place source = Place { folder: 0, node: 0, kind: 0, size: 0, birth: 0, name: [0; 60] };
+    Place target = Place { folder: 0, node: 0, kind: 0, size: 0, birth: 0, name: [0; 60] };
+    check (!find(from, &source)) { say_why(from); checkmate; }
+    check (source.kind == A_FOLDER && !with_folders) { fail("this is a folder, `cp -r` copies it"); say_why(from); checkmate; }
+    check (!target_path(from, to) || !walk(to, &target, source.node)) { say_why(to); checkmate; }
+    check (target.node == source.node) { fail("that is the same place"); say_why(to); checkmate; }
+    black rook memory = take_memory(PIECE);
+    check (memory == 0) { print("not enough memory\n"); checkmate; }
+    king good = false;
+    check (source.kind == A_FOLDER) { good = copy_folder(from, to, memory); } else { good = copy_file(from, to, memory); }
+    check (!good) { say_why(from); }
+    give_memory(memory);
+}
+
+play move_command(queen<black pawn> from, queen<black pawn> to) {
+    check (!target_path(from, to)) { say_why(to); checkmate; }
+    check (!move_path(from, to)) { say_why(from); }
+}
+
+// Removes a folder and everything in it.
+play remove_folder(queen<black pawn> path) -> king {
+    Listing list = Listing { address: 0, amount: 0, room: 0 };
+    check (!list_folder(path, &list)) { checkmate false; }
+    black rook i = 0;
+    king good = true;
+    perpetual (good && i < list.amount) {
+        queen<Listed> item = listed(&list, i);
+        good = add_name(path, &item.name[0]);
+        check (good) {
+            check (item.kind == A_FOLDER) { good = remove_folder(path); } else { good = remove_path(path); }
+            check (good) { drop_name(path); idle(); }
+        }
+        i = i + 1;
+    }
+    forget_listing(&list);
+    checkmate good && remove_path(path);
+}
+
+play remove_command(queen<black pawn> path, king with_folders) {
+    Place place = Place { folder: 0, node: 0, kind: 0, size: 0, birth: 0, name: [0; 60] };
+    check (!find(path, &place)) { say_why(path); checkmate; }
+    check (place.kind == A_FOLDER && with_folders && place.folder != 0) {
+        check (!remove_folder(path)) { say_why(path); }
+        checkmate;
+    }
+    check (remove_path(path)) { checkmate; }
+    say_why(path);
+    check (place.kind == A_FOLDER && place.folder != 0) { print("`rm -r` removes a folder with everything in it\n"); }
+}
+
+// The shell's folder may be gone, or have another name.
+play look_after_folder() {
+    Place place = Place { folder: 0, node: 0, kind: 0, size: 0, birth: 0, name: [0; 60] };
+    check (current_folder[1] == 0 || find(&current_folder[0], &place) && place.kind == A_FOLDER) { checkmate; }
+    current_folder[1] = 0;
+}
+
+play enter_folder(queen<black pawn> path) {
+    Place place = Place { folder: 0, node: 0, kind: 0, size: 0, birth: 0, name: [0; 60] };
+    check (!find(path, &place)) { say_why(path); checkmate; }
+    check (place.kind != A_FOLDER) { fail("this is a file, not a folder"); say_why(path); checkmate; }
+    copy(underpromote &current_folder[0] to black rook, underpromote path to black rook, 256);
+}
+
+// `write FILE TEXT`: a file with one line
+play write_command(queen<black pawn> path) {
+    Writer writer = Writer { node: 0, place: 0, era: 0, size: 0, waiting: 0, buffer: [0; 4096] };
+    check (!start_writing(&writer)) { say_why(path); checkmate; }
+    king good = true;
+    white rook i = 2;
+    perpetual (i < word_count) {
+        check (i > 2) { good = good && add_to_file(&writer, underpromote " " to black rook, 1); }
+        good = good && add_to_file(&writer, underpromote word(i) to black rook, length_of_name(word(i)));
+        i = i + 1;
+    }
+    check (!good || !add_to_file(&writer, underpromote "\n" to black rook, 1)) { stop_writing(&writer); say_why(path); checkmate; }
+    check (!finish_writing(&writer, path)) { say_why(path); }
+}
+
+// ---- Disks ----
+
+play show_free() {
+    check (!files_on) { print("there is no disk for files, `format` lists all disks\n"); checkmate; }
+    show_room();
+    print("That is ");
+    print_count(free_blocks * 4);
+    print(" KiB, on disk ");
+    print_int(files_drive + 1);
+    print("\n");
+}
+
+play show_drives() {
+    white rook i = 0;
+    perpetual (i < 4) {
+        check (drives[i].kind != NO_DISK) {
+            print("disk ");
+            print_int(i + 1);
+            print_right((drives[i].sectors + 2047) / 2048, 8);
+            print(" MiB  ");
+            white rook kind = drives[i].kind;
+            check (kind == SYSTEM_DISK) { print("PwnSlopSy started from it"); }
+            else check (kind == GUESTS_DISK) { print("virtual PCs"); }
+            else check (files_on && i == files_drive) { print("files, in use"); }
+            else check (kind == FILES_DISK) { print("files, not in use"); }
+            else check (kind == BLANK_DISK) { print("blank"); }
+            else { print("something else"); }
+            print("\n");
+        }
+        i = i + 1;
+    }
+    print("`format 3` makes disk 3 one for files, if it is blank. `format 3 erase` also if it isn't\n");
+}
+
+// A disk can start with nothing and still have something further on. This looks at 256 places and at the end.
+play seems_blank(white rook number, black rook memory) -> king {
+    black rook last = drives[number].sectors - 8;
+    black rook i = 0;
+    perpetual (i <= 256) {
+        check (!read_drive(number, last * i / 256, 8, memory)) { checkmate false; }
+        black rook at = 0;
+        perpetual (at < BLOCK) {
+            check (get64(memory + at) != 0) { checkmate false; }
+            at = at + 8;
+        }
+        i = i + 1;
+    }
+    checkmate true;
+}
+
+play format_command(king erase) {
+    queen<black pawn> name = word(1);
+    check (name[0] < '1' || name[0] > '4' || name[1] != 0) { print("disks have the numbers 1 to 4\n"); checkmate; }
+    white rook number = promote name[0] - '1' to white rook;
+    black rook memory = take_memory(PIECE);
+    check (memory == 0) { print("not enough memory\n"); checkmate; }
+    // What it was at the start isn't enough: look again.
+    white rook kind = kind_of_drive(number, memory);
+    drives[number].kind = kind;
+    king blank = kind == BLANK_DISK && seems_blank(number, memory);
+    give_memory(memory);
+    check (kind == NO_DISK) { print("there is no such disk\n"); checkmate; }
+    check (kind == SYSTEM_DISK) { print("PwnSlopSy started from this disk, so it stays as it is\n"); checkmate; }
+    check (kind == GUESTS_DISK) { print("the virtual PCs are on this disk, so it stays as it is\n"); checkmate; }
+    check (!blank && !erase) {
+        print("there is something on this disk. To lose all of it: format ");
+        print(name);
+        print(" erase\n");
+        checkmate;
+    }
+    // If another disk is in use, it stays that way.
+    white rook before = files_drive;
+    king other = files_on && before != number;
+    files_drive = number;
+    king good = format_files(drives[number].sectors / 8);
+    drives[number].kind = kind_of_new_disk(good);
+    check (!good) { print("this didn't work: "); print(why); print("\n"); }
+    else check (!other) { current_folder[1] = 0; show_room(); }
+    check (other) {
+        files_drive = before;
+        check (!mount_files(drives[before].sectors / 8)) { print("The disk for files can't be used: "); print(why); print("\n"); }
+        check (good) { print("The disk is ready, but disk "); print_int(before + 1); print(" stays the one in use\n"); }
+    }
+}
+
+play kind_of_new_disk(king good) -> white rook {
+    check (good) { checkmate FILES_DISK; }
+    checkmate OTHER_DISK;
+}
+
+// ---- Which command it is ----
+
+play help_files() {
+    print("ls        what is in a folder: ls, or ls FOLDER\n");
+    print("cd        go to another folder: cd FOLDER, or cd .. for the one around it\n");
+    print("cat       show a file\n");
+    print("write     make a file with one line: write FILE TEXT\n");
+    print("mkdir     make a folder\n");
+    print("cp        copy: cp FROM TO, and with everything inside: cp -r FOLDER TO\n");
+    print("mv        another name or another folder: mv FROM TO\n");
+    print("rm        remove files or empty folders, and with everything inside: rm -r FOLDER\n");
+    print("df        how much room is left\n");
+    print("format    list the disks, or make one for files\n");
+    print("A name with spaces needs quotes: cat \"my file\"\n");
+    print("cp, mv and write replace a file that has the name already\n");
+}
+
+// True if it was a command for files.
+play do_file_command(queen<black pawn> text) -> king {
+    king ls = is_command(text, "ls");
+    king cat = is_command(text, "cat");
+    king cd = is_command(text, "cd");
+    king cp = is_command(text, "cp");
+    king mv = is_command(text, "mv");
+    king rm = is_command(text, "rm");
+    king mkdir = is_command(text, "mkdir");
+    king write = is_command(text, "write");
+    king format = is_command(text, "format");
+    check (is_command(text, "df")) { show_free(); checkmate true; }
+    check (!(ls || cat || cd || cp || mv || rm || mkdir || write || format)) { checkmate false; }
+    check (!split_words(text)) { checkmate true; }
+    check (format) {
+        king erase = word_count == 3 && same(word(2), "erase");
+        check (word_count == 1) { show_drives(); }
+        else check (word_count == 2 || erase) { format_command(erase); }
+        else { how_to("format NUMBER, or format NUMBER erase"); }
+        checkmate true;
+    }
+    check (!files_on) { print("there is no disk for files, `format` lists all disks\n"); checkmate true; }
+    white rook first_path = 1;
+    king with_folders = (cp || rm) && word_count > 1 && same(word(1), "-r") && !word_quoted[1];
+    check (with_folders) { first_path = 2; }
+    white rook paths = word_count - first_path;
+    check (ls && paths > 1) { how_to("ls, or ls FOLDER"); checkmate true; }
+    check (cd && paths > 1) { how_to("cd FOLDER"); checkmate true; }
+    check (cat && paths != 1) { how_to("cat FILE"); checkmate true; }
+    check (mkdir && paths != 1) { how_to("mkdir FOLDER"); checkmate true; }
+    check (rm && paths < 1) { how_to("rm FILE, or rm -r FOLDER"); checkmate true; }
+    check (cp && paths != 2) { how_to("cp FROM TO, or cp -r FOLDER TO"); checkmate true; }
+    check (mv && paths != 2) { how_to("mv FROM TO"); checkmate true; }
+    check (write && paths < 2) { how_to("write FILE TEXT"); checkmate true; }
+    black pawn[256] from = [0; 256];
+    black pawn[256] to = [0; 256];
+    perpetual (rm && first_path < word_count) {
+        check (!full_path(word(first_path), &from[0])) { say_why(word(first_path)); } else { remove_command(&from[0], with_folders); }
+        first_path = first_path + 1;
+    }
+    check (rm) { look_after_folder(); checkmate true; }
+    queen<black pawn> path = "";
+    check (paths > 0) { path = word(first_path); } else check (cd) { path = "/"; }
+    check (!full_path(path, &from[0])) { say_why(path); checkmate true; }
+    check ((cp || mv) && !full_path(word(first_path + 1), &to[0])) { say_why(word(first_path + 1)); checkmate true; }
+    check (ls) { show_folder(&from[0]); }
+    check (cat) { show_file(&from[0]); }
+    check (cd) { enter_folder(&from[0]); }
+    check (mkdir && !make_folder(&from[0])) { say_why(&from[0]); }
+    check (write) { write_command(&from[0]); }
+    check (cp) { copy_command(&from[0], &to[0], with_folders); }
+    check (mv) { move_command(&from[0], &to[0]); look_after_folder(); }
+    checkmate true;
+}

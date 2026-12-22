@@ -56,6 +56,7 @@ Please report it at `https://github.com/23x41/PWNY/issues`. The page number and 
 | 32 | December 2026 | Every task of PwnSlopSy has memory of its own, and programs can carry others inside ({ref:pwnslopsy}) |
 | 33 | December 2026 | PwnSlopSy knows the date and has random numbers for keys ({ref:pwnslopsy}) |
 | 34 | December 2026 | PwnSlopSy has files and folders on a second disk ({ref:pwnslopsy}) |
+| 35 | December 2026 | PwnSlopSy has commands for files ({ref:pwnslopsy}) |
 
 ## Type and tools
 

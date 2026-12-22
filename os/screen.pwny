@@ -93,8 +93,9 @@ play console(black pawn letter) {
     check (letter == '\n') {
         new_line();
     } else check (letter == 8) {
-        // Backspace: one place back, on the same line.
+        // Backspace: one place back. A long line goes on in the row above.
         check (column > 0) { column = column - 1; }
+        else check (row > 0) { row = row - 1; column = COLUMNS - 1; }
     } else {
         canvas[row * COLUMNS + column] = Cell { letter: letter, color: color };
         column = column + 1;

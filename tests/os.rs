@@ -258,6 +258,160 @@ fn finds_the_disk_with_files() {
     assert!(std::fs::read(&damaged).unwrap() == bytes);
 }
 
+fn files_tool(arguments: &[&str]) -> String {
+    let tool = concat!(env!("CARGO_MANIFEST_DIR"), "/os/files.py");
+    let out = std::process::Command::new("python3").arg(tool).args(arguments).output().unwrap();
+    assert!(out.status.success(), "{arguments:?}: {}", String::from_utf8_lossy(&out.stderr));
+    String::from_utf8(out.stdout).unwrap()
+}
+
+/// Types a command, and checks all of what it says, up to the next prompt.
+fn answers(pc: &mut Pc, prompt: &str, command: &str, says: &str) {
+    pc.send(&format!("{command}\r"));
+    pc.wait(&format!("{command}\n"));
+    let from = pc.got.rfind(&format!("{command}\n")).unwrap() + command.len() + 1;
+    pc.wait(prompt);
+    assert_eq!(&pc.got[from..pc.got.len().min(from + says.len() + prompt.len())], format!("{says}{prompt}"), "{command}");
+}
+
+#[test]
+fn has_commands_for_files() {
+    let image = build("os_file_commands", OS);
+    let dir = image.parent().unwrap();
+    let disk = dir.join("files.img");
+    // Nothing at the start, but something further on.
+    let mut bytes = vec![0; 16 << 20];
+    bytes[(16 << 20) - 1] = 1;
+    std::fs::write(&disk, &bytes).unwrap();
+    let blank = dir.join("blank.img");
+    std::fs::write(&blank, vec![0; 8 << 20]).unwrap();
+    let drives = [
+        "-drive".to_string(), format!("format=raw,index=1,file={}", disk.display()),
+        "-drive".to_string(), format!("format=raw,index=3,file={}", blank.display()),
+    ];
+    let options: Vec<&str> = TEXT_ONLY.iter().copied().chain(drives.iter().map(|d| d.as_str())).collect();
+    let mut pc = Pc::start(&image, &options);
+    pc.wait("Disk 2 is blank. To keep files on it: format 2\n");
+    pc.wait("pwny> ");
+    let pc = &mut pc;
+    let top = "pwny> ";
+    answers(pc, top, "ls", "there is no disk for files, `format` lists all disks\n");
+    answers(pc, top, "format 1 erase", "PwnSlopSy started from this disk, so it stays as it is\n");
+    answers(pc, top, "format 3 erase", "there is no such disk\n");
+    answers(pc, top, "format 2", "there is something on this disk. To lose all of it: format 2 erase\n");
+    answers(pc, top, "format 2 erase", "Files: 15 of 16 MiB free\n");
+    answers(pc, top, "write old kept", "");
+    // A second disk gets ready, and the first one stays in use.
+    answers(pc, top, "format 4", "The disk is ready, but disk 2 stays the one in use\n");
+    answers(pc, top, "cat old", "kept\n");
+    answers(pc, top, "mkdir docs", "");
+    answers(pc, top, "mkdir docs", "/docs: this folder is already there\n");
+    answers(pc, top, "write docs/note.txt two   words", "");
+    answers(pc, top, "write 'docs/my file' \"it's  here\"", "");
+    answers(pc, "pwny /docs> ", "cd docs", "");
+    let docs = "pwny /docs> ";
+    answers(pc, docs, "cat note.txt", "two words\n");
+    answers(pc, docs, "cat ./'my file'", "it's  here\n");
+    answers(pc, docs, "cat ../docs/../../old", "kept\n");
+    answers(pc, docs, "cat 'my file", "there is no second ' for the first one\n");
+    answers(pc, docs, "cat .", "/docs: this is a folder, `ls` shows it\n");
+    answers(pc, docs, "cp note.txt note.txt", "/docs/note.txt: that is the same place\n");
+    answers(pc, docs, "cp note.txt second", "");
+    answers(pc, docs, "cp /old .", "");
+    answers(pc, docs, "cp /docs /copy", "/docs: this is a folder, `cp -r` copies it\n");
+    answers(pc, docs, "cp -r /docs /docs/inside", "/docs/inside: a folder can't be inside itself\n");
+    answers(pc, docs, "cp -r /docs .", "/docs: that is the same place\n");
+    answers(pc, docs, "cp -r /docs /copy", "");
+    answers(pc, docs, "cp -r /docs /copy", "");
+    answers(pc, docs, "cat /copy/docs/old", "kept\n");
+    answers(pc, docs, "mv second ../copy", "");
+    answers(pc, docs, "rm /copy", "/copy: the folder isn't empty\n`rm -r` removes a folder with everything in it\n");
+    answers(pc, docs, "rm /copy/old nothing '/copy/my file'", "/docs/nothing: there is nothing with this name\n");
+    answers(pc, docs, "rm -r /", "/: this folder has to stay\n");
+    pc.send("ls /copy\r");
+    pc.wait("      folder  20");
+    pc.wait("  docs/\n          10  20");
+    pc.wait("  note.txt\n          10  20");
+    pc.wait("  second\npwny /docs> ");
+    // The shell's folder is gone, or has another name.
+    answers(pc, "pwny /copy/docs> ", "cd /copy/docs", "");
+    answers(pc, top, "rm -r /copy", "");
+    answers(pc, top, "cd old", "/old: this is a file, not a folder\n");
+    answers(pc, top, &format!("write long {}", "word ".repeat(100)), "");
+    answers(pc, top, &format!("mkdir {}", "x".repeat(60)), &format!("{}: the name is too long\n", "x".repeat(60)));
+    pc.send("df\r");
+    pc.wait("Files: 15 of 16 MiB free\nThat is ");
+    pc.wait(" KiB, on disk 2\npwny> ");
+    let disk = disk.to_str().unwrap();
+    assert!(files_tool(&["check", disk]).starts_with("no mistakes: 6 files and folders"), "{}", files_tool(&["list", disk]));
+    assert!(files_tool(&["check", blank.to_str().unwrap()]).starts_with("no mistakes: 0 files"));
+}
+
+/// A line can be longer than the screen is wide, and Backspace leads back up.
+#[test]
+fn types_long_lines() {
+    let mut pc = Pc::start(&build("os_long_line", OS), TEXT_ONLY);
+    pc.wait("pwny> ");
+    pc.send("clear\r");
+    pc.wait("pwny> ");
+    pc.send(&"a".repeat(200));
+    pc.wait(&"a".repeat(200));
+    assert_eq!(pc.screen().trim_end(), format!("pwny> {}\n{}\n{}", "a".repeat(74), "a".repeat(80), "a".repeat(46)));
+    pc.send(&"\x7f".repeat(199));
+    pc.wait(&"\x08 \x08".repeat(199));
+    assert_eq!(pc.screen().trim_end(), "pwny> a");
+    // More than fits is ignored.
+    pc.send(&"b".repeat(700));
+    pc.wait(&"b".repeat(589));
+    pc.send("\r");
+    pc.wait("no command named `abbb");
+}
+
+/// The PC is turned off while it copies and removes files, again and again.
+#[test]
+fn turning_it_off_does_no_harm() {
+    let image = build("os_files_off", OS);
+    let dir = image.parent().unwrap();
+    let from = dir.join("from");
+    std::fs::create_dir_all(from.join("folder")).unwrap();
+    let large: Vec<u8> = (0..1_500_000u32).map(|i| (i * 7 ^ i >> 9) as u8).collect();
+    std::fs::write(from.join("large"), &large).unwrap();
+    for i in 0..20 {
+        std::fs::write(from.join(format!("folder/{i}")), &large[..i * 1000]).unwrap();
+    }
+    let disk = dir.join("files.img");
+    files_tool(&["make", disk.to_str().unwrap(), "32", from.to_str().unwrap()]);
+    let drive = format!("format=raw,index=2,file={}", disk.display());
+    for wait in [150, 320, 470, 610, 890] {
+        let mut pc = Pc::start(&image, &[TEXT_ONLY, &["-drive", &drive]].concat());
+        pc.wait("MiB free\n");
+        pc.wait("pwny> ");
+        pc.send("rm -r copy\r");
+        pc.wait("pwny> ");
+        pc.send("cp -r folder copy\rcp large copy/large\rcp large copy/large\rmv copy/large other\rcp -r copy copy2\rrm -r copy2\r");
+        std::thread::sleep(Duration::from_millis(wait));
+        drop(pc);
+    }
+    // The next start puts everything in order.
+    let mut pc = Pc::start(&image, &[TEXT_ONLY, &["-drive", &drive]].concat());
+    pc.wait("MiB free\n");
+    pc.wait("pwny> ");
+    drop(pc);
+    let disk = disk.to_str().unwrap();
+    assert!(files_tool(&["check", disk]).starts_with("no mistakes"));
+    let back = dir.join("back");
+    files_tool(&["get", disk, "/", back.to_str().unwrap()]);
+    assert!(std::fs::read(back.join("large")).unwrap() == large);
+    for i in 0..20 {
+        assert!(std::fs::read(back.join(format!("folder/{i}"))).unwrap() == large[..i * 1000]);
+        // A copy is complete, or it isn't there.
+        let copy = std::fs::read(back.join(format!("copy/{i}")));
+        assert!(copy.is_err() || copy.unwrap() == large[..i * 1000]);
+    }
+    let other = std::fs::read(back.join("other"));
+    assert!(other.is_err() || other.unwrap() == large);
+}
+
 #[test]
 fn a_blunder_costs_one_piece() {
     let mut pc = Pc::start(&build("os_blunder", OS), TEXT_ONLY);
