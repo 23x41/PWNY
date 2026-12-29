@@ -698,3 +698,16 @@ Two PwnSlopSys, and a line in the test between them that loses, doubles, damages
 - With 2 of 100 frames lost, 10 MB took 13 to 16 seconds with imitated processors, and all seeds that I tried arrived. With 8 of 100 lost, 10 doubled and 40 late by up to
   20 ms, it took 64 seconds.
 - The test counts what the line has really done, and fails if that was too little. Otherwise a line that does nothing would pass as well.
+
+## Online, step 17: get
+
+`get URL` shows a page, and `get URL FILE` saves it. Phase 4 of the plan, network tools, has begun.
+
+- HTTP has a file of its own that never waits and only sees bytes. So a test on Linux can cut answers into pieces of any size, and the browser can use the same code later.
+- The end of an answer matters most. Only a server that gives neither a length nor chunks may end it by hanging up. In all other cases that is half a page, and isn't saved.
+- `get URL` alone shows the page instead of saving it, because without a disk for files there is no other way.
+- The name of the file comes from the address that somebody typed. Otherwise a server could choose which file gets replaced.
+- Every question has a connection of its own. Keeping one open would save time only with many small files, which is something for the browser.
+- `User-Agent` says `get/1.0` and nothing about the system. Some servers refuse questions without that line.
+- `tests/http.rs` has the examples of RFC 3986 for addresses, answers whose page it knows, the same ones cut off, and damaged ones, all right before memory that nobody may read.
+- Building the manual could fail on a busy PC, because QEMU's socket exists a moment before QEMU listens to it. Now `build.py` tries again.

@@ -47,11 +47,6 @@ black pawn[512] name_frame = [0; 512];
 
 // ---- Names as DNS writes them: each part with its length in front, and a 0 at the end ----
 
-play lower_case(black rook letter) -> black rook {
-    check (letter >= promote 'A' to black rook && letter <= promote 'Z' to black rook) { checkmate letter + 32; }
-    checkmate letter;
-}
-
 // Writes `text` to `to`, which has room for 256 bytes. Gives back how long it is, or 0 if it isn't a name.
 play write_name(black rook to, queen<black pawn> text) -> black rook {
     fill(to, 256, 0);

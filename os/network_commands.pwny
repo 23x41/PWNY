@@ -2,6 +2,7 @@
 import "internet.pwny";
 import "file_commands.pwny";
 import "crypto/sha256.pwny";
+import "get.pwny";
 
 black rook[300] word_lengths = [0; 300];
 
@@ -11,6 +12,7 @@ play help_network() {
     print("net       the network card, and our address\n");
     print("ping      see if somebody answers: ping NAME, or ping 10.0.2.2\n");
     print("host      the address of a name: host NAME. Alone, it shows the ones we know\n");
+    print("get       a page from a web server: get URL. To save it: get URL FILE\n");
     print("nc        send words to a port and see what comes back: nc HOST PORT WORDS\n");
     print("          Escape ends it. nc --hash only counts what comes\n");
     print("          nc --listen PORT WORDS answers everybody who connects to us\n");
@@ -68,9 +70,7 @@ play read_escapes(queen<black pawn> text) -> black rook {
 }
 
 // Connects, and waits for that. 0, with a message, if it doesn't work.
-play connect_to(queen<black pawn> host, queen<black pawn> port_text) -> black rook {
-    black rook port = read_port(port_text);
-    check (port == 0) { not_a_port(port_text); checkmate 0; }
+play connect_to(queen<black pawn> host, black rook port) -> black rook {
     black rook address = find_address(host);
     check (address == 0) { checkmate 0; }
     black rook number = connect(address, port);
@@ -91,9 +91,11 @@ play talk() {
     white rook at = 1;
     check (hash) { at = 2; }
     check (word_count < at + 2) { print("nc HOST PORT WORDS, or nc --hash HOST PORT WORDS\n"); checkmate; }
+    black rook port = read_port(word(at + 1));
+    check (port == 0) { not_a_port(word(at + 1)); checkmate; }
     black rook memory = take_memory(AT_ONCE);
     check (memory == 0) { print("not enough memory\n"); checkmate; }
-    black rook number = connect_to(word(at), word(at + 1));
+    black rook number = connect_to(word(at), port);
     check (number == 0) { give_memory(memory); checkmate; }
     queen<Connection> c = connection_named(number);
     white rook i = at + 2;
@@ -200,6 +202,7 @@ play show_hash(queen<Sha256> sha, black rook took) {
 
 // False if this is no command for connections.
 play do_network_command(queen<black pawn> text) -> king {
+    check (is_command(text, "get")) { check (split_words(text)) { get_command(); } checkmate true; }
     check (is_command(text, "nc")) { check (split_words(text)) { talk(); } checkmate true; }
     checkmate false;
 }

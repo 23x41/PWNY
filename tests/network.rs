@@ -873,3 +873,119 @@ fn downloads_from_linux() {
     pc.send("test\r");
     pc.wait("taken and given back");
 }
+
+/// A web server that sends exactly these bytes for a path, slowly if there are several parts, and then hangs up. Its address in the
+/// answers is `HERE`. Gives back its port, and the questions it heard.
+fn serve_answers(answers: Vec<(&'static str, Vec<Vec<u8>>)>) -> (u16, std::sync::Arc<std::sync::Mutex<Vec<String>>>) {
+    use std::io::{Read, Write};
+    let server = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let port = server.local_addr().unwrap().port();
+    let questions = std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
+    let heard = questions.clone();
+    std::thread::spawn(move || {
+        for client in server.incoming() {
+            let mut client = client.unwrap();
+            let (mut asked, mut bytes) = (Vec::new(), [0; 1024]);
+            while !asked.ends_with(b"\r\n\r\n") {
+                match client.read(&mut bytes) {
+                    Ok(count) if count > 0 => asked.extend(&bytes[..count]),
+                    _ => break,
+                }
+            }
+            let asked = String::from_utf8(asked).unwrap();
+            let path = asked.split(' ').nth(1).unwrap_or("").to_string();
+            heard.lock().unwrap().push(asked);
+            let parts = answers.iter().find(|(p, _)| *p == path).map(|(_, parts)| parts.clone());
+            for part in parts.unwrap_or(vec![b"HTTP/1.1 404 Not Found\r\nContent-Length: 8\r\n\r\nno page\n".to_vec()]) {
+                let _ = client.write_all(&part);
+                std::thread::sleep(std::time::Duration::from_millis(30));
+            }
+        }
+    });
+    (port, questions)
+}
+
+/// `get` shows pages and saves them: with a length, in chunks, after being sent elsewhere, and never half of one.
+#[test]
+fn gets_pages() {
+    let image = build("net_get", OS);
+    let dir = image.parent().unwrap();
+    let tool = |arguments: &[&str]| {
+        let tool = concat!(env!("CARGO_MANIFEST_DIR"), "/os/files.py");
+        let out = std::process::Command::new("python3").arg(tool).args(arguments).output().unwrap();
+        assert!(out.status.success(), "{arguments:?}: {}", String::from_utf8_lossy(&out.stderr));
+        String::from_utf8(out.stdout).unwrap()
+    };
+    let disk = dir.join("files.img");
+    let disk = disk.to_str().unwrap();
+    tool(&["make", disk, "8"]);
+
+    let large: Vec<u8> = (0..1_000_000u32).map(|i| (i * 167 ^ i >> 8) as u8).collect();
+    let mut chunks = vec![b"HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\n\r\n".to_vec()];
+    for part in large.chunks(70_001) {
+        chunks.push([format!("{:x};x=y\r\n", part.len()).as_bytes(), part, b"\r\n"].concat());
+    }
+    chunks.push(b"0\r\nLast: line\r\n\r\n".to_vec());
+    let moved = |to: &str| vec![format!("HTTP/1.1 302 Found\r\nLocation: {to}\r\nContent-Length: 6\r\n\r\nmoved\n").into_bytes()];
+    let (port, questions) = serve_answers(vec![
+        ("/", vec![b"HTTP/1.1 200 OK\r\nContent-Length: 14\r\n\r\nthe first page".to_vec()]),
+        ("/large", chunks),
+        ("/a/moved", moved("../b/./next?x=1#place")),
+        ("/b/next?x=1", moved("/large")),
+        ("/circle", moved("/circle")),
+        ("/secret", moved("https://example.com/x")),
+        ("/half", vec![b"HTTP/1.1 200 OK\r\nContent-Length: 100\r\n\r\nonly this".to_vec()]),
+        ("/huge", vec![b"HTTP/1.1 200 OK\r\nContent-Length: 90000000\r\n\r\nx".to_vec()]),
+        ("/empty", vec![b"HTTP/1.1 200 OK\r\nContent-Length: 0\r\n\r\n".to_vec()]),
+        ("/other", vec![b"SSH-2.0-chess\r\n".to_vec()]),
+    ]);
+    let here = format!("http://10.0.2.2:{port}");
+    let drive = format!("format=raw,index=2,file={disk}");
+    let mut pc = Pc::start(&image, &[IMITATED, &["-nic", "user,model=e1000", "-drive", &drive]].concat());
+    pc.wait("pwny> ");
+    // Each order waits for the next prompt, since `get` looks for Escape and takes other keys away.
+    let mut get = |what: &str, answers: &[&str]| {
+        pc.send(&format!("get {what}\r"));
+        for answer in answers {
+            pc.wait(answer);
+        }
+        pc.wait("pwny> ");
+    };
+    get(&format!("10.0.2.2:{port}"), &["the first page\n"]);
+    get(&format!("{here}/nothing"), &["the server says 404 Not Found\nno page\n"]);
+    get(&format!("{here}/a/moved /"), &[
+        &format!("it goes on at {here}/b/next?x=1\nit goes on at {here}/large\n"),
+        "/moved: 1000000 bytes in ",
+    ]);
+    get(&format!("{here} /"), &["/index.html: 14 bytes in "]);
+    get(&format!("{here}/empty nothing"), &["/nothing: 0 bytes in "]);
+    // None of these may change the file that is there.
+    get(&format!("{here}/half index.html"), &["the answer ended too early\n"]);
+    get(&format!("{here}/huge index.html"), &["there isn't enough room on the disk\n"]);
+    get(&format!("{here}/missing index.html"), &["the server says 404 Not Found\n"]);
+    get(&format!("{here}/circle index.html"), &["the servers send us around in circles\n"]);
+    get(&format!("{here}/secret index.html"), &["it goes on at https://example.com/x\nhttps is encrypted"]);
+    get(&format!("{here}/other index.html"), &["this isn't an answer of a web server\n"]);
+    get(&format!("{here}/ no/folder"), &["no/folder: "]);
+    get("ftp://10.0.2.2/", &["only addresses with http:// work\n"]);
+    get("", &["it goes like this: get URL"]);
+    // Nothing is left of all that.
+    pc.send("test\r");
+    pc.wait("taken and given back");
+    drop(pc);
+
+    let first = questions.lock().unwrap()[0].clone();
+    assert!(first.starts_with(&format!("GET / HTTP/1.1\r\nHost: 10.0.2.2:{port}\r\n")), "{first}");
+    assert_eq!(questions.lock().unwrap().iter().filter(|q| q.starts_with("GET /circle ")).count(), 11);
+    let check = tool(&["check", disk]);
+    assert!(check.starts_with("no mistakes: 3 files and folders"), "{check}");
+    let got = |name: &str| {
+        let to = dir.join("got");
+        let _ = std::fs::remove_file(&to);
+        tool(&["get", disk, name, to.to_str().unwrap()]);
+        std::fs::read(to).unwrap()
+    };
+    assert!(got("/moved") == large, "a wrong byte");
+    assert_eq!(got("/index.html"), b"the first page");
+    assert_eq!(got("/nothing"), b"");
+}

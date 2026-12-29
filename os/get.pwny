@@ -1,0 +1,155 @@
+// `get URL`: shows a page from a web server, or saves it.
+import "http.pwny";
+import "internet.pwny";
+import "file_commands.pwny";
+
+book white rook MOST_MOVES = 10;                 // how often a server may send us somewhere else
+book black rook SILENCE = 30000;                 // ticks
+
+WebAddress web_page = WebAddress { encrypted: false, port: 0, host: [0; 256], path: [0; 2048], path_length: 0 };
+WebAddress next_page = WebAddress { encrypted: false, port: 0, host: [0; 256], path: [0; 2048], path_length: 0 };
+WebAnswer web_answer = WebAnswer {
+    state: 0, status: 0, reason: [0; 64], has_length: false, length: 0, chunked: false, left: 0, moved: false, location: [0; 2048], line: [0; 2049],
+    line_length: 0, cut_off: false, mattered: false, header_bytes: 0, part: 0, part_bytes: 0, broken: underpromote 0 to queen<black pawn>,
+};
+
+play print_web_address(queen<WebAddress> address) {
+    print("http");
+    check (address.encrypted) { print("s"); }
+    print("://");
+    print(&address.host[0]);
+    check (!usual_port(address)) { print(":"); print_count(address.port); }
+    print(&address.path[0]);
+}
+
+// The file for a page: `path` itself, or if that's a folder, the last name of the address inside it.
+play file_for_page(queen<black pawn> path) -> king {
+    Place place = Place { folder: 0, node: 0, kind: 0, size: 0, birth: 0, name: [0; 60] };
+    check (!walk(path, &place, 0)) { checkmate false; }
+    check (place.kind != A_FOLDER) { checkmate true; }
+    black pawn[60] name = [0; 60];
+    white rook from = 0;
+    white rook end = 0;
+    perpetual (web_page.path[end] != 0 && web_page.path[end] != '?') { end = end + 1; check (web_page.path[end - 1] == '/') { from = end; } }
+    check (end - from > LONGEST_NAME) { checkmate fail("the name in the address is too long for a file"); }
+    copy(underpromote &name[0] to black rook, underpromote &web_page.path[from] to black rook, underpromote end - from to black rook);
+    check (end == from) { copy(underpromote &name[0] to black rook, underpromote "index.html" to black rook, 11); }
+    check (!add_name(path, &name[0]) || !walk(path, &place, 0)) { checkmate false; }
+    check (place.kind == A_FOLDER) { checkmate fail("there is a folder with this name"); }
+    checkmate true;
+}
+
+// `get URL`, `get URL FILE` or `get URL FOLDER`
+play get_command() {
+    check (word_count < 2 || word_count > 3) { how_to("get URL, or get URL FILE"); checkmate; }
+    queen<black pawn> wrong = read_web_address(word(1), vacant, &web_page);
+    check (wrong != vacant) { print(wrong); print("\n"); checkmate; }
+    king saves = word_count == 3;
+    black pawn[256] path = [0; 256];
+    check (saves) {
+        check (!files_on) { print("there is no disk for files, `format` lists all disks\n"); checkmate; }
+        check (!full_path(word(2), &path[0]) || !file_for_page(&path[0])) { say_why(word(2)); checkmate; }
+    }
+    black rook memory = take_memory(AT_ONCE);
+    check (memory == 0) { print("not enough memory\n"); checkmate; }
+    white rook moves = 0;
+    perpetual (get_page(&path[0], saves, memory)) {
+        moves = moves + 1;
+        check (moves > MOST_MOVES) { print("the servers send us around in circles\n"); draw; }
+        wrong = read_web_address(&web_answer.location[0], &web_page, &next_page);
+        check (wrong != vacant) { print("the server sends us somewhere else, but "); print(wrong); print("\n"); draw; }
+        web_page = next_page;
+        print("it goes on at ");
+        print_web_address(&web_page);
+        print("\n");
+    }
+    give_memory(memory);
+}
+
+// Gets `web_page`. True if it is somewhere else, which `web_answer` knows. Everything else ends with a message, if there is something to say.
+play get_page(queen<black pawn> path, king saves, black rook memory) -> king {
+    queen<WebAnswer> a = &web_answer;
+    check (web_page.encrypted) { print("https is encrypted, and PwnSlopSy can't do that yet\n"); checkmate false; }
+    black rook number = connect_to(&web_page.host[0], web_page.port);
+    check (number == 0) { checkmate false; }
+    queen<Connection> c = connection_named(number);
+    // The buffer is new and empty, and has room for this.
+    put_bytes(c, memory, write_web_question(&web_page, memory));
+    start_answer(a);
+    Writer writer = Writer { node: 0, place: 0, era: 0, size: 0, waiting: 0, buffer: [0; 4096] };
+    king knows = false;                          // what to do with the page
+    king good = true;
+    king moves = false;
+    black rook start = ticks;
+    black rook heard = ticks;
+    black rook told = ticks;
+    black rook total = 0;
+    black pawn last = '\n';
+    perpetual (good && !moves && a.state < ALL_HERE) {
+        check (wants_stop()) { good = false; draw; }
+        black rook got = take_bytes(c, memory, AT_ONCE);
+        check (got == 0 && nothing_more(c)) {
+            // If the connection broke, the page isn't complete, whatever the server had said.
+            check (c.state == BROKEN) { print(c.broken); print("\n"); good = false; draw; }
+            end_answer(a);
+        }
+        else check (got == 0) {
+            check (ticks - heard > SILENCE) { print("nothing has come for 30 seconds\n"); good = false; draw; }
+            idle();
+            tempo;
+        }
+        heard = ticks;
+        black rook used = 0;
+        perpetual (true) {
+            used = used + hear_answer(a, memory + used, got - used);
+            check (!knows && a.state >= THE_PAGE && a.state != NONSENSE) {
+                knows = true;
+                king fine = a.status >= 200 && a.status < 300;
+                moves = a.moved && (a.status >= 301 && a.status <= 303 || a.status == 307 || a.status == 308);
+                check (moves) { draw; }
+                check (!fine) {
+                    print("the server says ");
+                    print_count(a.status);
+                    print(" ");
+                    print_foreign(underpromote &a.reason[0] to black rook, length_of_name(&a.reason[0]));
+                    print("\n");
+                    check (saves) { good = false; draw; }
+                }
+                check (saves && a.has_length && a.length / BLOCK >= free_blocks) { fail("there isn't enough room on the disk"); good = false; }
+                check (saves && (!good || !start_writing(&writer))) { say_why(path); good = false; draw; }
+            }
+            check (a.part_bytes > 0) {
+                total = total + a.part_bytes;
+                check (saves) {
+                    check (!add_to_file(&writer, a.part, a.part_bytes)) { say_why(path); good = false; draw; }
+                } else {
+                    print_foreign(a.part, a.part_bytes);
+                    last = underpromote get8(a.part + a.part_bytes - 1) to black pawn;
+                }
+            }
+            check (used >= got || a.state >= ALL_HERE) { draw; }
+        }
+        check (saves && good && ticks - told > 5000) {
+            told = ticks;
+            print_count(total / 1024);
+            check (a.has_length) { print(" of "); print_count(a.length / 1024); }
+            print(" KiB\n");
+        }
+        poll_network();
+    }
+    leave_connection(c);
+    check (last != '\n') { print("\n"); }
+    check (moves) { checkmate true; }
+    check (a.state == NONSENSE) { print(a.broken); print("\n"); good = false; }
+    check (!saves) { checkmate false; }
+    check (!good) { check (writer.node != 0) { stop_writing(&writer); } checkmate false; }
+    check (!finish_writing(&writer, path)) { say_why(path); checkmate false; }
+    black rook took = ticks - start;
+    print(path);
+    print(": ");
+    print_count(total);
+    print(" bytes in ");
+    print_count(took);
+    print(" ms\n");
+    checkmate false;
+}

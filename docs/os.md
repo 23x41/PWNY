@@ -53,6 +53,8 @@ You can type in the window or in the terminal. Everything it prints appears in b
 | `tcp.pwny` | connections |
 | `listening.pwny` | ports where others can call us |
 | `network_commands.pwny` | the commands for connections |
+| `http.pwny` | HTTP: addresses of pages, questions, and reading answers |
+| `get.pwny` | the command `get` |
 | `card.pwny` | its network card, and the switch that connects all of them |
 | `devices.pwny` | its devices |
 | `bios.pwny` | its BIOS |
@@ -206,6 +208,19 @@ The commands are in `file_commands.pwny`:
 - If somebody asks for a UDP port where nobody listens, PwnSlopSy complains too, at most ten times a second.
 
 What it doesn't have: IPv6.
+
+### Web pages
+`http.pwny` speaks HTTP/1.1, but never waits and knows nothing about connections, so programs and tests on Linux can use it too.
+
+- `read_web_address` reads an address into a `WebAddress`. With the page it was on as `base`, it also understands `../other` and the like, as RFC 3986 says. Letters that aren't
+  visible turn into `%0A` and so on, so an address can't add lines to the question.
+- `write_web_question` writes the question. It always asks the server to hang up afterwards.
+- `hear_answer` gets the answer in pieces of any size. Its `state` says what comes next, and after each call `part` and `part_bytes` say which bytes belong to the page. The end is
+  known by a length, by chunks, or by the end of the connection, which `end_answer` reports. From `ALL_HERE` on, there is nothing more to read, and with `NONSENSE`, `broken` says why.
+- A header can have 64 KiB, and a line that matters 2048 bytes. Two different lengths, and packings other than `chunked`, are refused.
+
+`get.pwny` puts this together with a connection and a file. It follows redirects up to 10 times. While a page arrives, its file has no name yet, so half a page never takes the
+place of a whole file. The name comes from the address that was typed, not from where the server leads. After 30 seconds without a byte, `get` gives up.
 
 ### Names
 `names.pwny` asks DNS servers which address a name has. `name_of_host` gives back the place of a name in `known_names`, and never waits. If the name is new, `run_names` asks
@@ -394,6 +409,7 @@ what is left, also with some of the last writes missing, and it tries disks with
 lines that lose, double, mix and only take small packets take seconds, and each can be repeated. Some of them forge headers, and on some one side listens, also during a flood of others who call. It also checks how long transfers take.
 `tests/line.rs` starts two PCs with a bad line in between (`tests/pc/line.rs`). The line loses, doubles, damages and mixes up their frames, and also gives them addresses. One
 gets 10 MB from the other, while 2 MB go the other way. `PWNY_LINE_SEED=5` makes the line decide in another way.
+`tests/http.rs` gives `http.pwny` answers of web servers in the same way, and addresses (`tests/http/answers.pwny`). More seeds: `PWNY_HTTP_SEEDS=100 cargo test --test http`.
 `tests/names.rs` gives `names.pwny` right answers, whose result it knows, and damaged ones (`tests/names/answers.pwny`). Each lies right before memory that nobody may read. More
 seeds: `PWNY_NAME_SEEDS=500 cargo test --test names`.
 `tests/network.rs` is the other end of the network cable, with `tests/pc/net.rs`. `Peer` in there is the other side of a TCP connection, and decides about every

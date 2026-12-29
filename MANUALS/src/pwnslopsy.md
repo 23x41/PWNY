@@ -144,6 +144,7 @@ opening {
 | `net` | shows the network card, and the address it got |
 | `ping 10.0.2.2`, `ping example.com` | asks somebody to answer, four times |
 | `host example.com`, `host` | finds the address of a name, or shows the names it knows |
+| `get example.com`, `get example.com page` | shows a page from a web server, or saves it as a file |
 | `nc example.com 80 hello` | connects to a port, sends words, and shows the answer |
 | `memory` | shows how much memory is free |
 | `ls`, `cat` and others | use files, see below |
@@ -263,6 +264,24 @@ Everybody does it this way, so thousands of connections can share a line, and no
 ```sh norun
 pwny> nc --listen 80 HTTP/1.0 200 OK\n\nHello from a chess board
 ```
+
+### Pages
+
+{ix:HTTP}{ix:get, command}{ix:web pages}Web servers speak *HTTP*: a question in a few lines of text, then an answer that begins with a few lines about the page. `get` does that for you:
+
+```sh norun
+pwny> get example.com
+pwny> get http://example.com/index.html /docs
+```
+
+The first one shows the page, the second saves it in the folder `/docs`. {ix:redirect}Often the answer is only "it's somewhere else". Such a *redirect* can say `../b/page`, starting from where you are. This function follows the dots, and never goes back further than to the beginning:
+
+```pwny file=os/http.pwny take=tidy_path
+```
+
+A redirect can lead to another one, and at worst back to the first. So `get` gives up after ten.
+
+{ix:chunk}How does it know that a page is complete? Either its length stands in front of it, or it comes in *chunks*, each with its own length, and one of length 0 at the end. If the connection ends before that, the page isn't saved, and a file that had the name before stays as it was. Addresses with `https://` are encrypted, and `get` can't read those yet.
 
 ### Too many callers
 
@@ -592,7 +611,7 @@ The timer stops every guest 1000 times a second, even one that has turned interr
 ## What it doesn't have
 
 - Sound.
-- A web browser, and encrypted connections. Its guests can load web pages.
+- A web browser, and encrypted connections. `get` only loads pages with `http://`, but its guests can load the others.
 - More than one processor core.
 - Starting through UEFI, the newer replacement for BIOS.
 

@@ -105,6 +105,7 @@ unchanged and online: CATG64 and InvisOS at the same time, with their desktops, 
   - [x] Programs can use connections: `web`, a small web server, and `fetch`
   - [x] Names are remembered, and work with several servers, aliases and long answers
   - [x] 10 MB arrive undamaged through a line that loses, doubles, damages and mixes up frames
+  - [x] `get URL` shows a page from a web server, or saves it
 
 ## Quick start
 
@@ -117,7 +118,7 @@ cargo run -- examples/01_mate.pwny -o mate
 ./mate; echo $?        # 42
 cargo test                 # everything
 cargo test --test compile  # or one part: compile, bare, os, desktop, network, line, tcp, names,
-                           # guests, files, virtualbox, fuzz or manual
+                           # http, guests, files, virtualbox, fuzz or manual
 ```
 
 For the 1337 demo, a Mandelbrot set drawn with whole numbers only:
@@ -218,7 +219,18 @@ If a router can't pass something on, `ping`, `host` and `nc` say which one and w
 
 `host example.com` finds the address of a name. Names are remembered for as long as their servers allow, and `host` alone shows them.
 
-`nc HOST PORT WORDS` connects to a port, sends the words, and shows what comes back. In the words, `\n` starts a new line. This asks for a web page:
+`get URL` shows a page from a web server. With a disk for files (see below), a second word saves it, as a file with that name or in that folder:
+
+```
+get example.com
+get http://example.com/index.html page.html
+get http://example.com/index.html /docs
+```
+
+It follows up to 10 redirects, and a page that doesn't arrive completely is never saved. A file that has the name already is replaced. Pages with `https://` don't work yet,
+because they are encrypted. Escape stops it.
+
+`nc HOST PORT WORDS` connects to a port, sends the words, and shows what comes back. In the words, `\n` starts a new line. This asks for a web page by hand:
 
 ```
 nc example.com 80 GET / HTTP/1.0\nHost: example.com\n

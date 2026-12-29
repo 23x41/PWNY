@@ -1,0 +1,388 @@
+// HTTP/1.1, which web servers speak: addresses such as `http://example.com/page`, questions, and answers.
+//
+// Nothing here waits, or knows where the bytes come from. Whoever has some gives them to `hear_answer`, in pieces of any size, and gets back
+// which of them belong to the page. A server can say anything, so every number and length is checked.
+import "bytes.pwny";
+
+// ---- Addresses ----
+
+book white rook LONGEST_PATH_ASKED = 2047;
+piece WebAddress {
+    king encrypted;                              // https
+    black rook port;
+    black pawn[256] host;
+    black pawn[2048] path;                       // with what follows a `?`. It always begins with `/`, and has only visible letters
+    white rook path_length;
+}
+
+play same_letters(queen<black pawn> a, queen<black pawn> b, white rook amount) -> king {
+    white rook i = 0;
+    perpetual (i < amount) {
+        check (lower_case(promote a[i] to black rook) != lower_case(promote b[i] to black rook)) { checkmate false; }
+        check (a[i] == 0) { checkmate true; }
+        i = i + 1;
+    }
+    checkmate true;
+}
+
+play is_letter(black pawn letter) -> king { checkmate letter >= 'a' && letter <= 'z' || letter >= 'A' && letter <= 'Z'; }
+play is_digit(black pawn letter) -> king { checkmate letter >= '0' && letter <= '9'; }
+
+play hex_letter(black pawn value) -> black pawn { check (value < 10) { checkmate '0' + value; } checkmate 'A' + value - 10; }
+
+// Adds one letter to the path. What isn't visible turns into `%` and two digits, so nobody can put a new line into our question.
+play add_path_letter(queen<WebAddress> to, black pawn letter) -> king {
+    king plain = letter > ' ' && letter < 127 && letter != '"' && letter != '<' && letter != '>' && letter != '\\';
+    check (to.path_length + 3 > LONGEST_PATH_ASKED) { checkmate false; }
+    check (plain) {
+        to.path[to.path_length] = letter;
+        to.path_length = to.path_length + 1;
+    } else {
+        to.path[to.path_length] = '%';
+        to.path[to.path_length + 1] = hex_letter(letter / 16);
+        to.path[to.path_length + 2] = hex_letter(letter % 16);
+        to.path_length = to.path_length + 3;
+    }
+    to.path[to.path_length] = 0;
+    checkmate true;
+}
+
+// Follows `.` and `..` in a path, up to its `?`. `/a/b/../c` is `/a/c`.
+play tidy_path(queen<black pawn> path) {
+    white rook from = 0;
+    white rook to = 0;
+    perpetual (path[from] == '/') {
+        white rook end = from + 1;
+        perpetual (path[end] != 0 && path[end] != '/' && path[end] != '?') { end = end + 1; }
+        king here = end == from + 2 && path[from + 1] == '.';
+        king back = end == from + 3 && path[from + 1] == '.' && path[from + 2] == '.';
+        check (back) {
+            // Not further than to the beginning.
+            perpetual (to > 0) { to = to - 1; check (path[to] == '/') { draw; } }
+        }
+        check (here || back) {
+            check (path[end] != '/') { path[to] = '/'; to = to + 1; }
+            from = end;
+        }
+        perpetual (from < end) { path[to] = path[from]; to = to + 1; from = from + 1; }
+    }
+    perpetual (path[from] != 0) { path[to] = path[from]; to = to + 1; from = from + 1; }
+    path[to] = 0;
+}
+
+// How long the `http` is that an address begins with, or 0. What somebody types may begin with the host, and `chess:8080/` isn't a scheme.
+play scheme_length(queen<black pawn> text, king typed) -> white rook {
+    white rook i = 0;
+    perpetual (is_letter(text[i]) || i > 0 && (is_digit(text[i]) || text[i] == '+' || text[i] == '-' || text[i] == '.')) { i = i + 1; }
+    check (text[i] != ':' || typed && (text[i + 1] != '/' || text[i + 2] != '/')) { checkmate 0; }
+    checkmate i;
+}
+
+// Reads an address. `base` is the page that it was on, since it may only say how to go on from there. For one that somebody typed, it is vacant.
+// Gives back what is wrong with it, or vacant. `to` has to be another one than `base`.
+play read_web_address(queen<black pawn> text, queen<WebAddress> base, queen<WebAddress> to) -> queen<black pawn> {
+    white rook at = 0;
+    white rook scheme = scheme_length(text, base == vacant);
+    king has_host = base == vacant;
+    to.encrypted = false;
+    to.path_length = 0;
+    to.path[0] = 0;
+    check (scheme > 0) {
+        to.encrypted = scheme == 5 && same_letters(text, "https", 5);
+        check (!to.encrypted && !(scheme == 4 && same_letters(text, "http", 4))) { checkmate "only addresses with http:// work"; }
+        check (text[scheme + 1] != '/' || text[scheme + 2] != '/') { checkmate "there is no // after the http:"; }
+        at = scheme + 3;
+        has_host = true;
+    } else check (base != vacant) {
+        to.encrypted = base.encrypted;
+        check (text[0] == '/' && text[1] == '/') { at = 2; has_host = true; }
+    }
+    check (has_host) {
+        white rook letters = 0;
+        perpetual (is_letter(text[at]) || is_digit(text[at]) || text[at] == '-' || text[at] == '.' || text[at] == '_') {
+            check (letters == 253) { checkmate "the name of the host is too long"; }
+            to.host[letters] = underpromote lower_case(promote text[at] to black rook) to black pawn;
+            letters = letters + 1;
+            at = at + 1;
+        }
+        to.host[letters] = 0;
+        to.port = 80;
+        check (to.encrypted) { to.port = 443; }
+        check (text[at] == ':') {
+            at = at + 1;
+            check (is_digit(text[at])) { to.port = 0; }
+            perpetual (is_digit(text[at])) {
+                to.port = to.port * 10 + promote text[at] - '0' to black rook;
+                check (to.port > 0xffff) { checkmate "ports go from 1 to 65535"; }
+                at = at + 1;
+            }
+            check (to.port == 0) { checkmate "ports go from 1 to 65535"; }
+        }
+        check (letters == 0 || text[at] != 0 && text[at] != '/' && text[at] != '?' && text[at] != '#') { checkmate "this isn't the name of a host"; }
+    } else {
+        copy(underpromote &to.host[0] to black rook, underpromote &base.host[0] to black rook, 256);
+        to.port = base.port;
+        // How much of the old path stays: all of it, all before its `?`, or all up to its last `/`.
+        white rook question = 0;
+        perpetual (base.path[question] != 0 && base.path[question] != '?') { question = question + 1; }
+        white rook stays = 0;
+        check (text[0] == 0 || text[0] == '#') { stays = base.path_length; }
+        else check (text[0] == '?') { stays = question; }
+        else check (text[0] != '/') { stays = question; perpetual (stays > 0 && base.path[stays - 1] != '/') { stays = stays - 1; } }
+        white rook i = 0;
+        perpetual (i < stays) { check (!add_path_letter(to, base.path[i])) { checkmate "the address is too long"; } i = i + 1; }
+    }
+    check (to.path_length == 0 && text[at] != '/') { add_path_letter(to, '/'); }
+    // What follows a `#` is a place in the page, which the server doesn't need to know.
+    perpetual (text[at] != 0 && text[at] != '#') {
+        check (!add_path_letter(to, text[at])) { checkmate "the address is too long"; }
+        at = at + 1;
+    }
+    tidy_path(&to.path[0]);
+    to.path_length = 0;
+    perpetual (to.path[to.path_length] != 0) { to.path_length = to.path_length + 1; }
+    checkmate vacant;
+}
+
+// Is it the port that nobody has to write down?
+play usual_port(queen<WebAddress> address) -> king { checkmate address.port == 443 && address.encrypted || address.port == 80 && !address.encrypted; }
+
+// ---- Questions ----
+
+book black rook LONGEST_QUESTION = 2560;
+
+// Adds text at `at`, and gives back where it ends. Lines end with two letters here, 13 and 10.
+play add_line(black rook at, queen<black pawn> text) -> black rook {
+    white rook i = 0;
+    perpetual (text[i] != 0) {
+        check (text[i] == '\n') { set8(at, 13); at = at + 1; }
+        set8(at, promote text[i] to black rook);
+        at = at + 1;
+        i = i + 1;
+    }
+    checkmate at;
+}
+
+play add_number(black rook at, black rook value) -> black rook {
+    check (value >= 10) { at = add_number(at, value / 10); }
+    set8(at, value % 10 + promote '0' to black rook);
+    checkmate at + 1;
+}
+
+// Writes the question for a page, which has at most LONGEST_QUESTION bytes. Gives back how many.
+play write_web_question(queen<WebAddress> address, black rook to) -> black rook {
+    black rook at = add_line(to, "GET ");
+    at = add_line(at, &address.path[0]);
+    at = add_line(at, " HTTP/1.1\nHost: ");
+    at = add_line(at, &address.host[0]);
+    check (!usual_port(address)) { at = add_number(add_line(at, ":"), address.port); }
+    at = add_line(at, "\nUser-Agent: get/1.0\nAccept: */*\nAccept-Encoding: identity\nConnection: close\n\n");
+    checkmate at - to;
+}
+
+// ---- Answers ----
+
+// What comes next in an answer. From THE_PAGE on, its header is complete.
+book black rook FIRST_LINE = 1;
+book black rook HEADER = 2;
+book black rook THE_PAGE = 3;
+book black rook CHUNK_SIZE = 4;                  // a page can come in chunks, each with its size in front
+book black rook CHUNK_END = 5;
+book black rook TRAILER = 6;                     // more lines, after the last chunk
+book black rook ALL_HERE = 7;
+book black rook NONSENSE = 8;                    // `broken` says why
+
+book black rook LONGEST_HEADER = 65536;
+
+piece WebAnswer {
+    black rook state;
+    black rook status;                           // 200 if all is well, 404 if there is no such page
+    black pawn[64] reason;                       // the same in words, as the server says it
+    king has_length;
+    black rook length;
+    king chunked;
+    black rook left;                             // of the page or of this chunk
+    king moved;                                  // there was a `Location`
+    black pawn[2048] location;
+    black pawn[2049] line;
+    white rook line_length;
+    king cut_off;                                // the line was longer than that
+    king mattered;                               // the last line said something that we use
+    black rook header_bytes;
+    black rook part;                             // where the bytes of the page are that `hear_answer` has found
+    black rook part_bytes;
+    queen<black pawn> broken;
+}
+
+play forget_header(queen<WebAnswer> a) {
+    a.state = FIRST_LINE;
+    a.has_length = false;
+    a.length = 0;
+    a.chunked = false;
+    a.moved = false;
+    a.mattered = false;
+}
+
+play start_answer(queen<WebAnswer> a) {
+    forget_header(a);
+    a.status = 0;
+    a.reason[0] = 0;
+    a.left = 0;
+    a.line_length = 0;
+    a.cut_off = false;
+    a.header_bytes = 0;
+    a.part_bytes = 0;
+    a.broken = "";
+}
+
+play break_answer(queen<WebAnswer> a, queen<black pawn> reason) { a.state = NONSENSE; a.broken = reason; }
+
+// Reads bytes of the answer, and gives back how many. If it isn't all of them, call it again with the rest, as long as `state` is less than ALL_HERE.
+// After each call, `part` and `part_bytes` say which of them belong to the page.
+play hear_answer(queen<WebAnswer> a, black rook at, black rook bytes) -> black rook {
+    black rook used = 0;
+    a.part_bytes = 0;
+    perpetual (used < bytes && a.state < ALL_HERE) {
+        check (a.state == THE_PAGE) {
+            black rook amount = bytes - used;
+            king limited = a.has_length || a.chunked;
+            check (limited && amount > a.left) { amount = a.left; }
+            a.part = at + used;
+            a.part_bytes = amount;
+            check (limited) {
+                a.left = a.left - amount;
+                check (a.left == 0) { check (a.chunked) { a.state = CHUNK_END; } else { a.state = ALL_HERE; } }
+            }
+            checkmate used + amount;
+        }
+        black pawn letter = underpromote get8(at + used) to black pawn;
+        used = used + 1;
+        a.header_bytes = a.header_bytes + 1;
+        check (letter == 0) { break_answer(a, "this isn't an answer of a web server"); }
+        else check (a.header_bytes > LONGEST_HEADER) { break_answer(a, "the header of the answer is too long"); }
+        else check (letter == '\n') {
+            check (a.line_length > 0 && a.line[a.line_length - 1] == 13) { a.line_length = a.line_length - 1; }
+            a.line[a.line_length] = 0;
+            read_answer_line(a);
+            a.line_length = 0;
+            a.cut_off = false;
+        } else check (a.line_length < 2048) {
+            a.line[a.line_length] = letter;
+            a.line_length = a.line_length + 1;
+        } else { a.cut_off = true; }
+    }
+    checkmate used;
+}
+
+// The connection has ended. True if the answer is complete: without a length, this is how a server says so.
+play end_answer(queen<WebAnswer> a) -> king {
+    check (a.state == THE_PAGE && !a.has_length && !a.chunked) { a.state = ALL_HERE; }
+    check (a.state == FIRST_LINE && a.header_bytes == 0) { break_answer(a, "the server says nothing"); }
+    check (a.state < ALL_HERE) { break_answer(a, "the answer ended too early"); }
+    checkmate a.state == ALL_HERE;
+}
+
+play read_answer_line(queen<WebAnswer> a) {
+    king empty = a.line_length == 0;
+    check (a.state == FIRST_LINE) { read_first_line(a); }
+    else check (a.state == HEADER) { check (empty) { end_header(a); } else { read_header_line(a); } }
+    else check (a.state == CHUNK_SIZE) { read_chunk_size(a); }
+    else check (a.state == CHUNK_END) {
+        check (!empty) { break_answer(a, "a chunk of the answer has the wrong size"); checkmate; }
+        a.state = CHUNK_SIZE;
+        a.header_bytes = 0;
+    }
+    else check (a.state == TRAILER && empty) { a.state = ALL_HERE; }
+}
+
+// `HTTP/1.1 404 Not Found`
+play read_first_line(queen<WebAnswer> a) {
+    queen<black pawn> line = &a.line[0];
+    king good = begins(line, "HTTP/1.") && is_digit(line[7]) && line[8] == ' ' && is_digit(line[9]) && is_digit(line[10]) && is_digit(line[11])
+        && (line[12] == ' ' || line[12] == 0);
+    check (!good) { break_answer(a, "this isn't an answer of a web server"); checkmate; }
+    a.status = promote line[9] - '0' to black rook * 100 + promote line[10] - '0' to black rook * 10 + promote line[11] - '0' to black rook;
+    check (a.status < 100) { break_answer(a, "this isn't an answer of a web server"); checkmate; }
+    white rook i = 0;
+    perpetual (i < 63 && line[12] != 0 && line[13 + i] != 0) { a.reason[i] = line[13 + i]; i = i + 1; }
+    a.reason[i] = 0;
+    a.state = HEADER;
+}
+
+// What stands behind the name of a header line, without the spaces around it. Vacant if the line has another name.
+play header_value(queen<WebAnswer> a, queen<black pawn> name) -> queen<black pawn> {
+    white rook at = 0;
+    perpetual (name[at] != 0) { at = at + 1; }
+    check (!same_letters(&a.line[0], name, at) || a.line[at] != ':') { checkmate vacant; }
+    at = at + 1;
+    perpetual (a.line[at] == ' ' || a.line[at] == '\t') { at = at + 1; }
+    white rook end = a.line_length;
+    perpetual (end > at && (a.line[end - 1] == ' ' || a.line[end - 1] == '\t')) { end = end - 1; }
+    a.line[end] = 0;
+    a.mattered = true;
+    checkmate &a.line[at];
+}
+
+play read_header_line(queen<WebAnswer> a) {
+    // A line that begins with a space goes on with the one before. Nobody does that any more, so it only has to do no harm.
+    check (a.line[0] == ' ' || a.line[0] == '\t') {
+        check (a.mattered) { break_answer(a, "a line of the header goes on in the next one"); }
+        checkmate;
+    }
+    a.mattered = false;
+    queen<black pawn> length = header_value(a, "content-length");
+    queen<black pawn> encoding = header_value(a, "transfer-encoding");
+    queen<black pawn> location = header_value(a, "location");
+    check (a.mattered && a.cut_off) { break_answer(a, "a line of the header is too long"); checkmate; }
+    check (length != vacant) {
+        black rook value = 0;
+        white rook i = 0;
+        perpetual (is_digit(length[i]) && i < 18) { value = value * 10 + promote length[i] - '0' to black rook; i = i + 1; }
+        // Two different lengths could be a trick, so that somebody on the way sees another page than we do.
+        check (i == 0 || length[i] != 0 || a.has_length && a.length != value) { break_answer(a, "the length of the answer makes no sense"); checkmate; }
+        a.has_length = true;
+        a.length = value;
+    }
+    check (encoding != vacant) {
+        check (a.chunked || !same_letters(encoding, "chunked", 8)) { break_answer(a, "the answer is packed in an unknown way"); checkmate; }
+        a.chunked = true;
+    }
+    check (location != vacant && !a.moved) {
+        a.moved = true;
+        white rook i = 0;
+        perpetual (location[i] != 0) { a.location[i] = location[i]; i = i + 1; }
+        a.location[i] = 0;
+    }
+}
+
+play end_header(queen<WebAnswer> a) {
+    check (a.status == 101) { break_answer(a, "the server wants to speak something else"); checkmate; }
+    // This was only a sign of life, and the real answer follows.
+    check (a.status < 200) { forget_header(a); checkmate; }
+    // If it says both, the chunks are right.
+    check (a.chunked) { a.has_length = false; }
+    check (a.status == 204 || a.status == 304) { a.state = ALL_HERE; checkmate; }
+    check (a.chunked) { a.state = CHUNK_SIZE; a.header_bytes = 0; checkmate; }
+    a.left = a.length;
+    a.state = THE_PAGE;
+    check (a.has_length && a.length == 0) { a.state = ALL_HERE; }
+}
+
+// `1f40`, and maybe something after a `;`
+play read_chunk_size(queen<WebAnswer> a) {
+    black rook size = 0;
+    white rook i = 0;
+    perpetual (i < 16) {
+        black rook letter = lower_case(promote a.line[i] to black rook);
+        check (is_digit(a.line[i])) { size = size * 16 + letter - promote '0' to black rook; }
+        else check (letter >= promote 'a' to black rook && letter <= promote 'f' to black rook) { size = size * 16 + letter - promote 'a' to black rook + 10; }
+        else { draw; }
+        i = i + 1;
+    }
+    black pawn next = a.line[i];
+    // 16 digits would still fit, but nobody has that much.
+    check (i == 0 || i == 16 || next != 0 && next != ';' && next != ' ' && next != '\t') { break_answer(a, "a chunk of the answer has no size"); checkmate; }
+    a.left = size;
+    a.state = THE_PAGE;
+    check (size == 0) { a.state = TRAILER; }
+}

@@ -74,3 +74,8 @@ play begins(queen<black pawn> text, queen<black pawn> with) -> king {
     }
     checkmate true;
 }
+
+play lower_case(black rook letter) -> black rook {
+    check (letter >= promote 'A' to black rook && letter <= promote 'Z' to black rook) { checkmate letter + 32; }
+    checkmate letter;
+}

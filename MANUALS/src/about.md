@@ -66,6 +66,7 @@ Please report it at `https://github.com/23x41/PWNY/issues`. The page number and 
 | 42 | December 2026 | Programs in PwnSlopSy can use connections ({ref:pwnslopsy}) |
 | 43 | December 2026 | PwnSlopSy remembers names, and asks several servers for them ({ref:pwnslopsy}) |
 | 44 | December 2026 | A test sends 10 MB through a line that loses and mixes up frames ({ref:pwnslopsy}) |
+| 45 | December 2026 | `get` shows pages from web servers, and saves them ({ref:pwnslopsy}) |
 
 ## Type and tools
 

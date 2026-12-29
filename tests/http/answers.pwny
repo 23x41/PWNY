@@ -1,0 +1,329 @@
+// Answers of web servers on Linux: right ones, whose page we know, and damaged ones, which may do no harm. Every piece lies right before memory
+// that nobody may touch, so reading one byte too many ends the program. Also addresses. The input is a seed.
+import "../../os/http.pwny";
+
+play linux(black rook number, black rook a, black rook b, black rook c) -> black rook {
+    checkmate asm("push r10" "mov r10, 0x22" "mov r8, -1" "xor r9, r9" "syscall" "pop r10", rax: number, rdi: a, rsi: b, rdx: c) to black rook;
+}
+
+black rook luck = 1;
+play random(black rook below) -> black rook {
+    luck = luck * 0x5851f42d4c957f2d + 0x14057b7ef767814f;
+    checkmate (luck >> 33) % below;
+}
+
+// ---- Addresses ----
+
+WebAddress base = WebAddress { encrypted: false, port: 0, host: [0; 256], path: [0; 2048], path_length: 0 };
+WebAddress found = WebAddress { encrypted: false, port: 0, host: [0; 256], path: [0; 2048], path_length: 0 };
+black pawn[2600] shown = [0; 2600];
+
+play compare(queen<black pawn> text, queen<black pawn> problem, queen<black pawn> wanted) {
+    queen<black pawn> result = problem;
+    check (problem == vacant) {
+        black rook at = underpromote &shown[0] to black rook;
+        check (found.encrypted) { at = add_line(at, "s "); }
+        at = add_line(at, &found.host[0]);
+        at = add_number(add_line(at, " "), found.port);
+        at = add_line(add_line(at, " "), &found.path[0]);
+        set8(at, 0);
+        result = &shown[0];
+    }
+    check (!same(result, wanted)) { print(text); print(" gives "); print(result); print(", not "); print(wanted); print("\n"); resign "a wrong address"; }
+}
+play typed(queen<black pawn> text, queen<black pawn> wanted) { compare(text, read_web_address(text, vacant, &found), wanted); }
+play linked(queen<black pawn> text, queen<black pawn> wanted) { compare(text, read_web_address(text, &base, &found), wanted); }
+
+play try_addresses() {
+    typed("http://Example.COM", "example.com 80 /");
+    typed("example.com", "example.com 80 /");
+    typed("example.com:8080/a?b#c", "example.com 8080 /a?b");
+    typed("HTTPS://example.com", "s example.com 443 /");
+    typed("https://example.com:80/", "s example.com 80 /");
+    typed("http://10.0.2.2:/x", "10.0.2.2 80 /x");
+    typed("example.com?q=/../x", "example.com 80 /?q=/../x");
+    typed("example.com/a b\t\"", "example.com 80 /a%20b%09%22");
+    typed("example.com/x\n\nGET", "example.com 80 /x%0A%0AGET");
+    typed("example.com/a%20b", "example.com 80 /a%20b");
+    typed("example.com/../../a/./b/..", "example.com 80 /a/");
+    typed("example.com//a/.../b", "example.com 80 //a/.../b");
+    typed("ftp://example.com", "only addresses with http:// work");
+    typed("http://", "this isn't the name of a host");
+    typed("", "this isn't the name of a host");
+    typed("/a", "this isn't the name of a host");
+    typed("http://me:secret@example.com/", "this isn't the name of a host");
+    typed("http://me@example.com/", "this isn't the name of a host");
+    typed("exam ple.com", "this isn't the name of a host");
+    typed("example.com:0", "ports go from 1 to 65535");
+    typed("example.com:65536", "ports go from 1 to 65535");
+    typed("example.com:65535", "example.com 65535 /");
+    typed("example.com:99999999999999999999999", "ports go from 1 to 65535");
+    // The examples of RFC 3986
+    check (read_web_address("http://a:81/b/c/d;p?q", vacant, &base) != vacant) { resign "no base"; }
+    linked("g", "a 81 /b/c/g");
+    linked("./g", "a 81 /b/c/g");
+    linked("g/", "a 81 /b/c/g/");
+    linked("/g", "a 81 /g");
+    linked("//g", "g 80 /");
+    linked("?y", "a 81 /b/c/d;p?y");
+    linked("g?y", "a 81 /b/c/g?y");
+    linked("#s", "a 81 /b/c/d;p?q");
+    linked("", "a 81 /b/c/d;p?q");
+    linked("g;x=1/../y", "a 81 /b/c/y");
+    linked(".", "a 81 /b/c/");
+    linked("..", "a 81 /b/");
+    linked("../g", "a 81 /b/g");
+    linked("../../../g", "a 81 /g");
+    linked("/./g", "a 81 /g");
+    linked("/../g", "a 81 /g");
+    linked("g..", "a 81 /b/c/g..");
+    linked("g?y/../x", "a 81 /b/c/g?y/../x");
+    linked("http://b", "b 80 /");
+    linked("https://b/c", "s b 443 /c");
+    linked("mailto:king@b", "only addresses with http:// work");
+    linked("http:g", "there is no // after the http:");
+    // As long as possible, and one more. Three letters stay free for one that isn't visible.
+    black pawn[2100] long = [0; 2100];
+    copy(underpromote &long[0] to black rook, underpromote "a/" to black rook, 2);
+    fill(underpromote &long[2] to black rook, 2044, 'x');
+    check (read_web_address(&long[0], vacant, &found) != vacant || found.path_length != 2045) { resign "a long address"; }
+    check (write_web_question(&found, underpromote &shown[0] to black rook) > LONGEST_QUESTION) { resign "a long question"; }
+    long[2046] = 'x';
+    check (read_web_address(&long[0], vacant, &found) == vacant) { resign "too long an address"; }
+    // Anything at all has to give a path without surprises.
+    white rook round = 0;
+    perpetual (round < 3000) {
+        black pawn[40] text = [0; 40];
+        queen<black pawn> letters = "/./..//?#:%a\n\\ hH1-";
+        white rook i = 0;
+        perpetual (i < 39) { text[i] = letters[random(20)]; check (random(12) == 0) { text[i] = underpromote random(256) to black pawn; } i = i + 1; }
+        check (read_web_address(&text[0], &base, &found) == vacant) {
+            i = 0;
+            perpetual (found.path[i] != 0) { check (found.path[i] <= ' ' || found.path[i] > 126 || found.path[i] == '#') { resign "a strange letter in a path"; } i = i + 1; }
+            check (found.path[0] != '/' || i != found.path_length || found.host[0] == 0 || found.port == 0 || found.port > 0xffff) { resign "a strange address"; }
+        }
+        round = round + 1;
+    }
+}
+
+// ---- Answers ----
+
+book black rook MOST = 200000;
+black pawn[200000] answer = [0; 200000];
+black rook end = 0;
+black pawn[6000] page = [0; 6000];
+black rook page_length = 0;
+black pawn[70000] got = [0; 70000];
+black rook got_length = 0;
+black rook window = 0;                           // 64 KiB, and then the forbidden page
+WebAnswer a = WebAnswer {
+    state: 0, status: 0, reason: [0; 64], has_length: false, length: 0, chunked: false, left: 0, moved: false, location: [0; 2048], line: [0; 2049],
+    line_length: 0, cut_off: false, mattered: false, header_bytes: 0, part: 0, part_bytes: 0, broken: underpromote 0 to queen<black pawn>,
+};
+
+play here() -> black rook { checkmate underpromote &answer[0] to black rook + end; }
+// Lines may end with 13 and 10, or only with 10.
+play say(queen<black pawn> text) {
+    white rook i = 0;
+    perpetual (text[i] != 0) {
+        check (text[i] == '\n' && random(4) > 0) { set8(here(), 13); end = end + 1; }
+        set8(here(), promote text[i] to black rook);
+        end = end + 1;
+        i = i + 1;
+    }
+}
+play say_number(black rook value) { end = add_number(here(), value) - underpromote &answer[0] to black rook; }
+play say_hex(black rook value) {
+    check (value >= 16) { say_hex(value / 16); }
+    black rook digit = promote hex_letter(underpromote value % 16 to black pawn) to black rook;
+    check (random(2) == 0) { digit = lower_case(digit); }
+    set8(here(), digit);
+    end = end + 1;
+}
+play say_page(black rook from, black rook bytes) { copy(here(), underpromote &page[0] to black rook + from, bytes); end = end + bytes; }
+
+play make_page() {
+    page_length = random(2) * random(6000);
+    black rook i = 0;
+    perpetual (i < page_length) { page[i] = underpromote random(256) to black pawn; i = i + 1; }
+}
+
+play say_other_line() {
+    black rook which = random(6);
+    check (which == 0) { say("Server: chess\n"); }
+    check (which == 1) { say("Set-Cookie: a=b;\n  c=d\n"); }
+    check (which == 2) { say("X-Content-Length: 7\n"); }
+    check (which == 3) { say("Content-Lengthy: 7\n"); }
+    check (which == 4) { say("X-Long: "); fill(here(), 5000, 'l'); end = end + 5000; say("\n"); }
+    check (which == 5) { say("no colon\n"); }
+}
+
+book black rook BY_LENGTH = 0;
+book black rook BY_CHUNKS = 1;
+book black rook BY_END = 2;
+book black rook BY_STATUS = 3;
+black rook way = 0;
+king moves = false;
+
+play make_answer() {
+    end = 0;
+    make_page();
+    way = random(4);
+    moves = random(3) == 0;
+    black rook times = random(6) / 4;
+    perpetual (times > 0) { say("HTTP/1.1 103 Early Hints\nContent-Length: 99\nLocation: /wrong\n"); say_other_line(); say("\n"); times = times - 1; }
+    check (way == BY_STATUS) { say("HTTP/1.1 204 No Content\nContent-Length: 5\n"); page_length = 0; }
+    else check (random(2) == 0) { say("HTTP/1.1 200 OK\n"); }
+    else { say("HTTP/1.0 200\n"); }
+    check (random(2) == 0) { say_other_line(); }
+    check (moves) { say("LOCATION: \t/new place \t\n"); }
+    check (way == BY_LENGTH) { say("content-length:"); say_number(page_length); say("\n"); check (random(3) == 0) { say("Content-Length: "); say_number(page_length); say(" \n"); } }
+    check (way == BY_CHUNKS) { check (random(3) == 0) { say("Content-Length: 3\n"); } say("Transfer-Encoding: Chunked\n"); }
+    check (random(2) == 0) { say_other_line(); }
+    say("\n");
+    check (way == BY_LENGTH || way == BY_END) { say_page(0, page_length); }
+    check (way == BY_CHUNKS) {
+        black rook from = 0;
+        perpetual (from < page_length) {
+            black rook bytes = 1 + random(page_length - from);
+            check (random(8) == 0) { say("000"); }
+            say_hex(bytes);
+            check (random(4) == 0) { say(";name=\"value\""); }
+            say("\n");
+            say_page(from, bytes);
+            say("\n");
+            from = from + bytes;
+        }
+        say("0\n");
+        check (random(3) == 0) { say("Trailer: 1\n"); }
+        say("\n");
+    }
+}
+
+// Gives it the answer in pieces. Gives back how much of it was read.
+play hear_all() -> black rook {
+    start_answer(&a);
+    got_length = 0;
+    black rook done = 0;
+    black rook usual = 1 + random(2) * random(5000);
+    perpetual (done < end && a.state < ALL_HERE) {
+        black rook bytes = 1 + random(usual);
+        check (bytes > end - done) { bytes = end - done; }
+        black rook at = window + 65536 - bytes;
+        copy(at, underpromote &answer[0] to black rook + done, bytes);
+        black rook used = hear_answer(&a, at, bytes);
+        check (used == 0 || used > bytes) { resign "read too much or nothing"; }
+        check (a.part_bytes > 0) {
+            check (a.part < at || a.part + a.part_bytes != at + used) { resign "the page is somewhere else"; }
+            check (got_length + a.part_bytes <= 70000) { copy(underpromote &got[0] to black rook + got_length, a.part, a.part_bytes); }
+            got_length = got_length + a.part_bytes;
+        }
+        check (a.line_length > 2048) { resign "a line is too long"; }
+        done = done + used;
+    }
+    checkmate done;
+}
+
+play look_at_page() {
+    check (got_length != page_length) { resign "the page has the wrong length"; }
+    black rook i = 0;
+    perpetual (i < page_length) { check (got[i] != page[i]) { resign "a wrong byte"; } i = i + 1; }
+}
+
+// What a server says, and what comes of it: ALL_HERE, or why not.
+play says(queen<black pawn> text, queen<black pawn> broken) {
+    end = 0;
+    say(text);
+    hear_all();
+    end_answer(&a);
+    check (!same(a.broken, broken) || (a.state == ALL_HERE) != same(broken, "")) { print(text); print(a.broken); print("\n"); resign "another result"; }
+}
+
+play try_strange_answers() {
+    says("", "the server says nothing");
+    says("HTTP/1.1", "the answer ended too early");
+    says("SSH-2.0-chess\n", "this isn't an answer of a web server");
+    says("HTTP/1.1 20 OK\n", "this isn't an answer of a web server");
+    says("HTTP/2 200 OK\n", "this isn't an answer of a web server");
+    says("HTTP/1.1 099 No\n", "this isn't an answer of a web server");
+    says("HTTP/1.1 101 Switching\n\n", "the server wants to speak something else");
+    says("HTTP/1.1 200 OK\n", "the answer ended too early");
+    says("HTTP/1.1 200 OK\n\n", "");
+    says("HTTP/1.1 200 OK\nContent-Length: 2\n\na", "the answer ended too early");
+    says("HTTP/1.1 200 OK\nContent-Length: 2\n\nab", "");
+    says("HTTP/1.1 200 OK\nContent-Length: 2\nContent-Length: 3\n\nabc", "the length of the answer makes no sense");
+    says("HTTP/1.1 200 OK\nContent-Length: -2\n\nabc", "the length of the answer makes no sense");
+    says("HTTP/1.1 200 OK\nContent-Length: \n\nabc", "the length of the answer makes no sense");
+    says("HTTP/1.1 200 OK\nContent-Length: 18446744073709551617\n\na", "the length of the answer makes no sense");
+    says("HTTP/1.1 200 OK\nContent-Length: 1\n 2\n\na", "a line of the header goes on in the next one");
+    says("HTTP/1.1 200 OK\nTransfer-Encoding: gzip, chunked\n\n0\n\n", "the answer is packed in an unknown way");
+    says("HTTP/1.1 200 OK\nTransfer-Encoding: chunked\nTransfer-Encoding: chunked\n\n0\n\n", "the answer is packed in an unknown way");
+    says("HTTP/1.1 200 OK\nTransfer-Encoding: chunked\n\nx\n", "a chunk of the answer has no size");
+    says("HTTP/1.1 200 OK\nTransfer-Encoding: chunked\n\n-1\n", "a chunk of the answer has no size");
+    says("HTTP/1.1 200 OK\nTransfer-Encoding: chunked\n\n10000000000000001\na", "a chunk of the answer has no size");
+    says("HTTP/1.1 200 OK\nTransfer-Encoding: chunked\n\n1\nab\n0\n\n", "a chunk of the answer has the wrong size");
+    says("HTTP/1.1 200 OK\nTransfer-Encoding: chunked\n\n1\na\n0\n", "the answer ended too early");
+    // Lines without end, and lines that never end
+    end = 0;
+    say("HTTP/1.1 200 OK\n");
+    perpetual (end < 70000) { say("X: y\n"); }
+    hear_all();
+    check (!same(a.broken, "the header of the answer is too long")) { resign "a long header"; }
+    end = 0;
+    say("HTTP/1.1 200 OK\nLocation: /");
+    fill(here(), 3000, 'x');
+    end = end + 3000;
+    say("\n\n");
+    hear_all();
+    check (!same(a.broken, "a line of the header is too long")) { resign "a long line"; }
+}
+
+black pawn[32] input = [0; 32];
+
+opening {
+    linux(0, 0, underpromote &input[0] to black rook, 31);
+    white rook i = 0;
+    perpetual (input[i] >= '0' && input[i] <= '9') { luck = luck * 10 + promote input[i] to black rook; i = i + 1; }
+    luck = luck * 977 + 1;
+    window = linux(9, 0, 65536 + 4096, 3);
+    linux(10, window + 65536, 4096, 0);
+    try_addresses();
+    try_strange_answers();
+    black rook[4] right = [0; 4];
+    black rook broken = 0;
+    black rook round = 0;
+    perpetual (round < 3000) {
+        round = round + 1;
+        make_answer();
+        // Something behind the end isn't ours.
+        black rook whole = end;
+        king more = way != BY_END && random(3) == 0;
+        check (more) { say("HTTP/1.1 500 Not for us\n\n"); }
+        check (hear_all() != whole || a.state != ALL_HERE && way != BY_END) { resign "read the wrong amount"; }
+        check (!end_answer(&a)) { print(a.broken); print("\n"); resign "refuses a right answer"; }
+        look_at_page();
+        check (a.moved != moves || moves && !same(&a.location[0], "/new place")) { resign "the wrong new place"; }
+        right[way] = right[way] + 1;
+        // Cut off, it isn't complete, except where only the end says so.
+        end = random(whole);
+        hear_all();
+        check (end_answer(&a) && way != BY_END) { resign "believes half an answer"; }
+        // And damaged, mostly in the header.
+        end = whole;
+        black rook times = 1 + random(5);
+        perpetual (times > 0) {
+            black rook place = random(whole);
+            check (random(4) > 0 && whole > 200) { place = random(200); }
+            check (random(2) == 0) { answer[place] = underpromote random(256) to black pawn; } else { answer[place] = answer[place] ^ 1 << underpromote random(8) to black pawn; }
+            times = times - 1;
+        }
+        hear_all();
+        check (!end_answer(&a)) { broken = broken + 1; check (a.broken[0] == 0) { resign "doesn't say why"; } }
+    }
+    check (broken < 100) { resign "too little was damaged"; }
+    i = 0;
+    perpetual (i < 4) { check (right[i] < 100) { resign "too few answers"; } print_int(underpromote right[i] to white rook); print(" "); i = i + 1; }
+    print("right, and broken ");
+    print_int(underpromote broken to white rook);
+    print("\n");
+}
