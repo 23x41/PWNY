@@ -61,6 +61,7 @@ You can type in the window or in the terminal. Everything it prints appears in b
 | `whois.pwny` | the command `whois` |
 | `frames.pwny` | what is in a frame, as text, and filters |
 | `sniff.pwny` | the command `sniff`, and files for Wireshark |
+| `scan.pwny` | the command `scan`: computers nearby, and open ports |
 | `card.pwny` | its network card, and the switch that connects all of them |
 | `devices.pwny` | its devices |
 | `bios.pwny` | its BIOS |
@@ -294,6 +295,16 @@ takes them out again and shows or saves them. If it is too slow for that, it say
 - Usually the card only hands over what is for us, for a guest or for everybody. `--others` changes that with `hear_everything`. QEMU's card then hands over nothing for a second, so `sniff`
   waits that long before it begins. That's why it isn't the usual way.
 - Files have the format pcap, with times in milliseconds, because our ticks don't know better.
+
+### scan
+`scan.pwny` has a number for each place, which is a computer or a port: not wanted, wanted, asked, or what came of it. `ask_places` goes through them, and a second time through those that
+said nothing. The answers are noted while frames arrive: `receive_arp` calls `note_computer`, `receive_whole` calls `note_port`, and `receive_complaint` calls `note_blocked`.
+
+- Computers are asked with ARP, at most 4096 at once, and only in our own network. If that is larger, `scan` alone looks at the 256 addresses around us.
+- A port gets the first message of a connection, but there is no `Connection`. If it is open, `receive_tcp` doesn't know what the answer belongs to, and refuses it. So the other side forgets it at once.
+- An answer only counts if it repeats the place of our first byte, which is random, and comes to our random port.
+- `may_ask` limits the speed. If the PC was busy, at most 5 ms are caught up on.
+- `next_on_way` decides what is outside. There, `may_leave` wants a typed `yes`, and 20 questions a second are the limit. Only single computers can be scanned there.
 
 ### Connections
 `tcp.pwny` has up to 64 connections. `connect` starts one and gives back its number, and `connection_named` finds it again. Its user only uses its two

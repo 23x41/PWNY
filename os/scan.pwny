@@ -1,0 +1,415 @@
+// `scan`: which computers are in our network, and which of their ports are open.
+//
+// Computers are asked with ARP, which everybody has to answer who wants to be reached at all. Ports get the first message of a
+// connection. If the answer is "fine", the port is open. We never go on from there: `receive_tcp` doesn't know such a connection and refuses it.
+import "internet.pwny";
+import "file_commands.pwny";
+
+book black rook MOST_COMPUTERS = 4096;           // that are looked for at once
+book black rook USUAL_SPEED = 200;               // questions a second
+book black rook MOST_SPEED = 1000;
+book black rook SPEED_OUTSIDE = 20;              // always, for a computer that isn't in our network
+book black rook SCAN_TIME = 1000;                // ticks that the last answer may take
+
+// What is being scanned
+book black rook NO_SCAN = 0;
+book black rook COMPUTERS = 1;
+book black rook PORTS = 2;
+
+// What is known about each place, which is a port or a computer. Every other number is the card of a computer that has answered.
+book black rook NOT_WANTED = 0;
+book black rook WANTED = 1;
+book black rook ASKED = 2;
+book black rook OPEN_PORT = 3;
+book black rook CLOSED_PORT = 4;
+book black rook BLOCKED_PORT = 5;                // somebody on the way says that it isn't possible
+
+black rook scan_kind = NO_SCAN;
+black rook scan_places = 0;                      // eight bytes for each
+black rook scan_count = 0;
+black rook scan_address = 0;                     // of the first computer, or of the one with the ports
+black rook scan_mac = 0;
+black rook scan_port = 0;                        // ours
+black rook scan_start = 0;                       // the place of our first byte. Whoever answers has to know it
+black rook scan_asked = 0;                       // so many places
+black rook scan_answered = 0;
+black rook scan_time = 0;                        // when the next question may go out, in microseconds
+black pawn[128] scan_frame = [0; 128];
+
+black rook[41] usual_ports = [21, 22, 23, 25, 53, 80, 88, 110, 111, 135, 139, 143, 389, 443, 445, 465, 515, 548, 554, 587, 631, 993, 995,
+    1080, 1433, 1723, 1883, 2049, 3000, 3306, 3389, 5000, 5432, 5900, 6379, 8000, 8080, 8443, 8888, 9100, 27017];
+
+// What usually listens at a port. Nobody has to keep to that.
+play port_meaning(black rook port) -> queen<black pawn> {
+    check (port == 21) { checkmate "files (FTP)"; }
+    check (port == 22) { checkmate "a shell (SSH)"; }
+    check (port == 23) { checkmate "a shell (Telnet)"; }
+    check (port == 25 || port == 465 || port == 587) { checkmate "sends mail (SMTP)"; }
+    check (port == 53) { checkmate "names (DNS)"; }
+    check (port == 80 || port == 8000 || port == 8080 || port == 8888) { checkmate "web pages (HTTP)"; }
+    check (port == 443 || port == 8443) { checkmate "web pages (HTTPS)"; }
+    check (port == 88) { checkmate "logins (Kerberos)"; }
+    check (port == 110 || port == 995) { checkmate "mail (POP3)"; }
+    check (port == 143 || port == 993) { checkmate "mail (IMAP)"; }
+    check (port == 111 || port == 135) { checkmate "calls to programs (RPC)"; }
+    check (port == 139 || port == 445) { checkmate "files (SMB)"; }
+    check (port == 389) { checkmate "people (LDAP)"; }
+    check (port == 515 || port == 631 || port == 9100) { checkmate "a printer"; }
+    check (port == 548) { checkmate "files (AFP)"; }
+    check (port == 554) { checkmate "a camera (RTSP)"; }
+    check (port == 1080) { checkmate "passes on connections (SOCKS)"; }
+    check (port == 1723) { checkmate "a tunnel (PPTP)"; }
+    check (port == 1883) { checkmate "small devices (MQTT)"; }
+    check (port == 2049) { checkmate "files (NFS)"; }
+    check (port == 3000 || port == 5000) { checkmate "often web pages"; }
+    check (port == 3389) { checkmate "a desktop (RDP)"; }
+    check (port == 5900) { checkmate "a desktop (VNC)"; }
+    check (port == 1433 || port == 3306 || port == 5432 || port == 6379 || port == 27017) { checkmate "a database"; }
+    checkmate "";
+}
+
+// ---- Answers. These are called while frames arrive ----
+
+play place_state(black rook place) -> black rook { checkmate get64(scan_places + place * 8); }
+
+play note_answer(black rook place, black rook state) {
+    check (place >= scan_count || place_state(place) != ASKED) { checkmate; }
+    set64(scan_places + place * 8, state);
+    scan_answered = scan_answered + 1;
+}
+
+// Somebody has told us their card.
+play note_computer(black rook address, black rook mac) {
+    check (scan_kind != COMPUTERS || address < scan_address || mac <= BLOCKED_PORT) { checkmate; }
+    note_answer(address - scan_address, mac);
+}
+
+// A TCP message has arrived.
+play note_port(black rook ip, black rook at, black rook bytes) {
+    check (scan_kind != PORTS || bytes < TCP_HEADER) { checkmate; }
+    check (get32b(ip + 12) != scan_address || get16b(at + 2) != scan_port) { checkmate; }
+    black rook says = get8(at + 13);
+    check (says & SAYS_ANSWER == 0 || get32b(at + 8) != (scan_start + 1 & LAST_PLACE)) { checkmate; }
+    check (add_up(at, bytes, add_up(ip + 12, 8, TCP + bytes)) != 0xffff) { checkmate; }
+    check (says & SAYS_RESET != 0) { note_answer(get16b(at), CLOSED_PORT); }
+    else check (says & SAYS_START != 0) { note_answer(get16b(at), OPEN_PORT); }
+}
+
+// A router or a firewall sends one of our messages back.
+play note_blocked(black rook address, black rook port, black rook own_port, black rook start) {
+    check (scan_kind != PORTS || address != scan_address || own_port != scan_port || start != scan_start) { checkmate; }
+    note_answer(port, BLOCKED_PORT);
+}
+
+// ---- Questions ----
+
+// May another question go out? If we were too late for some, they don't all follow at once.
+play may_ask(black rook speed) -> king {
+    black rook now = ticks * 1000;
+    check (scan_time > now) { checkmate false; }
+    scan_time = higher_of(scan_time, now - lower_of(now, 5000)) + 1000000 / speed;
+    checkmate true;
+}
+
+play ask_place(black rook place) {
+    check (scan_kind == COMPUTERS) { ask_for_mac(scan_address + place); checkmate; }
+    black rook frame = underpromote &scan_frame[0] to black rook;
+    black rook at = frame + INSIDE;
+    set16b(at, scan_port);
+    set16b(at + 2, place);
+    set32b(at + 4, scan_start);
+    set32b(at + 8, 0);
+    set16b(at + 14, 0xffff);
+    set32b(at + 16, 0);
+    black rook header = write_skills(at, false, false);
+    set8(at + 12, header / 4 << 4);
+    set8(at + 13, SAYS_START);
+    finish_segment(frame, scan_mac, scan_address, header);
+}
+
+// Asks all wanted places, and those that say nothing a second time. False if somebody has stopped it.
+play ask_places(black rook speed, black rook wanted, queen<black pawn> of) -> king {
+    black rook told = ticks;
+    black rook state = WANTED;
+    perpetual (true) {
+        black rook place = 0;
+        black rook last = ticks;
+        perpetual (true) {
+            check (wants_stop()) { checkmate false; }
+            perpetual (place < scan_count && place_state(place) != state) { place = place + 1; }
+            check (place == scan_count) {
+                check (scan_answered == scan_asked || ticks - last >= SCAN_TIME) { draw; }
+            } else check (may_ask(speed)) {
+                // First the note, since our own answers come at once.
+                check (state == WANTED) { set64(scan_places + place * 8, ASKED); scan_asked = scan_asked + 1; }
+                ask_place(place);
+                place = place + 1;
+                last = ticks;
+                tempo;
+            }
+            check (ticks - told >= 5000 && state == WANTED) {
+                told = ticks;
+                print_count(scan_asked);
+                print(" of ");
+                print_amount(wanted, of);
+                print(" asked\n");
+            }
+            idle();
+        }
+        check (state == ASKED) { checkmate true; }
+        state = ASKED;
+    }
+}
+
+// Room for so many places, which nobody wants yet. False, with a message, if there is none.
+play start_scan(black rook places) -> king {
+    scan_places = take_memory(places * 8);
+    check (scan_places == 0) { print("not enough memory\n"); checkmate false; }
+    fill(scan_places, places * 8, 0);
+    scan_count = places;
+    scan_asked = 0;
+    scan_answered = 0;
+    scan_time = 0;
+    checkmate true;
+}
+
+play end_scan() {
+    scan_kind = NO_SCAN;
+    give_memory(scan_places);
+    scan_places = 0;
+}
+
+// ---- Computers ----
+
+// `10.0.2.0/24`. False, with a message, if it isn't a part of our network.
+play read_part(queen<black pawn> text, queen<black rook> first, queen<black rook> mask) -> king {
+    black pawn[16] start = [0; 16];
+    white rook i = 0;
+    perpetual (i < 15 && text[i] != '/' && text[i] != 0) { start[i] = text[i]; i = i + 1; }
+    black rook address = read_address(&start[0]);
+    black rook bits = NOT_A_NUMBER;
+    check (text[i] == '/') { bits = read_number(&text[i + 1], 32); }
+    check (address == 0 || bits == NOT_A_NUMBER) { how_to("scan 10.0.2.0/24"); checkmate false; }
+    *mask = 0xffffffff << 32 - bits & 0xffffffff;
+    *first = address & *mask;
+    check (*mask & network_mask != network_mask || (address ^ own_address) & network_mask != 0) {
+        print("only your own network can be scanned as a whole\n");
+        checkmate false;
+    }
+    checkmate true;
+}
+
+play print_wide_address(black rook address) {
+    print_address(address);
+    white rook i = 4;
+    perpetual (i > 0) {
+        i = i - 1;
+        black rook part = address >> underpromote i * 8 to black rook & 0xff;
+        check (part < 10) { print(" "); }
+        check (part < 100) { print(" "); }
+    }
+}
+
+play scan_computers(black rook first, black rook mask, black rook speed) {
+    black rook places = (~mask & 0xffffffff) + 1;
+    check (places > MOST_COMPUTERS) {
+        print("that would be more than ");
+        print_count(MOST_COMPUTERS);
+        print(" addresses. A part of them: ");
+        how_to("scan 10.0.2.0/24");
+        checkmate;
+    }
+    check (!start_scan(places)) { checkmate; }
+    black rook wanted = 0;
+    black rook i = 0;
+    perpetual (i < places) {
+        // The first address means the network, and the last one everybody in it.
+        black rook place = first + i & ~network_mask & 0xffffffff;
+        king special = (place == 0 || place == (~network_mask & 0xffffffff)) && (~network_mask & 0xffffffff) > 1;
+        check (!special && first + i != own_address) { set64(scan_places + i * 8, WANTED); wanted = wanted + 1; }
+        i = i + 1;
+    }
+    scan_address = first;
+    scan_kind = COMPUTERS;
+    print("looking for computers at ");
+    print_count(wanted);
+    check (wanted == 1) { print(" address"); } else { print(" addresses"); }
+    print(". Escape ends it\n");
+    ask_places(speed, wanted, "place");
+    i = 0;
+    perpetual (i < places) {
+        black rook mac = place_state(i);
+        black rook address = first + i;
+        i = i + 1;
+        check (address == own_address) { mac = own_mac; }
+        check (mac <= BLOCKED_PORT) { tempo; }
+        print_wide_address(address);
+        print("  ");
+        print_mac(mac);
+        check (address == own_address) { print("  this PC"); }
+        check (address == gateway) { print("  the gateway"); }
+        black rook k = 0;
+        perpetual (k < server_count) { check (address == name_servers[k]) { print("  knows names"); draw; } k = k + 1; }
+        print("\n");
+    }
+    print_count(scan_asked);
+    print(" asked, ");
+    print_count(scan_answered);
+    print(" answered\n");
+    end_scan();
+}
+
+// ---- Ports ----
+
+// `80`, `1-1024`, `22,80,8000-8100` or `all`. Gives back how many ports that is, or 0, with a message, if it is something else.
+play read_ports(queen<black pawn> text) -> black rook {
+    black rook wanted = 0;
+    white rook at = 0;
+    king all = same(text, "all");
+    perpetual (true) {
+        black rook[2] ends = [1, 0xffff];
+        white rook k = 0;
+        perpetual (k < 2 && !all) {
+            black rook number = 0;
+            white rook start = at;
+            perpetual (text[at] >= '0' && text[at] <= '9' && at - start < 5) { number = number * 10 + promote text[at] - '0' to black rook; at = at + 1; }
+            ends[k] = number;
+            check (k == 0) { ends[1] = number; check (text[at] != '-') { draw; } at = at + 1; }
+            k = k + 1;
+        }
+        check (ends[0] == 0 || ends[1] > 0xffff || ends[0] > ends[1] || !all && text[at] != 0 && text[at] != ',') {
+            print("these aren't ports. ");
+            how_to("scan NAME 22,80,8000-8100, or scan NAME all");
+            checkmate 0;
+        }
+        black rook port = ends[0];
+        perpetual (port <= ends[1]) {
+            check (place_state(port) != WANTED) { set64(scan_places + port * 8, WANTED); wanted = wanted + 1; }
+            port = port + 1;
+        }
+        check (all || text[at] == 0) { checkmate wanted; }
+        at = at + 1;
+    }
+}
+
+// Computers that aren't in our network belong to somebody else, until somebody says otherwise.
+play may_leave(black rook address) -> king {
+    print_address(address);
+    print(" isn't in your network. Only scan what is yours, or where you were allowed to.\n");
+    print("Are you allowed to scan it? yes or no: ");
+    typed_length = 0;
+    black rook key = NOTHING_NEW;
+    perpetual (key == NOTHING_NEW) { idle(); key = take_typing(); }
+    check (key == NO_MORE) { print("\n"); }
+    typed[typed_length] = 0;
+    typed_length = 0;
+    check (key == WHOLE_LINE && same(&typed[0], "yes\n")) { checkmate true; }
+    print("nothing was sent there\n");
+    checkmate false;
+}
+
+play is_own_port(black rook port) -> king {
+    black rook i = 0;
+    perpetual (i < 64) { check (connections[i].state != FREE && connections[i].own_port == port) { checkmate true; } i = i + 1; }
+    checkmate listens(port);
+}
+
+// `ports` is a word, or vacant for the usual ones.
+play scan_ports(queen<black pawn> name, queen<black pawn> ports, black rook speed) {
+    check (!start_scan(0x10000)) { checkmate; }
+    black rook wanted = 41;
+    black rook i = 0;
+    check (ports != vacant) { wanted = read_ports(ports); }
+    else { perpetual (i < 41) { set64(scan_places + usual_ports[i] * 8, WANTED); i = i + 1; } }
+    check (wanted > 0 && ask_ports(name, wanted, speed)) { show_ports(ports == vacant); }
+    end_scan();
+}
+
+play ask_ports(queen<black pawn> name, black rook wanted, black rook speed) -> king {
+    black rook address = find_address(name);
+    check (address == 0) { checkmate false; }
+    check (next_on_way(address) != address) {
+        check (!may_leave(address)) { checkmate false; }
+        speed = lower_of(speed, SPEED_OUTSIDE);
+    }
+    scan_mac = find_mac(address);
+    check (scan_mac == 0) { print("nobody here knows the way to "); print_address(address); print("\n"); checkmate false; }
+    scan_address = address;
+    scan_port = 0;
+    perpetual (scan_port == 0 || is_own_port(scan_port)) { fill_random(underpromote &scan_port to black rook, 2); scan_port = scan_port | 0xc000; }
+    fill_random(underpromote &scan_start to black rook, 4);
+    scan_kind = PORTS;
+    print("asking ");
+    print_amount(wanted, "port");
+    print(" of ");
+    print_address(address);
+    print(", at most ");
+    print_count(speed);
+    print(" a second. Escape ends it\n");
+    ask_places(speed, wanted, "port");
+    checkmate true;
+}
+
+play show_ports(king usual) {
+    black rook[6] amounts = [0; 6];
+    black rook port = 1;
+    perpetual (port < 0x10000) {
+        black rook state = place_state(port);
+        amounts[state] = amounts[state] + 1;
+        check (state == OPEN_PORT) {
+            print_right(port, 5);
+            print("  open  ");
+            print(port_meaning(port));
+            print("\n");
+        }
+        port = port + 1;
+    }
+    print_amount(scan_asked, "port");
+    print(" asked: ");
+    print_count(amounts[OPEN_PORT]);
+    print(" open, ");
+    print_count(amounts[CLOSED_PORT]);
+    print(" closed, ");
+    print_count(amounts[BLOCKED_PORT]);
+    print(" blocked, ");
+    print_count(amounts[ASKED]);
+    print(" silent\n");
+    check (usual) { print("these were only the usual ones. All of them: scan NAME all\n"); }
+}
+
+// ---- The command ----
+
+play scan_command() {
+    black rook speed = USUAL_SPEED;
+    white rook at = 1;
+    check (word_count > 1 && same(word(1), "--speed")) {
+        speed = 0;
+        check (word_count > 2) { speed = read_number(word(2), MOST_SPEED); }
+        check (speed == 0 || speed == NOT_A_NUMBER) { print("how many questions a second? From 1 to "); print_count(MOST_SPEED); print("\n"); checkmate; }
+        at = 3;
+    }
+    check (word_count > at + 2) { how_to("scan, scan 10.0.2.0/24, scan NAME, or scan NAME 1-1024"); checkmate; }
+    check (!has_address()) { checkmate; }
+    black rook first = own_address & network_mask;
+    black rook mask = network_mask;
+    check (word_count == at) {
+        check ((~mask & 0xffffffff) >= MOST_COMPUTERS) {
+            print("your network is very large, so this is only the part around us\n");
+            mask = 0xffffff00;
+            first = own_address & mask;
+        }
+        scan_computers(first, mask, speed);
+        checkmate;
+    }
+    queen<black pawn> name = word(at);
+    white rook i = 0;
+    perpetual (name[i] != 0 && name[i] != '/') { i = i + 1; }
+    check (name[i] == '/') {
+        check (word_count > at + 1) { print("ports only work with one computer\n"); checkmate; }
+        check (read_part(name, &first, &mask)) { scan_computers(first, mask, speed); }
+        checkmate;
+    }
+    queen<black pawn> ports = vacant;
+    check (word_count == at + 2) { ports = word(at + 1); }
+    scan_ports(name, ports, speed);
+}

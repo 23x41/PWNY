@@ -150,6 +150,8 @@ opening {
 | `whois example.com` | shows to whom a name or an address belongs |
 | `sniff`, `sniff tcp port 80` | shows the frames that pass by |
 | `sniff dns > names.pcap` | saves them for Wireshark |
+| `scan` | shows which computers are in your network |
+| `scan 10.0.2.2`, `scan 10.0.2.2 1-1024` | shows which ports of a computer are open |
 | `get example.com`, `get example.com page` | shows a page from a web server, or saves it as a file |
 | `nc example.com 80 hello` | connects to a port, sends words, and shows the answer |
 | `nc 10.0.2.2 9000` | sends what you type |
@@ -341,6 +343,28 @@ The first line shows how a page arrives: a question for the name, the start of a
 ```
 
 Whatever isn't encrypted, everybody on the way can read like this. That's why web pages with `https` are encrypted. Only watch networks that belong to you, or where you were allowed to.
+
+### Looking around
+
+{ix:scan, command}{ix:ports, open}`scan` shows who else is in your network. With the name of a computer, it shows which of its ports are open:
+
+```sh norun
+pwny> scan
+pwny> scan 10.0.2.2
+pwny> scan 10.0.2.2 22,80,8000-8100
+```
+
+For computers, it asks every address with ARP who has it. For ports, it sends the first message of a connection. An open port answers "fine", a closed one refuses, and a *silent* one says nothing, usually because a firewall throws the question away. If somebody on the way refuses it instead, the port is *blocked*. An answer only counts if it comes to the right port and knows a random number from the question:
+
+```pwny file=os/scan.pwny take=note_port
+```
+
+{ix:speed limit}Too many questions at once disturb small devices, and get lost. So `scan` has a speed limit, 200 a second or what `--speed` says. This function decides when the next one may go out:
+
+```pwny file=os/scan.pwny take=may_ask
+```
+
+Open ports are like doors, and trying the doors of strangers isn't polite. In some countries it can even be forbidden. So before `scan` leaves your own network, it asks if you are allowed to, and then sends at most 20 questions a second. Only scan what belongs to you, or where you were allowed to.
 
 ### Too many callers
 

@@ -110,6 +110,7 @@ unchanged and online: CATG64 and InvisOS at the same time, with their desktops, 
   - [x] `trace` shows the routers on the way, and `ping` counts, with any size
   - [x] `dig` shows records of any kind about a name, and `whois` to whom it belongs
   - [x] `sniff` shows every frame that passes by, with filters, and saves them for Wireshark
+  - [x] `scan` shows which computers are in your network, and which of their ports are open
 
 ## Quick start
 
@@ -252,6 +253,20 @@ A filter is made of `arp`, `ip`, `ip6`, `icmp`, `tcp`, `udp`, `dns`, `dhcp`, `ho
 `not` turns the next one around, and `or` begins another group. `while` runs a command, and then shows what was sent meanwhile. `> FILE` saves the frames for Wireshark,
 and `python3 os/files.py get DISK /trace.pcap trace.pcap` brings the file to your PC.
 In front of the filter, `--bytes` also shows all bytes, `--count 10` ends after 10 frames, and `--others` also hears frames that are for other computers, as far as they reach the card.
+
+`scan` shows which computers are in your network, and which ports of a computer are open:
+
+```
+scan
+scan 10.0.2.0/28
+scan 10.0.2.2
+scan 10.0.2.2 22,80,8000-8100
+scan --speed 50 10.0.2.2 all
+```
+
+Without ports, it asks for 41 that are often used. What it says about an open port is only what usually listens there. A closed port says so, a blocked one is refused by somebody on the way,
+and a silent one says nothing. `scan` asks 200 times a second, or as often as `--speed` says, up to 1000. If a computer isn't in your network, `scan` asks you first whether you are allowed
+to do that, and then never sends more than 20 questions a second. Only scan what belongs to you, or where you were allowed to. Escape ends it, and shows what was found until then.
 
 `get URL` shows a page from a web server. With a disk for files (see below), a second word saves it, as a file with that name or in that folder:
 

@@ -165,6 +165,7 @@ play receive_arp(black rook frame, black rook bytes) {
     black rook from = get32b(frame + 28);
     check (own_address == 0 || get32b(frame + 38) != own_address || from == 0) { checkmate; }
     remember(from, get48(frame + 22));
+    note_computer(from, get48(frame + 22));
     check (get16b(frame + 20) == 1) {
         send_arp(underpromote &answer_frame[0] to black rook, 2, get48(frame + 22), from);
     }
@@ -239,7 +240,7 @@ play receive_ip(black rook frame, black rook bytes) {
 // A whole packet: its header is at `ip`, and what it carries at `at`.
 play receive_whole(black rook mac, black rook ip, black rook at, black rook bytes, king ours) {
     black rook kind = get8(ip + 9);
-    check (kind == TCP) { receive_tcp(mac, ip, at, bytes); }
+    check (kind == TCP) { note_port(ip, at, bytes); receive_tcp(mac, ip, at, bytes); }
     check (kind == ICMP) { receive_icmp(mac, ip, at, bytes); }
     check (kind == UDP && !receive_udp(ip, at, bytes) && ours) { complain(mac, ip, at); }
 }
@@ -372,6 +373,7 @@ play receive_complaint(black rook from, black rook at, black rook bytes) {
     // Anybody could say this. So it has to know something that only somebody on the way can.
     check (kind == TCP && get8(at) == 3) {
         connection_complaint(to, get16b(inside + 2), get16b(inside), get32b(inside + 4), code, get16b(at + 6), text);
+        check (code != 4) { note_blocked(to, get16b(inside + 2), get16b(inside), get32b(inside + 4)); }
     }
     check (kind == UDP && get16b(inside + 2) == 53) { name_complaint(to, get16b(inside), from, text); lookup_complaint(to, get16b(inside), from, text); }
     check (kind != ICMP || get8(inside) != 8) { checkmate; }

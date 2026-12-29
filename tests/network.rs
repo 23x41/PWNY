@@ -2,7 +2,7 @@
 
 mod pc;
 
-use pc::net::{checksum, icmp, names_answer, packet, packet_from, serve, udp, Net, Peer, ALL, ANSWER, CABLE, END, OUR_ADDRESS, PC, PC_ADDRESS, RESET, START, US};
+use pc::net::{checksum, icmp, names_answer, packet, packet_from, serve, udp, Net, Peer, Segment, ALL, ANSWER, CABLE, END, OUR_ADDRESS, PC, PC_ADDRESS, RESET, START, US};
 use pc::{build, Pc, IMITATED};
 
 const OS: &str = "os/pwnslopsy.pwny";
@@ -1570,4 +1570,145 @@ fn sniffs_frames() {
         at += 16 + bytes;
     }
     assert_eq!(at, file.len());
+}
+
+/// `scan`: computers and ports that answer at once, only the second time, wrongly or never. Outside of the network nothing is sent without a yes.
+#[test]
+fn scans_computers_and_ports() {
+    use std::time::{Duration, Instant};
+    let image = build("net_scan", OS);
+    let net = Net::new(&image);
+    let mut pc = Pc::start(&image, &[IMITATED, CABLE].concat());
+    pc.wait("pwny> ");
+    net.give_address(&mut pc);
+    net.ask_for_pc(&mut pc);
+    let is_wish = |f: &[u8]| Segment::read(f).is_some_and(|s| s.says == START);
+    // Everything that comes until nothing has come for a while.
+    let hear_all = |quiet: u64, act: &mut dyn FnMut(&[u8])| {
+        let mut last = Instant::now();
+        while last.elapsed() < Duration::from_millis(quiet) {
+            if let Some(frame) = net.receive() {
+                last = Instant::now();
+                act(&frame);
+            }
+        }
+    };
+
+    // Computers. We answer at once, and 10.9.8.200 only the second time.
+    let mut asked = [0; 256];
+    let start = Instant::now();
+    let mut end = start;
+    pc.send("scan\r");
+    hear_all(2500, &mut |f| {
+        if f[12..14] != [8, 6] || f[20..22] != [0, 1] {
+            return;
+        }
+        assert_eq!((&f[..6], &f[28..32], &f[38..41]), (&ALL[..], &PC_ADDRESS[..], &[10, 9, 8][..]));
+        let who = f[41];
+        asked[usize::from(who)] += 1;
+        end = Instant::now();
+        if who == 1 || who == 200 && asked[200] == 2 {
+            let mac = [2, 0, 0, 0, 0, who];
+            let mut answer = [&PC[..], &mac, &[8, 6, 0, 1, 8, 0, 6, 4, 0, 2], &mac, &[10, 9, 8, who], &PC, &PC_ADDRESS].concat();
+            answer.resize(60, 0);
+            net.send(&answer);
+        }
+    });
+    pc.wait("looking for computers at 253 addresses");
+    pc.wait("10.9.8.1         02:00:00:00:00:01  the gateway  knows names\n");
+    pc.wait("10.9.8.77        52:54:00:12:34:56  this PC\n");
+    pc.wait("10.9.8.200       02:00:00:00:00:c8\n253 asked, 2 answered\npwny> ");
+    for (who, times) in asked.iter().enumerate() {
+        assert_eq!(*times, [2, 1, 0][if [0, 77, 255].contains(&who) { 2 } else { usize::from(who == 1) }], "{who}");
+    }
+    // 504 questions, at most 200 a second
+    assert!(end - start > Duration::from_millis(2400), "too fast: {:?}", end - start);
+
+    // Ports. Each does something else.
+    let mut times = [0; 10];
+    let mut refused = Vec::new();
+    let mut next = 0;
+    pc.send("scan 10.9.8.1 20-27,29,29\r");
+    hear_all(2500, &mut |f| {
+        let Some(s) = Segment::read(f) else { return };
+        if s.says & RESET != 0 {
+            assert_eq!(s.place, next, "the refusal has to be at the right place");
+            refused.push(s.to_port);
+            return;
+        }
+        assert_eq!((s.says, s.data.len()), (START, 0));
+        let which = usize::from(s.to_port - 20);
+        times[which] += 1;
+        let answer = |says: u8, wanted: u32| {
+            let peer = Peer { net: &net, ports: (s.to_port, s.port), place: 0, wanted, room: 1000 };
+            peer.segment(5000 + u32::from(s.to_port), says, &[], &[])
+        };
+        let right = s.place.wrapping_add(1);
+        next = right;
+        match s.to_port {
+            22 => net.send(&answer(START | ANSWER, right)),
+            23 => net.send(&answer(RESET | ANSWER, right)),
+            // Somebody who hasn't seen our message
+            24 => net.send(&answer(RESET | ANSWER, right ^ 64)),
+            25 => net.send(&packet(PC, PC_ADDRESS, 1, &icmp([&[3, 13, 0, 0, 0, 0, 0, 0][..], &f[14..42]].concat()))),
+            26 if times[which] == 2 => net.send(&answer(START | ANSWER, right)),
+            // A wrong checksum
+            27 => {
+                let mut broken = answer(START | ANSWER, right);
+                broken[48] ^= 1;
+                net.send(&broken);
+            }
+            // From somebody else
+            29 => net.send(&packet_from([10, 9, 8, 9], answer(START | ANSWER, right))),
+            _ => {}
+        }
+    });
+    pc.wait("asking 9 ports of 10.9.8.1, at most 200 a second");
+    pc.wait("\n   22  open  a shell (SSH)\n   26  open  \n9 ports asked: 2 open, 1 closed, 1 blocked, 5 silent\npwny> ");
+    assert_eq!(times, [2, 2, 1, 1, 2, 1, 2, 2, 0, 2]);
+    assert!(refused.contains(&22) && refused.contains(&26));
+
+    // Outside: only after a yes, and slowly, whatever speed was wanted.
+    for answer in ["no\r", "\r", "yes please\r", "\x1b", "\x04"] {
+        pc.send("scan 1.2.3.4 80\r");
+        pc.wait("yes or no: ");
+        pc.send(answer);
+        pc.wait("nothing was sent there\npwny> ");
+    }
+    hear_all(500, &mut |f| assert!(f[12..14] != [8, 0] || f[30..34] != [1, 2, 3, 4], "something was sent"));
+    pc.send("scan --speed 1000 1.2.3.4 1-30\r");
+    pc.wait("yes or no: ");
+    pc.send("yes\r");
+    pc.wait("asking 30 ports of 1.2.3.4, at most 20 a second");
+    let first = net.wait(&mut pc, is_wish);
+    assert_eq!((&first[..6], &first[30..34]), (&US[..], &[1, 2, 3, 4][..]));
+    let start = Instant::now();
+    for _ in 1..30 {
+        net.wait(&mut pc, is_wish);
+    }
+    assert!(start.elapsed() > Duration::from_millis(1300), "too fast: {:?}", start.elapsed());
+    pc.send("\x1b");
+    pc.wait("stopped\n30 ports asked: 0 open, 0 closed, 0 blocked, 30 silent\npwny> ");
+
+    // Our own ports, more than one answer at a time
+    pc.send("scan --speed 1000 localhost 1-500\r");
+    pc.wait("500 ports asked: 0 open, 500 closed, 0 blocked, 0 silent\npwny> ");
+    for (order, says) in [
+        ("scan 10.9.9.0/24", "only your own network"),
+        ("scan 10.0.0.0/8", "only your own network"),
+        ("scan 10.9.8.0/33", "it goes like this: scan 10.0.2.0/24"),
+        ("scan 10.9.8.0/24 80", "ports only work with one computer"),
+        ("scan 10.9.8.1 0", "these aren't ports"),
+        ("scan 10.9.8.1 9-7", "these aren't ports"),
+        ("scan 10.9.8.1 80,", "these aren't ports"),
+        ("scan 10.9.8.1 65536", "these aren't ports"),
+        ("scan --speed 0", "From 1 to 1000"),
+        ("scan 10.9.8.1 1 2", "it goes like this"),
+    ] {
+        pc.send(&format!("{order}\r"));
+        pc.wait(says);
+        pc.wait("pwny> ");
+    }
+    pc.send("test\r");
+    pc.wait("taken and given back");
 }

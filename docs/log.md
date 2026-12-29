@@ -758,3 +758,16 @@ Two PwnSlopSys, and a line in the test between them that loses, doubles, damages
 - Saving shows nothing on the screen, since printing is much slower than the disk. Escape still saves everything that came before it, and Ctrl+C saves nothing, as with `nc`.
 - Showing frames has a file of its own without a network card, so a test on Linux can damage them. Our own words are used for TCP, "start" and not SYN, as everywhere in PwnSlopSy. Whoever wants more has Wireshark.
 - The filters are words like in `tcpdump`, but without brackets. `or` between groups is enough for nearly everything.
+
+## Online, step 22: scan
+
+`scan` finds the computers in our network, and the open ports of one computer.
+
+- Computers are found with ARP and not with `ping`. Many don't answer pings, but whoever doesn't answer ARP can't be reached at all.
+- Ports aren't tried with real connections. There are only 64 of those, each with large buffers, and a scan would take them away from everybody else. One message and a number for each port are enough.
+- Nothing had to be written to end the half connections: an answer that belongs to nothing was refused before, too.
+- What says nothing is asked a second time, because a question can get lost. A third time would only make firewalls slower to scan.
+- Before leaving our network, only the whole word `yes` counts. An empty line means no, so that nobody gets there by pressing Enter too often.
+- Outside, whole networks can't be scanned, and `--speed` can't lift the limit of 20 a second. Whoever really has to do that has better tools, and knows why.
+- UDP isn't scanned. Most programs there don't answer a question that they don't understand, so open and blocked would look the same.
+- `scan` names what usually listens at a port, but doesn't connect to find out. `nc` can do that.
