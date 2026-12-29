@@ -23,9 +23,14 @@ black pawn[1536] answer_frame = [0; 1536];
 black pawn[64] arp_frame = [0; 64];
 
 // Who has which address nearby.
-piece Neighbor { black rook address; black rook mac; }
-Neighbor[8] neighbors = [Neighbor { address: 0, mac: 0 }; 8];
-black rook next_neighbor = 0;
+book black rook NEIGHBORS = 64;
+piece Neighbor {
+    black rook address;                          // 0 if this place is free
+    black rook mac;
+    black rook before;                           // the card that it had before this one, or 0
+    black rook heard_at;                         // the tick when it last told us
+}
+Neighbor[64] neighbors = [Neighbor { address: 0, mac: 0, before: 0, heard_at: 0 }; 64];
 
 // The sum that IP, ICMP and UDP use, on top of `sum`. It is 0xffff if the checksum inside is right.
 play add_up(black rook at, black rook bytes, black rook sum) -> black rook {
@@ -141,23 +146,43 @@ play send_arp(black rook frame, black rook kind, black rook to_mac, black rook a
     pass_frame(0, frame, 42);
 }
 
-play neighbor_mac(black rook address) -> black rook {
+play neighbor_of(black rook address) -> queen<Neighbor> {
     black rook i = 0;
-    perpetual (i < 8) {
-        check (neighbors[i].address == address) { checkmate neighbors[i].mac; }
+    perpetual (i < NEIGHBORS) {
+        check (neighbors[i].address == address && address != 0) { checkmate &neighbors[i]; }
         i = i + 1;
     }
-    checkmate 0;
+    checkmate vacant;
 }
 
-play remember(black rook address, black rook mac) {
+play neighbor_mac(black rook address) -> black rook {
+    queen<Neighbor> n = neighbor_of(address);
+    check (n == vacant) { checkmate 0; }
+    checkmate n.mac;
+}
+
+play forget_neighbors() {
     black rook i = 0;
-    perpetual (i < 8) {
-        check (neighbors[i].address == address) { neighbors[i].mac = mac; checkmate; }
-        i = i + 1;
+    perpetual (i < NEIGHBORS) { neighbors[i].address = 0; i = i + 1; }
+}
+
+// If all places are taken, whoever has said nothing for the longest time goes, but never the gateway.
+// Without it, nobody far away can be reached, and anybody nearby can make up addresses.
+play remember(black rook address, black rook mac) {
+    queen<Neighbor> n = neighbor_of(address);
+    check (n != vacant) {
+        check (n.mac != mac) { n.before = n.mac; n.mac = mac; }
+        n.heard_at = ticks;
+        checkmate;
     }
-    neighbors[next_neighbor] = Neighbor { address: address, mac: mac };
-    next_neighbor = (next_neighbor + 1) % 8;
+    black rook i = 0;
+    perpetual (i < NEIGHBORS) {
+        queen<Neighbor> other = &neighbors[i];
+        i = i + 1;
+        check (other.address == 0) { n = other; draw; }
+        check (other.address != gateway && (n == vacant || other.heard_at < n.heard_at)) { n = other; }
+    }
+    *n = Neighbor { address: address, mac: mac, before: 0, heard_at: ticks };
 }
 
 play receive_arp(black rook frame, black rook bytes) {
@@ -507,7 +532,7 @@ play receive_dhcp(black rook at, black rook bytes) {
         check (how_many != server_count || knows_names[0] != name_servers[0] || knows_names[1] != name_servers[1] || knows_names[2] != name_servers[2]) { forget_names(); }
         name_servers = knows_names;
         server_count = how_many;
-        neighbors = [Neighbor { address: 0, mac: 0 }; 8];
+        forget_neighbors();
         dhcp_state = SETTLED;
         check (seconds < 60) { seconds = 60; }
         dhcp_next = ticks + seconds * 500;

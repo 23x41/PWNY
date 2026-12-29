@@ -111,6 +111,7 @@ unchanged and online: CATG64 and InvisOS at the same time, with their desktops, 
   - [x] `dig` shows records of any kind about a name, and `whois` to whom it belongs
   - [x] `sniff` shows every frame that passes by, with filters, and saves them for Wireshark
   - [x] `scan` shows which computers are in your network, and which of their ports are open
+  - [x] `connections`, `arp` and `route` show what PwnSlopSy knows about the network, and `speed` measures a line
 
 ## Quick start
 
@@ -267,6 +268,25 @@ scan --speed 50 10.0.2.2 all
 Without ports, it asks for 41 that are often used. What it says about an open port is only what usually listens there. A closed port says so, a blocked one is refused by somebody on the way,
 and a silent one says nothing. `scan` asks 200 times a second, or as often as `--speed` says, up to 1000. If a computer isn't in your network, `scan` asks you first whether you are allowed
 to do that, and then never sends more than 20 questions a second. Only scan what belongs to you, or where you were allowed to. Escape ends it, and shows what was found until then.
+
+These show what PwnSlopSy knows about the network right now:
+
+| Command | What it shows |
+|---|---|
+| `connections` | which ports listen and for whom, and every connection with its state and how many bytes went each way |
+| `arp` | which card belongs to which address nearby, and when it last told us. It says if a card has changed, or has several addresses |
+| `arp 10.0.2.2` | the same for one computer, which is asked again |
+| `arp --forget` | nothing, but all cards are forgotten |
+| `route`, `route example.com` | which way messages take: directly, or through the gateway |
+
+`speed` measures how much a line can take. With the address of a page, it loads that and throws it away. Take a large one, of which it loads up to 10 seconds:
+
+```
+speed http://example.com/large.iso
+```
+
+Between two PwnSlopSys, it measures both directions for 5 seconds each, and how long an answer takes. Start `speed --listen` on one of them, and `speed 10.0.0.7` with its address
+on the other. This uses port 1337, or the one that you write behind it on both sides. Escape ends it. While it listens, everybody who can reach that port can use your line, one after the other.
 
 `get URL` shows a page from a web server. With a disk for files (see below), a second word saves it, as a file with that name or in that folder:
 

@@ -5,6 +5,12 @@ import "file_commands.pwny";
 
 book white rook MOST_MOVES = 10;                 // how often a server may send us somewhere else
 book black rook SILENCE = 30000;                 // ticks
+book black rook LONG_ENOUGH = 10000;             // ticks, for measuring
+
+// What to do with a page
+book black rook SHOW = 0;
+book black rook SAVE = 1;
+book black rook MEASURE = 2;
 
 WebAddress web_page = WebAddress { encrypted: false, port: 0, host: [0; 256], path: [0; 2048], path_length: 0 };
 WebAddress next_page = WebAddress { encrypted: false, port: 0, host: [0; 256], path: [0; 2048], path_length: 0 };
@@ -44,30 +50,47 @@ play get_command() {
     check (word_count < 2 || word_count > 3) { how_to("get URL, or get URL FILE"); checkmate; }
     queen<black pawn> wrong = read_web_address(word(1), vacant, &web_page);
     check (wrong != vacant) { print(wrong); print("\n"); checkmate; }
-    king saves = word_count == 3;
+    black rook what = SHOW;
+    check (word_count == 3) { what = SAVE; }
     black pawn[256] path = [0; 256];
-    check (saves) {
+    check (what == SAVE) {
         check (!files_on) { print("there is no disk for files, `format` lists all disks\n"); checkmate; }
         check (!full_path(word(2), &path[0]) || !file_for_page(&path[0])) { say_why(word(2)); checkmate; }
     }
     black rook memory = take_memory(AT_ONCE);
     check (memory == 0) { print("not enough memory\n"); checkmate; }
+    follow_page(&path[0], what, memory);
+    give_memory(memory);
+}
+
+// `speed URL`: how fast a page comes. It goes nowhere, and 10 seconds of a long one are enough.
+play measure_page(queen<black pawn> address) {
+    queen<black pawn> wrong = read_web_address(address, vacant, &web_page);
+    check (wrong != vacant) { print(wrong); print("\n"); checkmate; }
+    black rook memory = take_memory(AT_ONCE);
+    check (memory == 0) { print("not enough memory\n"); checkmate; }
+    follow_page(vacant, MEASURE, memory);
+    give_memory(memory);
+}
+
+// Gets `web_page`, wherever the servers send us.
+play follow_page(queen<black pawn> path, black rook what, black rook memory) {
     white rook moves = 0;
-    perpetual (get_page(&path[0], saves, memory)) {
+    perpetual (get_page(path, what, memory)) {
         moves = moves + 1;
         check (moves > MOST_MOVES) { print("the servers send us around in circles\n"); draw; }
-        wrong = read_web_address(&web_answer.location[0], &web_page, &next_page);
+        queen<black pawn> wrong = read_web_address(&web_answer.location[0], &web_page, &next_page);
         check (wrong != vacant) { print("the server sends us somewhere else, but "); print(wrong); print("\n"); draw; }
         web_page = next_page;
         print("it goes on at ");
         print_web_address(&web_page);
         print("\n");
     }
-    give_memory(memory);
 }
 
 // Gets `web_page`. True if it is somewhere else, which `web_answer` knows. Everything else ends with a message, if there is something to say.
-play get_page(queen<black pawn> path, king saves, black rook memory) -> king {
+play get_page(queen<black pawn> path, black rook what, black rook memory) -> king {
+    king saves = what == SAVE;
     queen<WebAnswer> a = &web_answer;
     check (web_page.encrypted) { print("https is encrypted, and PwnSlopSy can't do that yet\n"); checkmate false; }
     black rook number = connect_to(&web_page.host[0], web_page.port);
@@ -113,8 +136,10 @@ play get_page(queen<black pawn> path, king saves, black rook memory) -> king {
                     print(" ");
                     print_foreign(underpromote &a.reason[0] to black rook, length_of_name(&a.reason[0]));
                     print("\n");
-                    check (saves) { good = false; draw; }
+                    check (what != SHOW) { good = false; draw; }
                 }
+                // Finding the server is over, and only the page counts.
+                check (what == MEASURE) { start = ticks; }
                 check (saves && a.has_length && a.length / BLOCK >= free_blocks) { fail("there isn't enough room on the disk"); good = false; }
                 check (saves && (!good || !start_writing(&writer))) { say_why(path); good = false; draw; }
             }
@@ -122,7 +147,7 @@ play get_page(queen<black pawn> path, king saves, black rook memory) -> king {
                 total = total + a.part_bytes;
                 check (saves) {
                     check (!add_to_file(&writer, a.part, a.part_bytes)) { say_why(path); good = false; draw; }
-                } else {
+                } else check (what == SHOW) {
                     print_foreign(a.part, a.part_bytes);
                     last = underpromote get8(a.part + a.part_bytes - 1) to black pawn;
                 }
@@ -135,12 +160,18 @@ play get_page(queen<black pawn> path, king saves, black rook memory) -> king {
             check (a.has_length) { print(" of "); print_count(a.length / 1024); }
             print(" KiB\n");
         }
+        check (what == MEASURE && knows && ticks - start >= LONG_ENOUGH) { draw; }
         poll_network();
     }
     leave_connection(c);
     check (last != '\n') { print("\n"); }
     check (moves) { checkmate true; }
     check (a.state == NONSENSE) { print(a.broken); print("\n"); good = false; }
+    check (what == MEASURE && good) {
+        print("down  ");
+        print_speed(total, ticks - start);
+        check (total < 100000) { print("that was too little to say much about the line\n"); }
+    }
     check (!saves) { checkmate false; }
     check (!good) { check (writer.node != 0) { stop_writing(&writer); } checkmate false; }
     check (!finish_writing(&writer, path)) { say_why(path); checkmate false; }

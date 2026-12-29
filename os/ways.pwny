@@ -1,0 +1,192 @@
+// `connections`, `arp` and `route`: what we know about our place in the network.
+import "internet.pwny";
+import "file_commands.pwny";
+import "scan.pwny";
+
+// ---- `connections` ----
+
+play connection_text(queen<Connection> c) -> queen<black pawn> {
+    check (c.state == FINDING) { checkmate "finds the way"; }
+    check (c.state == CALLING) { checkmate "calls"; }
+    check (c.state == ANSWERING) { checkmate "is called"; }
+    check (c.state == RESTING) { checkmate "has ended"; }
+    check (c.state == BROKEN) { checkmate "broken"; }
+    check (c.waits_at != 0) { checkmate "isn't taken"; }
+    check (c.ends && c.in_ended || !c.used) { checkmate "is ending"; }
+    check (c.ends) { checkmate "we are done"; }
+    check (c.in_ended) { checkmate "they are done"; }
+    checkmate "open";
+}
+
+// Prints spaces until a column of this width is full.
+play fill_column(white rook used, white rook width) { perpetual (used < width) { print(" "); used = used + 1; } }
+
+play digits_of(black rook value) -> white rook {
+    white rook digits = 1;
+    perpetual (value >= 10) { value = value / 10; digits = digits + 1; }
+    checkmate digits;
+}
+
+play address_length(black rook address) -> white rook {
+    checkmate 3 + digits_of(address >> 24 & 255) + digits_of(address >> 16 & 255) + digits_of(address >> 8 & 255) + digits_of(address & 255);
+}
+
+// The task on that square, which is the owner minus 1.
+play print_owner(black rook owner) {
+    check (owner == 0) { print("the system"); checkmate; }
+    print(tasks[owner - 1].name);
+    print(" ");
+    print_square(underpromote owner - 1 to black pawn);
+}
+
+play connections_command() {
+    check (word_count != 1) { how_to("connections"); checkmate; }
+    black rook i = 0;
+    perpetual (i < 16) {
+        check (listening[i] != 0) {
+            print("port ");
+            print_count(listening[i]);
+            print(" listens for ");
+            print_owner(listening_owner[i]);
+            print("\n");
+        }
+        i = i + 1;
+    }
+    black rook unsure = 0;
+    i = 0;
+    perpetual (i < 32) { check (calls[i].address != 0) { unsure = unsure + 1; } i = i + 1; }
+    check (unsure > 0) { print_amount(unsure, "caller"); print(" not sure yet\n"); }
+    check (taken_connections == {}) { print("no connections\n"); checkmate; }
+    print(" ours  other side             state               sent    received  for\n");
+    board left = taken_connections;
+    perpetual (left != {}) {
+        queen<Connection> c = &connections[first(left)];
+        left = left & ~{first(left)};
+        print_right(c.own_port, 5);
+        print("  ");
+        print_address(c.address);
+        print(":");
+        print_count(c.port);
+        fill_column(address_length(c.address) + 1 + digits_of(c.port), 23);
+        queen<black pawn> state = connection_text(c);
+        print(state);
+        fill_column(length_of(state), 13);
+        // Sent is only what has arrived there.
+        print_right(c.put_in - c.out_used, 11);
+        print_right(c.taken_out + c.in_used, 12);
+        print("  ");
+        check (c.used) { print_owner(c.owner); } else { print("nobody"); }
+        print("\n");
+    }
+}
+
+// ---- `arp` ----
+
+play show_neighbor(queen<Neighbor> n) {
+    print_wide_address(n.address);
+    print("  ");
+    print_mac(n.mac);
+    print("  ");
+    print_amount((ticks - n.heard_at) / TICKS_PER_SECOND, "second");
+    print(" ago");
+    print_roles(n.address);
+    print("\n");
+    check (n.before != 0) { print("    it had another card before: "); print_mac(n.before); print("\n"); }
+    // Usually that's one PC with several addresses. But somebody could also pretend to be another one.
+    black rook i = 0;
+    perpetual (i < NEIGHBORS) {
+        check (neighbors[i].address != 0 && neighbors[i].address != n.address && neighbors[i].mac == n.mac) {
+            print("    the same card as ");
+            print_address(neighbors[i].address);
+            print("\n");
+            checkmate;
+        }
+        i = i + 1;
+    }
+}
+
+// `arp`, `arp NAME` or `arp --forget`
+play arp_command() {
+    check (word_count > 2) { how_to("arp, arp NAME, or arp --forget"); checkmate; }
+    check (!has_address()) { checkmate; }
+    check (word_count == 1) {
+        black rook known = 0;
+        // In the order of their addresses
+        black rook last = 0;
+        perpetual (true) {
+            queen<Neighbor> next = vacant;
+            black rook i = 0;
+            perpetual (i < NEIGHBORS) {
+                queen<Neighbor> n = &neighbors[i];
+                i = i + 1;
+                check (n.address > last && (next == vacant || n.address < next.address)) { next = n; }
+            }
+            check (next == vacant) { draw; }
+            last = next.address;
+            show_neighbor(next);
+            known = known + 1;
+        }
+        check (known == 0) { print("we know no cards yet. `scan` asks everybody\n"); }
+        checkmate;
+    }
+    check (same(word(1), "--forget")) { forget_neighbors(); print("all cards are forgotten\n"); checkmate; }
+    black rook address = find_address(word(1));
+    check (address == 0) { checkmate; }
+    check (address == own_address) { print_address(address); print(" is this PC, with "); print_mac(own_mac); print("\n"); checkmate; }
+    check (next_on_way(address) != address) {
+        print_address(address);
+        print(" isn't in our network, so nobody here knows its card. See `route`\n");
+        checkmate;
+    }
+    // What we know could be old, so we ask anew.
+    queen<Neighbor> old = neighbor_of(address);
+    black rook before = 0;
+    check (old != vacant) { before = old.mac; old.address = 0; }
+    black rook mac = find_mac(address);
+    check (mac == 0) { print_address(address); print(" doesn't answer\n"); checkmate; }
+    queen<Neighbor> new = neighbor_of(address);
+    check (new == vacant) { checkmate; }
+    check (before != 0 && before != mac) { new.before = before; }
+    show_neighbor(new);
+}
+
+// ---- `route` ----
+
+play print_network() {
+    print_address(own_address & network_mask);
+    print("/");
+    black rook bits = 0;
+    perpetual (bits < 32 && network_mask >> 31 - bits & 1 != 0) { bits = bits + 1; }
+    print_count(bits);
+}
+
+// `route`, or `route NAME`
+play route_command() {
+    check (word_count > 2) { how_to("route, or route NAME"); checkmate; }
+    check (!has_address()) { checkmate; }
+    check (word_count == 1) {
+        print("to ");
+        print_network();
+        print(": directly, from ");
+        print_address(own_address);
+        print("\nto everybody else: ");
+        check (gateway == 0) { print("no way\n"); checkmate; }
+        print("through ");
+        print_address(gateway);
+        print("\n");
+        checkmate;
+    }
+    black rook address = find_address(word(1));
+    check (address == 0) { checkmate; }
+    print_address(address);
+    check (address == own_address) { print(" is this PC\n"); checkmate; }
+    black rook to = next_on_way(address);
+    check (to == 0) { print(" can't be reached, since we know no gateway\n"); checkmate; }
+    check (to == address) { print(" is in our network"); }
+    else { print(" is reached through "); print_address(to); }
+    black rook mac = find_mac(address);
+    check (mac == 0) { print(", but that doesn't answer\n"); checkmate; }
+    print(", with the card ");
+    print_mac(mac);
+    print("\n");
+}

@@ -51,6 +51,8 @@ piece Connection {
     black rook owner;                            // the square of the task that uses it, plus 1. 0 for the system
     queen<black pawn> broken;
     king called;                                 // the other side has called us
+    black rook put_in;                           // so many bytes, since the start
+    black rook taken_out;
     black rook waits_at;                         // this port, until `next_caller` takes it. 0 otherwise
     black rook address;                          // of the other side
     black rook mac;                              // the card that leads there
@@ -115,7 +117,7 @@ piece Connection {
 }
 
 Connection[64] connections = [Connection {
-    state: 0, number: 0, used: false, leaves: false, gives_up: false, owner: 0, broken: underpromote 0 to queen<black pawn>, called: false, waits_at: 0, address: 0, mac: 0, port: 0, own_port: 0,
+    state: 0, number: 0, used: false, leaves: false, gives_up: false, owner: 0, broken: underpromote 0 to queen<black pawn>, called: false, put_in: 0, taken_out: 0, waits_at: 0, address: 0, mac: 0, port: 0, own_port: 0,
     heard_at: 0, moved_at: 0, asked_at: 0, next_try: 0, tries: 0, out: 0, out_start: 0, out_used: 0, answered: 0, next_place: 0, highest: 0,
     their_room: 0, room_place: 0, room_answer: 0, largest: 0, ends: false, ends_first: false, end_answered: false, repeat_at: 0,
     wait: 0, trip: 0, wobble: 0, timed_place: 0, timed_at: 0, into: 0, in_start: 0, in_used: 0, wanted: 0, promised: 0,
@@ -259,6 +261,7 @@ play put_bytes(queen<Connection> c, black rook from, black rook bytes) -> black 
     copy(c.out + at, from, part);
     copy(c.out, from + part, amount - part);
     c.out_used = c.out_used + amount;
+    c.put_in = c.put_in + amount;
     dont_switch = dont_switch - 1;
     checkmate amount;
 }
@@ -272,6 +275,7 @@ play take_bytes(queen<Connection> c, black rook to, black rook most) -> black ro
     copy(to + part, c.into, amount - part);
     c.in_start = (c.in_start + amount) % c.in_room;
     c.in_used = c.in_used - amount;
+    c.taken_out = c.taken_out + amount;
     // Say that there is room again, but not for every few bytes.
     check (c.state == OPEN && !c.in_ended && from_to(c.promised, c.wanted + c.in_room - c.in_used) >= lower_of(c.in_room / 2, 2 * LARGEST_PART)) {
         c.answers_due = higher_of(c.answers_due, 1);

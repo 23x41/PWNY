@@ -771,3 +771,16 @@ Two PwnSlopSys, and a line in the test between them that loses, doubles, damages
 - Outside, whole networks can't be scanned, and `--speed` can't lift the limit of 20 a second. Whoever really has to do that has better tools, and knows why.
 - UDP isn't scanned. Most programs there don't answer a question that they don't understand, so open and blocked would look the same.
 - `scan` names what usually listens at a port, but doesn't connect to find out. `nc` can do that.
+
+## Online, step 23: connections, arp, route and speed
+
+Three commands show what PwnSlopSy knows about its network, and `speed` measures a line.
+
+- There was only room for 8 cards, and each new one took the next place. Eight computers that said something were enough to push out the gateway. Now there are 64 places, the one that was silent the longest goes, and the gateway stays.
+- `arp` says if a card has changed or has several addresses. PwnSlopSy still believes every answer, as ARP wants it. Refusing a new card would also shut out a router that was replaced.
+- `route` can't change anything. There is one network and one gateway, and DHCP says which.
+- `speed` has its own small protocol. The usual tool, `iperf3`, describes its tests in JSON, which would be more work than all the rest. A web server is enough for one direction, so nothing has to be installed on the other side.
+- The receiver measures. Our buffer alone holds 256 KiB, which on a slow line would look like many seconds of speed.
+- `speed` waits for a hello before it sends anything. Otherwise a wrong port would get five seconds of random bytes.
+- `speed --listen` first hung up right after its answer. If the caller had already finished, that was a reset, and the answer got lost. A test found it. Now it waits until the answer has arrived.
+- `get` lost its loop for redirects to `follow_page`, which `speed` uses too.

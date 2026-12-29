@@ -1712,3 +1712,213 @@ fn scans_computers_and_ports() {
     pc.send("test\r");
     pc.wait("taken and given back");
 }
+
+/// `arp`, `route` and `connections`: who is nearby, which way leads to somebody, and who is connected.
+#[test]
+fn knows_its_place() {
+    let (net, mut pc) = online("net_place");
+    // A question from somebody nearby, who tells us their card with it.
+    let tell = |who: u8, mac: [u8; 6]| {
+        let mut ask = [&ALL[..], &mac, &[8, 6, 0, 1, 8, 0, 6, 4, 0, 1], &mac, &[10, 9, 8, who], &[0; 6], &PC_ADDRESS].concat();
+        ask.resize(60, 0);
+        net.send(&ask);
+    };
+    let is_question = |who: u8| move |f: &[u8]| f[12..14] == [8, 6] && f[20..22] == [0, 1] && f[38..42] == [10, 9, 8, who];
+    pc.send("arp\r");
+    pc.wait("we know no cards yet");
+    pc.send("connections\r");
+    pc.wait("no connections\npwny> ");
+    pc.send("route\r");
+    pc.wait("to 10.9.8.0/24: directly, from 10.9.8.77\nto everybody else: through 10.9.8.1\npwny> ");
+
+    // The gateway stays, whoever else comes. The others make room for new ones.
+    net.ask_for_pc(&mut pc);
+    for who in 100..200 {
+        tell(who, [2, 0, 0, 0, 0, who]);
+        net.wait(&mut pc, |f| f[12..14] == [8, 6] && f[20..22] == [0, 2] && f[41] == who);
+    }
+    pc.send("arp\r");
+    pc.wait("10.9.8.1         02:00:00:00:00:01  ");
+    pc.wait("the gateway  knows names\n10.9.8.137       02:00:00:00:00:89  ");
+    pc.wait("10.9.8.199       02:00:00:00:00:c7  ");
+    pc.wait("pwny> ");
+
+    // Asking anew: another card, one that somebody else has too, and nobody.
+    pc.send("arp gateway\r");
+    net.wait(&mut pc, is_question(1));
+    tell(1, [2, 0, 0, 0, 0, 199]);
+    pc.wait("10.9.8.1         02:00:00:00:00:c7  ");
+    pc.wait("it had another card before: 02:00:00:00:00:01\n    the same card as 10.9.8.199\npwny> ");
+    tell(1, US);
+    pc.send("arp 10.9.8.150\r");
+    for _ in 0..3 {
+        net.wait(&mut pc, is_question(150));
+    }
+    pc.wait("10.9.8.150 doesn't answer\npwny> ");
+    for (order, says) in [
+        ("arp localhost", "10.9.8.77 is this PC, with 52:54:00:12:34:56\n"),
+        ("arp 1.2.3.4", "1.2.3.4 isn't in our network"),
+        ("arp 1 2", "it goes like this: arp, arp NAME"),
+        ("route 1.2.3.4", "1.2.3.4 is reached through 10.9.8.1, with the card 02:00:00:00:00:01\n"),
+        ("route 10.9.8.199", "10.9.8.199 is in our network, with the card 02:00:00:00:00:c7\n"),
+        ("route localhost", "10.9.8.77 is this PC\n"),
+        ("route 1 2", "it goes like this: route"),
+        ("connections 1", "it goes like this: connections"),
+    ] {
+        pc.send(&format!("{order}\r"));
+        pc.wait(says);
+        pc.wait("pwny> ");
+    }
+
+    // A port that listens, a caller who hasn't confirmed, and a connection that is open.
+    pc.send("start web 80\r");
+    pc.wait("a page is at port 80\n");
+    let caller = Peer { net: &net, ports: (4000, 80), place: 100, wanted: 0, room: 60000 };
+    net.send(&caller.segment(100, START, &[], &[]));
+    caller.hear(&mut pc);
+    pc.send("start fetch 10.9.8.1 7000 /\r");
+    let mut peer = Peer::accept(&net, &mut pc, 7000, 1);
+    let asked = loop {
+        let heard = peer.hear(&mut pc);
+        if !heard.data.is_empty() {
+            break heard.data.len();
+        }
+    };
+    peer.wanted = peer.wanted.wrapping_add(asked as u32);
+    peer.send(0, b"HTTP/1.0 200 OK\r\n");
+    peer.hear_answer(&mut pc);
+    pc.send("connections\r");
+    pc.wait("port 80 listens for web a1\n1 caller not sure yet\n");
+    pc.wait("ours  other side");
+    pc.wait(&format!("{:5}  {:23}{:13}{asked:11}{:12}  fetch c1\npwny> ", peer.ports.1, "10.9.8.1:7000", "open", 17));
+    pc.send("arp --forget\rarp\r");
+    pc.wait("all cards are forgotten\n");
+    pc.wait("we know no cards yet");
+    pc.send("test\r");
+    pc.wait("taken and given back");
+}
+
+/// `speed` in both directions, once asking and once listening, with others who don't keep to the rules.
+#[test]
+fn measures_a_line() {
+    use std::io::{BufRead, BufReader, Read, Write};
+    use std::net::{TcpListener, TcpStream};
+    use std::time::{Duration, Instant};
+    let door = TcpListener::bind("127.0.0.1:0").unwrap().local_addr().unwrap();
+    let nic = format!("user,model=e1000,hostfwd=tcp:{door}-:1337");
+    let mut pc = Pc::start(&build("net_speed", OS), &[IMITATED, &["-nic", &nic]].concat());
+    pc.wait("pwny> ");
+
+    // We listen. For `down` it gets this many bytes, or without end, and after `up` this answer.
+    let listen = |hello: &'static str, down: Option<usize>, up: &'static str| {
+        let server = TcpListener::bind("127.0.0.1:0").unwrap();
+        let port = server.local_addr().unwrap().port();
+        let run = std::thread::spawn(move || {
+            let mut heard = Vec::new();
+            loop {
+                let (mut line, _) = server.accept().unwrap();
+                line.set_read_timeout(Some(Duration::from_secs(20))).unwrap();
+                line.write_all(hello.as_bytes()).unwrap();
+                let mut reader = BufReader::new(line.try_clone().unwrap());
+                let mut wish = String::new();
+                let _ = reader.read_line(&mut wish);
+                heard.push(wish.clone());
+                if wish == "down\n" {
+                    let mut left = down.unwrap_or(usize::MAX);
+                    while left > 0 {
+                        let part = left.min(50_000);
+                        if line.write_all(&vec![7; part]).is_err() {
+                            break;
+                        }
+                        left -= part;
+                    }
+                    if up.is_empty() {
+                        return heard;
+                    }
+                    continue;
+                }
+                if wish == "up\n" {
+                    reader.read_exact(&mut vec![0; 300_000]).unwrap();
+                    line.write_all(up.as_bytes()).unwrap();
+                    let _ = std::io::copy(&mut reader, &mut std::io::sink());
+                }
+                return heard;
+            }
+        });
+        (port, run)
+    };
+    let (port, run) = listen("speed 1\n", Some(1_000_000), "250000 2000\n");
+    pc.send(&format!("speed 10.0.2.2 {port}\r"));
+    pc.wait("an answer takes ");
+    pc.wait("down  1000000 bytes in ");
+    pc.wait("up    250000 bytes in 2000 ms, 1.0 Mbit a second\npwny> ");
+    assert_eq!(run.join().unwrap(), ["down\n", "up\n"]);
+    let (port, run) = listen("speed 1\n", Some(1000), "chess 5\n");
+    pc.send(&format!("speed 10.0.2.2 {port}\r"));
+    pc.wait("the other side doesn't say how much has arrived\npwny> ");
+    run.join().unwrap();
+    // Whoever is something else gets nothing.
+    let (port, run) = listen("SSH-2.0-chess\r\n", None, "");
+    pc.send(&format!("speed 10.0.2.2 {port}\r"));
+    pc.wait("somebody is there, but not `speed --listen`\npwny> ");
+    assert_eq!(run.join().unwrap(), [""]);
+    // Without an end, five seconds are enough. Nobody is there the second time.
+    let (port, run) = listen("speed 1\n", None, "");
+    pc.send(&format!("speed 10.0.2.2 {port}\r"));
+    pc.wait("down  ");
+    pc.wait(" bytes in 50");
+    pc.wait("pwny> ");
+    run.join().unwrap();
+    // A page of a web server.
+    let port = serve("chess\n".repeat(50_000));
+    pc.send(&format!("speed http://10.0.2.2:{port}/\r"));
+    pc.wait("down  300000 bytes in ");
+    for (order, says) in [
+        ("speed", "it goes like this: speed HOST"),
+        ("speed localhost 0", "0 isn't a port"),
+        ("speed https://10.0.2.2/", "https is encrypted"),
+        ("speed localhost", "the other side refuses it"),
+    ] {
+        pc.send(&format!("{order}\r"));
+        pc.wait(says);
+        pc.wait("pwny> ");
+    }
+
+    // It listens.
+    pc.send("speed --listen\r");
+    pc.wait("10.0.2.15 listens at port 1337. Escape ends it\n");
+    let call = |wish: &str| {
+        let line = TcpStream::connect(door).unwrap();
+        line.set_read_timeout(Some(Duration::from_secs(20))).unwrap();
+        let mut reader = BufReader::new(line.try_clone().unwrap());
+        let mut hello = String::new();
+        reader.read_line(&mut hello).unwrap();
+        assert_eq!(hello, "speed 1\n");
+        (&line).write_all(wish.as_bytes()).unwrap();
+        (line, reader)
+    };
+    let (line, mut reader) = call("down\n");
+    let (start, mut got, mut bytes) = (Instant::now(), 0, vec![0; 65536]);
+    while start.elapsed() < Duration::from_secs(1) {
+        got += reader.read(&mut bytes).unwrap();
+    }
+    assert!(got > 100_000, "only {got} bytes");
+    drop((line, reader));
+    pc.wait(" took ");
+    let (mut line, mut reader) = call("up\n");
+    line.write_all(&vec![5; 3_000_000]).unwrap();
+    line.shutdown(std::net::Shutdown::Write).unwrap();
+    let mut answer = String::new();
+    reader.read_line(&mut answer).unwrap();
+    assert!(answer.starts_with("3000000 ") && answer.ends_with('\n'), "{answer}");
+    drop((line, reader));
+    pc.wait(" sent 3000000 bytes in ");
+    let _nonsense = call("chess\n");
+    pc.wait(" wants nothing that we know\n");
+    let _silent = call("");
+    pc.send("\x1b");
+    pc.wait("stopped\n");
+    pc.wait("pwny> ");
+    pc.send("test\r");
+    pc.wait("taken and given back");
+}

@@ -56,6 +56,17 @@ fn downloads_through_a_bad_line() {
         println!("{bytes} bytes in {took}");
         pcs[which].wait(&sum(bytes));
     }
+    // `speed` measures the same line, first in one direction and then in the other.
+    pcs[0].send("speed --listen\r");
+    pcs[0].wait("listens at port 1337");
+    pcs[1].send(&format!("speed {}\r", ADDRESSES[0]));
+    for text in ["an answer takes ", "down  ", " a second\n", "up    ", " a second\n"] {
+        pcs[1].wait_up_to(text, 60);
+    }
+    pcs[0].wait(" took ");
+    pcs[0].wait(" sent ");
+    pcs[0].send("\x1b");
+    pcs[0].wait("stopped\n");
     // The line has really done all of it.
     println!("{:?}", line.count);
     let count = &line.count;

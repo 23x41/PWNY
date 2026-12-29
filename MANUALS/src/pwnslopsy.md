@@ -152,6 +152,10 @@ opening {
 | `sniff dns > names.pcap` | saves them for Wireshark |
 | `scan` | shows which computers are in your network |
 | `scan 10.0.2.2`, `scan 10.0.2.2 1-1024` | shows which ports of a computer are open |
+| `connections` | shows who is connected, and which ports listen |
+| `arp`, `route` | show the cards nearby, and which way messages take |
+| `speed http://example.com/large` | measures how fast a page comes |
+| `speed 10.0.0.7`, `speed --listen` | measures the line between two PwnSlopSys |
 | `get example.com`, `get example.com page` | shows a page from a web server, or saves it as a file |
 | `nc example.com 80 hello` | connects to a port, sends words, and shows the answer |
 | `nc 10.0.2.2 9000` | sends what you type |
@@ -365,6 +369,42 @@ For computers, it asks every address with ARP who has it. For ports, it sends th
 ```
 
 Open ports are like doors, and trying the doors of strangers isn't polite. In some countries it can even be forbidden. So before `scan` leaves your own network, it asks if you are allowed to, and then sends at most 20 questions a second. Only scan what belongs to you, or where you were allowed to.
+
+### Cards, ways and speed
+
+{ix:arp, command}{ix:card, of a neighbor}Inside a network, a frame needs the number of a card, not only an address. `arp` shows which cards PwnSlopSy knows, and `route` which way a message takes:
+
+```sh norun
+pwny> arp
+pwny> route example.com
+pwny> connections
+```
+
+{ix:route, command}{ix:gateway}Whoever is in your network gets the frame directly. Everything else goes to the *gateway*, a router that knows more. One question decides that: is the first part of both addresses the same? How long that part is, the {ix:mask, of a network}*mask* says:
+
+```pwny file=os/internet.pwny take=next_on_way
+```
+
+Everybody can claim to have an address, and ARP believes it. So `arp` tells you if an address has another card than before, or if two addresses share one. Often that's harmless, such as a new PC. But if it's the gateway, somebody may want to read along.
+
+There is room for 64 cards. If a new one comes, whoever has been silent the longest has to go, but never the gateway:
+
+```pwny file=os/internet.pwny take=remember
+```
+
+{ix:connections, command}`connections` lists every connection, with its state and how many bytes went each way.
+
+{ix:speed, command}{ix:line, measuring}How fast is a line? `speed` with the address of a large page loads it and throws it away. Between two PwnSlopSys it measures both directions. One listens, and the other asks:
+
+```sh norun
+pwny> speed --listen
+pwny> speed 10.0.0.7
+```
+
+The one who receives has to measure. The sender only knows what it has put into its buffer, and not what has arrived. The clock starts with the first byte:
+
+```pwny file=os/speed.pwny take=measure
+```
 
 ### Too many callers
 

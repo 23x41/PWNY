@@ -1,0 +1,239 @@
+// `speed`: how much a line can take, in both directions.
+//
+// The other side is `speed --listen`. It says hello, and then hears one word. After `down` it sends until we have enough. After `up` it takes
+// what we send, and says how much that was. So always the one who receives measures: only what has arrived counts.
+// Each direction has a connection of its own. With the address of a web page, a web server is enough, but then only one direction is measured.
+import "internet.pwny";
+import "file_commands.pwny";
+import "get.pwny";
+import "ping.pwny";
+
+book black rook SPEED_PORT = 1337;
+book black rook SPEED_TIME = 5000;               // ticks for each direction
+book black rook SPEED_SILENCE = 10000;           // so long the other side may say nothing
+book black rook MOST_SENT_FOR = 20000;           // whoever asks for data gets it for at most this long
+
+// What came of listening to the other side
+book black rook HEARD = 0;
+book black rook NOT_HEARD = 1;                   // it said nothing, too much, or the end came first
+book black rook INTERRUPTED = 2;                 // Escape
+
+// `1234567 bytes in 5000 ms, 1.9 Mbit a second`
+play print_speed(black rook bytes, black rook took) {
+    print_count(bytes);
+    print(" bytes in ");
+    print_count(took);
+    print(" ms, ");
+    black rook kilobits = bytes * 8 / higher_of(took, 1);
+    check (kilobits < 1000) { print_count(kilobits); print(" kbit"); }
+    else { print_count(kilobits / 1000); print("."); print_count(kilobits / 100 % 10); print(" Mbit"); }
+    print(" a second\n");
+}
+
+// Reads one short line, without its end.
+play hear_line(queen<Connection> c, queen<black pawn> to, white rook most) -> black rook {
+    white rook got = 0;
+    black rook start = ticks;
+    perpetual (ticks - start < SPEED_SILENCE) {
+        check (wants_stop()) { checkmate INTERRUPTED; }
+        check (take_bytes(c, underpromote &to[got] to black rook, 1) == 0) {
+            check (nothing_more(c)) { checkmate NOT_HEARD; }
+            idle();
+            tempo;
+        }
+        check (to[got] == '\n') { to[got] = 0; checkmate HEARD; }
+        got = got + 1;
+        check (got == most) { checkmate NOT_HEARD; }
+    }
+    checkmate NOT_HEARD;
+}
+
+play tell(queen<Connection> c, queen<black pawn> text) {
+    put_bytes(c, underpromote text to black rook, underpromote length_of(text) to black rook);
+}
+
+// Takes what comes for SPEED_TIME ticks, from the first byte on. False if somebody has stopped it.
+play measure(queen<Connection> c, black rook memory, queen<black rook> total, queen<black rook> took)
+    -> king {
+    black rook start = ticks;
+    *total = 0;
+    *took = 0;
+    perpetual (true) {
+        check (wants_stop()) { checkmate false; }
+        black rook got = take_bytes(c, memory, AT_ONCE);
+        check (*total == 0 && got > 0) { start = ticks; }
+        *total = *total + got;
+        check (*total > 0) { *took = ticks - start; }
+        check (*total > 0 && *took >= SPEED_TIME) { checkmate true; }
+        check (*total == 0 && ticks - start >= SPEED_SILENCE) { checkmate true; }
+        check (got > 0) { poll_network(); }
+        else check (nothing_more(c)) { checkmate true; }
+        else { idle(); }
+    }
+}
+
+// ---- The side that asks ----
+
+// Connects, and hears if `speed` is there. A web server shouldn't get five seconds of nonsense.
+play call_speed(queen<black pawn> host, black rook port) -> queen<Connection> {
+    black rook number = connect_to(host, port);
+    check (number == 0) { checkmate vacant; }
+    queen<Connection> c = connection_named(number);
+    black pawn[16] hello = [0; 16];
+    black rook heard = hear_line(c, &hello[0], 15);
+    check (heard == HEARD && same(&hello[0], "speed 1")) { checkmate c; }
+    check (heard != INTERRUPTED) { print("somebody is there, but not `speed --listen`\n"); }
+    give_up_connection(c);
+    checkmate vacant;
+}
+
+play measure_down(queen<black pawn> host, black rook port, black rook memory) -> king {
+    queen<Connection> c = call_speed(host, port);
+    check (c == vacant) { checkmate false; }
+    print("an answer takes ");
+    print_ms((c.trip + 4) / 8);
+    print("\n");
+    tell(c, "down\n");
+    black rook total = 0;
+    black rook took = 0;
+    king good = measure(c, memory, &total, &took);
+    give_up_connection(c);
+    check (!good) { checkmate false; }
+    check (total == 0) { print("nothing came\n"); checkmate false; }
+    print("down  ");
+    print_speed(total, took);
+    checkmate true;
+}
+
+play measure_up(queen<black pawn> host, black rook port, black rook memory) {
+    queen<Connection> c = call_speed(host, port);
+    check (c == vacant) { checkmate; }
+    tell(c, "up\n");
+    black rook start = ticks;
+    perpetual (c.in_used == 0 && !nothing_more(c) && ticks - start < SPEED_TIME + SPEED_SILENCE) {
+        check (wants_stop()) { give_up_connection(c); checkmate; }
+        check (put_bytes(c, memory, AT_ONCE) > 0) { poll_network(); } else { idle(); }
+    }
+    // `BYTES TICKS`
+    black pawn[48] answer = [0; 48];
+    black rook heard = hear_line(c, &answer[0], 47);
+    give_up_connection(c);
+    check (heard == INTERRUPTED) { checkmate; }
+    black rook total = 0;
+    black rook took = 0;
+    check (heard == HEARD) {
+        white rook at = 0;
+        total = take_number(&answer[0], &at);
+        check (at > 0 && answer[at] == ' ') { at = at + 1; took = take_number(&answer[0], &at); }
+        check (answer[at] != 0) { took = 0; }
+    }
+    check (took == 0) { print("the other side doesn't say how much has arrived\n"); checkmate; }
+    print("up    ");
+    print_speed(total, took);
+}
+
+// ---- The side that listens ----
+
+// One caller. False if somebody has stopped it.
+play serve_speed(queen<Connection> c, black rook memory) -> king {
+    black pawn[8] wish = [0; 8];
+    tell(c, "speed 1\n");
+    black rook heard = hear_line(c, &wish[0], 7);
+    print_caller(c);
+    check (heard == INTERRUPTED) { print(" has to go\n"); checkmate false; }
+    check (heard == HEARD && same(&wish[0], "down")) {
+        black rook start = ticks;
+        // It hangs up when it has enough.
+        perpetual (c.state != BROKEN && !c.in_ended && ticks - start < MOST_SENT_FOR) {
+            check (wants_stop()) { checkmate false; }
+            check (put_bytes(c, memory, AT_ONCE) > 0) { poll_network(); } else { idle(); }
+        }
+        print(" took ");
+        print_speed(c.put_in - c.out_used, ticks - start);
+        checkmate true;
+    }
+    check (heard != HEARD || !same(&wish[0], "up")) { print(" wants nothing that we know\n"); checkmate true; }
+    black rook total = 0;
+    black rook took = 0;
+    check (!measure(c, memory, &total, &took)) { checkmate false; }
+    print(" sent ");
+    print_speed(total, took);
+    black pawn[48] answer = [0; 48];
+    white rook end = write_number(&answer[0], total);
+    answer[end] = ' ';
+    end = end + 1;
+    end = end + write_number(&answer[end], higher_of(took, 1));
+    answer[end] = '\n';
+    tell(c, &answer[0]);
+    // If we hung up before our answer has arrived, or while something is still on its way here, the answer could get lost.
+    black rook start = ticks;
+    perpetual (!(nothing_more(c) && (c.out_used == 0 || c.state == BROKEN)) && ticks - start < SPEED_SILENCE) {
+        check (wants_stop()) { checkmate false; }
+        check (take_bytes(c, memory, AT_ONCE) > 0) { poll_network(); } else { idle(); }
+    }
+    checkmate true;
+}
+
+// The number that begins at `at`, which moves behind it.
+play take_number(queen<black pawn> text, queen<white rook> at) -> black rook {
+    black rook number = 0;
+    white rook start = *at;
+    perpetual (text[*at] >= '0' && text[*at] <= '9' && *at - start < 15) {
+        number = number * 10 + promote text[*at] - '0' to black rook;
+        *at = *at + 1;
+    }
+    checkmate number;
+}
+
+// Writes a number as text, and gives back how many digits it has.
+play write_number(queen<black pawn> to, black rook number) -> white rook {
+    white rook digits = 1;
+    black rook left = number;
+    perpetual (left >= 10) { left = left / 10; digits = digits + 1; }
+    white rook i = digits;
+    perpetual (i > 0) { i = i - 1; to[i] = '0' + underpromote number % 10 to black pawn; number = number / 10; }
+    checkmate digits;
+}
+
+// One after the other, since two at the same time would share the line. The others wait.
+play answer_speed(black rook port, black rook memory) {
+    check (!open_port(port)) { checkmate; }
+    king goes_on = true;
+    perpetual (goes_on && !wants_stop()) {
+        black rook number = next_caller(port);
+        check (number == 0) { idle(); tempo; }
+        queen<Connection> c = connection_named(number);
+        goes_on = serve_speed(c, memory);
+        give_up_connection(c);
+    }
+    stop_listening(port);
+}
+
+// ---- The command ----
+
+play has_slash(queen<black pawn> text) -> king {
+    white rook i = 0;
+    perpetual (text[i] != 0) { check (text[i] == '/') { checkmate true; } i = i + 1; }
+    checkmate false;
+}
+
+// `speed HOST`, `speed HOST PORT`, `speed URL`, `speed --listen` or `speed --listen PORT`
+play speed_command() {
+    check (word_count < 2 || word_count > 3) { how_to("speed HOST, speed URL, or speed --listen"); checkmate; }
+    queen<black pawn> host = word(1);
+    check (has_slash(host)) {
+        check (word_count == 3) { how_to("speed URL"); checkmate; }
+        measure_page(host);
+        checkmate;
+    }
+    black rook port = SPEED_PORT;
+    check (word_count == 3) { port = read_port(word(2)); }
+    check (port == 0) { not_a_port(word(2)); checkmate; }
+    black rook memory = take_memory(AT_ONCE);
+    check (memory == 0) { print("not enough memory\n"); checkmate; }
+    // Something that no router on the way can make shorter.
+    fill_random(memory, AT_ONCE);
+    check (same(host, "--listen")) { answer_speed(port, memory); }
+    else check (measure_down(host, port, memory)) { measure_up(host, port, memory); }
+    give_memory(memory);
+}

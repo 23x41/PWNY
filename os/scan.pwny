@@ -210,6 +210,14 @@ play print_wide_address(black rook address) {
     }
 }
 
+// What somebody nearby is for us.
+play print_roles(black rook address) {
+    check (address == own_address) { print("  this PC"); }
+    check (address == gateway) { print("  the gateway"); }
+    black rook k = 0;
+    perpetual (k < server_count) { check (address == name_servers[k]) { print("  knows names"); checkmate; } k = k + 1; }
+}
+
 play scan_computers(black rook first, black rook mask, black rook speed) {
     black rook places = (~mask & 0xffffffff) + 1;
     check (places > MOST_COMPUTERS) {
@@ -246,10 +254,7 @@ play scan_computers(black rook first, black rook mask, black rook speed) {
         print_wide_address(address);
         print("  ");
         print_mac(mac);
-        check (address == own_address) { print("  this PC"); }
-        check (address == gateway) { print("  the gateway"); }
-        black rook k = 0;
-        perpetual (k < server_count) { check (address == name_servers[k]) { print("  knows names"); draw; } k = k + 1; }
+        print_roles(address);
         print("\n");
     }
     print_count(scan_asked);

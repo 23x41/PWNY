@@ -62,6 +62,8 @@ You can type in the window or in the terminal. Everything it prints appears in b
 | `frames.pwny` | what is in a frame, as text, and filters |
 | `sniff.pwny` | the command `sniff`, and files for Wireshark |
 | `scan.pwny` | the command `scan`: computers nearby, and open ports |
+| `ways.pwny` | the commands `connections`, `arp` and `route` |
+| `speed.pwny` | the command `speed` |
 | `card.pwny` | its network card, and the switch that connects all of them |
 | `devices.pwny` | its devices |
 | `bios.pwny` | its BIOS |
@@ -305,6 +307,23 @@ said nothing. The answers are noted while frames arrive: `receive_arp` calls `no
 - An answer only counts if it repeats the place of our first byte, which is random, and comes to our random port.
 - `may_ask` limits the speed. If the PC was busy, at most 5 ms are caught up on.
 - `next_on_way` decides what is outside. There, `may_leave` wants a typed `yes`, and 20 questions a second are the limit. Only single computers can be scanned there.
+
+### connections, arp and route
+`ways.pwny` only shows what others know. `put_in` and `taken_out` in a `Connection` count what its user has moved. What has arrived at the other side is `put_in` without what is
+still in the buffer.
+
+`neighbors` has 64 places for cards. If all are taken, whoever has said nothing for the longest time goes, but never the gateway. Each place remembers the card that the address had
+before. `arp NAME` forgets the card first, so that it really asks.
+
+### speed
+`speed --listen` says `speed 1`, and then hears one line. The other side only goes on after that hello, so nobody else gets nonsense by mistake. Each direction has a connection of its own:
+
+- After `down`, it sends random bytes until the other side hangs up, for at most 20 seconds.
+- After `up`, it takes what comes for 5 seconds, and then answers with the number of bytes and of milliseconds, such as `3000000 5000`.
+- Whoever receives measures, from the first byte on. What waits in the buffer of the sender doesn't count.
+- It serves one caller at a time. The others wait, because they would share the line.
+
+With an address that has a `/` in it, `speed` uses `follow_page` of `get.pwny` with `MEASURE`.
 
 ### Connections
 `tcp.pwny` has up to 64 connections. `connect` starts one and gives back its number, and `connection_named` finds it again. Its user only uses its two
