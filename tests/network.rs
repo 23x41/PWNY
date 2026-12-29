@@ -1319,3 +1319,143 @@ fn traces_the_way() {
     pc.wait(" 1  10.9.8.77  ");
     pc.wait("pwny> ");
 }
+
+/// `dig` and `whois`, with this test as all of their servers.
+#[test]
+fn asks_about_names() {
+    let (net, mut pc) = online("net_dig");
+    net.ask_for_pc(&mut pc);
+    let is_question = |f: &[u8]| f[12..14] == [8, 0] && f[23] == 17 && f[36..38] == [0, 53];
+    // The next question: where it is from, what it says, and the name and the kind in it.
+    let question = |pc: &mut Pc| {
+        let frame = net.wait(pc, is_question);
+        let end = 42 + u16::from_be_bytes([frame[38], frame[39]]) as usize - 8;
+        let asked = frame[42..end].to_vec();
+        let mut name = String::new();
+        let mut at = 12;
+        while asked[at] != 0 {
+            let part = usize::from(asked[at]);
+            name += &format!("{}.", String::from_utf8_lossy(&asked[at + 1..at + 1 + part]));
+            at += part + 1;
+        }
+        assert_eq!(asked[at + 3..], [0, 1]);
+        let kind = u16::from_be_bytes([asked[at + 1], asked[at + 2]]);
+        (u16::from_be_bytes([frame[34], frame[35]]), asked, format!("{name} {kind}"), frame)
+    };
+    let answer = |port: u16, data: &[u8]| net.send(&udp(PC, PC_ADDRESS, (53, port), data));
+    let mx = [&[0xc0, 12, 0, 15, 0, 1, 0, 0, 0, 9, 0, 9, 0, 10, 4][..], b"mail", &[0xc0, 12][..]].concat();
+
+    pc.send("dig Chess.example mx\r");
+    let (port, asked, what, _) = question(&mut pc);
+    assert_eq!(what, "chess.example. 15");
+    // Another number, another name, another kind and somebody else don't count.
+    for at in [1, 14, 28] {
+        let mut wrong = names_answer(&asked, 0x8180, 1, &[0xc0, 12, 0, 1, 0, 1, 0, 0, 0, 9, 0, 4, 6, 6, 6, 6]);
+        wrong[at] ^= 1;
+        answer(port, &wrong);
+    }
+    net.send(&packet_from([10, 9, 8, 9], udp(PC, PC_ADDRESS, (53, port), &names_answer(&asked, 0x8183, 0, &[]))));
+    // The record is one byte too short for its two bytes that lead to the rest of the name.
+    let mut short = mx.clone();
+    short[11] = 8;
+    answer(port, &names_answer(&asked, 0x8580, 1, &short[..short.len() - 1]));
+    pc.wait("chess.example  9 s  MX  10  (this makes no sense)\nfrom 10.9.8.1, who is responsible for it, after ");
+    pc.wait("pwny> ");
+    // The first question gets lost.
+    pc.send("dig chess.example type15\r");
+    question(&mut pc);
+    let (port, asked, ..) = question(&mut pc);
+    answer(port, &names_answer(&asked, 0x8180, 1, &mx));
+    pc.wait("chess.example  9 s  MX  10 mail.chess.example\nfrom 10.9.8.1, after ");
+    pc.wait("pwny> ");
+    for (order, wanted, flags, says) in [
+        ("dig chess.example", "chess.example. 1", 0x8180, "there is no record of this kind\nfrom "),
+        ("dig 10.1.2.3", "3.2.1.10.in-addr.arpa. 12", 0x8183, "there is no such name\nfrom "),
+        ("dig . ns", " 2", 0x8182, "the server has a problem with this name\nfrom "),
+        ("dig chess.example TXT @10.9.8.1", "chess.example. 16", 0x8185, "the server doesn't want to answer\nfrom "),
+    ] {
+        pc.send(&format!("{order}\r"));
+        let (port, asked, what, _) = question(&mut pc);
+        assert_eq!(what, wanted);
+        answer(port, &names_answer(&asked, flags, 0, &[]));
+        pc.wait(says);
+        pc.wait("pwny> ");
+    }
+    // Too long for a packet. Over a connection, the answer comes in pieces.
+    pc.send("dig chess.example txt\r");
+    let (port, asked, ..) = question(&mut pc);
+    answer(port, &names_answer(&asked, 0x8380, 0, &[]));
+    let mut peer = Peer::accept(&net, &mut pc, 53, 1);
+    // Up to the first data, which the PC has to send as a whole.
+    let hear = |pc: &mut Pc, peer: &mut Peer| loop {
+        let heard = peer.hear(pc);
+        if !heard.data.is_empty() {
+            peer.wanted = peer.wanted.wrapping_add(heard.data.len() as u32);
+            return heard.data;
+        }
+    };
+    let heard = hear(&mut pc, &mut peer);
+    assert_eq!(heard[2..], asked);
+    let text = [&[0xc0, 12, 0, 16, 0, 1, 0, 0, 0, 9, 0, 101, 100][..], &[b'k'; 100]].concat();
+    let data = names_answer(&heard[2..], 0x8180, 30, &text.repeat(30));
+    let data = [&(data.len() as u16).to_be_bytes()[..], &data].concat();
+    peer.send(0, &data[..1]);
+    peer.send(0, &data[1..1300]);
+    peer.send(0, &data[1300..2600]);
+    peer.send(0, &data[2600..]);
+    let line = format!("chess.example  9 s  TXT  \"{}\"\n", "k".repeat(100));
+    pc.wait(&line.repeat(30));
+    pc.wait(", over a connection\npwny> ");
+    // Complaints, silence, and Escape
+    pc.send("dig chess.example\r");
+    for _ in 0..3 {
+        let frame = question(&mut pc).3;
+        net.send(&complaint(3, 3, 0, &frame));
+        pc.wait("10.9.8.1 says: nobody listens at that port\n");
+    }
+    pc.wait("nobody answers\npwny> ");
+    pc.send("dig chess.example\r");
+    question(&mut pc);
+    pc.send("\x1b");
+    pc.wait("stopped\npwny> ");
+    for (order, says) in [
+        ("dig", "it goes like this: dig NAME"),
+        ("dig a.example a mx", "it goes like this: dig NAME"),
+        ("dig a.example knight", "`knight` is no kind of record"),
+        ("dig a.example type65536", "is no kind of record"),
+        ("dig two..dots", "this isn't a name"),
+        ("whois", "it goes like this: whois NAME"),
+        ("whois a.example b", "it goes like this: whois NAME"),
+    ] {
+        pc.send(&format!("{order}\r"));
+        pc.wait(says);
+        pc.wait("pwny> ");
+    }
+
+    // `whois` goes from server to server. Only what the first one says isn't shown, and a web page or another port is no server.
+    pc.send("whois chess.example\r");
+    for (server, says, shown) in [
+        ("whois.iana.org.", "domain: EXAMPLE\r\nrefer:   whois.rook.example\r\n", ""),
+        ("whois.rook.example.", "Registrar WHOIS Server: https://rook.example\r\nReferralServer: whois://a.example:4343\r\n  Registrar WHOIS Server: Whois.Queen.example", "---- whois.rook.example\n"),
+        ("whois.queen.example.", "Owner: \x07a queen\0\r\nWHOIS Server: whois.queen.example\r\n", "---- whois.queen.example\nOwner: ?a queen?\n"),
+    ] {
+        let (port, asked, what, _) = question(&mut pc);
+        assert_eq!(what, format!("{server} 1"));
+        answer(port, &names_answer(&asked, 0x8180, 1, &[&[0xc0, 12, 0, 1, 0, 1, 0, 0, 0, 99, 0, 4][..], &OUR_ADDRESS].concat()));
+        let mut peer = Peer::accept(&net, &mut pc, 43, 1000);
+        let mut heard = Vec::new();
+        while !heard.ends_with(b"\r\n") {
+            heard.extend(hear(&mut pc, &mut peer));
+        }
+        assert_eq!(heard, b"chess.example\r\n");
+        peer.send(END, says.as_bytes());
+        while peer.hear(&mut pc).says & END == 0 {}
+        peer.wanted = peer.wanted.wrapping_add(1);
+        peer.send(0, &[]);
+        pc.wait(shown);
+    }
+    pc.wait("WHOIS Server: whois.queen.example\npwny> ");
+    assert!(!pc.got.contains("domain: EXAMPLE") && !pc.got.contains("6.6.6.6"));
+    pc.send("test\r");
+    pc.wait("taken and given back");
+}

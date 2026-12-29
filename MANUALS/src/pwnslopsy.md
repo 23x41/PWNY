@@ -146,6 +146,8 @@ opening {
 | `ping example.com 10 1000` | the same ten times, with 1000 bytes each |
 | `trace example.com` | lists the routers on the way to somebody |
 | `host example.com`, `host` | finds the address of a name, or shows the names it knows |
+| `dig example.com mx`, `dig 1.1.1.1` | shows what DNS knows about a name or an address |
+| `whois example.com` | shows to whom a name or an address belongs |
 | `get example.com`, `get example.com page` | shows a page from a web server, or saves it as a file |
 | `nc example.com 80 hello` | connects to a port, sends words, and shows the answer |
 | `nc 10.0.2.2 9000` | sends what you type |
@@ -240,6 +242,22 @@ In an answer, a name is written in parts, each with its length in front. To save
 ```
 
 A name can also be an {ix:alias, of a name}*alias*, which only leads to another name. Those can run in a circle too, so PwnSlopSy gives up after eight.
+
+{ix:dig, command}{ix:records, of names}DNS knows more than addresses. Each piece is a *record*, and `dig` shows records of any kind. `MX` says who takes the mail for a name, `NS` who is responsible for it, and `TXT` is any text:
+
+```sh norun
+pwny> dig example.com mx
+pwny> dig 1.1.1.1
+```
+
+The second line asks for the name of an address. DNS keeps those as names, too, with the numbers backwards: `4.3.2.1.in-addr.arpa` for `1.2.3.4`. That's because in a name, the most important part comes last, but in an address it comes first.
+
+{ix:base64}Some records have keys and signatures in them. Those are only bytes, so `dig` writes three bytes as four letters. 64 different letters are enough for that, which gives this way of writing its name, *base64*:
+
+```pwny file=os/records.pwny take=show_base64
+```
+
+{ix:whois, command}`whois` asks to whom a name or an address belongs. No server knows that for all of them, so it begins with one that knows whom to ask, and goes on from there.
 
 ### Connections
 

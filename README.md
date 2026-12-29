@@ -108,6 +108,7 @@ unchanged and online: CATG64 and InvisOS at the same time, with their desktops, 
   - [x] `get URL` shows a page from a web server, or saves it
   - [x] `nc` passes on what you type, and files, in both directions
   - [x] `trace` shows the routers on the way, and `ping` counts, with any size
+  - [x] `dig` shows records of any kind about a name, and `whois` to whom it belongs
 
 ## Quick start
 
@@ -120,7 +121,7 @@ cargo run -- examples/01_mate.pwny -o mate
 ./mate; echo $?        # 42
 cargo test                 # everything
 cargo test --test compile  # or one part: compile, bare, os, desktop, network, line, tcp, names,
-                           # http, guests, files, virtualbox, fuzz or manual
+                           # records, http, guests, files, virtualbox, fuzz or manual
 ```
 
 For the 1337 demo, a Mandelbrot set drawn with whole numbers only:
@@ -223,6 +224,19 @@ If a router can't pass something on, `ping`, `host` and `nc` say which one and w
 way there, with three times for each. Escape ends both. This also works through QEMU's own network, which is the first step then.
 
 `host example.com` finds the address of a name. Names are remembered for as long as their servers allow, and `host` alone shows them.
+
+`dig` shows everything that a server says about a name, and `whois` asks to whom a name or an address belongs:
+
+```
+dig example.com mx
+dig 1.1.1.1
+dig example.com txt @8.8.8.8
+whois example.com
+whois 1.1.1.1
+```
+
+Without a kind, `dig` asks for the address of a name, or for the name of an address. After `@` comes the server to ask. It knows 26 kinds of records by name, also those of DNSSEC, and any other as `type1234`.
+`whois` begins at `whois.iana.org` and goes on to where it is sent. With `@SERVER` it asks only that one.
 
 `get URL` shows a page from a web server. With a disk for files (see below), a second word saves it, as a file with that name or in that folder:
 

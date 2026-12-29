@@ -1,0 +1,349 @@
+// What DNS knows about a name besides its address: records of many kinds, as text. Everything in them comes from somebody else, so each length
+// is checked before it's used, and only visible letters are shown.
+import "names.pwny";
+
+// ---- Kinds ----
+
+// Vacant if the kind has no name here. It is shown anyway, as numbers.
+play record_name(black rook kind) -> queen<black pawn> {
+    check (kind == 1) { checkmate "A"; }
+    check (kind == 2) { checkmate "NS"; }
+    check (kind == 5) { checkmate "CNAME"; }
+    check (kind == 6) { checkmate "SOA"; }
+    check (kind == 12) { checkmate "PTR"; }
+    check (kind == 13) { checkmate "HINFO"; }
+    check (kind == 15) { checkmate "MX"; }
+    check (kind == 16) { checkmate "TXT"; }
+    check (kind == 28) { checkmate "AAAA"; }
+    check (kind == 33) { checkmate "SRV"; }
+    check (kind == 35) { checkmate "NAPTR"; }
+    check (kind == 39) { checkmate "DNAME"; }
+    check (kind == 43) { checkmate "DS"; }
+    check (kind == 44) { checkmate "SSHFP"; }
+    check (kind == 46) { checkmate "RRSIG"; }
+    check (kind == 47) { checkmate "NSEC"; }
+    check (kind == 48) { checkmate "DNSKEY"; }
+    check (kind == 50) { checkmate "NSEC3"; }
+    check (kind == 52) { checkmate "TLSA"; }
+    check (kind == 59) { checkmate "CDS"; }
+    check (kind == 60) { checkmate "CDNSKEY"; }
+    check (kind == 64) { checkmate "SVCB"; }
+    check (kind == 65) { checkmate "HTTPS"; }
+    check (kind == 99) { checkmate "SPF"; }
+    check (kind == 255) { checkmate "ANY"; }
+    check (kind == 257) { checkmate "CAA"; }
+    checkmate vacant;
+}
+
+play same_word(queen<black pawn> a, queen<black pawn> b) -> king {
+    white rook i = 0;
+    perpetual (lower_case(promote a[i] to black rook) == lower_case(promote b[i] to black rook)) { check (a[i] == 0) { checkmate true; } i = i + 1; }
+    checkmate false;
+}
+
+// `mx`, or `type15` for those without a name. 0 if it's neither.
+play record_named(queen<black pawn> text) -> black rook {
+    black rook kind = 1;
+    perpetual (kind < 258) {
+        queen<black pawn> name = record_name(kind);
+        check (name != vacant) { check (same_word(name, text)) { checkmate kind; } }
+        kind = kind + 1;
+    }
+    black pawn[5] start = [0; 5];
+    white rook i = 0;
+    perpetual (i < 4 && text[i] != 0) { start[i] = text[i]; i = i + 1; }
+    check (!same_word(&start[0], "type")) { checkmate 0; }
+    kind = 0;
+    perpetual (text[i] >= '0' && text[i] <= '9' && kind < 0x10000) { kind = kind * 10 + promote text[i] - '0' to black rook; i = i + 1; }
+    check (text[i] != 0 || kind > 0xffff) { checkmate 0; }
+    checkmate kind;
+}
+
+play print_record_kind(black rook kind) {
+    queen<black pawn> name = record_name(kind);
+    check (name != vacant) { print(name); } else { print("TYPE"); print_count(kind); }
+}
+
+// ---- Pieces of a record ----
+
+// A name as DNS writes it, in 256 bytes. A point inside of a part isn't one between two parts.
+play print_name(black rook name) {
+    black rook at = 0;
+    check (get8(name) == 0) { print("."); }
+    perpetual (at < 255 && get8(name + at) != 0) {
+        check (at > 0) { print("."); }
+        black rook end = at + 1 + get8(name + at);
+        at = at + 1;
+        perpetual (at < end && at < 256) {
+            check (get8(name + at) == promote '.' to black rook) { print("\\"); }
+            print_visible(get8(name + at));
+            at = at + 1;
+        }
+    }
+}
+
+play print_visible(black rook letter) { check (letter < 32 || letter > 126) { print("?"); } else { console(underpromote letter to black pawn); } }
+
+// The name at `at`, which has to end at `end` or before. Gives back where it ends, or 0.
+play show_name(black rook start, black rook length, black rook at, black rook end) -> black rook {
+    black pawn[256] name = [0; 256];
+    check (at >= end) { checkmate 0; }
+    black rook behind = read_name(start, length, at, underpromote &name[0] to black rook);
+    check (behind == 0 || behind > end) { checkmate 0; }
+    print_name(underpromote &name[0] to black rook);
+    checkmate behind;
+}
+
+play show_text(black rook at, black rook bytes) {
+    print("\"");
+    black rook i = 0;
+    perpetual (i < bytes) {
+        black rook letter = get8(at + i);
+        check (letter == promote '"' to black rook || letter == promote '\\' to black rook) { print("\\"); }
+        print_visible(letter);
+        i = i + 1;
+    }
+    print("\"");
+}
+
+// Texts with their length in front, as many as `most`. Gives back where they end, or 0.
+play show_texts(black rook start, black rook at, black rook end, black rook most) -> black rook {
+    black rook amount = 0;
+    perpetual (at < end && amount < most) {
+        black rook bytes = get8(start + at);
+        check (at + 1 + bytes > end) { checkmate 0; }
+        check (amount > 0) { print(" "); }
+        show_text(start + at + 1, bytes);
+        at = at + 1 + bytes;
+        amount = amount + 1;
+    }
+    check (amount == 0 || most < 256 && amount < most) { checkmate 0; }
+    checkmate at;
+}
+
+play show_hex(black rook at, black rook bytes) {
+    queen<black pawn> digits = "0123456789abcdef";
+    black rook i = 0;
+    perpetual (i < bytes) { console(digits[get8(at + i) >> 4]); console(digits[get8(at + i) & 15]); i = i + 1; }
+}
+
+// Keys and signatures: three bytes in four letters.
+play show_base64(black rook at, black rook bytes) {
+    queen<black pawn> letters = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+    black rook i = 0;
+    perpetual (i < bytes) {
+        black rook three = get8(at + i) << 16;
+        check (i + 1 < bytes) { three = three | get8(at + i + 1) << 8; }
+        check (i + 2 < bytes) { three = three | get8(at + i + 2); }
+        console(letters[three >> 18]);
+        console(letters[three >> 12 & 63]);
+        check (i + 1 < bytes) { console(letters[three >> 6 & 63]); } else { print("="); }
+        check (i + 2 < bytes) { console(letters[three & 63]); } else { print("="); }
+        i = i + 3;
+    }
+}
+
+// An address with 16 bytes: `2001:db8::1`. The longest row of zeros is left out.
+play show_long_address(black rook at) {
+    white rook best = 0;
+    white rook best_length = 1;
+    white rook i = 0;
+    perpetual (i < 8) {
+        white rook length = 0;
+        perpetual (i + length < 8 && get16b(at + underpromote (i + length) * 2 to black rook) == 0) { length = length + 1; }
+        check (length > best_length) { best = i; best_length = length; }
+        i = i + length + 1;
+    }
+    i = 0;
+    perpetual (i < 8) {
+        check (best_length > 1 && i == best) { print("::"); i = i + best_length; tempo; }
+        check (i > 0 && !(best_length > 1 && i == best + best_length)) { print(":"); }
+        black rook value = get16b(at + underpromote i * 2 to black rook);
+        queen<black pawn> digits = "0123456789abcdef";
+        black rook shift = 12;
+        perpetual (shift > 0 && value >> shift == 0) { shift = shift - 4; }
+        perpetual (true) { console(digits[value >> shift & 15]); check (shift == 0) { draw; } shift = shift - 4; }
+        i = i + 1;
+    }
+}
+
+// Which kinds of records there are, as squares in blocks of 256.
+play show_kinds(black rook start, black rook at, black rook end) -> king {
+    perpetual (at < end) {
+        check (at + 2 > end) { checkmate false; }
+        black rook block = get8(start + at) * 256;
+        black rook bytes = get8(start + at + 1);
+        check (bytes == 0 || bytes > 32 || at + 2 + bytes > end) { checkmate false; }
+        black rook i = 0;
+        perpetual (i < bytes * 8) {
+            check (get8(start + at + 2 + i / 8) & 128 >> i % 8 != 0) { print(" "); print_record_kind(block + i); }
+            i = i + 1;
+        }
+        at = at + 2 + bytes;
+    }
+    checkmate true;
+}
+
+// What browsers should know before they connect: `alpn="h2","h3" port=443`
+play show_settings(black rook start, black rook at, black rook end) -> king {
+    perpetual (at < end) {
+        check (at + 4 > end) { checkmate false; }
+        black rook key = get16b(start + at);
+        black rook bytes = get16b(start + at + 2);
+        at = at + 4;
+        check (at + bytes > end) { checkmate false; }
+        print(" ");
+        check (key == 1) { print("alpn="); check (show_texts(start, at, at + bytes, 256) == 0) { checkmate false; } }
+        else check (key == 3 && bytes == 2) { print("port="); print_count(get16b(start + at)); }
+        else check (key == 4 && bytes % 4 == 0 || key == 6 && bytes % 16 == 0) {
+            print("addresses=");
+            black rook i = 0;
+            perpetual (i < bytes) {
+                check (i > 0) { print(","); }
+                check (key == 4) { print_address(get32b(start + at + i)); i = i + 4; } else { show_long_address(start + at + i); i = i + 16; }
+            }
+        }
+        else { print("key"); print_count(key); print("="); show_hex(start + at, bytes); }
+        at = at + bytes;
+    }
+    checkmate true;
+}
+
+// ---- Records ----
+
+play show_numbers(black rook at, black rook amount) {
+    black rook i = 0;
+    perpetual (i < amount) { print_count(get16b(at + i * 2)); print(" "); i = i + 1; }
+}
+
+// What is inside a record, from `at` to `end`. False if it makes no sense.
+play show_inside(black rook kind, black rook start, black rook length, black rook at, black rook end) -> king {
+    black rook bytes = end - at;
+    black rook here = start + at;
+    check (kind == 1 && bytes == 4) { print_address(get32b(here)); checkmate true; }
+    check (kind == 28 && bytes == 16) { show_long_address(here); checkmate true; }
+    check (kind == 1 || kind == 28) { checkmate false; }
+    check (kind == 2 || kind == 5 || kind == 12 || kind == 39) { checkmate show_name(start, length, at, end) == end; }
+    check (kind == 15 || kind == 33) {
+        black rook numbers = 1;
+        check (kind == 33) { numbers = 3; }
+        check (bytes < numbers * 2) { checkmate false; }
+        show_numbers(here, numbers);
+        checkmate show_name(start, length, at + numbers * 2, end) == end;
+    }
+    check (kind == 16 || kind == 99) { checkmate show_texts(start, at, end, 256) == end; }
+    check (kind == 13) { checkmate show_texts(start, at, end, 2) == end; }
+    check (kind == 6) {
+        at = show_name(start, length, at, end);
+        check (at == 0) { checkmate false; }
+        print(" ");
+        at = show_name(start, length, at, end);
+        check (at == 0 || at + 20 != end) { checkmate false; }
+        perpetual (at < end) { print(" "); print_count(get32b(start + at)); at = at + 4; }
+        checkmate true;
+    }
+    check (kind == 35) {
+        check (bytes < 4) { checkmate false; }
+        show_numbers(here, 2);
+        at = show_texts(start, at + 4, end, 3);
+        check (at == 0) { checkmate false; }
+        print(" ");
+        checkmate show_name(start, length, at, end) == end;
+    }
+    check (kind == 257) {
+        check (bytes < 2 || 2 + get8(here + 1) > bytes) { checkmate false; }
+        black rook letters = get8(here + 1);
+        print_count(get8(here));
+        print(" ");
+        black rook i = 0;
+        perpetual (i < letters) { print_visible(get8(here + 2 + i)); i = i + 1; }
+        print(" ");
+        show_text(here + 2 + letters, bytes - 2 - letters);
+        checkmate true;
+    }
+    // Short numbers, and then a hash or a key
+    check (kind == 43 || kind == 59 || kind == 48 || kind == 60) {
+        check (bytes < 4) { checkmate false; }
+        show_numbers(here, 1);
+        print_count(get8(here + 2)); print(" ");
+        print_count(get8(here + 3)); print(" ");
+        check (kind == 43 || kind == 59) { show_hex(here + 4, bytes - 4); } else { show_base64(here + 4, bytes - 4); }
+        checkmate true;
+    }
+    check (kind == 52 || kind == 44) {
+        black rook numbers = 3;
+        check (kind == 44) { numbers = 2; }
+        check (bytes < numbers) { checkmate false; }
+        black rook i = 0;
+        perpetual (i < numbers) { print_count(get8(here + i)); print(" "); i = i + 1; }
+        show_hex(here + numbers, bytes - numbers);
+        checkmate true;
+    }
+    check (kind == 46) {
+        check (bytes < 18) { checkmate false; }
+        print_record_kind(get16b(here)); print(" ");
+        print_count(get8(here + 2)); print(" ");
+        print_count(get8(here + 3)); print(" ");
+        print_count(get32b(here + 4));
+        print(" from ");
+        print_date(get32b(here + 12));
+        print(" to ");
+        print_date(get32b(here + 8));
+        print(" ");
+        print_count(get16b(here + 16)); print(" ");
+        at = show_name(start, length, at + 18, end);
+        check (at == 0) { checkmate false; }
+        print(" ");
+        show_base64(start + at, end - at);
+        checkmate true;
+    }
+    check (kind == 47) {
+        at = show_name(start, length, at, end);
+        checkmate at != 0 && show_kinds(start, at, end);
+    }
+    check (kind == 64 || kind == 65) {
+        check (bytes < 3) { checkmate false; }
+        show_numbers(here, 1);
+        at = show_name(start, length, at + 2, end);
+        checkmate at != 0 && show_settings(start, at, end);
+    }
+    // Something else: how many bytes, and which
+    print("\\# ");
+    print_count(bytes);
+    check (bytes > 0) { print(" "); show_hex(here, bytes); }
+    checkmate true;
+}
+
+// Shows all records of an answer, from `at` on. False if it breaks off or makes no sense.
+play show_records(black rook start, black rook length, black rook at) -> king {
+    black rook part = 0;
+    perpetual (part < 3) {
+        black rook left = get16b(start + 6 + part * 2);
+        king first = true;
+        perpetual (left > 0) {
+            left = left - 1;
+            black pawn[256] owner = [0; 256];
+            at = read_name(start, length, at, underpromote &owner[0] to black rook);
+            check (at == 0 || at + 10 > length) { checkmate false; }
+            black rook kind = get16b(start + at);
+            black rook seconds = get32b(start + at + 4);
+            black rook inside = at + 10;
+            at = inside + get16b(start + at + 8);
+            check (at > length) { checkmate false; }
+            check (kind == 41) { tempo; }                        // this is about the packet, not about a name
+            check (first && part == 1) { print("who is responsible:\n"); }
+            check (first && part == 2) { print("also:\n"); }
+            first = false;
+            print_name(underpromote &owner[0] to black rook);
+            print("  ");
+            print_count(seconds);
+            print(" s  ");
+            print_record_kind(kind);
+            print("  ");
+            check (!show_inside(kind, start, length, inside, at)) { print(" (this makes no sense)"); }
+            print("\n");
+        }
+        part = part + 1;
+    }
+    checkmate true;
+}

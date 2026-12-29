@@ -1,0 +1,206 @@
+// `dig` asks a server for names for records of any kind, and shows its whole answer.
+//
+// `names.pwny` only wants addresses and remembers them. This is for people: one question at a time, and nothing is remembered.
+import "records.pwny";
+import "internet.pwny";
+import "file_commands.pwny";
+
+piece Lookup {
+    king asks;                                   // a question is on its way
+    king heard;                                  // and `memory` has its answer, which has `length` bytes
+    black rook server;
+    black rook port;                             // whoever wants to answer in the server's place has to guess both
+    black rook number;
+    black rook kind;
+    black pawn[256] name;                        // as DNS writes it
+    black rook name_length;
+    black rook memory;                           // 64 KiB
+    black rook length;
+    queen<black pawn> complaint;                 // or vacant
+    black rook complained_by;
+}
+Lookup lookup = Lookup {
+    asks: false, heard: false, server: 0, port: 0, number: 0, kind: 0, name: [0; 256], name_length: 0, memory: 0, length: 0,
+    complaint: underpromote 0 to queen<black pawn>, complained_by: 0,
+};
+black pawn[512] lookup_frame = [0; 512];
+
+// Writes the question, and gives back how long it is.
+play write_lookup(black rook at) -> black rook {
+    set16b(at, lookup.number);
+    set16b(at + 2, 0x0100);                      // ask others if you don't know it
+    set32b(at + 4, 0x00010000);
+    set32b(at + 8, 0);
+    copy(at + 12, underpromote &lookup.name[0] to black rook, lookup.name_length);
+    set16b(at + 12 + lookup.name_length, lookup.kind);
+    set16b(at + 14 + lookup.name_length, 1);     // of the internet
+    checkmate 16 + lookup.name_length;
+}
+
+// Is this an answer to our question? It has to repeat it.
+play answers_lookup(black rook at, black rook bytes) -> king {
+    check (bytes < 12 || get16b(at) != lookup.number || get8(at + 2) & 0x80 == 0 || get16b(at + 4) != 1) { checkmate false; }
+    black pawn[256] name = [0; 256];
+    black rook end = read_name(at, bytes, 12, underpromote &name[0] to black rook);
+    check (end == 0 || end + 4 > bytes || get16b(at + end) != lookup.kind || get16b(at + end + 2) != 1) { checkmate false; }
+    checkmate same_name(underpromote &name[0] to black rook, underpromote &lookup.name[0] to black rook);
+}
+
+// A packet from a server for names. False if `dig` doesn't wait at this port.
+play receive_lookup(black rook from, black rook port, black rook at, black rook bytes) -> king {
+    check (!lookup.asks || port != lookup.port) { checkmate false; }
+    check (from == lookup.server && !lookup.heard && bytes <= 65536 && answers_lookup(at, bytes)) {
+        copy(lookup.memory, at, bytes);
+        lookup.length = bytes;
+        lookup.heard = true;
+    }
+    checkmate true;
+}
+
+play lookup_complaint(black rook to, black rook port, black rook from, queen<black pawn> text) {
+    check (lookup.asks && port == lookup.port && to == lookup.server) { lookup.complaint = text; lookup.complained_by = from; }
+}
+
+// ---- The command ----
+
+// Asks one server in a packet, and waits this long. True if there is an answer now, or somebody has pressed Escape.
+play ask_in_packet(black rook server, black rook wait, queen<king> stops) -> king {
+    black rook mac = find_mac(server);
+    check (mac == 0) { print("nobody here knows the way to "); print_address(server); print("\n"); checkmate false; }
+    black rook wild = 0;
+    fill_random(underpromote &wild to black rook, 4);
+    lookup.number = wild & 0xffff;
+    lookup.port = 49152 + (wild >> 16) % 16384;
+    lookup.server = server;
+    lookup.heard = false;
+    lookup.complaint = vacant;
+    lookup.asks = true;
+    black rook frame = underpromote &lookup_frame[0] to black rook;
+    send_udp(frame, mac, server, lookup.port, 53, write_lookup(frame + INSIDE + 8));
+    black rook start = ticks;
+    perpetual (!lookup.heard && lookup.complaint == vacant && ticks - start < wait) {
+        idle();
+        check (wants_stop()) { *stops = true; draw; }
+    }
+    lookup.asks = false;
+    check (lookup.complaint != vacant) { print_address(lookup.complained_by); print(" says: "); print(lookup.complaint); print("\n"); }
+    checkmate lookup.heard || *stops;
+}
+
+// The answer was too long for a packet, so the same again over a connection. False, with a message, if that doesn't work.
+play ask_with_line(queen<king> stops) -> king {
+    lookup.heard = false;
+    black rook number = connect(lookup.server, 53);
+    check (number == 0) { print("there is no room for another connection\n"); checkmate false; }
+    queen<Connection> c = connection_named(number);
+    black pawn[300] text = [0; 300];
+    black rook at = underpromote &text[0] to black rook;
+    black rook bytes = write_lookup(at + 2);
+    set16b(at, bytes);
+    put_bytes(c, at, bytes + 2);                 // the buffer is new and empty
+    black rook got = 0;
+    black rook wanted = 2;                       // the length comes first
+    king has_length = false;
+    queen<black pawn> problem = vacant;
+    black rook heard = ticks;
+    perpetual (true) {
+        black rook new = take_bytes(c, lookup.memory + got, wanted - got);
+        got = got + new;
+        check (new > 0) { heard = ticks; }
+        check (got == wanted && has_length) { draw; }
+        check (got == wanted) { has_length = true; wanted = get16b(lookup.memory); got = 0; check (wanted == 0) { problem = "the answer makes no sense"; draw; } tempo; }
+        check (nothing_more(c)) { problem = "the server ended the connection"; check (c.state == BROKEN) { problem = c.broken; } draw; }
+        check (ticks - heard > 10000) { problem = "nothing has come for 10 seconds"; draw; }
+        check (new == 0) { idle(); }
+        check (wants_stop()) { *stops = true; draw; }
+    }
+    leave_connection(c);
+    check (*stops) { checkmate false; }
+    check (problem == vacant && !answers_lookup(lookup.memory, wanted)) { problem = "the answer makes no sense"; }
+    check (problem != vacant) { print(problem); print("\n"); checkmate false; }
+    lookup.length = wanted;
+    checkmate true;
+}
+
+// `10.1.2.3` backwards, as `3.2.1.10.in-addr.arpa`. There DNS keeps the names of addresses.
+play write_backwards(black rook address, queen<black pawn> to) {
+    black rook at = underpromote to to black rook;
+    black rook i = 0;
+    perpetual (i < 4) { at = add_line(add_number(at, address >> i * 8 & 0xff), "."); i = i + 1; }
+    set8(add_line(at, "in-addr.arpa"), 0);
+}
+
+// `dig NAME`, `dig NAME KIND`, `dig ADDRESS`, and all of them with `@SERVER`
+play dig_command() {
+    queen<black pawn> server_text = vacant;
+    lookup.kind = 0;
+    white rook i = 2;
+    king good = word_count > 1;
+    perpetual (good && i < word_count) {
+        queen<black pawn> text = word(i);
+        i = i + 1;
+        check (text[0] == '@') { good = server_text == vacant; server_text = &text[1]; tempo; }
+        check (lookup.kind != 0) { good = false; tempo; }
+        lookup.kind = record_named(text);
+        check (lookup.kind == 0) { print("`"); print(text); print("` is no kind of record. Some are A, AAAA, MX, NS, TXT, SOA, CNAME, CAA, SRV and ANY\n"); checkmate; }
+    }
+    check (!good) { how_to("dig NAME, dig NAME KIND, or dig NAME KIND @SERVER"); checkmate; }
+    black rook wire = underpromote &lookup.name[0] to black rook;
+    black pawn[40] backwards = [0; 40];
+    queen<black pawn> name = word(1);
+    black rook address = read_address(name);
+    check (address != 0 && lookup.kind == 0) { write_backwards(address, &backwards[0]); name = &backwards[0]; lookup.kind = 12; }
+    check (lookup.kind == 0) { lookup.kind = 1; }
+    lookup.name_length = write_name(wire, name);
+    // Above all others is one without a name.
+    check (same(name, ".")) { fill(wire, 256, 0); lookup.name_length = 1; }
+    check (lookup.name_length == 0) { print("this isn't a name\n"); checkmate; }
+    check (!has_address()) { checkmate; }
+
+    black rook[3] servers = name_servers;
+    black rook amount = server_count;
+    black rook first = good_server;
+    check (server_text != vacant) {
+        servers[0] = find_address(server_text);
+        check (servers[0] == 0) { checkmate; }
+        amount = 1;
+        first = 0;
+    }
+    check (amount == 0) { print("nobody here knows names\n"); checkmate; }
+    lookup.memory = take_memory(65536);
+    check (lookup.memory == 0) { print("not enough memory\n"); checkmate; }
+    black rook start = ticks;
+    king stops = false;
+    black rook tries = 0;
+    good = false;
+    perpetual (!good && tries < higher_of(3, 2 * amount)) {
+        good = ask_in_packet(servers[(first + tries) % amount], 2000, &stops);
+        tries = tries + 1;
+    }
+    king long = false;
+    check (!good) { print("nobody answers\n"); }
+    else check (!stops && get8(lookup.memory + 2) & 2 != 0) { long = true; good = ask_with_line(&stops); }
+    check (good && !stops) { show_lookup(ticks - start, long); }
+    black rook memory = lookup.memory;
+    lookup.memory = 0;
+    give_memory(memory);
+}
+
+play show_lookup(black rook took, king long) {
+    black rook at = lookup.memory;
+    black rook result = get8(at + 3) & 15;
+    check (result == 3) { print("there is no such name\n"); }
+    else check (result == 2) { print("the server has a problem with this name\n"); }
+    else check (result == 5) { print("the server doesn't want to answer\n"); }
+    else check (result != 0) { print("the server can't answer, error "); print_count(result); print("\n"); }
+    else check (get16b(at + 6) == 0) { print("there is no record of this kind\n"); }
+    // The question is in front of the records, and was checked already.
+    check (!show_records(at, lookup.length, 16 + lookup.name_length)) { print("the rest of the answer makes no sense\n"); }
+    print("from ");
+    print_address(lookup.server);
+    check (get8(at + 2) & 4 != 0) { print(", who is responsible for it"); }
+    print(", after ");
+    print_ms(took);
+    check (long) { print(", over a connection"); }
+    print("\n");
+}

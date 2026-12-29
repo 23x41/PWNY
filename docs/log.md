@@ -733,3 +733,15 @@ Two PwnSlopSys, and a line in the test between them that loses, doubles, damages
 - `trace` shows only addresses. Names for them need another kind of question, which comes with `dig` in the next step.
 - `ping` compares all bytes now, and only believes the address that it asked. Until now, anybody could answer if they guessed the number.
 - Escape ends `ping`. For that, commands have to look at the keys while they run, and `nc` and `get` threw away all others. Now those wait for the prompt, as they did with `ping` before.
+
+## Online, step 20: dig and whois
+
+`dig` asks for records of any kind and shows the whole answer. `whois` asks to whom a name or an address belongs.
+
+- `dig` is apart from the names that are remembered. Those only need addresses, and what somebody hears from a server they chose themselves shouldn't change where others connect to.
+- Showing records has a file of its own without connections, so that a test on Linux can damage them. Each kind lies right before memory that nobody may read.
+- If a record makes no sense, `dig` says so and goes on with the next one, because the length in front of it still shows where that begins.
+- `dig` doesn't check signatures of DNSSEC. It only shows them.
+- `whois` has no rules for its answers, only habits. So it knows four ways to name the next server, and what three servers want to hear in front of the name.
+- `whois` only goes on to port 43. Otherwise a server could make us send something to any port of anybody.
+- The order of the words is the same as in the usual `dig`, but there are no options with `+` and `-`.

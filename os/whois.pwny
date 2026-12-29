@@ -1,0 +1,121 @@
+// `whois`: to whom a name or an address belongs. Many servers know a part of that, and send us on to those who know more.
+import "internet.pwny";
+import "file_commands.pwny";
+
+book black rook LONGEST_WHOIS = 0x20000;
+book white rook MOST_SENT_ON = 4;
+
+// Reads the server out of a line such as `refer: whois.example.com`, into 256 bytes. False if there is none that we can ask.
+play read_referral(queen<black pawn> line, queen<black pawn> to) -> king {
+    white rook at = 0;
+    perpetual (line[at] == ' ' || line[at] == '\t') { at = at + 1; }
+    king found = false;
+    white rook which = 0;
+    perpetual (which < 4 && !found) {
+        queen<black pawn> name = "refer:";
+        check (which == 1) { name = "ReferralServer:"; }
+        check (which == 2) { name = "Registrar WHOIS Server:"; }
+        check (which == 3) { name = "whois server:"; }
+        white rook letters = underpromote length_of_name(name) to white rook;
+        check (same_letters(&line[at], name, letters)) { found = true; at = at + letters; }
+        which = which + 1;
+    }
+    check (!found) { checkmate false; }
+    perpetual (line[at] == ' ' || line[at] == '\t') { at = at + 1; }
+    check (same_letters(&line[at], "whois://", 8)) { at = at + 8; }
+    white rook length = 0;
+    perpetual (is_letter(line[at]) || is_digit(line[at]) || line[at] == '-' || line[at] == '.') {
+        check (length == 253) { checkmate false; }
+        to[length] = underpromote lower_case(promote line[at] to black rook) to black pawn;
+        length = length + 1;
+        at = at + 1;
+    }
+    to[length] = 0;
+    // The usual port may be there, but no other one, and no address of a web page.
+    check (same_letters(&line[at], ":43", 3) && !is_digit(line[at + 3])) { at = at + 3; }
+    check (line[at] == '/') { at = at + 1; }
+    checkmate length > 0 && (line[at] == 0 || line[at] == 13 || line[at] == '\n' || line[at] == ' ');
+}
+
+// Where an answer sends us on to. Its lines end with '\n', and the whole with a 0.
+play find_referral(queen<black pawn> text, queen<black pawn> to) -> king {
+    white rook at = 0;
+    perpetual (true) {
+        check (read_referral(&text[at], to)) { checkmate true; }
+        perpetual (text[at] != 0 && text[at] != '\n') { at = at + 1; }
+        check (text[at] == 0) { checkmate false; }
+        at = at + 1;
+    }
+}
+
+// Asks one server, and gives back how long the answer in `memory` is. 0, with a message, if there is none.
+play ask_whois(queen<black pawn> server, queen<black pawn> about, black rook memory) -> black rook {
+    black rook number = connect_to(server, 43);
+    check (number == 0) { checkmate 0; }
+    queen<Connection> c = connection_named(number);
+    // Some want to know which kind of thing it is.
+    check (same(server, "whois.verisign-grs.com")) { put_bytes(c, underpromote "domain " to black rook, 7); }
+    check (same(server, "whois.denic.de")) { put_bytes(c, underpromote "-T dn " to black rook, 6); }
+    check (same(server, "whois.arin.net") && read_address(about) != 0) { put_bytes(c, underpromote "n + " to black rook, 4); }
+    put_bytes(c, underpromote about to black rook, length_of_name(about));
+    black pawn[2] end = [13, 10];
+    put_bytes(c, underpromote &end[0] to black rook, 2);
+    black rook total = 0;
+    black rook heard = ticks;
+    king stops = false;
+    perpetual (!nothing_more(c) && !stops) {
+        black rook got = take_bytes(c, memory + total, LONGEST_WHOIS - total);
+        total = total + got;
+        check (got > 0) { heard = ticks; }
+        check (total == LONGEST_WHOIS) { draw; }
+        check (ticks - heard > 15000) { print(server); print(" says nothing more\n"); draw; }
+        check (got == 0) { idle(); } else { poll_network(); }
+        stops = wants_stop();
+    }
+    check (c.state == BROKEN && !c.in_ended) { print(server); print(": "); print(c.broken); print("\n"); }
+    else check (total == 0 && !stops) { print(server); print(" says nothing\n"); }
+    leave_connection(c);
+    check (stops) { checkmate 0; }
+    // A 0 would end the text too early.
+    black rook i = 0;
+    perpetual (i < total) { check (get8(memory + i) == 0) { set8(memory + i, promote '?' to black rook); } i = i + 1; }
+    set8(memory + total, 0);
+    checkmate total;
+}
+
+// `whois NAME`, or `whois NAME @SERVER`
+play whois_command() {
+    king good = word_count == 2;
+    queen<black pawn> first = "whois.iana.org";  // knows who is responsible for `.com` and for each part of all addresses
+    check (word_count == 3) {
+        queen<black pawn> text = word(2);
+        good = text[0] == '@' && text[1] != 0;
+        first = &text[1];
+    }
+    check (!good || word_count == 2 && length_of_name(word(1)) == 0) { how_to("whois NAME, or whois NAME @SERVER"); checkmate; }
+    check (length_of_name(first) > 253) { print("this isn't a name\n"); checkmate; }
+    black rook memory = take_memory(LONGEST_WHOIS + 1);
+    check (memory == 0) { print("not enough memory\n"); checkmate; }
+    black pawn[256] server = [0; 256];
+    black pawn[256] next = [0; 256];
+    copy(underpromote &server[0] to black rook, underpromote first to black rook, length_of_name(first) + 1);
+    white rook moves = 0;
+    perpetual (true) {
+        black rook length = ask_whois(&server[0], word(1), memory);
+        check (length == 0) { draw; }
+        king goes_on = find_referral(underpromote memory to queen<black pawn>, &next[0]) && !same(&next[0], &server[0]) && moves < MOST_SENT_ON && word_count == 2;
+        // The first one only knows whom to ask.
+        check (moves > 0 || !goes_on) {
+            print("---- ");
+            print(&server[0]);
+            print("\n");
+            print_foreign(memory, length);
+            check (get8(memory + length - 1) != promote '\n' to black rook) { print("\n"); }
+            check (length == LONGEST_WHOIS) { print("... and more\n"); }
+        }
+        check (!goes_on) { draw; }
+        server = next;
+        moves = moves + 1;
+    }
+    give_memory(memory);
+}

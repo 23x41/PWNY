@@ -1,0 +1,79 @@
+// Shows an answer about names on Linux, or damages it many times and only looks whether that does any harm. It lies right before a page that nobody
+// may touch, so reading one byte too many ends the program. The input is one byte, 0 to show it and otherwise a seed, and then the answer.
+import "../../os/records.pwny";
+
+black rook ticks = 1000;
+black rook dont_switch = 0;
+black rook own_address = 0x0a090801;
+black rook shown = 0;                            // letters by `console`
+
+play linux(black rook number, black rook a, black rook b, black rook c) -> black rook {
+    checkmate asm("push r10" "mov r10, 0x22" "mov r8, -1" "xor r9, r9" "syscall" "pop r10", rax: number, rdi: a, rsi: b, rdx: c) to black rook;
+}
+play console(black pawn letter) {
+    check (letter != '\n' && (letter < ' ' || letter > 126)) { resign "shows a letter that isn't visible"; }
+    shown = shown + 1;
+    black pawn[1] one = [letter];
+    linux(1, 1, underpromote &one[0] to black rook, 1);
+}
+play print_count(black rook value) { check (value >= 10) { print_count(value / 10); } console('0' + underpromote value % 10 to black pawn); }
+play print_address(black rook address) {
+    print_count(address >> 24); print("."); print_count(address >> 16 & 0xff); print("."); print_count(address >> 8 & 0xff); print("."); print_count(address & 0xff);
+}
+play print_date(black rook seconds) { print("<"); print_count(seconds); print(">"); }
+
+// What `names.pwny` and `tcp.pwny` need, but nobody calls here
+play take_memory(black rook _bytes) -> black rook { checkmate 0; }
+play give_memory(black rook _at) { }
+play fill_random(black rook _at, black rook _bytes) -> king { checkmate false; }
+play known_mac(black rook _address) -> black rook { checkmate 0; }
+play ask_for_mac(black rook _address) { }
+play wake_owner(black rook _owner) { }
+play wake_for_names() { }
+play much_memory() -> king { checkmate false; }
+play add_up(black rook _at, black rook _bytes, black rook _sum) -> black rook { checkmate 0; }
+play send_packet(black rook _frame, black rook _mac, black rook _address, black rook _kind, black rook _bytes) { }
+play send_udp(black rook _frame, black rook _to_mac, black rook _to_address, black rook _from_port, black rook _port, black rook _bytes) { }
+
+black rook luck = 1;
+play random(black rook below) -> black rook {
+    luck = luck * 0x5851f42d4c957f2d + 0x14057b7ef767814f;
+    checkmate (luck >> 33) % below;
+}
+
+black pawn[4097] input = [0; 4097];
+
+opening {
+    black rook text = underpromote &input[1] to black rook;
+    black rook bytes = linux(0, 0, text - 1, 4097) - 1;
+    black rook window = linux(9, 0, 8192, 3) + 4096;
+    linux(10, window, 4096, 0);
+    check (input[0] == 0) {
+        copy(window - bytes, text, bytes);
+        check (!show_records(window - bytes, bytes, 12)) { print("broken\n"); }
+        checkmate 0;
+    }
+    luck = promote input[0] to black rook * 977;
+    black rook good = 0;
+    black rook round = 0;
+    perpetual (round < 8000) {
+        round = round + 1;
+        // Cut off, or not. The numbers in front of the records stay, so that there is something to read.
+        black rook length = bytes;
+        check (random(3) == 0) { length = 12 + random(bytes - 11); }
+        black rook at = window - length;
+        copy(at, text, length);
+        black rook times = random(4);
+        perpetual (times > 0 && length > 12) {
+            black rook place = 12 + random(length - 12);
+            check (random(3) == 0) { set8(at + place, random(256)); }
+            else check (random(2) == 0) { set8(at + place, get8(at + place) ^ 1 << random(8)); }
+            else { set8(at + place, 0xc0); }
+            times = times - 1;
+        }
+        shown = 0;
+        check (show_records(at, length, 12)) { good = good + 1; }
+        check (shown > 600000) { resign "shows far too much"; }
+    }
+    check (good == 0 || good == round) { resign "too little happened"; }
+}

@@ -56,6 +56,9 @@ You can type in the window or in the terminal. Everything it prints appears in b
 | `http.pwny` | HTTP: addresses of pages, questions, and reading answers |
 | `get.pwny` | the command `get` |
 | `ping.pwny` | the commands `ping` and `trace` |
+| `records.pwny` | DNS records of many kinds, as text |
+| `dig.pwny` | the command `dig` |
+| `whois.pwny` | the command `whois` |
 | `card.pwny` | its network card, and the switch that connects all of them |
 | `devices.pwny` | its devices |
 | `bios.pwny` | its BIOS |
@@ -267,6 +270,16 @@ for it in the next `poll_network`. Whoever needs it looks at its state until tha
 - Names in an answer can lead to an earlier place in it, to save room. `read_name` only follows them further to the front, so it always comes to an end.
 - Tasks ask with `CALL_ADDRESS`, or `address_of` in `system.pwny`. They sleep until `wake_for_names`.
 
+### dig and whois
+`dig` has one question at a time, in `lookup`, apart from the names that are remembered. An answer has to fulfil the same conditions as for those. It asks each server twice, two seconds
+at a time. If the answer is cut off, it asks the same server over TCP. Nothing of what `dig` hears gets into the cache.
+
+`show_records` prints the whole answer. For each kind, `show_inside` knows what is inside, and says if it makes no sense. Every length is compared with the end of the record, and
+names may lead further to the front, but only visible letters are printed. Kinds that it doesn't know are shown as `\# LENGTH BYTES`, the way that RFC 3597 suggests.
+
+`whois` sends one line to port 43 and prints what comes until the end, at most 128 KiB. `find_referral` looks for a line that names another server. It goes on there up to 4 times, always
+to port 43, and never to the same server twice in a row. What the first server says is only shown if it doesn't know anybody else.
+
 ### Connections
 `tcp.pwny` has up to 64 connections. `connect` starts one and gives back its number, and `connection_named` finds it again. Its user only uses its two
 buffers, with `put_bytes` and `take_bytes`. Nobody waits in there:
@@ -431,6 +444,7 @@ what is left, also with some of the last writes missing, and it tries disks with
 lines that lose, double, mix and only take small packets take seconds, and each can be repeated. Some of them forge headers, and on some one side listens, also during a flood of others who call. It also checks how long transfers take.
 `tests/line.rs` starts two PCs with a bad line in between (`tests/pc/line.rs`). The line loses, doubles, damages and mixes up their frames, and also gives them addresses. One
 gets 10 MB from the other, while 2 MB go the other way. `PWNY_LINE_SEED=5` makes the line decide in another way.
+`tests/records.rs` lets `records.pwny` show every kind of record, and damages each 8000 times (`tests/names/records.pwny`).
 `tests/http.rs` gives `http.pwny` answers of web servers in the same way, and addresses (`tests/http/answers.pwny`). More seeds: `PWNY_HTTP_SEEDS=100 cargo test --test http`.
 `tests/names.rs` gives `names.pwny` right answers, whose result it knows, and damaged ones (`tests/names/answers.pwny`). Each lies right before memory that nobody may read. More
 seeds: `PWNY_NAME_SEEDS=500 cargo test --test names`.

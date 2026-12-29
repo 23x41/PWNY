@@ -4,6 +4,8 @@ import "file_commands.pwny";
 import "crypto/sha256.pwny";
 import "get.pwny";
 import "ping.pwny";
+import "dig.pwny";
+import "whois.pwny";
 
 black rook[300] word_lengths = [0; 300];
 
@@ -15,6 +17,9 @@ play help_network() {
     print("          ping NAME COUNT SIZE says how often, and with how many bytes\n");
     print("trace     the routers on the way to somebody: trace NAME\n");
     print("host      the address of a name: host NAME. Alone, it shows the ones we know\n");
+    print("dig       everything about a name: dig NAME KIND, for example MX or TXT\n");
+    print("          dig ADDRESS finds its name, and @SERVER at the end asks that one\n");
+    print("whois     to whom a name or an address belongs: whois NAME\n");
     print("get       a page from a web server: get URL. To save it: get URL FILE\n");
     print("nc        talk to a port: nc HOST PORT, and type. nc HOST PORT WORDS sends those\n");
     print("          Ctrl+D ends what you send, and Escape everything\n");
@@ -427,6 +432,8 @@ play show_hash(queen<Sha256> sha, black rook took) {
 play do_network_command(queen<black pawn> text) -> king {
     check (is_command(text, "ping")) { check (split_words(text)) { ping_command(); } checkmate true; }
     check (is_command(text, "trace")) { check (split_words(text)) { trace_command(); } checkmate true; }
+    check (is_command(text, "dig")) { check (split_words(text)) { dig_command(); } checkmate true; }
+    check (is_command(text, "whois")) { check (split_words(text)) { whois_command(); } checkmate true; }
     check (is_command(text, "get")) { check (split_words(text)) { get_command(); } checkmate true; }
     check (is_command(text, "nc")) { check (split_words(text)) { talk(); } checkmate true; }
     checkmate false;

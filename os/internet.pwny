@@ -372,7 +372,7 @@ play receive_complaint(black rook from, black rook at, black rook bytes) {
     check (kind == TCP && get8(at) == 3) {
         connection_complaint(to, get16b(inside + 2), get16b(inside), get32b(inside + 4), code, get16b(at + 6), text);
     }
-    check (kind == UDP && get16b(inside + 2) == 53) { name_complaint(to, get16b(inside), from, text); }
+    check (kind == UDP && get16b(inside + 2) == 53) { name_complaint(to, get16b(inside), from, text); lookup_complaint(to, get16b(inside), from, text); }
     check (kind != ICMP || get8(inside) != 8) { checkmate; }
     queen<Echo> echo = echo_of(to, inside);
     check (echo != vacant) { echo.state = COMPLAINT; echo.from = from; echo.kind = get8(at); echo.text = text; }
@@ -405,7 +405,7 @@ play receive_udp(black rook ip, black rook at, black rook bytes) -> king {
     black rook from_port = get16b(at);
     black rook port = get16b(at + 2);
     check (port == 68) { check (from_port == 67) { receive_dhcp(at + 8, length - 8); } checkmate true; }
-    check (from_port == 53 && receive_name(get32b(ip + 12), port, at + 8, length - 8)) { checkmate true; }
+    check (from_port == 53 && (receive_name(get32b(ip + 12), port, at + 8, length - 8) || receive_lookup(get32b(ip + 12), port, at + 8, length - 8))) { checkmate true; }
     // Answers that come too late are nothing to complain about.
     checkmate port >= 49152;
 }

@@ -1,6 +1,6 @@
 # PwnSlopSy goes online: TCP, TLS 1.3, tools and a web browser
 
-**Status:** steps 1 to 19 are done. `[x]` marks finished steps, and `docs/log.md` says how each was built.
+**Status:** steps 1 to 20 are done. `[x]` marks finished steps, and `docs/log.md` says how each was built.
 
 **Goal:** PwnSlopSy opens `https://` pages in its own browser, checks who the server is, and has a full set of network tools. All of it in Pwny.
 
@@ -39,7 +39,7 @@
 17. [x] (S) `get URL`: HTTP/1.1 with redirects, chunks and saving to a file.
 18. [x] (S) `nc`: connect or listen, and pass text or files through.
 19. [x] (S) `trace`: the routers on the way. `ping` gets a count, sizes and statistics.
-20. [ ] (S) `dig`: every kind of DNS record. `whois` for names and addresses.
+20. [x] (S) `dig`: every kind of DNS record. `whois` for names and addresses.
 21. [ ] (M) `sniff`: shows frames live with filters, and saves them for Wireshark.
 22. [ ] (M) `scan`: which computers and ports answer, for your own network. It has a speed limit and asks before leaving the local network.
 23. [ ] (S) `connections`, `arp`, `route`, and `speed` for measuring a line.
