@@ -107,6 +107,7 @@ unchanged and online: CATG64 and InvisOS at the same time, with their desktops, 
   - [x] 10 MB arrive undamaged through a line that loses, doubles, damages and mixes up frames
   - [x] `get URL` shows a page from a web server, or saves it
   - [x] `nc` passes on what you type, and files, in both directions
+  - [x] `trace` shows the routers on the way, and `ping` counts, with any size
 
 ## Quick start
 
@@ -217,6 +218,9 @@ QEMU gives the PC a network card without being asked, and through it an address.
 itself, `ping example.com` somebody far away, and `host example.com` only looks for the address. Linux has to
 allow QEMU to ping: `cat /proc/sys/net/ipv4/ping_group_range` should show a range with your group in it.
 If a router can't pass something on, `ping`, `host` and `nc` say which one and why.
+
+`ping example.com 10 1000` asks 10 times with 1000 bytes each. At the end, `ping` says how many answers were lost and how long they took. `trace example.com` lists the routers on the
+way there, with three times for each. Escape ends both. This also works through QEMU's own network, which is the first step then.
 
 `host example.com` finds the address of a name. Names are remembered for as long as their servers allow, and `host` alone shows them.
 

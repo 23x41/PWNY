@@ -143,6 +143,8 @@ opening {
 | `show catg64` | shows the screen of a virtual PC |
 | `net` | shows the network card, and the address it got |
 | `ping 10.0.2.2`, `ping example.com` | asks somebody to answer, four times |
+| `ping example.com 10 1000` | the same ten times, with 1000 bytes each |
+| `trace example.com` | lists the routers on the way to somebody |
 | `host example.com`, `host` | finds the address of a name, or shows the names it knows |
 | `get example.com`, `get example.com page` | shows a page from a web server, or saves it as a file |
 | `nc example.com 80 hello` | connects to a port, sends words, and shows the answer |
@@ -341,6 +343,21 @@ $ cargo test --test line -- --nocapture
 ```
 
 {ix:checksum}At the end, both SHA-256 have to be the same. A wrong bit is found by the *checksum* in each message: all its numbers added up. If the sum is wrong, PwnSlopSy throws the message away, as if it had never come, and the other side sends it again.
+
+### The way there
+
+{ix:trace, command}{ix:router}A packet to somebody far away passes many *routers*, and nobody knows the whole way. Still, `trace` can find it:
+
+```sh norun
+pwny> trace example.com
+```
+
+Each packet carries a number, and every router takes one away from it. If nothing is left, the router throws the packet away and complains to the sender. That's there so that no packet runs in circles for ever. `trace` sends one that may pass only one router on purpose, and the first router tells its name. Then it sends one that may pass two:
+
+```pwny file=os/internet.pwny take=send_echo
+```
+
+Some routers never complain. Then `trace` says `no answer`, and goes on with the next one. In QEMU, the first step is QEMU itself.
 
 ### Complaints and parts
 

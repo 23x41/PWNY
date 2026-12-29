@@ -722,3 +722,14 @@ Two PwnSlopSys, and a line in the test between them that loses, doubles, damages
   there has to be a way to say that this was all.
 - With files, `--listen` waits for only one caller, since two can't write one file. Without files, everybody hears what is typed.
 - `nc` and `get` threw away commands that a button on the desktop had ordered while they were running. With typing, those would even have gone to the other side. Now they wait.
+
+## Online, step 19: trace and ping
+
+`trace` lists the routers on the way to somebody. `ping` takes a count and a size, and ends with what was lost and how long the answers took.
+
+- Both use the same questions, so there is one table for them, with three places. `ping` needs only one.
+- `ping NAME COUNT SIZE` has no dashes, like the `ping` of CATG64.
+- `trace` asks with echoes and not with UDP as on Linux, because we can recognize every answer to them, and hosts answer them more often than strange ports.
+- `trace` shows only addresses. Names for them need another kind of question, which comes with `dig` in the next step.
+- `ping` compares all bytes now, and only believes the address that it asked. Until now, anybody could answer if they guessed the number.
+- Escape ends `ping`. For that, commands have to look at the keys while they run, and `nc` and `get` threw away all others. Now those wait for the prompt, as they did with `ping` before.

@@ -3,6 +3,7 @@ import "internet.pwny";
 import "file_commands.pwny";
 import "crypto/sha256.pwny";
 import "get.pwny";
+import "ping.pwny";
 
 black rook[300] word_lengths = [0; 300];
 
@@ -11,6 +12,8 @@ book black rook AT_ONCE = 16384;                 // bytes that a command takes o
 play help_network() {
     print("net       the network card, and our address\n");
     print("ping      see if somebody answers: ping NAME, or ping 10.0.2.2\n");
+    print("          ping NAME COUNT SIZE says how often, and with how many bytes\n");
+    print("trace     the routers on the way to somebody: trace NAME\n");
     print("host      the address of a name: host NAME. Alone, it shows the ones we know\n");
     print("get       a page from a web server: get URL. To save it: get URL FILE\n");
     print("nc        talk to a port: nc HOST PORT, and type. nc HOST PORT WORDS sends those\n");
@@ -20,12 +23,8 @@ play help_network() {
     print("          Both also work with --listen. nc --hash only counts what comes\n");
 }
 
-// Has somebody pressed Escape or Ctrl+C? Every other key waits for the prompt.
-play wants_stop() -> king {
-    black pawn letter = typed_letter();
-    check (letter == ESCAPE || letter == 3) { print("stopped\n"); checkmate true; }
-    checkmate false;
-}
+// Has somebody pressed Escape or Ctrl+C?
+play wants_stop() -> king { checkmate stop_key() != NOTHING_NEW; }
 
 // Text from somebody else, who could have put anything into it.
 play print_foreign(black rook at, black rook bytes) {
@@ -40,12 +39,21 @@ play print_foreign(black rook at, black rook bytes) {
     }
 }
 
-// `80` as a number. 0 if it isn't a port.
-play read_port(queen<black pawn> text) -> black rook {
-    black rook port = 0;
+book black rook NOT_A_NUMBER = ~0;
+
+// `80` as a number, which is at most `most`. That has to be less than a million.
+play read_number(queen<black pawn> text, black rook most) -> black rook {
+    black rook number = 0;
     white rook i = 0;
-    perpetual (text[i] >= '0' && text[i] <= '9' && i < 6) { port = port * 10 + promote text[i] - '0' to black rook; i = i + 1; }
-    check (text[i] != 0 || port > 0xffff) { checkmate 0; }
+    perpetual (text[i] >= '0' && text[i] <= '9' && i < 6) { number = number * 10 + promote text[i] - '0' to black rook; i = i + 1; }
+    check (i == 0 || text[i] != 0 || number > most) { checkmate NOT_A_NUMBER; }
+    checkmate number;
+}
+
+// 0 if it isn't a port.
+play read_port(queen<black pawn> text) -> black rook {
+    black rook port = read_number(text, 0xffff);
+    check (port == NOT_A_NUMBER) { checkmate 0; }
     checkmate port;
 }
 
@@ -139,10 +147,13 @@ play take_typing() -> black rook {
     }
 }
 
-// Only the keys that end something
+// Only the keys that end something. All others wait for the prompt.
 play stop_key() -> black rook {
     black pawn letter = typed_letter();
-    check (letter != ESCAPE && letter != 3) { checkmate NOTHING_NEW; }
+    check (letter != ESCAPE && letter != 3) {
+        check (letter != 0) { order_letter(letter); }
+        checkmate NOTHING_NEW;
+    }
     print("stopped\n");
     check (letter == 3) { checkmate GIVEN_UP; }
     checkmate STOPPED;
@@ -414,6 +425,8 @@ play show_hash(queen<Sha256> sha, black rook took) {
 
 // False if this is no command for connections.
 play do_network_command(queen<black pawn> text) -> king {
+    check (is_command(text, "ping")) { check (split_words(text)) { ping_command(); } checkmate true; }
+    check (is_command(text, "trace")) { check (split_words(text)) { trace_command(); } checkmate true; }
     check (is_command(text, "get")) { check (split_words(text)) { get_command(); } checkmate true; }
     check (is_command(text, "nc")) { check (split_words(text)) { talk(); } checkmate true; }
     checkmate false;

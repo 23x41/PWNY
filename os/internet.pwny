@@ -65,6 +65,10 @@ play send_packet(black rook frame, black rook to_mac, black rook to_address, bla
     send_one(frame, to_mac, to_address, kind, bytes, 0, 0x4000);         // in one piece: don't divide it
 }
 
+// So many routers may pass a packet on. Each takes one away, and whoever has none left throws it away. So nothing goes in circles for ever.
+book black rook USUAL_ROUTERS = 64;
+black rook routers_left = USUAL_ROUTERS;
+
 // `number` and `flags` are for packets in several parts.
 play send_one(black rook frame, black rook to_mac, black rook to_address, black rook kind, black rook bytes, black rook number, black rook flags) {
     set_ethernet(frame, to_mac, 0x0800);
@@ -73,7 +77,7 @@ play send_one(black rook frame, black rook to_mac, black rook to_address, black 
     set16b(at + 2, 20 + bytes);
     set16b(at + 4, number);
     set16b(at + 6, flags);
-    set8(at + 8, 64);
+    set8(at + 8, routers_left);
     set8(at + 9, kind);
     set16b(at + 10, 0);
     set32b(at + 12, own_address);
@@ -239,16 +243,92 @@ play receive_whole(black rook mac, black rook ip, black rook at, black rook byte
     check (kind == UDP && !receive_udp(ip, at, bytes) && ours) { complain(mac, ip, at); }
 }
 
-// ---- Ping ----
+// ---- Echoes: the questions of `ping` and `trace` ----
 
-black rook ping_number = 0;                      // of the ping that waits for its answer
-black rook ping_turn = 0;
-king ping_answered = false;
+// What came of a question
+book black rook NOT_ASKED = 0;
+book black rook NO_ECHO = 1;                     // nothing yet
+book black rook ECHO = 2;                        // the answer, with the same bytes
+book black rook WRONG_ECHO = 3;                  // with others
+book black rook COMPLAINT = 4;                   // somebody on the way says why there won't be one
+
+piece Echo {
+    black rook state;
+    black rook turn;                             // comes back in the answer
+    black rook sent_at;
+    black rook took;                             // ticks
+    black rook from;                             // who has answered or complained
+    black rook kind;                             // of the complaint. 11 means that it has passed too many routers
+    queen<black pawn> text;
+}
+Echo[3] echoes = [Echo { state: 0, turn: 0, sent_at: 0, took: 0, from: 0, kind: 0, text: underpromote 0 to queen<black pawn> }; 3];
+black rook echo_frame = 0;                       // the question, or 0 if nobody asks
+black rook echo_bytes = 0;                       // from its ICMP header on
+black rook echo_number = 0;                      // of this command. Nobody can guess it
+black rook echo_address = 0;
+black rook echo_mac = 0;
+
+// Gets ready to ask somebody, with this many bytes in each question. False, with a message, if there is no way.
+play start_echoes(black rook address, black rook bytes) -> king {
+    echo_address = address;
+    echo_mac = find_mac(address);
+    check (echo_mac == 0) { print("nobody here knows the way to "); print_address(address); print("\n"); checkmate false; }
+    black rook frame = take_memory(INSIDE + 8 + bytes);
+    check (frame == 0) { print("not enough memory\n"); checkmate false; }
+    black rook i = 0;
+    perpetual (i < bytes) { set8(frame + INSIDE + 8 + i, 0x61 + i % 26); i = i + 1; }
+    fill_random(underpromote &echo_number to black rook, 2);
+    echo_bytes = 8 + bytes;
+    i = 0;
+    perpetual (i < 3) { echoes[i].state = NOT_ASKED; i = i + 1; }
+    echo_frame = frame;
+    checkmate true;
+}
+
+play end_echoes() {
+    black rook frame = echo_frame;
+    echo_frame = 0;
+    give_memory(frame);
+}
+
+// Asks, and lets the question pass at most this many routers.
+play send_echo(queen<Echo> echo, black rook turn, black rook routers) {
+    black rook at = echo_frame + INSIDE;
+    set32b(at, 0x08000000);
+    set16b(at + 4, echo_number);
+    set16b(at + 6, turn);
+    set16b(at + 2, ~add_up(at, echo_bytes, 0));
+    *echo = Echo { state: NO_ECHO, turn: turn, sent_at: ticks, took: 0, from: 0, kind: 0, text: "" };
+    routers_left = routers;
+    send_packet(echo_frame, echo_mac, echo_address, ICMP, echo_bytes);
+    routers_left = USUAL_ROUTERS;
+}
+
+// The question that a message is about, or vacant. `at` is where its ICMP header starts. The number and the turn are at the same place in both.
+play echo_of(black rook address, black rook at) -> queen<Echo> {
+    check (echo_frame == 0 || address != echo_address || get16b(at + 4) != echo_number) { checkmate vacant; }
+    white rook i = 0;
+    perpetual (i < 3) {
+        check (echoes[i].state == NO_ECHO && echoes[i].turn == get16b(at + 6)) { echoes[i].took = ticks - echoes[i].sent_at; checkmate &echoes[i]; }
+        i = i + 1;
+    }
+    checkmate vacant;
+}
+
+play receive_echo(black rook from, black rook at, black rook bytes) {
+    queen<Echo> echo = echo_of(from, at);
+    check (echo == vacant) { checkmate; }
+    echo.from = from;
+    echo.state = ECHO;
+    check (bytes != echo_bytes) { echo.state = WRONG_ECHO; checkmate; }
+    black rook i = 8;
+    perpetual (i < bytes) { check (get8(at + i) != get8(echo_frame + INSIDE + i)) { echo.state = WRONG_ECHO; checkmate; } i = i + 1; }
+}
 
 play receive_icmp(black rook mac, black rook ip, black rook at, black rook bytes) {
     check (bytes < 8 || add_up(at, bytes, 0) != 0xffff) { checkmate; }
     black rook kind = get8(at);
-    check (kind == 0 && get16b(at + 4) == ping_number && get16b(at + 6) == ping_turn) { ping_answered = true; }
+    check (kind == 0) { receive_echo(get32b(ip + 12), at, bytes); }
     check (kind == 3 || kind == 11) { receive_complaint(get32b(ip + 12), at, bytes); }
     check (kind != 8) { checkmate; }
     black rook out = underpromote &answer_frame[0] to black rook;
@@ -265,8 +345,6 @@ play receive_icmp(black rook mac, black rook ip, black rook at, black rook bytes
 
 // ---- Complaints ----
 
-black rook complaint_from = 0;                   // who complained about the last ping, or 0
-queen<black pawn> complaint = vacant;
 black rook complained_at = 0;
 
 play complaint_text(black rook kind, black rook code) -> queen<black pawn> {
@@ -294,9 +372,10 @@ play receive_complaint(black rook from, black rook at, black rook bytes) {
     check (kind == TCP && get8(at) == 3) {
         connection_complaint(to, get16b(inside + 2), get16b(inside), get32b(inside + 4), code, get16b(at + 6), text);
     }
-    king known = kind == ICMP && get8(inside) == 8 && get16b(inside + 4) == ping_number && get16b(inside + 6) == ping_turn;
     check (kind == UDP && get16b(inside + 2) == 53) { name_complaint(to, get16b(inside), from, text); }
-    check (known) { complaint_from = from; complaint = text; }
+    check (kind != ICMP || get8(inside) != 8) { checkmate; }
+    queen<Echo> echo = echo_of(to, inside);
+    check (echo != vacant) { echo.state = COMPLAINT; echo.from = from; echo.kind = get8(at); echo.text = text; }
 }
 
 // Tells somebody that nobody listens at a port. Not too often, since the sender's address could be somebody else's.
@@ -312,50 +391,6 @@ play complain(black rook mac, black rook ip, black rook at) {
     copy(out + INSIDE + 28, at, 8);
     set16b(out + INSIDE + 2, ~add_up(out + INSIDE, 36, 0));
     send_packet(out, mac, from, ICMP, 36);
-}
-
-play print_complaint() {
-    print_address(complaint_from);
-    print(" says: ");
-    print(complaint);
-    print("\n");
-}
-
-play ping(queen<black pawn> name) {
-    black rook address = find_address(name);
-    check (address == 0) { checkmate; }
-    black rook mac = find_mac(address);
-    check (mac == 0) { print("nobody here knows the way to "); print_address(address); print("\n"); checkmate; }
-    black rook out = underpromote &question[0] to black rook;
-    ping_number = cycles() & 0xffff;
-    ping_turn = 0;
-    perpetual (ping_turn < 4) {
-        ping_turn = ping_turn + 1;
-        ping_answered = false;
-        complaint_from = 0;
-        set32b(out + INSIDE, 0x08000000);
-        set16b(out + INSIDE + 4, ping_number);
-        set16b(out + INSIDE + 6, ping_turn);
-        black rook i = 0;
-        perpetual (i < 56) { set8(out + INSIDE + 8 + i, 0x61 + i % 26); i = i + 1; }
-        set16b(out + INSIDE + 2, ~add_up(out + INSIDE, 64, 0));
-        black rook start = ticks;
-        send_packet(out, mac, address, ICMP, 64);
-        perpetual (!ping_answered && complaint_from == 0 && ticks - start < 1000) { idle(); }
-        black rook took = ticks - start;
-        check (ping_answered) {
-            print_address(address);
-            print(" answers after ");
-            check (took == 0) { print("less than 1"); } else { print_count(took); }
-            print(" ms\n");
-        } else check (complaint_from != 0) {
-            print_complaint();
-        } else {
-            print_address(address);
-            print(" doesn't answer\n");
-        }
-        perpetual (ping_turn < 4 && ticks - start < 250) { idle(); }
-    }
 }
 
 // ---- UDP ----

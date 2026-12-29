@@ -71,9 +71,10 @@ fn talks_to_the_network() {
         if turn == 2 {
             answer[20] ^= 1;
         }
-        net.send(&packet(PC, PC_ADDRESS, 1, &answer));
+        net.send(&from([1, 2, 3, 4], &answer));
         pc.wait(if turn == 2 { "1.2.3.4 doesn't answer" } else { "1.2.3.4 answers after" });
     }
+    pc.wait("4 sent, 3 answered, 1 lost. It took ");
 
     // Names: one that has another name first, one that doesn't exist, and broken answers.
     let other = [&[0xc0, 12, 0, 5, 0, 1, 0, 0, 0, 9, 0, 4, 1, b'x', 0xc0, 12][..]].concat();
@@ -561,7 +562,7 @@ fn hears_complaints() {
         (3, 13, "10.9.8.1 says: it isn't allowed there"),
     ] {
         let ask = net.wait(&mut pc, is_ping);
-        for at in [29, 38, 41] {
+        for at in [29, 33, 38, 41] {
             let mut other = ask.clone();
             other[at] ^= 1;
             net.send(&complaint(3, 3, 0, &other));
@@ -569,7 +570,7 @@ fn hears_complaints() {
         net.send(&complaint(kind, code, 0, &ask));
         pc.wait(says);
     }
-    pc.wait("pwny> ");
+    pc.wait("4 sent, 0 answered, 4 lost\npwny> ");
 
     // Nobody knows names here.
     pc.send("host knight.example.com\r");
@@ -937,7 +938,6 @@ fn gets_pages() {
     let drive = format!("format=raw,index=2,file={disk}");
     let mut pc = Pc::start(&image, &[IMITATED, &["-nic", "user,model=e1000", "-drive", &drive]].concat());
     pc.wait("pwny> ");
-    // Each order waits for the next prompt, since `get` looks for Escape and takes other keys away.
     let mut get = |what: &str, answers: &[&str]| {
         pc.send(&format!("get {what}\r"));
         for answer in answers {
@@ -1188,4 +1188,134 @@ fn knows_half_a_file() {
     pc.wait("     1000000  ");
     pc.send("test\r");
     pc.wait("taken and given back");
+}
+
+/// How often `ping` asks and with how much, what counts as an answer, and that Escape ends it.
+#[test]
+fn counts_pings() {
+    let (net, mut pc) = online("net_pings");
+    net.ask_for_pc(&mut pc);
+    let is_ping = |f: &[u8]| f[12..14] == [8, 0] && f[23] == 1 && f[34] == 8;
+    let answer = |ask: &[u8]| {
+        let length = usize::from(u16::from_be_bytes([ask[16], ask[17]])) - 20;
+        let mut answer = ask[34..34 + length].to_vec();
+        answer[0] = 0;
+        answer
+    };
+    pc.send("ping 1.2.3.4 3 1000\r");
+    // Other bytes, or fewer of them. From somebody else it doesn't count at all.
+    let ask = net.wait(&mut pc, is_ping);
+    assert_eq!((ask.len(), ask[22]), (14 + 20 + 8 + 1000, 64));
+    let mut other = answer(&ask);
+    other[500] ^= 1;
+    let mut stranger = packet(PC, PC_ADDRESS, 1, &icmp(answer(&ask)));
+    stranger[29] = 9;
+    stranger[24..26].fill(0);
+    let sum = checksum(&stranger[14..34]).to_be_bytes();
+    stranger[24..26].copy_from_slice(&sum);
+    net.send(&stranger);
+    net.send(&from([1, 2, 3, 4], &icmp(other)));
+    pc.wait("1.2.3.4 answers with other bytes\n");
+    let ask = net.wait(&mut pc, is_ping);
+    net.send(&from([1, 2, 3, 4], &icmp(answer(&ask)[..900].to_vec())));
+    pc.wait("1.2.3.4 answers with other bytes\n");
+    let ask = net.wait(&mut pc, is_ping);
+    net.send(&from([1, 2, 3, 4], &icmp(answer(&ask))));
+    pc.wait("1.2.3.4 answers after ");
+    pc.wait("3 sent, 1 answered, 2 lost. It took ");
+    pc.wait("pwny> ");
+    // Itself, with as much as possible and with nothing. What is typed meanwhile isn't lost.
+    pc.send("ping 10.9.8.77 2 65507\rping localhost 1 0\r");
+    pc.wait("2 sent, 2 answered, 0 lost. It took ");
+    pc.wait("ping localhost 1 0\n10.9.8.77 answers after ");
+    pc.wait("1 sent, 1 answered, 0 lost. It took ");
+    pc.wait("pwny> ");
+    pc.send("ping 10.9.8.77 60000\r");
+    pc.wait("answers after ");
+    pc.wait("answers after ");
+    pc.send("\x1b");
+    pc.wait("stopped\n");
+    pc.wait(" answered, 0 lost. It took ");
+    for (order, says) in [
+        ("ping", "it goes like this: ping NAME"),
+        ("ping 10.9.8.1 0", "how often?"),
+        ("ping 10.9.8.1 many", "how often?"),
+        ("ping 10.9.8.1 1 65508", "how many bytes? From 0 to 65507"),
+        ("trace", "it goes like this: trace NAME"),
+    ] {
+        pc.send(&format!("{order}\r"));
+        pc.wait(says);
+        pc.wait("pwny> ");
+    }
+    pc.send("test\r");
+    pc.wait("taken and given back");
+}
+
+/// An ICMP message to the PC that says it is from `address`.
+fn from(address: [u8; 4], data: &[u8]) -> Vec<u8> {
+    let mut frame = packet(PC, PC_ADDRESS, 1, data);
+    frame[26..30].copy_from_slice(&address);
+    frame[24..26].fill(0);
+    let sum = checksum(&frame[14..34]).to_be_bytes();
+    frame[24..26].copy_from_slice(&sum);
+    frame
+}
+
+/// `trace`, with this test as all the routers on the way.
+#[test]
+fn traces_the_way() {
+    let (net, mut pc) = online("net_trace");
+    net.ask_for_pc(&mut pc);
+    let is_ping = |f: &[u8]| f[12..14] == [8, 0] && f[23] == 1 && f[34] == 8;
+    // Three questions that may pass `routers` routers.
+    let ask = |pc: &mut Pc, routers: u8| {
+        [0, 1, 2].map(|_| {
+            let ask = net.wait(pc, is_ping);
+            assert_eq!((ask[22], checksum(&ask[14..34])), (routers, 0));
+            ask
+        })
+    };
+    let says = |kind: u8, code: u8, ask: &[u8]| icmp([&[kind, code, 0, 0, 0, 0, 0, 0], &ask[14..42]].concat());
+    let echo = |ask: &[u8]| {
+        let mut data = ask[34..74].to_vec();
+        data[0] = 0;
+        icmp(data)
+    };
+    pc.send("trace 1.2.3.4\r");
+    pc.wait("the way to 1.2.3.4. Escape ends it\n");
+    ask(&mut pc, 1).iter().for_each(|a| net.send(&from(OUR_ADDRESS, &says(11, 0, a))));
+    pc.wait(" 1  10.9.8.1  ");
+    // Only one of three, then nobody, then two different routers.
+    let asked = ask(&mut pc, 2);
+    net.send(&from([5, 5, 5, 5], &says(11, 0, &asked[1])));
+    pc.wait(" 2  5.5.5.5  ");
+    pc.wait(" ms, 2 without an answer\n");
+    ask(&mut pc, 3);
+    pc.wait(" 3  no answer\n");
+    let asked = ask(&mut pc, 4);
+    for (who, a) in [6, 7, 7].into_iter().zip(&asked) {
+        net.send(&from([who; 4], &says(11, 0, a)));
+    }
+    pc.wait(" 4  6.6.6.6  ");
+    pc.wait(" ms, 7.7.7.7  ");
+    ask(&mut pc, 5).iter().for_each(|a| net.send(&from([1, 2, 3, 4], &echo(a))));
+    pc.wait(" 5  1.2.3.4  ");
+    pc.wait(" ms\npwny> ");
+    // A router that knows no way on ends it, and so does Escape. Afterwards everybody passes as many routers as usual.
+    pc.send("trace 1.2.3.4\r");
+    ask(&mut pc, 1).iter().for_each(|a| net.send(&from(OUR_ADDRESS, &says(3, 1, a))));
+    pc.wait(". It says: that computer can't be reached\npwny> ");
+    pc.send("trace 1.2.3.4\r");
+    ask(&mut pc, 1);
+    pc.send("\x1b");
+    pc.wait("stopped\npwny> ");
+    pc.send("ping 1.2.3.4 1\r");
+    let asked = net.wait(&mut pc, is_ping);
+    assert_eq!(asked[22], 64);
+    net.send(&from([1, 2, 3, 4], &icmp([&[0, 0, 0, 0], &asked[38..98]].concat())));
+    pc.wait("1 sent, 1 answered, 0 lost. It took ");
+    // Itself is no way at all.
+    pc.send("trace localhost\r");
+    pc.wait(" 1  10.9.8.77  ");
+    pc.wait("pwny> ");
 }

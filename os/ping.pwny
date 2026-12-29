@@ -1,0 +1,125 @@
+// `ping` asks somebody to answer. `trace` finds out who is on the way there.
+import "internet.pwny";
+import "file_commands.pwny";
+
+book black rook ECHO_TIME = 1000;                // so many ticks an answer may take
+book black rook MOST_ROUTERS = 30;
+
+play print_ms(black rook took) {
+    check (took == 0) { print("less than 1"); } else { print_count(took); }
+    print(" ms");
+}
+
+// `ping NAME`, `ping NAME COUNT` or `ping NAME COUNT SIZE`
+play ping_command() {
+    check (word_count < 2 || word_count > 4) { how_to("ping NAME, ping NAME COUNT, or ping NAME COUNT SIZE"); checkmate; }
+    black rook count_wanted = 4;
+    black rook bytes = 56;
+    check (word_count > 2) { count_wanted = read_number(word(2), 65535); }
+    check (count_wanted == 0 || count_wanted == NOT_A_NUMBER) { print("how often? From 1 to 65535 times\n"); checkmate; }
+    check (word_count > 3) { bytes = read_number(word(3), LARGEST_PACKET - 8); }
+    check (bytes == NOT_A_NUMBER) { print("how many bytes? From 0 to "); print_count(LARGEST_PACKET - 8); print("\n"); checkmate; }
+    black rook address = find_address(word(1));
+    check (address == 0 || !start_echoes(address, bytes)) { checkmate; }
+    queen<Echo> echo = &echoes[0];
+    black rook sent = 0;
+    black rook answered = 0;
+    black rook shortest = ~0;
+    black rook longest = 0;
+    black rook together = 0;
+    king stops = false;
+    perpetual (sent < count_wanted && !stops) {
+        send_echo(echo, sent + 1, USUAL_ROUTERS);
+        perpetual (!stops && echo.state == NO_ECHO && ticks - echo.sent_at < ECHO_TIME) { idle(); stops = wants_stop(); }
+        // Nobody knows whether the last one would still have been answered.
+        check (stops && echo.state == NO_ECHO) { draw; }
+        sent = sent + 1;
+        check (echo.state == COMPLAINT) { print_address(echo.from); print(" says: "); print(echo.text); print("\n"); }
+        else {
+            print_address(address);
+            check (echo.state == ECHO) {
+                print(" answers after ");
+                print_ms(echo.took);
+                print("\n");
+                answered = answered + 1;
+                together = together + echo.took;
+                shortest = lower_of(shortest, echo.took);
+                longest = higher_of(longest, echo.took);
+            }
+            else check (echo.state == WRONG_ECHO) { print(" answers with other bytes\n"); }
+            else { print(" doesn't answer\n"); }
+        }
+        perpetual (!stops && sent < count_wanted && ticks - echo.sent_at < 250) { idle(); stops = wants_stop(); }
+    }
+    end_echoes();
+    check (sent == 0) { checkmate; }
+    print_count(sent);
+    print(" sent, ");
+    print_count(answered);
+    print(" answered, ");
+    print_count(sent - answered);
+    print(" lost");
+    check (answered > 0) {
+        print(". It took ");
+        check (longest > shortest) { print_count(shortest); print(" to "); }
+        print_ms(longest);
+        check (longest > shortest) { print(", and "); print_ms((together + answered / 2) / answered); print(" on average"); }
+    }
+    print("\n");
+}
+
+// `trace NAME`: three questions that may pass one router, then three that may pass two, and so on. Whoever has to throw one away says so.
+play trace_command() {
+    check (word_count != 2) { how_to("trace NAME"); checkmate; }
+    black rook address = find_address(word(1));
+    check (address == 0 || !start_echoes(address, 32)) { checkmate; }
+    print("the way to ");
+    print_address(address);
+    print(". Escape ends it\n");
+    black rook step = 0;
+    king ends = false;
+    perpetual (!ends && step < MOST_ROUTERS) {
+        step = step + 1;
+        white rook i = 0;
+        perpetual (i < 3) { send_echo(&echoes[i], step * 3 + underpromote i to black rook, step); i = i + 1; }
+        perpetual (!ends && ticks - echoes[2].sent_at < ECHO_TIME && (echoes[0].state == NO_ECHO || echoes[1].state == NO_ECHO || echoes[2].state == NO_ECHO)) {
+            idle();
+            ends = wants_stop();
+        }
+        check (ends) { draw; }
+        ends = show_step(step);
+    }
+    end_echoes();
+    check (!ends) { print("it is further away than "); print_count(MOST_ROUTERS); print(" routers\n"); }
+}
+
+// ` 3  10.1.2.3  5 ms, 6 ms, no answer`. True if it doesn't go on from there.
+play show_step(black rook step) -> king {
+    print_right(step, 2);
+    print("  ");
+    black rook from = 0;                         // who was named last
+    queen<black pawn> problem = vacant;
+    king ends = false;
+    white rook i = 0;
+    white rook silent = 0;
+    perpetual (i < 3) {
+        queen<Echo> echo = &echoes[i];
+        i = i + 1;
+        check (echo.state == NO_ECHO) { silent = silent + 1; tempo; }
+        // The three can have gone different ways.
+        check (echo.from != from) {
+            check (from != 0) { print(", "); }
+            print_address(echo.from);
+            print("  ");
+            from = echo.from;
+        } else { print(", "); }
+        print_ms(echo.took);
+        check (echo.state != COMPLAINT || echo.kind != 11) { ends = true; }
+        check (echo.state == COMPLAINT && echo.kind != 11) { problem = echo.text; }
+    }
+    check (silent == 3) { print("no answer"); }
+    else check (silent > 0) { print(", "); print_int(silent); print(" without an answer"); }
+    check (problem != vacant) { print(". It says: "); print(problem); }
+    print("\n");
+    checkmate ends;
+}

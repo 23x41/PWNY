@@ -55,6 +55,7 @@ You can type in the window or in the terminal. Everything it prints appears in b
 | `network_commands.pwny` | the commands for connections |
 | `http.pwny` | HTTP: addresses of pages, questions, and reading answers |
 | `get.pwny` | the command `get` |
+| `ping.pwny` | the commands `ping` and `trace` |
 | `card.pwny` | its network card, and the switch that connects all of them |
 | `devices.pwny` | its devices |
 | `bios.pwny` | its BIOS |
@@ -208,6 +209,17 @@ The commands are in `file_commands.pwny`:
 - If somebody asks for a UDP port where nobody listens, PwnSlopSy complains too, at most ten times a second.
 
 What it doesn't have: IPv6.
+
+### ping and trace
+Both send echoes, the questions of ICMP. `start_echoes` in `internet.pwny` prepares one, `send_echo` sends it, and up to three can be on their way at once, in `echoes`. What arrives only
+changes their `state`: `receive_echo` for answers, and `receive_complaint` for routers that couldn't pass one on.
+
+- Only an answer from the right address with the right number and turn counts, and its bytes have to be the same. A complaint has to contain the beginning of our question.
+- Each packet says how many routers may still pass it on (`routers_left`, usually 64). `trace` begins with 1. The first router has to throw that away and complains, so we know its address.
+  Then 2 finds the second one, and so on up to 30.
+- All three questions for a step go out together, so a router that says nothing costs only one second.
+- `ping` can send up to 65507 bytes. More than 1472 need several parts.
+- Keys that are typed while a command runs wait for the prompt (`stop_key`). Only Escape and Ctrl+C count at once.
 
 ### nc
 `talk` in `network_commands.pwny` reads the command, and `pass_through` does the work for a connection with one other side. It ends when the other side has said everything, and has all of

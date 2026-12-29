@@ -249,7 +249,7 @@ play do_command() {
         print("start     a program or a virtual PC: start NAME\n");
         print("show      the screen of a virtual PC: show NAME, and Alt+F1 leads back\n");
         print("capture   end one: capture NAME, or capture SQUARE\n");
-        print("network   net, ping, host, get, nc: see `help network`\n");
+        print("network   net, ping, trace, host, get, nc: see `help network`\n");
         print("memory    how much is free\n");
         print("files     ls, cd, cat, edit, cp, mv, rm and more: see `help files`\n");
         print("date      the day and the time in Greenwich\n");
@@ -306,8 +306,6 @@ play do_command() {
         show_screen(vm);
     } else check (begins(text, "capture ")) {
         capture(&line[8]);
-    } else check (begins(text, "ping ")) {
-        ping(&line[5]);
     } else check (same(text, "host")) {
         show_names();
     } else check (begins(text, "host ")) {
