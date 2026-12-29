@@ -70,6 +70,7 @@ Please report it at `https://github.com/23x41/PWNY/issues`. The page number and 
 | 46 | December 2026 | `nc` passes on what you type, and files ({ref:pwnslopsy}) |
 | 47 | December 2026 | `trace` shows the way to somebody, and `ping` counts ({ref:pwnslopsy}) |
 | 48 | December 2026 | `dig` shows records about names, and `whois` their owners ({ref:pwnslopsy}) |
+| 49 | December 2026 | `sniff` shows the frames that pass by, and saves them for Wireshark ({ref:pwnslopsy}) |
 
 ## Type and tools
 

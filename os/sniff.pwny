@@ -1,0 +1,247 @@
+// `sniff`: shows the frames that pass by, or saves them for Wireshark.
+//
+// `note_frame` sees every frame on its way through the switch, also those of guests, and keeps a copy of those that the filter lets through.
+// Showing and saving takes longer than sending, so the copies wait in a ring until the command has time for them.
+import "frames.pwny";
+import "internet.pwny";
+import "file_commands.pwny";
+
+book black rook MOST_SEEN = 4096;                // frames that can wait: 8 MiB. On small PCs it's a sixteenth of that
+
+king sniffs = false;
+black rook seen_frames = 0;                      // the ring. Each place has the tick, how many bytes, and the frame
+black rook seen_places = 0;
+black rook first_seen = 0;
+black rook last_seen = 0;
+black rook seen_lost = 0;                        // there was no place for so many
+
+play note_frame(black rook frame, black rook bytes) {
+    check (!sniffs || bytes < 14 || bytes > LONGEST_FRAME) { checkmate; }
+    check (!is_wanted(frame, bytes)) { checkmate; }
+    black rook next = (last_seen + 1) % seen_places;
+    check (next == first_seen) { seen_lost = seen_lost + 1; checkmate; }
+    black rook place = seen_frames + last_seen * BUFFER;
+    set64(place, ticks);
+    set64(place + 8, bytes);
+    copy(place + 16, frame, bytes);
+    last_seen = next;
+}
+
+// ---- The words of the command ----
+
+play sniff_help() {
+    print("sniff               shows every frame, until Escape\n");
+    print("sniff FILTER        only some: arp, ip, ip6, icmp, tcp, udp, dns, dhcp,\n");
+    print("                    host NAME, from NAME, to NAME, port 80\n");
+    print("                    All of them have to be right. `not` turns one around, and\n");
+    print("                    `or` begins others: sniff tcp port 80 or not host gateway\n");
+    print("sniff FILTER > FILE saves them for Wireshark\n");
+    print("sniff ... while COMMAND  runs a command, and shows what was sent meanwhile\n");
+    print("sniff --others ...  also shows what the card hears of others, after a second\n");
+    print("sniff --bytes ...   also shows all bytes\n");
+    print("sniff --count 10 ...  ends after 10 frames\n");
+}
+
+play add_condition(black rook about, black rook value, king opposite) {
+    conditions[condition_count] = Condition { about: about, value: value, opposite: opposite };
+    condition_count = condition_count + 1;
+}
+
+// Reads the filter from this word on. False, with a message, if it is wrong.
+play read_filter(white rook from) -> king {
+    condition_count = 0;
+    king opposite = false;
+    king complete = true;                        // nothing is missing after the last word
+    white rook i = from;
+    perpetual (i < word_count) {
+        queen<black pawn> text = word(i);
+        i = i + 1;
+        check (condition_count == MOST_CONDITIONS) { print("this filter is too long\n"); checkmate false; }
+        check (same(text, "not")) { opposite = !opposite; complete = false; tempo; }
+        check (same(text, "and") || same(text, "or")) {
+            check (!complete || condition_count == 0) { complete = false; draw; }
+            check (same(text, "or")) { add_condition(OR, 0, false); }
+            complete = false;
+            tempo;
+        }
+        black rook about = CARRIES;
+        black rook value = 0;
+        check (same(text, "arp")) { about = KIND; value = ARP_FRAME; }
+        else check (same(text, "ip")) { about = KIND; value = IP_FRAME; }
+        else check (same(text, "ip6")) { about = KIND; value = LONG_IP_FRAME; }
+        else check (same(text, "tcp")) { value = TCP; }
+        else check (same(text, "udp")) { value = UDP; }
+        else check (same(text, "icmp")) { value = ICMP; }
+        else check (same(text, "dns")) { about = PORT; value = 53; }
+        else check (same(text, "dhcp")) { about = PORT; value = 67; }
+        else check (same(text, "host")) { about = HOST; }
+        else check (same(text, "from")) { about = FROM_HOST; }
+        else check (same(text, "to")) { about = TO_HOST; }
+        else check (same(text, "port")) { about = PORT; }
+        else { print("`"); print(text); print("` is no filter, see `sniff help`\n"); checkmate false; }
+        check (value == 0) {
+            check (i == word_count) { complete = false; draw; }
+            check (about == PORT) {
+                value = read_port(word(i));
+                check (value == 0) { not_a_port(word(i)); checkmate false; }
+            } else {
+                // Numbers also work before we have an address ourselves.
+                value = read_address(word(i));
+                check (value == 0) { value = find_address(word(i)); }
+                check (value == 0) { checkmate false; }
+            }
+            i = i + 1;
+        }
+        add_condition(about, value, opposite);
+        opposite = false;
+        complete = true;
+    }
+    check (!complete) { print("something is missing in this filter, see `sniff help`\n"); checkmate false; }
+    checkmate true;
+}
+
+// ---- Files for Wireshark ----
+
+// The format is called pcap: a header, and then each frame with its time and its length in front.
+play write_start(queen<Writer> writer) -> king {
+    black pawn[24] header = [0; 24];
+    black rook at = underpromote &header[0] to black rook;
+    set32(at, 0xa1b2c3d4);
+    set16(at + 4, 2);                            // version 2.4
+    set16(at + 6, 4);
+    set32(at + 16, 65535);                       // the longest frame there could be
+    set32(at + 20, 1);                           // Ethernet
+    checkmate start_writing(writer) && add_to_file(writer, at, 24);
+}
+
+// `milliseconds` have passed since `start`, which is a date.
+play write_frame(queen<Writer> writer, black rook start, black rook milliseconds,
+    black rook frame, black rook bytes) -> king {
+    black pawn[16] header = [0; 16];
+    black rook at = underpromote &header[0] to black rook;
+    set32(at, start + milliseconds / 1000);
+    set32(at + 4, milliseconds % 1000 * 1000);
+    set32(at + 8, bytes);
+    set32(at + 12, bytes);
+    checkmate add_to_file(writer, at, 16) && add_to_file(writer, frame, bytes);
+}
+
+// ---- The command ----
+
+// Turns the line into the command after `while`, which begins at `from`, and runs it.
+play run_meanwhile(white rook from) {
+    length = length - from;
+    copy(underpromote &line[0] to black rook, underpromote &line[from] to black rook, underpromote length + 1 to black rook);
+    do_command();
+    // The last answers, and the ends of connections
+    black rook end = ticks + 500;
+    perpetual (ticks < end) { idle(); }
+}
+
+// `text` is the whole line.
+play sniff_command(queen<black pawn> text) {
+    white rook meanwhile = 0;                    // where the command after `while` begins, or 0
+    white rook i = 0;
+    perpetual (text[i] != 0 && meanwhile == 0) { check (begins(&text[i], " while ")) { meanwhile = i + 7; text[i] = 0; } i = i + 1; }
+    check (!split_words(text)) { checkmate; }
+    check (word_count == 2 && same(word(1), "help")) { sniff_help(); checkmate; }
+    check (meanwhile > 0) {
+        perpetual (text[meanwhile] == ' ') { meanwhile = meanwhile + 1; }
+        check (text[meanwhile] == 0) { how_to("sniff while COMMAND"); checkmate; }
+        check (is_command(&text[meanwhile], "sniff")) { print("one `sniff` is enough\n"); checkmate; }
+    }
+    king with_bytes = false;
+    king with_others = false;
+    black rook most = ~0;
+    white rook at = 1;
+    perpetual (at < word_count) {
+        check (same(word(at), "--bytes")) { with_bytes = true; at = at + 1; tempo; }
+        check (same(word(at), "--others")) { with_others = true; at = at + 1; tempo; }
+        check (!same(word(at), "--count")) { draw; }
+        most = 0;
+        check (at + 1 < word_count) { most = read_number(word(at + 1), 999999); }
+        check (most == 0 || most == NOT_A_NUMBER) { how_to("sniff --count 10"); checkmate; }
+        at = at + 2;
+    }
+    Passed files = Passed { sends: false, from: Place { folder: 0, node: 0, kind: 0, size: 0, birth: 0, name: [0; 60] }, saves: false, to: [0; 256] };
+    check (!find_passed(&files, at)) { checkmate; }
+    check (files.sends) { print("`sniff` doesn't read files, it only saves them with `> FILE`\n"); checkmate; }
+    check (net == 0) { print("no network card that we know\n"); checkmate; }
+    check (!read_filter(at)) { checkmate; }
+    seen_places = MOST_SEEN;
+    check (!much_memory()) { seen_places = MOST_SEEN / 16; }
+    seen_frames = take_memory(seen_places * BUFFER);
+    check (seen_frames == 0) { print("not enough memory\n"); checkmate; }
+    Writer writer = Writer { node: 0, place: 0, era: 0, size: 0, waiting: 0, buffer: [0; 4096] };
+    check (files.saves && !write_start(&writer)) { say_why(&files.to[0]); check (writer.node != 0) { stop_writing(&writer); } end_sniffing(); checkmate; }
+    first_seen = 0;
+    last_seen = 0;
+    seen_lost = 0;
+    check (with_others) {
+        hear_everything(true);
+        black rook ready_at = ticks + 1100;
+        perpetual (ticks < ready_at) { idle(); }
+    }
+    black rook start = ticks;
+    black rook date = seconds_now();
+    sniffs = true;
+    check (meanwhile > 0) { run_meanwhile(meanwhile); sniffs = false; } else { print("Escape ends it\n"); }
+
+    black rook total = 0;
+    black rook told = ticks;
+    black rook total_told = 0;
+    king good = true;
+    perpetual (good && total < most) {
+        black rook key = stop_key();
+        check (key == GIVEN_UP) { good = false; draw; }
+        check (key == STOPPED) {
+            sniffs = false;
+            // A file gets everything up to now. On the screen that could take long.
+            check (!files.saves) { draw; }
+        }
+        check (first_seen == last_seen) { check (!sniffs) { draw; } idle(); tempo; }
+        black rook place = seen_frames + first_seen * BUFFER;
+        black rook passed = get64(place) - start;
+        black rook bytes = get64(place + 8);
+        check (files.saves) {
+            check (!write_frame(&writer, date, passed, place + 16, bytes)) { say_why(&files.to[0]); good = false; }
+        } else {
+            print_right(passed / 1000, 3);
+            print(".");
+            print_digits_of_ms(passed % 1000);
+            print("  ");
+            show_frame(place + 16, bytes);
+            print("\n");
+            check (with_bytes) { show_bytes(place + 16, bytes); }
+        }
+        first_seen = (first_seen + 1) % seen_places;
+        total = total + 1;
+        check (sniffs) { poll_network(); }
+        check (files.saves && ticks - told > 5000 && total != total_told) {
+            told = ticks;
+            total_told = total;
+            print_amount(total, "frame");
+            print(" so far\n");
+        }
+    }
+    end_sniffing();
+    check (with_others) { hear_everything(false); }
+    check (files.saves && good && !finish_writing(&writer, &files.to[0])) { say_why(&files.to[0]); good = false; }
+    check (files.saves && !good) { check (writer.node != 0) { stop_writing(&writer); } print("nothing was saved\n"); }
+    check (files.saves && good) { print(&files.to[0]); print(": "); }
+    check (!files.saves || good) { print_amount(total, "frame"); print("\n"); }
+    check (seen_lost > 0) { print_amount(seen_lost, "frame"); print(" came too fast, and are missing\n"); }
+}
+
+play end_sniffing() {
+    sniffs = false;
+    give_memory(seen_frames);
+    seen_frames = 0;
+}
+
+// Always three digits
+play print_digits_of_ms(black rook ms) {
+    check (ms < 100) { print("0"); }
+    check (ms < 10) { print("0"); }
+    print_count(ms);
+}

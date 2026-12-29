@@ -1,0 +1,324 @@
+// What is in a frame, for people: one line about each, and filters that choose some of them. Everything in a frame comes from somebody else, so
+// each length is checked before it's used, and only visible letters are shown.
+import "records.pwny";
+
+book black rook ARP_FRAME = 0x0806;
+book black rook IP_FRAME = 0x0800;
+book black rook LONG_IP_FRAME = 0x86dd;          // IPv6, whose addresses have 16 bytes. We only look at it
+book black rook LONG_ICMP = 58;
+
+piece Packet {
+    black rook kind;                             // of the frame
+    king whole;                                  // the headers make sense
+    king has_addresses;                          // `from` and `to` are right
+    black rook from;
+    black rook to;
+    black rook carries;                          // TCP, UDP, ICMP or something else
+    king later_part;                             // of a packet in several parts. Only the first one has ports
+    king has_ports;
+    black rook from_port;
+    black rook to_port;
+    black rook at;                               // where the message inside begins, and its bytes
+    black rook bytes;
+}
+
+Packet seen_packet = Packet {
+    kind: 0, whole: false, has_addresses: false, from: 0, to: 0, carries: 0, later_part: false, has_ports: false, from_port: 0, to_port: 0, at: 0, bytes: 0,
+};
+
+// Reads the headers. `at` is only right if all of them are.
+play read_packet(queen<Packet> p, black rook frame, black rook bytes) {
+    *p = Packet {
+        kind: 0, whole: false, has_addresses: false, from: 0, to: 0, carries: 0, later_part: false, has_ports: false, from_port: 0, to_port: 0,
+        at: 0, bytes: 0,
+    };
+    check (bytes < 14) { checkmate; }
+    p.kind = get16b(frame + 12);
+    black rook ip = frame + 14;
+    black rook left = bytes - 14;
+    check (p.kind == ARP_FRAME) {
+        check (left < 28 || get32b(ip) != 0x00010800 || get16b(ip + 4) != 0x0604) { checkmate; }
+        p.from = get32b(ip + 14);
+        p.to = get32b(ip + 24);
+        p.has_addresses = true;
+        p.whole = true;
+        checkmate;
+    }
+    check (p.kind == IP_FRAME) {
+        check (left < 20 || get8(ip) >> 4 != 4) { checkmate; }
+        black rook header = (get8(ip) & 15) * 4;
+        black rook total = get16b(ip + 2);
+        check (header < 20 || total < header || total > left) { checkmate; }
+        p.from = get32b(ip + 12);
+        p.to = get32b(ip + 16);
+        p.has_addresses = true;
+        p.carries = get8(ip + 9);
+        p.later_part = get16b(ip + 6) & 0x1fff != 0;
+        p.at = ip + header;
+        p.bytes = total - header;
+    }
+    else check (p.kind == LONG_IP_FRAME) {
+        check (left < 40 || get8(ip) >> 4 != 6 || get16b(ip + 4) > left - 40) { checkmate; }
+        p.carries = get8(ip + 6);
+        p.at = ip + 40;
+        p.bytes = get16b(ip + 4);
+        // More headers can come before the message. Each says what follows it.
+        perpetual (p.bytes >= 8 && (p.carries == 0 || p.carries == 43 || p.carries == 60)) {
+            black rook header = (get8(p.at + 1) + 1) * 8;
+            check (header > p.bytes) { checkmate; }
+            p.carries = get8(p.at);
+            p.at = p.at + header;
+            p.bytes = p.bytes - header;
+        }
+    }
+    else { checkmate; }
+    p.whole = true;
+    check (!p.later_part && (p.carries == TCP && p.bytes >= 20 || p.carries == UDP && p.bytes >= 8)) {
+        p.has_ports = true;
+        p.from_port = get16b(p.at);
+        p.to_port = get16b(p.at + 2);
+    }
+}
+
+play uses_port(queen<Packet> p, black rook port) -> king { checkmate p.has_ports && (p.from_port == port || p.to_port == port); }
+
+// ---- Filters ----
+
+// What a condition is about
+book black rook OR = 0;                          // divides two groups. All conditions of one group have to be fulfilled
+book black rook KIND = 1;                        // of the frame
+book black rook CARRIES = 2;
+book black rook HOST = 3;
+book black rook FROM_HOST = 4;
+book black rook TO_HOST = 5;
+book black rook PORT = 6;
+
+piece Condition { black rook about; black rook value; king opposite; }
+book white rook MOST_CONDITIONS = 40;
+Condition[40] conditions = [Condition { about: 0, value: 0, opposite: false }; 40];
+white rook condition_count = 0;
+
+play fulfils(queen<Packet> p, queen<Condition> c) -> king {
+    check (c.about == KIND) { checkmate p.kind == c.value; }
+    // Both kinds of ICMP are meant.
+    check (c.about == CARRIES) { checkmate p.whole && (p.carries == c.value && p.kind != ARP_FRAME || c.value == ICMP && p.carries == LONG_ICMP); }
+    check (c.about == PORT) { checkmate uses_port(p, c.value); }
+    check (!p.has_addresses) { checkmate false; }
+    checkmate c.about != TO_HOST && p.from == c.value || c.about != FROM_HOST && p.to == c.value;
+}
+
+// Does the filter let this frame through? Without conditions, all of them.
+play is_wanted(black rook frame, black rook bytes) -> king {
+    check (condition_count == 0) { checkmate true; }
+    queen<Packet> p = &seen_packet;
+    read_packet(p, frame, bytes);
+    king group = true;
+    white rook i = 0;
+    perpetual (i < condition_count) {
+        queen<Condition> c = &conditions[i];
+        i = i + 1;
+        check (c.about == OR) { check (group) { checkmate true; } group = true; tempo; }
+        check (group) { group = fulfils(p, c) != c.opposite; }
+    }
+    checkmate group;
+}
+
+// ---- One line about a frame ----
+
+// `10.0.2.15:80`, or `[fe80::1]:80`
+play show_side(queen<Packet> p, black rook ip, king sender) {
+    black rook address = p.to;
+    black rook port = p.to_port;
+    black rook long = ip + 24;
+    check (sender) { address = p.from; port = p.from_port; long = ip + 8; }
+    check (p.kind == LONG_IP_FRAME) {
+        check (p.has_ports) { print("["); }
+        show_long_address(long);
+        check (p.has_ports) { print("]"); }
+    } else { print_address(address); }
+    check (p.has_ports) { print(":"); print_count(port); }
+}
+
+play show_frame(black rook frame, black rook bytes) {
+    queen<Packet> p = &seen_packet;
+    read_packet(p, frame, bytes);
+    check (p.kind == ARP_FRAME && p.whole) { show_arp(p, frame + 14); checkmate; }
+    check (!p.whole) {
+        print_mac(get48(frame + 6));
+        print(" > ");
+        print_mac(get48(frame));
+        check (p.kind == ARP_FRAME || p.kind == IP_FRAME || p.kind == LONG_IP_FRAME) { print("  broken"); } else { print("  kind "); show_hex(frame + 12, 2); }
+        print(", ");
+        print_count(bytes);
+        print(" bytes");
+        checkmate;
+    }
+    show_side(p, frame + 14, true);
+    print(" > ");
+    show_side(p, frame + 14, false);
+    print("  ");
+    check (p.later_part) { print("a later part, "); print_count(p.bytes); print(" bytes"); }
+    else check (p.has_ports && p.carries == TCP) { show_tcp(p); }
+    else check (p.has_ports) { show_udp(p); }
+    else check (p.kind == IP_FRAME && p.carries == ICMP && p.bytes >= 8) { show_icmp(p); }
+    else check (p.kind == LONG_IP_FRAME && p.carries == LONG_ICMP && p.bytes >= 8) { show_long_icmp(p); }
+    else { print("protocol "); print_count(p.carries); print(", "); print_count(p.bytes); print(" bytes"); }
+}
+
+play show_arp(queen<Packet> p, black rook arp) {
+    print("ARP  ");
+    black rook does = get16b(arp + 6);
+    check (does == 1) { print("who has "); print_address(p.to); print("? asks "); print_address(p.from); }
+    else check (does == 2) { print_address(p.from); print(" is at "); print_mac(get48(arp + 8)); }
+    else { print("does "); print_count(does); }
+}
+
+play show_comma(queen<king> first) { check (!*first) { print(", "); } *first = false; }
+
+play show_tcp(queen<Packet> p) {
+    print("TCP  ");
+    black rook header = (get8(p.at + 12) >> 4) * 4;
+    check (header < 20 || header > p.bytes) { print("broken"); checkmate; }
+    black rook says = get8(p.at + 13);
+    black rook bytes = p.bytes - header;
+    king first = true;
+    check (says & 2 != 0) { show_comma(&first); print("start"); }
+    check (says & 4 != 0) { show_comma(&first); print("reset"); }
+    check (says & 16 != 0 && bytes == 0) { show_comma(&first); print("answer"); }
+    check (bytes > 0) { show_comma(&first); print_count(bytes); print(" bytes"); }
+    check (says & 1 != 0) { show_comma(&first); print("end"); }
+    check (first) { print("says nothing"); }
+    show_first_line(p.at + header, bytes);
+}
+
+play starts_with(black rook at, black rook bytes, queen<black pawn> text) -> king {
+    black rook i = 0;
+    perpetual (*(underpromote (underpromote text to black rook + i) to queen<black pawn>) != 0) {
+        check (i >= bytes || get8(at + i) != get8(underpromote text to black rook + i)) { checkmate false; }
+        i = i + 1;
+    }
+    checkmate true;
+}
+
+// What a page is asked for with, or what the server says about it. It isn't encrypted, so everybody on the way can read it.
+play show_first_line(black rook at, black rook bytes) {
+    check (!starts_with(at, bytes, "GET ") && !starts_with(at, bytes, "POST ") && !starts_with(at, bytes, "HEAD ") && !starts_with(at, bytes, "HTTP/1.")) { checkmate; }
+    print(": ");
+    black rook i = 0;
+    perpetual (i < bytes && i < 60 && get8(at + i) >= 32) { print_visible(get8(at + i)); i = i + 1; }
+}
+
+play show_udp(queen<Packet> p) {
+    black rook at = p.at + 8;
+    black rook bytes = p.bytes - 8;
+    check (uses_port(p, 53) && show_names_message(at, bytes)) { checkmate; }
+    check ((p.from_port == 67 || p.from_port == 68) && (p.to_port == 67 || p.to_port == 68) && show_dhcp(at, bytes)) { checkmate; }
+    print("UDP  ");
+    print_count(bytes);
+    print(" bytes");
+}
+
+// False if it makes no sense. Then nothing was printed.
+play show_names_message(black rook at, black rook bytes) -> king {
+    check (bytes < 12 || get16b(at + 4) != 1) { checkmate false; }
+    black pawn[256] name = [0; 256];
+    black rook end = read_name(at, bytes, 12, underpromote &name[0] to black rook);
+    check (end == 0 || end + 4 > bytes) { checkmate false; }
+    king answers = get8(at + 2) & 0x80 != 0;
+    check (answers) { print("DNS  answers "); } else { print("DNS  asks for "); }
+    print_name(underpromote &name[0] to black rook);
+    print(" ");
+    print_record_kind(get16b(at + end));
+    check (!answers) { checkmate true; }
+    black rook result = get8(at + 3) & 15;
+    check (result == 3) { print(": no such name"); }
+    else check (result != 0) { print(": error "); print_count(result); }
+    else { print(": "); print_amount(get16b(at + 6), "record"); }
+    checkmate true;
+}
+
+play print_amount(black rook amount, queen<black pawn> of) {
+    print_count(amount);
+    print(" ");
+    print(of);
+    check (amount != 1) { print("s"); }
+}
+
+play show_dhcp(black rook at, black rook bytes) -> king {
+    check (bytes < 240 || get32b(at + 236) != 0x63825363) { checkmate false; }
+    black rook kind = 0;
+    black rook wanted = 0;
+    black rook i = 240;
+    perpetual (i + 1 < bytes && get8(at + i) != 0xff) {
+        check (get8(at + i) == 0) { i = i + 1; tempo; }
+        black rook length = get8(at + i + 1);
+        check (i + 2 + length > bytes) { checkmate false; }
+        check (get8(at + i) == 53 && length == 1) { kind = get8(at + i + 2); }
+        check (get8(at + i) == 50 && length == 4) { wanted = get32b(at + i + 2); }
+        i = i + 2 + length;
+    }
+    black rook given = get32b(at + 16);
+    check (kind == 1) { print("DHCP  who has an address for "); print_mac(get48(at + 28)); print("?"); }
+    else check (kind == 2) { print("DHCP  offers "); print_address(given); }
+    else check (kind == 3) { print("DHCP  wants "); check (wanted == 0) { wanted = get32b(at + 12); } print_address(wanted); }
+    else check (kind == 5) { print("DHCP  gives "); print_address(given); }
+    else check (kind == 6) { print("DHCP  refuses"); }
+    else { print("DHCP  message "); print_count(kind); }
+    checkmate true;
+}
+
+play show_echo(queen<Packet> p, queen<black pawn> what) {
+    print(what);
+    print(" ");
+    print_count(get16b(p.at + 6));
+    print(", ");
+    print_count(p.bytes - 8);
+    print(" bytes");
+}
+
+play show_icmp(queen<Packet> p) {
+    black rook kind = get8(p.at);
+    print("ICMP  ");
+    check (kind == 8) { show_echo(p, "ping"); }
+    else check (kind == 0) { show_echo(p, "answer to ping"); }
+    else check (kind == 3 || kind == 11) { print(complaint_text(kind, get8(p.at + 1))); }
+    else { print("kind "); print_count(kind); }
+}
+
+play show_long_icmp(queen<Packet> p) {
+    black rook kind = get8(p.at);
+    print("ICMPv6  ");
+    check (kind == 128) { show_echo(p, "ping"); }
+    else check (kind == 129) { show_echo(p, "answer to ping"); }
+    else check (kind == 133) { print("who is a router?"); }
+    else check (kind == 134) { print("I am a router"); }
+    else check (kind == 135 && p.bytes >= 24) { print("who has "); show_long_address(p.at + 8); print("?"); }
+    else check (kind == 136 && p.bytes >= 24) { show_long_address(p.at + 8); print(" is here"); }
+    else { print("kind "); print_count(kind); }
+}
+
+// All bytes, 16 in a line: where they are, as numbers, and as letters.
+play show_bytes(black rook at, black rook bytes) {
+    black rook from = 0;
+    perpetual (from < bytes) {
+        print("    ");
+        black pawn[2] place = [underpromote from >> 8 to black pawn, underpromote from & 0xff to black pawn];
+        show_hex(underpromote &place[0] to black rook, 2);
+        print(" ");
+        black rook i = from;
+        perpetual (i < from + 16) {
+            print(" ");
+            check (i < bytes) { show_hex(at + i, 1); } else { print("  "); }
+            i = i + 1;
+        }
+        print("  ");
+        i = from;
+        perpetual (i < from + 16 && i < bytes) {
+            black rook letter = get8(at + i);
+            check (letter < 32 || letter > 126) { print("."); } else { print_visible(letter); }
+            i = i + 1;
+        }
+        print("\n");
+        from = from + 16;
+    }
+}

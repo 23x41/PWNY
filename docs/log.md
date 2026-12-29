@@ -745,3 +745,16 @@ Two PwnSlopSys, and a line in the test between them that loses, doubles, damages
 - `whois` has no rules for its answers, only habits. So it knows four ways to name the next server, and what three servers want to hear in front of the name.
 - `whois` only goes on to port 43. Otherwise a server could make us send something to any port of anybody.
 - The order of the words is the same as in the usual `dig`, but there are no options with `+` and `-`.
+
+## Online, step 21: sniff
+
+`sniff` shows the frames that pass by, with filters, and saves them in files that Wireshark can open.
+
+- Frames are noted in the switch and not in the card. So those of guests are there too, also when they only talk to each other.
+- The shell can only do one thing at a time, so `sniff` alone could never show what our own `get` does. `while` solves that: it runs a command, and shows the frames afterwards. Shown at once, they would get mixed up with what the command prints.
+- The filter decides before a frame is copied. Otherwise a download would fill the ring with frames that nobody wants to see.
+- At first `sniff` always told the card to hear everything. But QEMU's card is deaf for a second after that, so the first `ping` got no answer. Now that is only done with `--others`, which waits for that second.
+- `--others` can only show what reaches the card. A real switch doesn't send us what is for others.
+- Saving shows nothing on the screen, since printing is much slower than the disk. Escape still saves everything that came before it, and Ctrl+C saves nothing, as with `nc`.
+- Showing frames has a file of its own without a network card, so a test on Linux can damage them. Our own words are used for TCP, "start" and not SYN, as everywhere in PwnSlopSy. Whoever wants more has Wireshark.
+- The filters are words like in `tcpdump`, but without brackets. `or` between groups is enough for nearly everything.

@@ -1459,3 +1459,115 @@ fn asks_about_names() {
     pc.send("test\r");
     pc.wait("taken and given back");
 }
+
+/// `sniff`: what passes by on the screen and in a file, with filters, and what is meant for somebody else.
+#[test]
+fn sniffs_frames() {
+    let image = build("net_sniff", OS);
+    let (disk, _) = disk_with_file(&image, 10);
+    let net = Net::new(&image);
+    let drive = format!("format=raw,index=2,file={disk}");
+    let mut pc = Pc::start(&image, &[IMITATED, CABLE, &["-drive", &drive]].concat());
+    pc.wait("pwny> ");
+    net.give_address(&mut pc);
+    net.ask_for_pc(&mut pc);
+    let ping = |number: u8, bytes: usize| packet(PC, PC_ADDRESS, 1, &icmp([&[8, 0, 0, 0, 0, 1, 0, number][..], &vec![number; bytes]].concat()));
+    let message = |port: u16, text: &[u8]| udp(PC, PC_ADDRESS, (50000, port), text);
+
+    // Both directions, and nothing that the filter doesn't want.
+    pc.send("sniff icmp and not from 10.9.8.9 or udp port 50001\r");
+    pc.wait("Escape ends it\n");
+    net.send(&message(50002, b"no"));
+    net.send(&packet_from([10, 9, 8, 9], ping(1, 5)));
+    net.send(&ping(2, 5));
+    pc.wait("  10.9.8.1 > 10.9.8.77  ICMP  ping 2, 5 bytes\n");
+    pc.wait("  10.9.8.77 > 10.9.8.1  ICMP  answer to ping 2, 5 bytes\n");
+    net.send(&message(50001, b"yes"));
+    pc.wait("  10.9.8.1:50000 > 10.9.8.77:50001  UDP  3 bytes\n");
+    pc.send("\x1b");
+    pc.wait("stopped\n3 frames\npwny> ");
+    assert!(!pc.got.contains("50002") && !pc.got.contains("10.9.8.9 >"));
+
+    // For somebody else, which only `--others` hears. Until then it doesn't even reach the card's memory.
+    let mut foreign = message(50001, b"secret");
+    foreign[..6].copy_from_slice(&[2, 0, 0, 0, 0, 9]);
+    pc.send("sniff --count 1 --bytes udp\r");
+    pc.wait("Escape ends it\n");
+    net.send(&foreign);
+    net.send(&message(50001, b"for the PC"));
+    pc.wait("UDP  10 bytes\n    0000  52 54 00 12 34 56 02 00 00 00 00 01 08 00 45 00  RT..4V........E.\n");
+    pc.wait("1 frame\npwny> ");
+    pc.send("sniff --others --count 1 udp\r");
+    pc.wait("Escape ends it\n");
+    net.send(&foreign);
+    pc.wait("UDP  6 bytes\n1 frame\npwny> ");
+
+    // A file, which has to have every frame exactly as it was. More of them than one block of the disk has room for.
+    pc.send("sniff icmp > pings.pcap\r");
+    pc.wait("Escape ends it\n");
+    let mut frames = Vec::new();
+    for number in 0..40 {
+        let ask = ping(number, 14 + 33 * usize::from(number));
+        net.send(&ask);
+        let answer = net.wait(&mut pc, |f| f[12..14] == [8, 0] && f[23] == 1 && f[34] == 0 && f[41] == number);
+        frames.extend([ask, answer]);
+    }
+    pc.send("\x1b");
+    pc.wait("/pings.pcap: 80 frames\npwny> ");
+    // Ctrl+C saves nothing.
+    pc.send("sniff > nothing\r");
+    pc.wait("Escape ends it\n");
+    pc.send("\x03");
+    pc.wait("nothing was saved\npwny> ");
+
+    // While another command runs
+    pc.send("sniff icmp while ping 10.9.8.1 1\r");
+    let ask = net.wait(&mut pc, |f| f[12..14] == [8, 0] && f[23] == 1 && f[34] == 8);
+    let mut data = ask[34..].to_vec();
+    data[0] = 0;
+    net.send(&packet(PC, PC_ADDRESS, 1, &icmp(data)));
+    pc.wait("1 sent, 1 answered");
+    pc.wait("  10.9.8.77 > 10.9.8.1  ICMP  ping 1, 56 bytes\n");
+    pc.wait("  10.9.8.1 > 10.9.8.77  ICMP  answer to ping 1, 56 bytes\n2 frames\npwny> ");
+
+    for (order, says) in [
+        ("sniff knight", "`knight` is no filter"),
+        ("sniff tcp or", "something is missing"),
+        ("sniff or tcp", "something is missing"),
+        ("sniff host", "something is missing"),
+        ("sniff port 70000", "isn't a port"),
+        ("sniff --count 0", "it goes like this: sniff --count 10"),
+        ("sniff > /", "this is a folder"),
+        ("sniff < large", "only saves them"),
+        ("sniff while sniff", "one `sniff` is enough"),
+    ] {
+        pc.send(&format!("{order}\r"));
+        pc.wait(says);
+        pc.wait("pwny> ");
+    }
+    pc.send("test\r");
+    pc.wait("taken and given back");
+    drop(pc);
+    assert!(files_tool(&["check", &disk]).starts_with("no mistakes: 2 files and folders"));
+    let to = image.with_file_name("got");
+    let _ = std::fs::remove_file(&to);
+    files_tool(&["get", &disk, "/pings.pcap", to.to_str().unwrap()]);
+    let file = std::fs::read(&to).unwrap();
+    assert_eq!(file[..24], [0xd4, 0xc3, 0xb2, 0xa1, 2, 0, 4, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0xff, 0xff, 0, 0, 1, 0, 0, 0]);
+    let mut at = 24;
+    let mut before = 0;
+    for frame in &frames {
+        let number = |i: usize| u64::from(u32::from_le_bytes(file[at + i..at + i + 4].try_into().unwrap()));
+        let time = number(0) * 1_000_000 + number(4);
+        assert!(time >= before && number(4) < 1_000_000);
+        before = time;
+        // The card fills up short frames from the PC to 60 bytes, but only after they were noted.
+        let whole = 14 + usize::from(u16::from_be_bytes([frame[16], frame[17]]));
+        let bytes = number(8) as usize;
+        assert!(bytes == number(12) as usize && bytes >= whole);
+        let short = bytes.min(frame.len());
+        assert!(file[at + 16..at + 16 + short] == frame[..short], "a wrong byte");
+        at += 16 + bytes;
+    }
+    assert_eq!(at, file.len());
+}

@@ -148,6 +148,8 @@ opening {
 | `host example.com`, `host` | finds the address of a name, or shows the names it knows |
 | `dig example.com mx`, `dig 1.1.1.1` | shows what DNS knows about a name or an address |
 | `whois example.com` | shows to whom a name or an address belongs |
+| `sniff`, `sniff tcp port 80` | shows the frames that pass by |
+| `sniff dns > names.pcap` | saves them for Wireshark |
 | `get example.com`, `get example.com page` | shows a page from a web server, or saves it as a file |
 | `nc example.com 80 hello` | connects to a port, sends words, and shows the answer |
 | `nc 10.0.2.2 9000` | sends what you type |
@@ -318,6 +320,27 @@ The first one shows the page, the second saves it in the folder `/docs`. {ix:red
 A redirect can lead to another one, and at worst back to the first. So `get` gives up after ten.
 
 {ix:chunk}How does it know that a page is complete? Either its length stands in front of it, or it comes in *chunks*, each with its own length, and one of length 0 at the end. If the connection ends before that, the page isn't saved, and a file that had the name before stays as it was. Addresses with `https://` are encrypted, and `get` can't read those yet.
+
+### Watching frames
+
+{ix:sniff, command}{ix:frames, watching}`sniff` shows what really travels through the cable, one line for each frame. It can watch while another command runs:
+
+```sh norun
+pwny> sniff not arp while get example.com
+pwny> sniff tcp port 80 or dns
+```
+
+The first line shows how a page arrives: a question for the name, the start of a connection, the page itself, and the end. In a filter, all conditions have to be right, `not` turns one around, and `or` begins another group. This function decides about each frame:
+
+```pwny file=os/frames.pwny take=is_wanted
+```
+
+{ix:Wireshark}{ix:pcap}With `> FILE`, `sniff` saves the frames instead. *Wireshark*, a program for other systems, can open the file and explains every byte. The format is simple. After 24 bytes for the whole file, each frame follows with its time and its length in front:
+
+```pwny file=os/sniff.pwny take=write_frame
+```
+
+Whatever isn't encrypted, everybody on the way can read like this. That's why web pages with `https` are encrypted. Only watch networks that belong to you, or where you were allowed to.
 
 ### Too many callers
 

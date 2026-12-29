@@ -109,6 +109,7 @@ unchanged and online: CATG64 and InvisOS at the same time, with their desktops, 
   - [x] `nc` passes on what you type, and files, in both directions
   - [x] `trace` shows the routers on the way, and `ping` counts, with any size
   - [x] `dig` shows records of any kind about a name, and `whois` to whom it belongs
+  - [x] `sniff` shows every frame that passes by, with filters, and saves them for Wireshark
 
 ## Quick start
 
@@ -121,7 +122,7 @@ cargo run -- examples/01_mate.pwny -o mate
 ./mate; echo $?        # 42
 cargo test                 # everything
 cargo test --test compile  # or one part: compile, bare, os, desktop, network, line, tcp, names,
-                           # records, http, guests, files, virtualbox, fuzz or manual
+                           # records, frames, http, guests, files, virtualbox, fuzz or manual
 ```
 
 For the 1337 demo, a Mandelbrot set drawn with whole numbers only:
@@ -237,6 +238,20 @@ whois 1.1.1.1
 
 Without a kind, `dig` asks for the address of a name, or for the name of an address. After `@` comes the server to ask. It knows 26 kinds of records by name, also those of DNSSEC, and any other as `type1234`.
 `whois` begins at `whois.iana.org` and goes on to where it is sent. With `@SERVER` it asks only that one.
+
+`sniff` shows every frame that passes by, also those of guests, until you press Escape:
+
+```
+sniff
+sniff tcp port 80 or dns
+sniff not arp while get example.com
+sniff host 10.0.2.2 > trace.pcap
+```
+
+A filter is made of `arp`, `ip`, `ip6`, `icmp`, `tcp`, `udp`, `dns`, `dhcp`, `host NAME`, `from NAME`, `to NAME` and `port NUMBER`. All of them have to be right.
+`not` turns the next one around, and `or` begins another group. `while` runs a command, and then shows what was sent meanwhile. `> FILE` saves the frames for Wireshark,
+and `python3 os/files.py get DISK /trace.pcap trace.pcap` brings the file to your PC.
+In front of the filter, `--bytes` also shows all bytes, `--count 10` ends after 10 frames, and `--others` also hears frames that are for other computers, as far as they reach the card.
 
 `get URL` shows a page from a web server. With a disk for files (see below), a second word saves it, as a file with that name or in that folder:
 

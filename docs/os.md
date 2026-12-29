@@ -59,6 +59,8 @@ You can type in the window or in the terminal. Everything it prints appears in b
 | `records.pwny` | DNS records of many kinds, as text |
 | `dig.pwny` | the command `dig` |
 | `whois.pwny` | the command `whois` |
+| `frames.pwny` | what is in a frame, as text, and filters |
+| `sniff.pwny` | the command `sniff`, and files for Wireshark |
 | `card.pwny` | its network card, and the switch that connects all of them |
 | `devices.pwny` | its devices |
 | `bios.pwny` | its BIOS |
@@ -280,6 +282,19 @@ names may lead further to the front, but only visible letters are printed. Kinds
 `whois` sends one line to port 43 and prints what comes until the end, at most 128 KiB. `find_referral` looks for a line that names another server. It goes on there up to 4 times, always
 to port 43, and never to the same server twice in a row. What the first server says is only shown if it doesn't know anybody else.
 
+### sniff
+`pass_frame` in `card.pwny` brings every frame to where it belongs, whether it comes from us, a guest or outside. So `note_frame` sees each one there exactly once. Only frames from us to
+ourselves don't come through it, and `keep_own_frame` notes those. If `sniff` runs and the filter agrees, a copy goes into a ring of 4096 places (256 with little memory). The command
+takes them out again and shows or saves them. If it is too slow for that, it says at the end how many are missing.
+
+- `read_packet` checks the headers of a frame. Filters and `show_frame` only use what it found. Its checksums aren't checked, so `sniff` also shows frames that nobody will accept.
+- A filter is a row of conditions, and `OR` divides it into groups. It is enough if all conditions of one group are fulfilled.
+- `while` moves the second command to the start of the line, and runs it with `do_command`. The filter was read before, since the command uses the same words. For another half a second
+  it notes the last answers.
+- Usually the card only hands over what is for us, for a guest or for everybody. `--others` changes that with `hear_everything`. QEMU's card then hands over nothing for a second, so `sniff`
+  waits that long before it begins. That's why it isn't the usual way.
+- Files have the format pcap, with times in milliseconds, because our ticks don't know better.
+
 ### Connections
 `tcp.pwny` has up to 64 connections. `connect` starts one and gives back its number, and `connection_named` finds it again. Its user only uses its two
 buffers, with `put_bytes` and `take_bytes`. Nobody waits in there:
@@ -445,6 +460,7 @@ lines that lose, double, mix and only take small packets take seconds, and each 
 `tests/line.rs` starts two PCs with a bad line in between (`tests/pc/line.rs`). The line loses, doubles, damages and mixes up their frames, and also gives them addresses. One
 gets 10 MB from the other, while 2 MB go the other way. `PWNY_LINE_SEED=5` makes the line decide in another way.
 `tests/records.rs` lets `records.pwny` show every kind of record, and damages each 8000 times (`tests/names/records.pwny`).
+`tests/frames.rs` lets `frames.pwny` show frames of every kind, and damages each 4000 times (`tests/frames/show.pwny`).
 `tests/http.rs` gives `http.pwny` answers of web servers in the same way, and addresses (`tests/http/answers.pwny`). More seeds: `PWNY_HTTP_SEEDS=100 cargo test --test http`.
 `tests/names.rs` gives `names.pwny` right answers, whose result it knows, and damaged ones (`tests/names/answers.pwny`). Each lies right before memory that nobody may read. More
 seeds: `PWNY_NAME_SEEDS=500 cargo test --test names`.

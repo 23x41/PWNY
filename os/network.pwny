@@ -110,6 +110,15 @@ play start_network() {
     net = found;
 }
 
+// For `sniff --others`: the card also hands over frames that are for others. `pass_frame` shows them to `sniff`, and to nobody else.
+// QEMU's card hands over nothing for a second after each change, so this isn't for everyday use.
+play hear_everything(king all) {
+    check (net == 0) { checkmate; }
+    black rook control = get32(net + NET_RECEIVE) & ~0x18;
+    check (all) { control = control | 0x18; }
+    set32(net + NET_RECEIVE, control);
+}
+
 play has_cable() -> king { checkmate net != 0 && get32(net + NET_STATUS) & LINK != 0; }
 
 // Hands a frame to the card. It is lost if the card doesn't get rid of the earlier ones.

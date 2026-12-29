@@ -142,6 +142,7 @@ book black rook OUTSIDE = 3;                     // where a frame comes from: 0 
 
 // Brings a frame to whom it is for: a guest, ourselves, the network outside, or all of them.
 play pass_frame(black rook from, black rook frame, black rook bytes) {
+    note_frame(frame, bytes);
     black rook to = get48(frame);
     king to_all = to & 1 == 1;
     king found = false;
