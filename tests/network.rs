@@ -910,15 +910,9 @@ fn serve_answers(answers: Vec<(&'static str, Vec<Vec<u8>>)>) -> (u16, std::sync:
 fn gets_pages() {
     let image = build("net_get", OS);
     let dir = image.parent().unwrap();
-    let tool = |arguments: &[&str]| {
-        let tool = concat!(env!("CARGO_MANIFEST_DIR"), "/os/files.py");
-        let out = std::process::Command::new("python3").arg(tool).args(arguments).output().unwrap();
-        assert!(out.status.success(), "{arguments:?}: {}", String::from_utf8_lossy(&out.stderr));
-        String::from_utf8(out.stdout).unwrap()
-    };
     let disk = dir.join("files.img");
     let disk = disk.to_str().unwrap();
-    tool(&["make", disk, "8"]);
+    files_tool(&["make", disk, "8"]);
 
     let large: Vec<u8> = (0..1_000_000u32).map(|i| (i * 167 ^ i >> 8) as u8).collect();
     let mut chunks = vec![b"HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\n\r\n".to_vec()];
@@ -977,15 +971,221 @@ fn gets_pages() {
     let first = questions.lock().unwrap()[0].clone();
     assert!(first.starts_with(&format!("GET / HTTP/1.1\r\nHost: 10.0.2.2:{port}\r\n")), "{first}");
     assert_eq!(questions.lock().unwrap().iter().filter(|q| q.starts_with("GET /circle ")).count(), 11);
-    let check = tool(&["check", disk]);
+    let check = files_tool(&["check", disk]);
     assert!(check.starts_with("no mistakes: 3 files and folders"), "{check}");
     let got = |name: &str| {
         let to = dir.join("got");
         let _ = std::fs::remove_file(&to);
-        tool(&["get", disk, name, to.to_str().unwrap()]);
+        files_tool(&["get", disk, name, to.to_str().unwrap()]);
         std::fs::read(to).unwrap()
     };
     assert!(got("/moved") == large, "a wrong byte");
     assert_eq!(got("/index.html"), b"the first page");
     assert_eq!(got("/nothing"), b"");
+}
+
+fn files_tool(arguments: &[&str]) -> String {
+    let tool = concat!(env!("CARGO_MANIFEST_DIR"), "/os/files.py");
+    let out = std::process::Command::new("python3").arg(tool).args(arguments).output().unwrap();
+    assert!(out.status.success(), "{arguments:?}: {}", String::from_utf8_lossy(&out.stderr));
+    String::from_utf8(out.stdout).unwrap()
+}
+
+/// A disk with the file `/large`, and what is in it.
+fn disk_with_file(image: &std::path::Path, bytes: u32) -> (String, Vec<u8>) {
+    let dir = image.parent().unwrap();
+    let from = dir.join("from");
+    std::fs::create_dir_all(&from).unwrap();
+    let large: Vec<u8> = (0..bytes).map(|i| (i * 167 ^ i >> 8) as u8).collect();
+    std::fs::write(from.join("large"), &large).unwrap();
+    let disk = dir.join("files.img").to_str().unwrap().to_string();
+    files_tool(&["make", &disk, "8", from.to_str().unwrap()]);
+    (disk, large)
+}
+
+/// Lines that somebody types, and files in both directions, with Linux on the other side. The PC calls, and is called.
+#[test]
+fn passes_text_and_files() {
+    use std::io::{Read, Write};
+    use std::net::{Shutdown, TcpListener, TcpStream};
+    let image = build("net_pass", OS);
+    let (disk, large) = disk_with_file(&image, 1_000_001);
+    let door = TcpListener::bind("127.0.0.1:0").unwrap().local_addr().unwrap();
+    let nic = format!("user,model=e1000,hostfwd=tcp:{door}-:90");
+    let drive = format!("format=raw,index=2,file={disk}");
+    let mut pc = Pc::start(&image, &[IMITATED, &["-nic", &nic, "-drive", &drive]].concat());
+    pc.wait("pwny> ");
+    let server = TcpListener::bind("127.0.0.1:0").unwrap();
+    let there = format!("10.0.2.2 {}", server.local_addr().unwrap().port());
+    let patient = |line: TcpStream| {
+        line.set_read_timeout(Some(std::time::Duration::from_secs(25))).unwrap();
+        line
+    };
+    let accept = || patient(server.accept().unwrap().0);
+    let hear = |line: &mut TcpStream, text: &str| {
+        let mut bytes = vec![0; text.len()];
+        line.read_exact(&mut bytes).unwrap();
+        assert_eq!(String::from_utf8_lossy(&bytes), text);
+    };
+    let all = |mut line: &TcpStream| {
+        let mut bytes = Vec::new();
+        line.read_to_end(&mut bytes).unwrap();
+        bytes
+    };
+
+    // Typing. An answer comes in the middle of a line, which goes on behind it.
+    pc.send(&format!("nc {there}\r"));
+    let mut line = accept();
+    pc.wait("connected. ");
+    pc.send("hellp\x7fo\r");
+    hear(&mut line, "hello\n");
+    pc.send("how are");
+    pc.wait("how are");
+    line.write_all(b"good evening\n").unwrap();
+    pc.wait("good evening\nhow are");
+    pc.send(" you?\rlast\x04");
+    hear(&mut line, "how are you?\nlast");
+    assert_eq!(all(&line), b"");
+    pc.wait("nothing more is sent\n");
+    line.write_all(b"goodbye").unwrap();
+    drop(line);
+    pc.wait("goodbye\npwny> ");
+
+    // Files, to somebody and from somebody, and both at once with some words in front.
+    pc.send(&format!("nc {there} < large\r"));
+    let mut line = accept();
+    assert!(all(&line) == large, "a wrong byte");
+    pc.wait("sent 1000001 bytes\n");
+    line.write_all(b"thanks").unwrap();
+    drop(line);
+    pc.wait("thanks\npwny> ");
+    pc.send(&format!("nc {there} here it comes < large > both\r"));
+    let line = accept();
+    let mut other = line.try_clone().unwrap();
+    let back: Vec<u8> = large.iter().rev().copied().collect();
+    let sends = {
+        let back = back.clone();
+        std::thread::spawn(move || {
+            other.write_all(&back).unwrap();
+            other.shutdown(Shutdown::Write).unwrap();
+        })
+    };
+    let heard = all(&line);
+    sends.join().unwrap();
+    assert!(heard[..14] == *b"here it comes\n" && heard[14..] == large[..], "a wrong byte");
+    drop(line);
+    pc.wait("/both: 1000001 bytes in ");
+    pc.wait("pwny> ");
+
+    // Somebody calls: to bring a file, and to get one. After the first caller, nobody listens any more.
+    pc.send("nc --listen 90 > brought\r");
+    pc.wait("Escape ends it\n");
+    let mut line = patient(TcpStream::connect(door).unwrap());
+    line.write_all(&large).unwrap();
+    line.shutdown(Shutdown::Write).unwrap();
+    pc.wait(" calls\nconnected. ");
+    pc.wait("/brought: 1000001 bytes in ");
+    pc.wait("pwny> ");
+    pc.send("nc --listen 90 < large\r");
+    pc.wait("Escape ends it\n");
+    let line = patient(TcpStream::connect(door).unwrap());
+    assert!(all(&line) == large, "a wrong byte");
+    drop(line);
+    pc.wait("sent 1000001 bytes\npwny> ");
+    // Two callers, who both hear what is typed.
+    pc.send("nc --listen 90\r");
+    pc.wait("Escape ends it\n");
+    let mut lines = [0, 1].map(|_| {
+        let line = patient(TcpStream::connect(door).unwrap());
+        pc.wait(" calls\n");
+        line
+    });
+    pc.send("good morning\r");
+    for line in &mut lines {
+        hear(line, "good morning\n");
+    }
+    lines[1].write_all(b"for you, too").unwrap();
+    pc.wait("says: for you, too\n");
+    pc.send("\x1b");
+    pc.wait("stopped\npwny> ");
+
+    for (order, answer) in [
+        (format!("nc {there} <"), "it goes like this: < FILE, or > FILE"),
+        (format!("nc {there} < nothing"), "nothing: "),
+        (format!("nc {there} < /"), "this is a folder"),
+        (format!("nc {there} > no/file"), "no/file: "),
+        (format!("nc {there} > a > b"), "only one file each way"),
+    ] {
+        pc.send(&format!("{order}\r"));
+        pc.wait(answer);
+        pc.wait("pwny> ");
+    }
+    pc.send("test\r");
+    pc.wait("taken and given back");
+    drop(pc);
+    assert!(files_tool(&["check", &disk]).starts_with("no mistakes: 3 files and folders"));
+    for (name, right) in [("/both", &back), ("/brought", &large)] {
+        let to = image.with_file_name("got");
+        let _ = std::fs::remove_file(&to);
+        files_tool(&["get", &disk, name, to.to_str().unwrap()]);
+        assert!(std::fs::read(&to).unwrap() == *right, "a wrong byte in {name}");
+    }
+}
+
+/// If a file doesn't get through as a whole, both sides know. Escape keeps what has come, and Ctrl+C doesn't.
+#[test]
+fn knows_half_a_file() {
+    let image = build("net_half", OS);
+    let (disk, large) = disk_with_file(&image, 1_000_000);
+    let net = Net::new(&image);
+    let drive = format!("format=raw,index=2,file={disk}");
+    let mut pc = Pc::start(&image, &[IMITATED, CABLE, &["-drive", &drive]].concat());
+    pc.wait("pwny> ");
+    net.give_address(&mut pc);
+    net.ask_for_pc(&mut pc);
+    // The PC sends, and stops before it is done. That must not look like the end.
+    for key in ["\x1b", "\x03"] {
+        pc.send("nc 10.9.8.1 90 < large\r");
+        let peer = Peer::accept(&net, &mut pc, 90, 1000);
+        let first = peer.hear(&mut pc).data;
+        assert!(!first.is_empty() && large.starts_with(&first));
+        pc.send(key);
+        pc.wait("stopped\nnot all of the file was sent\n");
+        loop {
+            let says = peer.hear(&mut pc).says;
+            assert_eq!(says & END, 0);
+            if says & RESET != 0 {
+                break;
+            }
+        }
+        pc.wait("pwny> ");
+    }
+    // The other side breaks it: a file that was there stays.
+    let get = |pc: &mut Pc, port: u16, name: &str, text: &[u8]| {
+        pc.send(&format!("nc 10.9.8.1 {port} > {name}\r"));
+        let mut peer = Peer::accept(&net, pc, port, 1000);
+        pc.wait("connected. ");
+        if !text.is_empty() {
+            peer.send(0, text);
+            peer.hear_answer(pc);
+            std::thread::sleep(std::time::Duration::from_millis(300));
+        }
+        peer
+    };
+    get(&mut pc, 91, "large", b"half").send(RESET, &[]);
+    pc.wait("the other side has ended it\nnothing was saved\npwny> ");
+    for (port, key, text) in [(92, "\x03", &b"half"[..]), (93, "\x1b", b"")] {
+        get(&mut pc, port, "large", text);
+        pc.send(key);
+        pc.wait("stopped\nnothing was saved\npwny> ");
+    }
+    get(&mut pc, 94, "kept", b"enough");
+    pc.send("\x1b");
+    pc.wait("stopped\n/kept: 6 bytes in ");
+    pc.wait("pwny> ");
+    pc.send("cat kept\rls\r");
+    pc.wait("enough\n");
+    pc.wait("     1000000  ");
+    pc.send("test\r");
+    pc.wait("taken and given back");
 }

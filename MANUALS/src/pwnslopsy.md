@@ -146,6 +146,8 @@ opening {
 | `host example.com`, `host` | finds the address of a name, or shows the names it knows |
 | `get example.com`, `get example.com page` | shows a page from a web server, or saves it as a file |
 | `nc example.com 80 hello` | connects to a port, sends words, and shows the answer |
+| `nc 10.0.2.2 9000` | sends what you type |
+| `nc 10.0.2.2 9000 < note.txt` | sends a file, and with `>` it saves what comes |
 | `memory` | shows how much memory is free |
 | `ls`, `cat` and others | use files, see below |
 | `time`, `date` | show the time since the start, and the clock in Greenwich |
@@ -263,6 +265,20 @@ Everybody does it this way, so thousands of connections can share a line, and no
 
 ```sh norun
 pwny> nc --listen 80 HTTP/1.0 200 OK\n\nHello from a chess board
+```
+
+Without words, `nc` sends each line that you type. Ctrl+D says that nothing more follows, and Escape ends the connection. If something arrives while you're in the middle of a line, your line moves behind it.
+
+{ix:files, over the network}It can also pass on files. On one PC, `>` saves what comes, and on the other, `<` sends a file there:
+
+```sh norun
+pwny> nc --listen 9000 > copy.txt
+pwny> nc 10.0.0.7 9000 < note.txt
+```
+
+{ix:reset, of a connection}What if you stop in the middle? A connection can end in two ways. Usually, one side says "that was all". But then half a file would look like a whole one. So `nc` sends a *reset* instead, which means that something went wrong, and the other side saves nothing. This is the end of a connection that somebody has left, in both ways:
+
+```pwny file=os/tcp.pwny take=let_go
 ```
 
 ### Pages

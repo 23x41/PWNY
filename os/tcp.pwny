@@ -47,6 +47,7 @@ piece Connection {
     black rook number;                           // what its user calls it
     king used;                                   // false once its user has left it
     king leaves;                                 // that was just now, and `run_tcp` hasn't seen it yet
+    king gives_up;                               // and the other side must not think that this was all
     black rook owner;                            // the square of the task that uses it, plus 1. 0 for the system
     queen<black pawn> broken;
     king called;                                 // the other side has called us
@@ -114,7 +115,7 @@ piece Connection {
 }
 
 Connection[64] connections = [Connection {
-    state: 0, number: 0, used: false, leaves: false, owner: 0, broken: underpromote 0 to queen<black pawn>, called: false, waits_at: 0, address: 0, mac: 0, port: 0, own_port: 0,
+    state: 0, number: 0, used: false, leaves: false, gives_up: false, owner: 0, broken: underpromote 0 to queen<black pawn>, called: false, waits_at: 0, address: 0, mac: 0, port: 0, own_port: 0,
     heard_at: 0, moved_at: 0, asked_at: 0, next_try: 0, tries: 0, out: 0, out_start: 0, out_used: 0, answered: 0, next_place: 0, highest: 0,
     their_room: 0, room_place: 0, room_answer: 0, largest: 0, ends: false, ends_first: false, end_answered: false, repeat_at: 0,
     wait: 0, trip: 0, wobble: 0, timed_place: 0, timed_at: 0, into: 0, in_start: 0, in_used: 0, wanted: 0, promised: 0,
@@ -290,14 +291,19 @@ play nothing_more(queen<Connection> c) -> king { checkmate c.in_used == 0 && (c.
 // Its user needs it no more. What was put in still goes out, unless the other side sends things that nobody will read.
 play leave_connection(queen<Connection> c) { c.leaves = true; c.used = false; c.owner = 0; }
 
+// The same in the middle of something. The other side hears that it broke, so half a file doesn't look like a whole one.
+play give_up_connection(queen<Connection> c) { c.gives_up = true; leave_connection(c); }
+
 // The rest of that, when it's a good moment to send something.
 play let_go(queen<Connection> c) {
     c.leaves = false;
     check (c.state == BROKEN || c.state == FINDING || c.state == CALLING) { forget_connection(c); }
     else check (c.state == RESTING && !c.ends_first) { forget_connection(c); }
     else check (c.state == RESTING) { drop_buffers(c); }
-    else check (c.in_used > 0) { send_segment(c, SAYS_RESET | SAYS_ANSWER, c.highest, 0); forget_connection(c); }
-    else { end_sending(c); c.heard_at = ticks; c.moved_at = ticks; }
+    else check (c.in_used > 0 || c.gives_up) {
+        send_segment(c, SAYS_RESET | SAYS_ANSWER, c.highest, 0);
+        forget_connection(c);
+    } else { end_sending(c); c.heard_at = ticks; c.moved_at = ticks; }
 }
 
 // ---- Sending ----

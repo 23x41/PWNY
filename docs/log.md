@@ -711,3 +711,14 @@ Two PwnSlopSys, and a line in the test between them that loses, doubles, damages
 - `User-Agent` says `get/1.0` and nothing about the system. Some servers refuse questions without that line.
 - `tests/http.rs` has the examples of RFC 3986 for addresses, answers whose page it knows, the same ones cut off, and damaged ones, all right before memory that nobody may read.
 - Building the manual could fail on a busy PC, because QEMU's socket exists a moment before QEMU listens to it. Now `build.py` tries again.
+
+## Online, step 18: nc
+
+`nc` sends what somebody types, and passes files in both directions, whether it calls or is called.
+
+- `<` and `>` at the end of the command, as in other systems. They are only for `nc`, not for every command, and need spaces, so that words such as `<h1>` can still be sent.
+- When a file isn't sent as a whole, the connection ends with a reset. Until now, leaving always looked like a normal end, and half a file would have looked like a whole one.
+- Escape saves what has come, but Ctrl+C and a broken connection save nothing. Some programs never end a connection, for example several versions of `nc` on Linux, so
+  there has to be a way to say that this was all.
+- With files, `--listen` waits for only one caller, since two can't write one file. Without files, everybody hears what is typed.
+- `nc` and `get` threw away commands that a button on the desktop had ordered while they were running. With typing, those would even have gone to the other side. Now they wait.

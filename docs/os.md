@@ -209,6 +209,16 @@ The commands are in `file_commands.pwny`:
 
 What it doesn't have: IPv6.
 
+### nc
+`talk` in `network_commands.pwny` reads the command, and `pass_through` does the work for a connection with one other side. It ends when the other side has said everything, and has all of
+our file. `answer_callers` is for many callers at once, without files.
+
+- `take_typing` collects a line. What arrives in the meantime is printed in front of it: `hide_typed` removes the line from the screen, and `show_typed` writes it again.
+- `typed_letter` in `shell.pwny` is `next_letter` without the commands that buttons have ordered. They wait for the prompt, and nobody on the network gets them.
+- `leave_connection` still sends what is in the buffer, and then ends in the usual way. `give_up_connection` sends a reset. `nc` uses it when a file wasn't sent as a whole, or
+  when what came can't be used, so the other side can tell.
+- A saved file has no name before the end, as with `get`.
+
 ### Web pages
 `http.pwny` speaks HTTP/1.1, but never waits and knows nothing about connections, so programs and tests on Linux can use it too.
 

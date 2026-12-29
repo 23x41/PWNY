@@ -106,6 +106,7 @@ unchanged and online: CATG64 and InvisOS at the same time, with their desktops, 
   - [x] Names are remembered, and work with several servers, aliases and long answers
   - [x] 10 MB arrive undamaged through a line that loses, doubles, damages and mixes up frames
   - [x] `get URL` shows a page from a web server, or saves it
+  - [x] `nc` passes on what you type, and files, in both directions
 
 ## Quick start
 
@@ -236,9 +237,21 @@ because they are encrypted. Escape stops it.
 nc example.com 80 GET / HTTP/1.0\nHost: example.com\n
 ```
 
-`nc --hash` shows only how much came, how fast, and its SHA-256. Escape ends a connection. `help network` lists these commands.
+Without words, `nc HOST PORT` sends each line that you type. Ctrl+D ends what you send, and Escape ends the connection.
+`nc --hash` shows only how much came, how fast, and its SHA-256. `help network` lists these commands.
 
-`nc --listen PORT WORDS` waits for others instead. Everybody who connects gets the words, and you see what they say. For QEMU, add a door through which this PC can
+With a disk for files, `< FILE` at the end sends a file, and `> FILE` saves what comes. There has to be a space around the arrows, and a file that has the name already is replaced:
+
+```
+nc 10.0.2.2 9000 < note.txt
+nc 10.0.2.2 9000 > answer.txt
+nc --listen 80 > visitor.txt
+```
+
+If the connection breaks, or you press Ctrl+C, nothing is saved. Escape saves what has come so far, since some servers never end a connection. If you stop while a file is being sent, the
+other side hears that the connection broke.
+
+`nc --listen PORT WORDS` waits for others instead. Everybody who connects gets the words, or without words what you type, and you see what they say. With a file, it only waits for one caller. For QEMU, add a door through which this PC can
 come in, here from its port 8080 to PwnSlopSy's port 80, and open `http://localhost:8080` in your browser:
 
 ```

@@ -13,14 +13,16 @@ play help_network() {
     print("ping      see if somebody answers: ping NAME, or ping 10.0.2.2\n");
     print("host      the address of a name: host NAME. Alone, it shows the ones we know\n");
     print("get       a page from a web server: get URL. To save it: get URL FILE\n");
-    print("nc        send words to a port and see what comes back: nc HOST PORT WORDS\n");
-    print("          Escape ends it. nc --hash only counts what comes\n");
-    print("          nc --listen PORT WORDS answers everybody who connects to us\n");
+    print("nc        talk to a port: nc HOST PORT, and type. nc HOST PORT WORDS sends those\n");
+    print("          Ctrl+D ends what you send, and Escape everything\n");
+    print("          nc --listen PORT, with or without WORDS, waits for others\n");
+    print("          nc HOST PORT < FILE sends a file, and > FILE saves what comes\n");
+    print("          Both also work with --listen. nc --hash only counts what comes\n");
 }
 
 // Has somebody pressed Escape or Ctrl+C? Every other key waits for the prompt.
 play wants_stop() -> king {
-    black pawn letter = next_letter();
+    black pawn letter = typed_letter();
     check (letter == ESCAPE || letter == 3) { print("stopped\n"); checkmate true; }
     checkmate false;
 }
@@ -84,87 +86,297 @@ play connect_to(queen<black pawn> host, black rook port) -> black rook {
     checkmate number;
 }
 
-// `nc HOST PORT WORDS`: sends the words, and shows what comes back. With `--hash` it only says how much that was.
-play talk() {
-    check (word_count > 1 && !word_quoted[1] && same(word(1), "--listen")) { answer_callers(); checkmate; }
-    king hash = word_count > 1 && !word_quoted[1] && same(word(1), "--hash");
-    white rook at = 1;
-    check (hash) { at = 2; }
-    check (word_count < at + 2) { print("nc HOST PORT WORDS, or nc --hash HOST PORT WORDS\n"); checkmate; }
-    black rook port = read_port(word(at + 1));
-    check (port == 0) { not_a_port(word(at + 1)); checkmate; }
-    black rook memory = take_memory(AT_ONCE);
-    check (memory == 0) { print("not enough memory\n"); checkmate; }
-    black rook number = connect_to(word(at), port);
-    check (number == 0) { give_memory(memory); checkmate; }
-    queen<Connection> c = connection_named(number);
-    white rook i = at + 2;
+// ---- `nc` ----
+
+// What somebody types while a connection is open. Answers can come in the middle of a line: then it moves behind them.
+black pawn[600] typed = [0; 600];
+white rook typed_length = 0;
+
+book black rook NOTHING_NEW = 0;
+book black rook WHOLE_LINE = 1;                  // it's in `typed`, with its end
+book black rook NO_MORE = 2;                     // Ctrl+D: we have said everything
+book black rook STOPPED = 3;                     // Escape: that's enough
+book black rook GIVEN_UP = 4;                    // Ctrl+C: forget it
+
+play hide_typed() {
+    white rook i = 0;
+    perpetual (i < typed_length) { console(BACKSPACE); console(' '); console(BACKSPACE); i = i + 1; }
+}
+
+play show_typed() {
+    white rook i = 0;
+    perpetual (i < typed_length) { console(typed[i]); i = i + 1; }
+}
+
+play take_typing() -> black rook {
+    perpetual (true) {
+        black pawn letter = typed_letter();
+        check (letter == 0) { checkmate NOTHING_NEW; }
+        check (letter == ESCAPE || letter == 3) {
+            check (typed_length > 0) { print("\n"); }
+            print("stopped\n");
+            check (letter == 3) { checkmate GIVEN_UP; }
+            checkmate STOPPED;
+        }
+        check (letter == 4) { checkmate NO_MORE; }
+        check (letter == '\n') {
+            typed[typed_length] = '\n';
+            typed_length = typed_length + 1;
+            print("\n");
+            checkmate WHOLE_LINE;
+        }
+        check (letter == BACKSPACE && typed_length > 0) {
+            console(BACKSPACE);
+            console(' ');
+            console(BACKSPACE);
+            typed_length = typed_length - 1;
+        }
+        check (letter >= ' ' && letter != 127 && typed_length < LONGEST) {
+            typed[typed_length] = letter;
+            typed_length = typed_length + 1;
+            console(letter);
+        }
+    }
+}
+
+// Only the keys that end something
+play stop_key() -> black rook {
+    black pawn letter = typed_letter();
+    check (letter != ESCAPE && letter != 3) { checkmate NOTHING_NEW; }
+    print("stopped\n");
+    check (letter == 3) { checkmate GIVEN_UP; }
+    checkmate STOPPED;
+}
+
+// Sends the words of the command from this one on, as a line. The buffer is new and empty, and has room for them.
+play send_words(queen<Connection> c, white rook from) {
+    white rook i = from;
     perpetual (i < word_count) {
-        // The buffer is new and empty, and a line is short.
-        put_bytes(c, underpromote word(i) to black rook, read_escapes(word(i)));
+        put_bytes(c, underpromote word(i) to black rook, word_lengths[i]);
         i = i + 1;
         check (i < word_count) { put_bytes(c, underpromote " " to black rook, 1); } else { put_bytes(c, underpromote "\n" to black rook, 1); }
     }
-    Sha256 sha = Sha256 { state: [0; 8], block: [0; 64], bytes: 0 };
-    sha256_start(&sha);
-    black rook start = ticks;
-    black pawn last = '\n';
-    perpetual (!nothing_more(c)) {
-        black rook got = take_bytes(c, memory, AT_ONCE);
-        check (got == 0) { check (wants_stop()) { draw; } idle(); tempo; }
-        check (hash) { sha256_add(&sha, memory, got); } else { print_foreign(memory, got); }
-        last = underpromote get8(memory + got - 1) to black pawn;
-        poll_network();
+}
+
+// The files at the end of the command: `< FILE` is sent, and what comes goes to `> FILE`.
+piece Passed { king sends; Place from; king saves; black pawn[256] to; }
+
+play is_arrow(white rook number, queen<black pawn> arrow) -> king { checkmate !word_quoted[number] && same(word(number), arrow); }
+
+// Finds them, and takes them out of the words, of which the first `kept` can't be meant. False, with a message, if something is wrong.
+play find_passed(queen<Passed> files, white rook kept) -> king {
+    perpetual (word_count > kept) {
+        check (is_arrow(word_count - 1, "<") || is_arrow(word_count - 1, ">")) { print("which file? "); how_to("< FILE, or > FILE"); checkmate false; }
+        check (word_count < kept + 2) { draw; }
+        king sends = is_arrow(word_count - 2, "<");
+        check (!sends && !is_arrow(word_count - 2, ">")) { draw; }
+        check (sends && files.sends || !sends && files.saves) { print("only one file each way\n"); checkmate false; }
+        check (!files_on) { print("there is no disk for files, `format` lists all disks\n"); checkmate false; }
+        queen<black pawn> name = word(word_count - 1);
+        black pawn[256] path = [0; 256];
+        Place place = Place { folder: 0, node: 0, kind: 0, size: 0, birth: 0, name: [0; 60] };
+        king good = full_path(name, &path[0]) && walk(&path[0], &place, 0);
+        check (good && place.kind == A_FOLDER) { good = fail("this is a folder, not a file"); }
+        check (good && sends) { good = find(&path[0], &place); }
+        check (!good) { say_why(name); checkmate false; }
+        check (sends) { files.sends = true; files.from = place; } else { files.saves = true; files.to = path; }
+        word_count = word_count - 2;
     }
-    check (!hash && last != '\n') { print("\n"); }
-    check (c.state == BROKEN) { print(c.broken); print("\n"); }
-    leave_connection(c);
-    check (hash) { show_hash(&sha, ticks - start); }
+    checkmate true;
+}
+
+// `nc HOST PORT WORDS`: sends the words, and shows what comes back. Without words, whatever is typed. With `--hash` it only says how much came.
+play talk() {
+    king listens = word_count > 1 && !word_quoted[1] && same(word(1), "--listen");
+    king hash = word_count > 1 && !word_quoted[1] && same(word(1), "--hash");
+    white rook at = 1;
+    check (hash || listens) { at = 2; }
+    check (listens && word_count < 3) { print("nc --listen PORT, or nc --listen PORT WORDS\n"); checkmate; }
+    check (!listens && word_count < at + 2) { print("nc HOST PORT WORDS, or nc --hash HOST PORT WORDS\n"); checkmate; }
+    white rook port_at = at;
+    check (!listens) { port_at = at + 1; }
+    black rook port = read_port(word(port_at));
+    check (port == 0) { not_a_port(word(port_at)); checkmate; }
+    Passed files = Passed { sends: false, from: Place { folder: 0, node: 0, kind: 0, size: 0, birth: 0, name: [0; 60] }, saves: false, to: [0; 256] };
+    check (!find_passed(&files, port_at + 1)) { checkmate; }
+    white rook first = port_at + 1;
+    white rook i = first;
+    perpetual (i < word_count) { word_lengths[i] = read_escapes(word(i)); i = i + 1; }
+    // One part for what comes, and one for the file that goes out.
+    black rook memory = take_memory(2 * AT_ONCE);
+    check (memory == 0) { print("not enough memory\n"); checkmate; }
+    king with_files = files.sends || files.saves;
+    typed_length = 0;
+    check (listens && !with_files) { answer_callers(port, first, memory); give_memory(memory); checkmate; }
+    black rook number = 0;
+    check (listens) { number = wait_for_caller(port); } else { number = connect_to(word(at), port); }
+    check (number != 0) {
+        queen<Connection> c = connection_named(number);
+        send_words(c, first);
+        king types = word_count == first && !files.sends && !hash;
+        check (types) { print("connected. Ctrl+D ends what you send, and Escape everything\n"); }
+        pass_through(c, &files, hash, types, memory);
+    }
     give_memory(memory);
 }
 
-// `nc --listen PORT WORDS`: everybody who connects gets the words, and we see what they say. Many can call at once.
-play answer_callers() {
-    check (word_count < 3) { print("nc --listen PORT, or nc --listen PORT WORDS\n"); checkmate; }
-    black rook port = read_port(word(2));
-    check (port == 0) { not_a_port(word(2)); checkmate; }
-    check (!has_address()) { checkmate; }
-    black rook memory = take_memory(AT_ONCE);
-    check (memory == 0) { print("not enough memory\n"); checkmate; }
-    check (!listen(port)) { print("somebody listens at that port already\n"); give_memory(memory); checkmate; }
+// Sends and receives until the other side has said everything and has all of our file.
+play pass_through(queen<Connection> c, queen<Passed> files, king hash, king types, black rook memory) {
+    Writer writer = Writer { node: 0, place: 0, era: 0, size: 0, waiting: 0, buffer: [0; 4096] };
+    king good = true;
+    check (files.saves && !start_writing(&writer)) { say_why(&files.to[0]); good = false; }
+    Sha256 sha = Sha256 { state: [0; 8], block: [0; 64], bytes: 0 };
+    sha256_start(&sha);
+    black rook start = ticks;
+    black rook total = 0;
+    black pawn last = '\n';
+    black rook key = NOTHING_NEW;
+    white rook line_sent = 0;
+    king line_waits = false;                     // a whole line is on its way into the buffer
+    black rook file_read = 0;                    // so much of the file was read
+    black rook part = memory + AT_ONCE;          // and this of it isn't in the buffer yet
+    black rook part_bytes = 0;
+    king file_ended = !files.sends;
+    king file_there = !files.sends;              // the other side has said so
+    perpetual (good && !(nothing_more(c) && (file_there || c.state == BROKEN))) {
+        king busy = false;
+        check (types && !line_waits) { key = take_typing(); } else { key = stop_key(); }
+        check (key == STOPPED || key == GIVEN_UP) { draw; }
+        check (key == WHOLE_LINE || key == NO_MORE) { line_waits = true; line_sent = 0; }
+        check (key == NO_MORE) {
+            types = false;
+            check (typed_length > 0) { print("\n"); }
+            print("nothing more is sent\n");
+        }
+        check (line_waits) {
+            line_sent = line_sent + underpromote put_bytes(c, underpromote &typed[line_sent] to black rook, underpromote typed_length - line_sent to black rook) to white rook;
+            check (line_sent == typed_length) { line_waits = false; typed_length = 0; check (!types) { end_sending(c); } }
+        }
+        check (!file_ended && part_bytes == 0) {
+            part = memory + AT_ONCE;
+            part_bytes = read_file(files.from.node, files.from.birth, file_read, part, AT_ONCE);
+            check (part_bytes == NOT_READ) { say_why("the file can't be read"); good = false; draw; }
+            file_read = file_read + part_bytes;
+            check (part_bytes == 0) { file_ended = true; end_sending(c); }
+        }
+        check (part_bytes > 0) {
+            black rook put = put_bytes(c, part, part_bytes);
+            part = part + put;
+            part_bytes = part_bytes - put;
+            busy = put > 0;
+        }
+        check (file_ended && !file_there && c.out_used == 0) {
+            file_there = true;
+            check (last != '\n') { print("\n"); last = '\n'; }
+            print("sent ");
+            print_count(file_read);
+            print(" bytes\n");
+        }
+        black rook got = take_bytes(c, memory, AT_ONCE);
+        check (got > 0) {
+            busy = true;
+            total = total + got;
+            check (hash) { sha256_add(&sha, memory, got); }
+            check (files.saves && !add_to_file(&writer, memory, got)) { say_why(&files.to[0]); good = false; draw; }
+            check (!hash && !files.saves) {
+                check (!line_waits) { hide_typed(); }
+                print_foreign(memory, got);
+                check (!line_waits) { show_typed(); }
+                last = underpromote get8(memory + got - 1) to black pawn;
+            }
+        }
+        check (busy) { poll_network(); } else { idle(); }
+    }
+    check (key != STOPPED && key != GIVEN_UP && (last != '\n' || typed_length > 0)) { print("\n"); }
+    typed_length = 0;
+    check (c.state == BROKEN) { print(c.broken); print("\n"); check (!c.in_ended) { good = false; } }
+    check (key == GIVEN_UP) { good = false; }
+    // Escape is also for servers that never end it, so what has come by then counts. But nothing doesn't replace a file.
+    king keeps = good && !(key == STOPPED && total == 0);
+    check (!file_ended) { print("not all of the file was sent\n"); }
+    check (good && file_ended) { leave_connection(c); } else { give_up_connection(c); }
+    check (hash) { show_hash(&sha, ticks - start); }
+    check (!files.saves) { checkmate; }
+    check (!keeps) {
+        check (writer.node != 0) { stop_writing(&writer); }
+        print("nothing was saved\n");
+        checkmate;
+    }
+    check (!finish_writing(&writer, &files.to[0])) { say_why(&files.to[0]); checkmate; }
+    print(&files.to[0]);
+    print(": ");
+    print_count(total);
+    print(" bytes in ");
+    print_count(ticks - start);
+    print(" ms\n");
+}
+
+// Begins to listen, and says so.
+play open_port(black rook port) -> king {
+    check (!has_address()) { checkmate false; }
+    check (!listen(port)) { print("somebody listens at that port already\n"); checkmate false; }
     print_address(own_address);
     print(" listens at port ");
     print_count(port);
     print(". Escape ends it\n");
+    checkmate true;
+}
+
+// The first one who calls, or 0. All others are turned away.
+play wait_for_caller(black rook port) -> black rook {
+    check (!open_port(port)) { checkmate 0; }
+    black rook number = 0;
+    perpetual (number == 0 && !wants_stop()) { idle(); number = next_caller(port); }
+    stop_listening(port);
+    check (number != 0) { print_caller(connection_named(number)); print(" calls\n"); }
+    checkmate number;
+}
+
+// `nc --listen PORT WORDS`: everybody who connects gets the words, and we see what they say. Many can call at once.
+// Without words, everybody gets the lines that are typed.
+play answer_callers(black rook port, white rook first, black rook memory) {
+    check (!open_port(port)) { checkmate; }
+    king types = word_count == first;
     black rook[64] callers = [0; 64];
-    white rook i = 3;
-    perpetual (i < word_count) { word_lengths[i] = read_escapes(word(i)); i = i + 1; }
-    perpetual (!wants_stop()) {
-        black rook number = next_caller(port);
+    white rook i = 0;
+    perpetual (true) {
+        black rook key = NOTHING_NEW;
+        check (types) { key = take_typing(); } else { key = stop_key(); }
+        check (key == STOPPED || key == GIVEN_UP) { draw; }
+        black rook number = 0;
+        check (key != WHOLE_LINE) { number = next_caller(port); }
         check (number != 0) {
             queen<Connection> c = connection_named(number);
             callers[number % 64] = number;
+            hide_typed();
             print_caller(c);
             print(" calls\n");
-            i = 3;
-            perpetual (i < word_count) {
-                put_bytes(c, underpromote word(i) to black rook, word_lengths[i]);
-                i = i + 1;
-                check (i < word_count) { put_bytes(c, underpromote " " to black rook, 1); } else { put_bytes(c, underpromote "\n" to black rook, 1); }
-            }
-            check (word_count > 3) { end_sending(c); }
+            show_typed();
+            send_words(c, first);
+            check (!types) { end_sending(c); }
         }
         i = 0;
         perpetual (i < 64) {
-            check (callers[i] != 0) { check (!hear_caller(connection_named(callers[i]), memory)) { callers[i] = 0; } }
+            check (callers[i] != 0) {
+                queen<Connection> c = connection_named(callers[i]);
+                // Whoever doesn't take anything any more misses something.
+                check (key == WHOLE_LINE) { put_bytes(c, underpromote &typed[0] to black rook, underpromote typed_length to black rook); }
+                king news = key != WHOLE_LINE && (c.in_used > 0 || nothing_more(c));
+                check (news) {
+                    hide_typed();
+                    check (!hear_caller(c, memory)) { callers[i] = 0; }
+                    show_typed();
+                }
+            }
             i = i + 1;
         }
+        check (key == WHOLE_LINE) { typed_length = 0; }
         idle();
     }
+    typed_length = 0;
     stop_listening(port);
     i = 0;
     perpetual (i < 64) { check (callers[i] != 0) { leave_connection(connection_named(callers[i])); } i = i + 1; }
-    give_memory(memory);
 }
 
 play print_caller(queen<Connection> c) { print_address(c.address); print(":"); print_count(c.port); }
