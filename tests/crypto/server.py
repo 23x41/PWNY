@@ -1,6 +1,7 @@
 """Servers with TLS from OpenSSL, for the test `encrypts` in network.rs. Comes after `openssl.py` and `authority.py`.
 
-Prints the certificate of its authority in hexadecimal digits and the ports, and runs until its input ends."""
+Prints the certificate of its authority in hexadecimal digits and the ports, and runs until its input ends. Then it prints how often
+somebody has trusted a server that nobody should trust."""
 import os, socket, ssl, sys, tempfile, threading
 
 ADDRESS = der(0x87, bytes([10, 0, 2, 2]))
@@ -70,20 +71,61 @@ def serve(job, chain=None, key=None, newest=ssl.TLSVersion.TLSv1_3):
     return server.getsockname()[1]
 
 
+TRUSTED = []
+
+
+def bad(line):
+    """Nobody should get this far. The greeting is only over once the other side trusts us."""
+    TRUSTED.append(1)
+    web(line)
+
+
+def between(number):
+    """Somebody in the middle: passes everything on to the good server and back, but changes a bit in one of its records."""
+    def pass_on(line):
+        there = socket.create_connection(('127.0.0.1', GOOD))
+
+        def out():
+            try:
+                while part := line.recv(65536):
+                    there.sendall(part)
+                there.shutdown(socket.SHUT_WR)
+            except OSError:
+                there.close()
+
+        threading.Thread(target=out, daemon=True).start()
+        with there.makefile('rb') as stream:
+            count = 0
+            while head := stream.read(5):
+                record = head + stream.read(int.from_bytes(head[3:], 'big'))
+                line.sendall(flipped(record, 8 * 9) if count == number else record)
+                count += 1
+    return pass_on
+
+
 def plain(line):
     line.recv(4096)
     line.sendall(b'HTTP/1.1 200 OK\r\nContent-Length: 13\r\n\r\nfor everybody')
 
 
-def leaf(key, name=ADDRESS, by=('Middle\nof the board', middle), dates=LONG):
-    return certificate('Rook', key, *by, [hosts(name, 'rook.example')], *dates)
+def leaf(key, name=ADDRESS, by=('Middle\nof the board', middle), dates=LONG, **more):
+    return certificate('Rook', key, *by, [hosts(name, 'rook.example')], *dates, **more)
 
 
 PLAIN = serve(plain)
-ports = [PLAIN, serve(web, [leaf(ec), MIDDLE], ec), serve(echo, [leaf(rsa), MIDDLE], rsa),
-         serve(web, [leaf(ec, dates=('2020-01-01', '2021-01-01')), MIDDLE], ec),
-         serve(web, [leaf(ec, 'pawn.example'), MIDDLE], ec),
-         serve(web, [leaf(ec, by=('Nobody', stranger))], ec),
-         serve(web, [leaf(ec), MIDDLE], ec, ssl.TLSVersion.TLSv1_2)]
+GOOD = serve(web, [leaf(ec), MIDDLE], ec)
+ports = [PLAIN, GOOD, serve(echo, [leaf(rsa), MIDDLE], rsa),
+         serve(bad, [leaf(ec, dates=('2020-01-01', '2021-01-01')), MIDDLE], ec),
+         serve(bad, [leaf(ec, 'pawn.example'), MIDDLE], ec),
+         serve(bad, [leaf(ec, by=('Nobody', stranger))], ec),
+         serve(bad, [leaf(ec), MIDDLE], ec, ssl.TLSVersion.TLSv1_2),
+         # Not valid yet, a wrong signature, a false authority with the right name, and one signed with the key of another server
+         serve(bad, [leaf(ec, dates=('2039-01-01', '2040-01-01')), MIDDLE], ec),
+         serve(bad, [leaf(ec, damage=8 * 40 + 3), MIDDLE], ec),
+         serve(bad, [leaf(ec, by=('Test Root', stranger)), certificate('Test Root', stranger, 'Test Root', stranger, CA, *LONG)], ec),
+         serve(bad, [leaf(ec, by=('Rook', rsa)), leaf(rsa, 'pawn.example'), MIDDLE], ec),
+         # Record 2 is the first one that's encrypted.
+         serve(between(2)), serve(between(12))]
 print(ROOT.hex(), *ports, flush=True)
 sys.stdin.read()
+print(len(TRUSTED), 'trusted')

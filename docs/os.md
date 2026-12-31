@@ -228,7 +228,7 @@ them: what they signed before counts until it runs out, and anything newer doesn
 `time_says_nothing_about_keys` in `tests/bare.rs` runs X25519, both ciphers and HKDF with different keys on a virtual PC whose clock counts instructions (`-icount`). The numbers have to be exactly the
 same. That says nothing about the cache, but no place in memory depends on a key either.
 
-`tests/crypto.rs` compares everything with Python's and OpenSSL's, for many lengths, and with published values: RFC 4231, RFC 5869, RFC 7748, RFC 8439 and an example from the authors of GCM.
+`tests/crypto.rs` compares everything with Python's and OpenSSL's, for many lengths, and with published values: RFC 4231, RFC 5869, RFC 7748, RFC 8439, RFC 8448 and an example from the authors of GCM.
 For the ciphers it also changes single bits, and each time `open_seal` has to refuse.
 `tls.pwny` is one TLS 1.3 connection, from the side that calls. It never waits, and knows nothing about TCP. Somebody else carries the bytes:
 
@@ -258,7 +258,14 @@ If `keep` is the address of `TLS_MOST_MESSAGE` bytes, a copy of the server's cer
 What a certificate says is printed with `?` for every letter that isn't plain, since a new line in it could look like words of ours.
 The test `encrypts` in `tests/network.rs` builds a system with one more authority, and `tests/crypto/server.py` has servers with good and bad certificates from there.
 
-`tls.py` is the other side for `tls.pwny`, through pipes: OpenSSL, and a server of our own with nearly 500 cases. That one can replace any part of what it says, and then the reason and the number have to be right.
+None of the bad servers may ever see the end of a greeting, and the test counts that. One of them sits in the middle, passes everything on to a good server, and changes a single bit.
+
+`trace.pwny` repeats the connection from section 7 of RFC 8448 with its secrets, and `rfc8448.txt` has the published values. All keys and everything that we send must be the same, byte for byte.
+That server's certificate is refused, as its key only has 1024 bits and it names no host. So the test takes the server's messages apart itself, up to the last one.
+
+`tls.py` is the other side for `tls.pwny`, through pipes: OpenSSL, and a server of our own, with 540 cases together. That one can replace any part of what it says, and then the reason and the number have to be right.
+In its last part, somebody sits between us and OpenSSL. Each byte of the greeting gets one wrong bit once, in both directions, and records of data are left out, repeated, swapped, cut, or come from another
+connection. Only two bytes of the server's greeting may be wrong: the last ones of the versions in front of records that aren't encrypted. They mean nothing, and TLS says to ignore them.
 `authority.py` makes certificates for both scripts. `certificates.py` makes more than 900 chains with exactly one thing wrong, and says which answer has to come. `real_chains.txt` has those of six real web servers.
 `signatures.py` makes more than 1200 signatures with new keys each time. Most of them are forged: single bits, every wrong way to write or pack them, keys that aren't on the curve, and numbers
 that lead to rare cases.

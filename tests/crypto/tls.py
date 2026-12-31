@@ -2,7 +2,7 @@
 
 Comes after `openssl.py` and `authority.py`. PROGRAM is the built tls.pwny. Prints what went differently than it should, and how many
 cases there were."""
-import base64, hmac, os, queue, ssl, subprocess, tempfile, threading
+import base64, concurrent.futures, hmac, os, queue, socket, ssl, subprocess, tempfile, threading
 
 NOW = int(time.time())
 HOST = 'www.pwny.example'
@@ -399,10 +399,44 @@ bad('certificate of a stranger', no_key, 51, key=stranger)
 bad('expired', 'it has run out', 42, certificates=chain(KEYS['p256'], end='2021-01-01'))
 bad('wrong name', "it's for another name", 42, certificates=chain(KEYS['p256'], 'evil.example'))
 bad('unknown authority', "nobody we trust has signed it", 42, certificates=[certificate('Server', KEYS['p256'], 'Nobody', stranger, [hosts(HOST)], '2020-01-01', '2040-01-01')])
+true = CHAINS['p256'][0]
+
+
+def forged(name, problem, *certificates):
+    bad(name, problem, 42, certificates=certificates)
+
+
+def signed_by(issuer, signer, subject='Server', key=KEYS['p256'], extras=None, start='2020-01-01', end='2040-01-01', **more):
+    return certificate(subject, key, issuer, signer, extras or [hosts(HOST)], start, end, **more)
+
+
+RIGHTS = [authority(), SIGN_CERTIFICATES]
+forged('not valid yet', "it isn't valid yet", signed_by('Middle', middle_key, start='2039-01-01'), MIDDLE)
+forged('signature changed', 'a signature is wrong', signed_by('Middle', middle_key, damage=8 * 40 + 3), MIDDLE)
+forged('signature of the middle changed', 'a signature is wrong', true, signed_by('Root', signer, 'Middle', middle_key, RIGHTS, damage=8 * 40 + 3))
+forged('another name written into a real one', 'a signature is wrong',
+       chain(KEYS['p256'], 'www.evil.example')[0].replace(b'www.evil.example', HOST.encode()), MIDDLE)
+forged('signed by a stranger with the name of the middle', 'a signature is wrong', signed_by('Middle', stranger), MIDDLE)
+forged('signed by a stranger with the name of the root', 'a signature is wrong', signed_by('Root', stranger))
+forged('a root of their own with the same name', 'a signature is wrong', signed_by('Root', stranger), signed_by('Root', stranger, 'Root', stranger, RIGHTS))
+forged('signed with the key of another server', "somebody who signed it isn't allowed to sign",
+       signed_by('Server', KEYS['p384'], 'Other', key=KEYS['p256']), *chain(KEYS['p384'], 'www.evil.example'))
+forged('signed by itself', "it's only signed by itself", signed_by('Server', KEYS['p256']))
+forged('the middle has run out', 'somebody who signed it was only trusted at another time',
+       true, signed_by('Root', signer, 'Middle', middle_key, RIGHTS, end='2021-01-01'))
+forged('without the middle', 'nobody we trust has signed it', true)
+forged('only for clients', "it isn't for web servers", signed_by('Middle', middle_key, extras=[hosts(HOST), purposes(CLIENT)]), MIDDLE)
+forged('SHA-1', "it's signed in a way that is unsafe or unknown", signed_by('Middle', middle_key, way=seq(oid('1.2.840.10045.4.1'))), MIDDLE)
+
 way = 'the server signed in a way that we didn\'t offer'
 bad('RSA the old way', way, 47, kind='rsa', scheme=(0x0401, 32))
 bad('SHA-1', way, 47, kind='rsa', scheme=(0x0201, 32))
 bad('way of another key', way, 47, kind='p256', scheme=(0x0503, 48))
+# Something real that was said in another connection
+for part, problem in ('signature', no_key), ('finished', proof):
+    old_words = []
+    expect(f'{part} to keep', serve(change=swap(part, lambda d: old_words.append(d) or d)), GOOD)
+    bad(f'{part} from another connection', problem, 51, change=swap(part, old_words[0]))
 for i in range(8):
     bad(f'wrong signature {i}', no_key, 51, change=swap('signature', lambda d: d[:-1] + bytes([d[-1] ^ 1 << i])))
     bad(f'wrong proof {i}', proof, 51, change=bit('finished', 32 + i * 33))
@@ -468,13 +502,22 @@ for i in range(300):
 # ---- OpenSSL ----
 
 
-def openssl(kind, settings=lambda c: None, answer=HI, data=0, **client):
+def openssl_context(kind, settings=lambda c: None):
     context = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
     with tempfile.NamedTemporaryFile('w', suffix='.pem') as file:
-        file.write(pem('PRIVATE KEY', private(KEYS[kind])) + ''.join(pem('CERTIFICATE', x) for x in CHAINS[kind]))
+        file.write(server_file(kind))
         file.flush()
         context.load_cert_chain(file.name)
     settings(context)
+    return context
+
+
+def server_file(kind):
+    return pem('PRIVATE KEY', private(KEYS[kind])) + ''.join(pem('CERTIFICATE', x) for x in CHAINS[kind])
+
+
+def openssl(kind, settings=lambda c: None, answer=HI, data=0, **client):
+    context = openssl_context(kind, settings)
     into, out = ssl.MemoryBIO(), ssl.MemoryBIO()
     names = []
     context.sni_callback = lambda s, name, c: names.append(name)
@@ -525,4 +568,167 @@ said = openssl('rsa', older)
 expect('OpenSSL 1.2', said, (report(b'', 'failed: the server only knows other versions of TLS'), 'UNSUPPORTED_PROTOCOL', True, []))
 said = openssl('rsa', lambda c: c.set_ecdh_curve('prime256v1'))
 expect('OpenSSL with another curve', said[0], report(b'', 'failed: the server finds nothing that both sides know. Maybe it only has older versions of TLS'))
+
+def ask_for(how):
+    def settings(context):
+        context.verify_mode = how
+    return settings
+
+
+expect('OpenSSL would like a certificate', openssl('p384', ask_for(ssl.CERT_OPTIONAL)), ('open, ' + report(HI), None, True, [HOST]))
+said = openssl('p384', ask_for(ssl.CERT_REQUIRED))
+expect('OpenSSL needs a certificate', said[:2], ('open, ' + report(b'', 'failed: the server wants a certificate from us'), 'PEER_DID_NOT_RETURN_A_CERTIFICATE'))
+
+
+# OpenSSL's own program can change keys, which Python can't reach. It leaves without a goodbye.
+def own_program(cipher):
+    with tempfile.NamedTemporaryFile('w', suffix='.pem') as file:
+        file.write(server_file('p256'))
+        file.flush()
+        s = subprocess.Popen(['openssl', 's_server', '-accept', '127.0.0.1:0', '-cert', file.name, '-cert_chain', file.name, '-key', file.name,
+                              '-tls1_3', '-ciphersuites', cipher, '-naccept', '1'], stdin=subprocess.PIPE,
+                             stdout=subprocess.PIPE, stderr=subprocess.STDOUT, bufsize=0)
+        lines = []
+        while not (lines and lines[-1].startswith(b'ACCEPT')):
+            lines.append(s.stdout.readline())
+            assert lines[-1], lines
+        line = socket.create_connection(('127.0.0.1', int(lines[-1].rsplit(b':', 1)[1])))
+    c, records, came = Client(ROOT), [], threading.Condition()
+
+    def to_client():
+        with line.makefile('rb') as stream:
+            while head := stream.read(5):
+                record = head + stream.read(int.from_bytes(head[3:], 'big'))
+                c.send(record)
+                with came:
+                    records.append(record)
+                    came.notify()
+        c.p.stdin.close()
+
+    def to_server():
+        while record := c.record():
+            line.sendall(record)
+
+    threads = [threading.Thread(target=f, daemon=True) for f in (to_client, to_server)]
+    for t in threads:
+        t.start()
+
+    def wait_for(count):
+        with came:
+            assert came.wait_for(lambda: len(records) >= count, 20), f'only {len(records)} records'
+
+    while b'CIPHER is' not in s.stdout.readline():
+        pass
+    for order in b'one\n', b'K\n', b'two\n', b'k\n', b'three\n':
+        count = len(records)
+        s.stdin.write(order)
+        wait_for(count + 1)
+    s.stdin.write(b'Q\n')
+    for t in threads:
+        t.join(20)
+    s.communicate(timeout=20)
+    line.close()
+    return c.end()
+
+
+for cipher in 'TLS_CHACHA20_POLY1305_SHA256', 'TLS_AES_128_GCM_SHA256':
+    expect(f'the program of OpenSSL, {cipher}', own_program(cipher), 'open, ' + report(b'one\ntwo\nthree\n', 'failed: ' + cut))
+
+# ---- Somebody in the middle ----
+
+def no_tickets(context):
+    context.num_tickets = 0
+
+
+CONTEXT = openssl_context('ed', no_tickets)
+
+
+def in_the_middle(hello=None, greeting=None, proof=None, data=None):
+    """Our side talks to OpenSSL, but somebody can change what goes one way or the other, and cuts the line at the end.
+    Gives back what our side printed, and if OpenSSL took it for a good connection."""
+    into, out = ssl.MemoryBIO(), ssl.MemoryBIO()
+    server, c = CONTEXT.wrap_bio(into, out, server_side=True), Client(ROOT)
+    said = c.record()
+    into.write(hello(said) if hello else said)
+    try:
+        server.do_handshake()
+    except ssl.SSLError:
+        pass  # either it waits for our proof, or it has given up
+    said = out.read()
+    c.send(greeting(said) if greeting else said)
+    if hello or greeting:
+        return c.end(), False
+    said = c.record() + c.record()
+    into.write(proof(said) if proof else said)
+    try:
+        server.do_handshake()
+    except ssl.SSLError:
+        return c.end(), False
+    parts = []
+    for part in PARTS:
+        server.write(part)
+        parts.append(out.read())
+    c.send(b''.join(data(parts) if data else parts))
+    return c.end(), True
+
+
+PARTS = [bytes([65 + i]) * (i + 5) for i in range(5)]
+
+
+def got(count, problem=cut):
+    return 'open, ' + report(b''.join(PARTS[:count]), 'failed: ' + problem), True
+
+
+expect('nobody in the middle', in_the_middle(), got(5))
+
+# One wrong bit in every byte of the greeting, in both directions. In front of what isn't encrypted stands a version, and only its last
+# byte may be wrong: it means nothing any more, and TLS says that nobody should look at it.
+normal = {}
+
+
+def keep(name):
+    return lambda said: normal.setdefault(name, said)
+
+
+in_the_middle(proof=keep('proof'))
+in_the_middle(hello=keep('hello'))
+in_the_middle(greeting=keep('greeting'))
+start = 5 + int.from_bytes(normal['greeting'][3:5], 'big')
+assert normal['greeting'][start] == 20
+free = {'hello': [2], 'greeting': [2, start + 2], 'proof': [2]}
+jobs = [(way, i, random.randrange(8)) for way in free for i in range(len(normal[way]))]
+
+
+def try_bit(job):
+    way, i, bit = job
+    return in_the_middle(**{way: lambda said: flipped(said, i * 8 + bit)})
+
+
+assert len(jobs) > 900
+opened = {way: [] for way in free}
+with concurrent.futures.ThreadPoolExecutor(8) as pool:
+    for (way, i, bit), (said, good) in zip(jobs, pool.map(try_bit, jobs)):
+        # A wrong proof is something that only the server can notice.
+        if good if way == 'proof' else said.startswith('open, '):
+            opened[way].append(i)
+        elif way != 'proof' and not said.startswith(report(b'', 'failed: ')):
+            print(f'bit {bit} of byte {i} in the {way}: {said}')
+expect('bytes that we let pass', opened['greeting'], free['greeting'])
+for way in 'hello', 'proof':
+    expect(f'bytes that OpenSSL lets pass in the {way}', set(opened[way]) - set(free[way]), set())  # not all versions let the same pass
+
+# Whole records of data
+for i in range(5):
+    expect(f'without {i}', in_the_middle(data=lambda d: d[:i] + d[i + 1:]), got(i, cut if i == 4 else changed))
+    expect(f'{i} twice', in_the_middle(data=lambda d: d[:i + 1] + d[i:]), got(i + 1, changed))
+    expect(f'cut in {i}', in_the_middle(data=lambda d: d[:i] + [d[i][:-1]]), got(i))
+    if i < 4:
+        expect(f'{i} too late', in_the_middle(data=lambda d: d[:i] + [d[i + 1], d[i]] + d[i + 2:]), got(i, changed))
+strange = []
+in_the_middle(data=lambda d: strange.extend(d) or d)
+expect('data of another connection', in_the_middle(data=lambda d: strange), got(0, changed))
+old_greeting = normal['greeting']
+expect('greeting of another connection', in_the_middle(greeting=lambda said: old_greeting)[0], report(b'', 'failed: ' + offer))
+expect('greeting of another connection with the right number', in_the_middle(greeting=lambda said: old_greeting[:44] + said[44:76] + old_greeting[76:])[0],
+       report(b'', 'failed: ' + changed))
 print(CASES, 'cases')

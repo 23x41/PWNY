@@ -911,3 +911,16 @@ All parts from steps 26 to 30 come together here, but no command uses them befor
 - The kernel only trusts Mozilla's authorities, and there is no command to add one. The test builds a system of its own that trusts one more.
 - Without `rdrand` and before enough keys were pressed, there is no connection, since its keys could be guessed.
 - Next to the tests, I tried example.com, Wikipedia, GitHub, Google and Cloudflare once. In QEMU without KVM the greeting takes about a second there, nearly all of it for the signatures.
+
+## Online, step 33: hard tests for TLS
+
+Much of this was there since steps 30 to 32. This step looked for what was missing. It found no mistake in TLS itself, so only tests are new.
+
+- Our own server is written by the same people as our side, so both could share a mistake. OpenSSL can't, but it only shows that both sides agree. RFC 8448 has a whole connection with all its secrets, and `trace.pwny` makes the same bytes.
+- Of its connections, only the one in section 7 has a session number, which we always send and want back. The others can't be repeated with our code.
+- We refuse the server of that connection for three reasons: it sends something that we never asked for, its certificate names no host, and its key is too short. The test checks the first two, and then goes around them, instead of a switch in `tls.pwny` that somebody could use by accident.
+- Changing random bits had been tested, but not every byte, and not with OpenSSL. Now every byte of the greeting is wrong once, in both directions.
+- Two of those bytes may be wrong: the last ones of the versions in front of records that aren't encrypted. TLS says to ignore them, and nothing depends on them.
+- Forged certificates were tested alone, and now also as part of a connection and in the real system. The servers count how often somebody trusted them, and it has to be never.
+- The `openssl` command is only needed for one thing that Python can't do: changing keys while a connection is open. It can also ask for a second hello, but then its server refuses the small record in front of our answer, also from OpenSSL's own client. So only our own server tests that.
+- To test the tests, I put nine mistakes into the code, such as not looking at the signature or at half of the proof. All were noticed.

@@ -121,11 +121,12 @@ unchanged and online: CATG64 and InvisOS at the same time, with their desktops, 
   - [x] Certificates: who signed them, for which names, until when and what for. Mozilla's list of authorities is part of the system, and `authorities` shows it
   - [x] The TLS 1.3 connection itself: the greeting, encrypted data, new keys and a proper end. Older versions are refused with a clear message
   - [x] `get https://`, `speed https://`, `nc --tls`, and `tls HOST`, which shows the certificates and settings of a server
+  - [x] Hard tests for TLS: a published connection byte for byte, OpenSSL, forged certificates, and somebody in the middle who changes every byte once
 
 ## Quick start
 
 You need x86-64 Linux (any CPU from about 2009 on), Rust 1.82 or newer, `nasm`, and `ld` (from binutils).
-Starting bare-metal programs needs `qemu-system-x86_64`. The tests need that and Python 3, and test VirtualBox
+Starting bare-metal programs needs `qemu-system-x86_64`. The tests need that, Python 3 and the `openssl` command, and test VirtualBox
 if it is installed.
 
 ```

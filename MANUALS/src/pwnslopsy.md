@@ -716,6 +716,8 @@ At the end, each side says that it's done. If the connection just stops, somebod
 
 PwnSlopSy only knows version 1.3, from 2018. Older ones have too many traps, so a server that has nothing newer is refused.
 
+How do we know that all of this is right? The tests repeat a connection that was published with all its secrets, and every byte has to be the same. Then somebody sits between PwnSlopSy's code and OpenSSL, and changes one bit in each byte of the greeting, one after the other. Each time, the connection has to end before any data comes through. Only two bytes don't count: old version numbers, which TLS says to ignore.
+
 ### Who is there?
 
 {ix:https}Now `get` can load encrypted pages, and `nc --tls` talks to any port with TLS:

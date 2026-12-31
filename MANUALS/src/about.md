@@ -82,6 +82,7 @@ Please report it at `https://github.com/23x41/PWNY/issues`. The page number and 
 | 58 | December 2026 | Certificates, and the command `authorities` ({ref:pwnslopsy}) |
 | 59 | December 2026 | TLS 1.3, still without a command ({ref:pwnslopsy}) |
 | 60 | December 2026 | Encrypted pages with `get https://`, `nc --tls`, and the command `tls` ({ref:pwnslopsy}) |
+| 61 | December 2026 | Hard tests for TLS: a published connection, and somebody in the middle ({ref:pwnslopsy}) |
 
 ## Type and tools
 

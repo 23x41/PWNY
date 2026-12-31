@@ -4,10 +4,7 @@
 // First come the time (8 bytes), 96 random bytes, how many bytes to take at once (2), how many bytes of data to send (4), after how
 // many records to change the key (2), and then the name of the server and an own authority, each with its length in 2 bytes.
 import "../../os/crypto/tls.pwny";
-
-play linux(black rook number, black rook a, black rook b, black rook c) -> black rook {
-    checkmate asm("push r10" "mov r10, 0x22" "mov r8, -1" "xor r9, r9" "syscall" "pop r10", rax: number, rdi: a, rsi: b, rdx: c) to black rook;
-}
+import "linux.pwny";
 
 play say(queen<black pawn> text) {
     white rook i = 0;
@@ -19,15 +16,6 @@ play say_number(black rook value) {
     check (value > 9) { say_number(value / 10); }
     black pawn[2] digit = [underpromote (value % 10 + 48) to black pawn, 0];
     say(&digit[0]);
-}
-
-play read(black rook at, black rook bytes) {
-    perpetual (bytes > 0) {
-        black rook got = linux(0, 0, at, bytes);
-        check (got == 0 || got > bytes) { resign "the start is missing"; }
-        at = at + got;
-        bytes = bytes - got;
-    }
 }
 
 play send_waiting(queen<Tls> t) {

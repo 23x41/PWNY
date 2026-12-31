@@ -1,0 +1,96 @@
+// The connection from section 7 of RFC 8448, with the same secrets. So every byte that we make has to be the published one.
+//
+// The input is six parts with their length in 2 bytes: our half of the shared secret, our hello, and four records of the server.
+// Its certificate has a key of 1024 bits. We refuse that, so this test takes the messages apart itself up to the last one.
+import "../../os/crypto/tls.pwny";
+import "show.pwny";
+import "linux.pwny";
+
+black pawn[131072] memory = [0; 131072];
+black pawn[131072] another = [0; 131072];
+black pawn[8192] input = [0; 8192];
+Der[6] given = [Der { at: 0, end: 0 }; 6];
+
+// A connection that said the published hello instead of ours, and heard the answer.
+play begin(black rook at) -> queen<Tls> {
+    black pawn[96] chance = [7; 96];
+    black rook chance_at = underpromote &chance[0] to black rook;
+    copy(chance_at + 32, given[1].at + 39, 32);
+    copy(chance_at + 64, given[0].at, 32);
+    // 2020-01-01, when the certificate was valid
+    queen<Tls> t = tls_start(at, underpromote "server" to black rook, 6, 1577836800, chance_at);
+    tls_sent(t, tls_waiting(t));
+    begin_hash(&t.said, 32);
+    add_to_hash(&t.said, given[1].at, der_length(&given[1]));
+    tls_input(t, given[2].at, der_length(&given[2]));
+    tls_input(t, given[3].at, der_length(&given[3]));
+    checkmate t;
+}
+
+play show_waiting(queen<Tls> t) {
+    show(tls_waiting_at(t), tls_waiting(t));
+    tls_sent(t, tls_waiting(t));
+}
+
+play show_secrets(queen<Tls> t) {
+    show(underpromote &t.writes.secret[0] to black rook, 32);
+    show(underpromote &t.reads.secret[0] to black rook, 32);
+}
+
+opening {
+    black rook at = underpromote &input[0] to black rook;
+    white rook i = 0;
+    perpetual (i < 6) {
+        read(at, 2);
+        black rook bytes = get16b(at);
+        read(at + 2, bytes);
+        given[i] = Der { at: at + 2, end: at + 2 + bytes };
+        at = at + 2 + bytes;
+        i = i + 1;
+    }
+    black pawn[32] point = [0; 32];
+    x25519_point(underpromote &point[0] to black rook, given[0].at);
+    show(underpromote &point[0] to black rook, 32);
+
+    // As it is, this server is refused.
+    queen<Tls> other = begin(underpromote &another[0] to black rook);
+    queen<Tls> t = begin(underpromote &memory[0] to black rook);
+    show_secrets(t);
+    show(underpromote &t.secret[0] to black rook, 32);
+    black pawn[1024] copied = [0; 1024];
+    black rook record = underpromote &copied[0] to black rook;
+    black rook bytes = der_length(&given[4]);
+    copy(record, given[4].at, bytes);
+    tls_input(other, given[4].at, bytes);
+    print(other.problem);
+    print("\n");
+
+    black pawn[12] nonce = [0; 12];
+    black rook nonce_at = underpromote &nonce[0] to black rook;
+    tls_nonce(&t.reads, nonce_at);
+    check (!open_seal(&t.reads.seal, nonce_at, record, 5, record + 5, bytes - 21)) { resign "the record doesn't open"; }
+    black rook end = record + bytes - 17;
+    show(record + 5, end - record - 5);
+    at = record + 5;
+    perpetual (get8(at) != 20) {
+        black rook length = 4 + (get32b(at) & 0xffffff);
+        // The certificate alone is refused as well.
+        check (get8(at) == 11) {
+            Der body = Der { at: at + 4, end: at + length };
+            other.state = TLS_CERTIFICATE;
+            check (hear_certificates(other, &body)) { resign "a certificate from nobody"; }
+            print(other.problem);
+            print("\n");
+        }
+        add_to_hash(&t.said, at, length);
+        at = at + length;
+    }
+    t.state = TLS_FINISHED;
+    check (!hear_message(t, at, end - at, true)) { resign "the server's proof is wrong"; }
+    show_waiting(t);
+    show_secrets(t);
+    tls_close(t);
+    show_waiting(t);
+    tls_input(t, given[5].at, der_length(&given[5]));
+    check (t.state != TLS_ENDED) { resign "the goodbye is wrong"; }
+}

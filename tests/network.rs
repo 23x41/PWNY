@@ -1015,7 +1015,7 @@ fn with_authority(name: &str) -> (std::path::PathBuf, std::process::Child, Vec<u
 #[test]
 fn encrypts() {
     let (image, mut servers, ports) = with_authority("net_tls");
-    let [plain, web, echo, expired, other, stranger, old] = ports[..] else { panic!("{ports:?}") };
+    let [plain, web, echo, expired, other, stranger, old, early, forged, pretender, borrowed, middle, later] = ports[..] else { panic!("{ports:?}") };
     let (disk, large) = disk_with_file(&image, 300_000);
     let drive = format!("format=raw,index=2,file={disk}");
     let mut pc = Pc::start(&image, &[IMITATED, &["-nic", "user,model=e1000", "-drive", &drive]].concat());
@@ -1063,19 +1063,30 @@ fn encrypts() {
         (stranger, format!("{bad}nobody we trust has signed it\n"), "signed by Nobody, "),
         (old, "the server only knows other versions of TLS\n".to_string(), "the greeting took "),
         (plain, "the server doesn't speak TLS there\n".to_string(), "the greeting took "),
+        (early, format!("{bad}it isn't valid yet\n"), "valid from 2039-01-01 00:00:00 "),
+        (forged, format!("{bad}a signature is wrong\n"), "signed by Middle?of the board, "),
+        (pretender, format!("{bad}a signature is wrong\n"), "signed by Test Root, "),
+        (borrowed, format!("{bad}somebody who signed it isn't allowed to sign\n"), "signed by Rook, "),
+        (middle, "something was changed on the way\n".to_string(), "the greeting took "),
     ] {
         order(&format!("get https://10.0.2.2:{port}/ page"), &[&why]);
         order(&format!("nc --tls 10.0.2.2 {port} secret"), &[&why]);
         order(&format!("tls 10.0.2.2 {port}"), &[shows, &why]);
     }
+    // Somebody who only starts to change things after the greeting. What came until then isn't a page.
+    order(&format!("get https://10.0.2.2:{later}/large broken"), &["something was changed on the way\n"]);
     order("tls", &["it goes like this: tls HOST"]);
     order("tls localhost 0", &["0 isn't a port"]);
     order("tls localhost 1", &["the other side refuses it"]);
     order("test", &["taken and given back"]);
     assert_eq!(pc.got.matches("trusted, because of").count(), 1);
     drop(pc);
-    servers.kill().unwrap();
+    // None of the bad servers has seen the end of a greeting, so they can't have read anything of ours.
+    drop(servers.stdin.take());
+    let mut says = String::new();
+    std::io::Read::read_to_string(servers.stdout.as_mut().unwrap(), &mut says).unwrap();
     servers.wait().unwrap();
+    assert_eq!(says, "0 trusted\n");
     assert!(files_tool(&["check", &disk]).starts_with("no mistakes: 3 files and folders"));
     for name in ["/page", "/back"] {
         let to = image.with_file_name("got");

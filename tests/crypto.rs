@@ -210,11 +210,40 @@ fn certificates() {
     assert_eq!(got.lines().count(), cases.len());
 }
 
+/// The connection that is published in RFC 8448, byte for byte. OpenSSL and our own server could share a mistake with us, but not this.
+#[test]
+fn published_connection() {
+    let value = |name: &str| {
+        let line = include_str!("crypto/rfc8448.txt").lines().find(|line| line.split(' ').next() == Some(name));
+        line.unwrap_or_else(|| panic!("no {name}")).split(' ').nth(1).unwrap()
+    };
+    let input = ["private", "hello", "server_hello", "server_change", "server_record", "server_end"].iter().flat_map(|name| {
+        let part = bytes(value(name));
+        [(part.len() as u16).to_be_bytes().to_vec(), part].concat()
+    });
+    let got = run_with("trace", input.collect());
+    // Its server says how long our records may be, which we never asked about. And its certificate has no name of a server in it.
+    let want = [
+        value("public"),
+        value("client_greeting_secret"),
+        value("server_greeting_secret"),
+        value("master_secret"),
+        "the server sent something that nobody asked for",
+        value("server_messages"),
+        "it's for another name",
+        value("client_finished"),
+        value("client_data_secret"),
+        value("server_data_secret"),
+        value("client_end"),
+    ];
+    same(&got, &want.join("\n"));
+}
+
 /// The greeting of TLS 1.3 and everything after it, with OpenSSL, and with a server that does things wrong on purpose
 #[test]
 fn tls() {
     let program = format!("PROGRAM = {:?}\n", build("tls"));
     let parts = [include_str!("crypto/openssl.py"), include_str!("crypto/authority.py"), &program, include_str!("crypto/tls.py")];
     let got = python(&parts.concat());
-    assert_eq!(got, "493 cases\n");
+    assert_eq!(got, "540 cases\n");
 }
