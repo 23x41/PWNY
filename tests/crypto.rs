@@ -70,3 +70,42 @@ for kind, size in ('sha256', 32), ('sha384', 48):
 ";
     same(&run("keys"), &python(want));
 }
+
+/// The published values are from RFC 8439 and from the authors of GCM. The rest is compared with OpenSSL, which Python brings along.
+#[test]
+fn seals() {
+    let want = "
+import ctypes, ctypes.util
+lib = ctypes.CDLL(ctypes.util.find_library('crypto'))
+pointer, number = ctypes.c_void_p, ctypes.c_int
+for name in 'EVP_CIPHER_CTX_new', 'EVP_chacha20_poly1305', 'EVP_aes_128_gcm':
+    getattr(lib, name).restype, getattr(lib, name).argtypes = pointer, []
+lib.EVP_EncryptInit_ex.argtypes = [pointer, pointer, pointer, ctypes.c_char_p, ctypes.c_char_p]
+lib.EVP_EncryptUpdate.argtypes = [pointer, pointer, ctypes.POINTER(number), ctypes.c_char_p, number]
+lib.EVP_EncryptFinal_ex.argtypes = [pointer, pointer, ctypes.POINTER(number)]
+lib.EVP_CIPHER_CTX_ctrl.argtypes = [pointer, number, number, pointer]
+lib.EVP_CIPHER_CTX_free.argtypes = [pointer]
+def seal(cipher, key, nonce, extra, text):
+    c, size = lib.EVP_CIPHER_CTX_new(), number(0)
+    out, tag = ctypes.create_string_buffer(len(text) + 16), ctypes.create_string_buffer(16)
+    assert lib.EVP_EncryptInit_ex(c, cipher, None, key, nonce) == 1
+    if extra: assert lib.EVP_EncryptUpdate(c, None, size, extra, len(extra)) == 1
+    if text: assert lib.EVP_EncryptUpdate(c, out, size, text, len(text)) == 1
+    assert lib.EVP_EncryptFinal_ex(c, ctypes.create_string_buffer(16), size) == 1
+    assert lib.EVP_CIPHER_CTX_ctrl(c, 16, 16, tag) == 1
+    lib.EVP_CIPHER_CTX_free(c)
+    return (out.raw[:len(text)] + tag.raw).hex()
+print('d31a8d34648e60db7b86afbc53ef7ec2a4aded51296e08fea9e2b5a736ee62d63dbea45e8ca9671282fafb69da92728b1a71de0a9e060b2905d6a5b67ecd3b3692ddbd7f2d778b8c9803aee328091b58fab324e4fad675945585808b4831d7bc3ff4def08e4b7a9de576d26586cec64b61161ae10b594f09e26a7e902ecbd0600691')
+print('42831ec2217774244b7221b784d0d49ce3aa212f2c02a4e035c17e2329aca12e21d514b25466931c7d8f6a5aac84aa051ba30b396a0aac973d58e0915bc94fbc3221a5db94fae95ae7121a47')
+data, next = bytearray(), 1
+for i in range(1200):
+    next = next * 167 + 13 & 0xffff
+    data.append(next >> 8)
+data, ones = bytes(data), bytes([255]) * 1200
+for cipher, size in (lib.EVP_chacha20_poly1305(), 32), (lib.EVP_aes_128_gcm(), 16):
+    for n in range(201):
+        print(seal(cipher, data[n:n + size], data[n + 32:n + 44], data[n + 44:n + 44 + n * 7 % 83], data[n + 50:n + 50 + n]))
+    print(seal(cipher, ones[:size], ones[:12], ones[:64], ones[:1024]))
+";
+    same(&run("seals"), &python(want));
+}

@@ -1,0 +1,95 @@
+// Seals data of many lengths with both ciphers, opens it again, and tries forged ones.
+import "../../os/crypto/seal.pwny";
+import "show.pwny";
+
+black pawn[1200] data = [0; 1200];
+black pawn[1100] work = [0; 1100];
+Seal seal = Seal { kind: 0, key: [0; 32], aes: Aes { keys: [0; 88], high: 0, low: 0 } };
+
+play place(black rook i) -> black rook { checkmate underpromote &data[0] to black rook + i; }
+
+play refused(black rook nonce, black rook extra, black rook extra_bytes, black rook bytes) {
+    black pawn[1100] before = work;
+    check (open_seal(&seal, nonce, extra, extra_bytes, underpromote &work[0] to black rook, bytes)) { resign "forged"; }
+    white rook i = 0;
+    perpetual (i < 1100) { check (work[i] != before[i]) { resign "changed"; } i = i + 1; }
+}
+
+play flip(black rook at, black rook bit) { set8(at + bit / 8, get8(at + bit / 8) ^ 1 << bit % 8); }
+
+play try(black rook nonce, black rook extra, black rook extra_bytes, black rook from, black rook bytes) {
+    black rook at = underpromote &work[0] to black rook;
+    fill(at, 1100, 0xee);
+    copy(at, from, bytes);
+    close_seal(&seal, nonce, extra, extra_bytes, at, bytes);
+    show(at, bytes + 16);
+    check (get8(at + bytes + 16) != 0xee) { resign "too much was written"; }
+    // One wrong bit anywhere: in the data, the tag, the nonce, the extra bytes or the length
+    black rook bit = 0;
+    perpetual (bit < bytes * 8 + 128) {
+        flip(at, bit);
+        refused(nonce, extra, extra_bytes, bytes);
+        flip(at, bit);
+        // All bits of the tag, and some of the data
+        check (bit < bytes * 8) { bit = bit + 1 + bytes * 8 / 5; check (bit > bytes * 8) { bit = bytes * 8; } } else { bit = bit + 1; }
+    }
+    flip(nonce, 95); refused(nonce, extra, extra_bytes, bytes); flip(nonce, 95);
+    check (extra_bytes > 0) {
+        flip(extra, extra_bytes * 8 - 1); refused(nonce, extra, extra_bytes, bytes); flip(extra, extra_bytes * 8 - 1);
+        refused(nonce, extra, extra_bytes - 1, bytes);
+    }
+    check (bytes > 0) { refused(nonce, extra, extra_bytes, bytes - 1); }
+    check (!open_seal(&seal, nonce, extra, extra_bytes, at, bytes)) { resign "a good one was refused"; }
+    black rook i = 0;
+    perpetual (i < bytes) { check (get8(at + i) != get8(from + i)) { resign "it isn't the same again"; } i = i + 1; }
+}
+
+// The example of RFC 8439, and the fourth one of those that came with GCM
+play published() {
+    black pawn[32] key = [0; 32];
+    black rook i = 0;
+    perpetual (i < 32) { key[underpromote i to white rook] = underpromote (0x80 + i) to black pawn; i = i + 1; }
+    black pawn[12] nonce = [7, 0, 0, 0, 0x40, 0x41, 0x42, 0x43, 0x44, 0x45, 0x46, 0x47];
+    black pawn[12] extra = [0x50, 0x51, 0x52, 0x53, 0xc0, 0xc1, 0xc2, 0xc3, 0xc4, 0xc5, 0xc6, 0xc7];
+    seal_start(&seal, CHACHA20_POLY1305, underpromote &key[0] to black rook);
+    try(underpromote &nonce[0] to black rook, underpromote &extra[0] to black rook, 12,
+        underpromote "Ladies and Gentlemen of the class of '99: If I could offer you only one tip for the future, sunscreen would be it."
+        to black rook, 114);
+    black pawn[16] second = [
+        0xfe, 0xff, 0xe9, 0x92, 0x86, 0x65, 0x73, 0x1c, 0x6d, 0x6a, 0x8f, 0x94, 0x67, 0x30, 0x83, 0x08];
+    black pawn[12] once = [0xca, 0xfe, 0xba, 0xbe, 0xfa, 0xce, 0xdb, 0xad, 0xde, 0xca, 0xf8, 0x88];
+    black pawn[20] more = [
+        0xfe, 0xed, 0xfa, 0xce, 0xde, 0xad, 0xbe, 0xef, 0xfe, 0xed, 0xfa, 0xce, 0xde, 0xad, 0xbe, 0xef,
+        0xab, 0xad, 0xda, 0xd2];
+    black pawn[60] text = [
+        0xd9, 0x31, 0x32, 0x25, 0xf8, 0x84, 0x06, 0xe5, 0xa5, 0x59, 0x09, 0xc5, 0xaf, 0xf5, 0x26, 0x9a,
+        0x86, 0xa7, 0xa9, 0x53, 0x15, 0x34, 0xf7, 0xda, 0x2e, 0x4c, 0x30, 0x3d, 0x8a, 0x31, 0x8a, 0x72,
+        0x1c, 0x3c, 0x0c, 0x95, 0x95, 0x68, 0x09, 0x53, 0x2f, 0xcf, 0x0e, 0x24, 0x49, 0xa6, 0xb5, 0x25,
+        0xb1, 0x6a, 0xed, 0xf5, 0xaa, 0x0d, 0xe6, 0x57, 0xba, 0x63, 0x7b, 0x39];
+    seal_start(&seal, AES128_GCM, underpromote &second[0] to black rook);
+    try(underpromote &once[0] to black rook, underpromote &more[0] to black rook, 20, underpromote &text[0] to black rook, 60);
+}
+
+opening {
+    published();
+    // The same bytes that the other side makes: each is 167 times the one before, plus 13.
+    black rook next = 1;
+    white rook i = 0;
+    perpetual (i < 1200) { next = next * 167 + 13 & 0xffff; data[i] = underpromote (next >> 8) to black pawn; i = i + 1; }
+    black rook kind = CHACHA20_POLY1305;
+    perpetual (kind <= AES128_GCM) {
+        black rook n = 0;
+        perpetual (n <= 200) {
+            seal_start(&seal, kind, place(n));
+            try(place(n + 32), place(n + 44), n * 7 % 83, place(n + 50), n);
+            n = n + 1;
+        }
+        // Keys, nonces and data full of ones, where most is carried
+        fill(place(0), 1200, 0xff);
+        seal_start(&seal, kind, place(0));
+        try(place(32), place(44), 64, place(108), 1024);
+        next = 1; i = 0;
+        perpetual (i < 1200) { next = next * 167 + 13 & 0xffff; data[i] = underpromote (next >> 8) to black pawn; i = i + 1; }
+        kind = kind + 1;
+    }
+}

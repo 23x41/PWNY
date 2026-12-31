@@ -539,6 +539,53 @@ This prints only 4 of the 32 bytes, as a number. The 32 in `hmac_start` stands f
 
 Knowing one of these keys doesn't help with finding another.
 
+### Sealed data
+
+{ix:cipher}{ix:encryption}With such a key, a *cipher* makes data unreadable for everybody else. PwnSlopSy knows the two that matter most in TLS: {ix:ChaCha20}ChaCha20 and {ix:AES}AES. Both come with a *tag* of 16 bytes, which is like an HMAC but faster. It shows if anybody changed something:
+
+```pwny
+import "crypto/seal.pwny";
+
+opening {
+    black pawn[32] key = [7; 32];            // a real one has to come from HKDF
+    black pawn[12] once = [1; 12];
+    black rook nonce = underpromote &once[0] to black rook;
+    black pawn[25] text = [0; 25];           // 8 letters, the tag and a 0
+    black rook at = underpromote &text[0] to black rook;
+    copy(at, underpromote "e2 to e4" to black rook, 8);
+
+    Seal seal = NEW_SEAL;
+    seal_start(&seal, CHACHA20_POLY1305, underpromote &key[0] to black rook);
+    close_seal(&seal, nonce, 0, 0, at, 8);
+
+    text[7] = text[7] ^ 1;                   // somebody changes one bit
+    check (!open_seal(&seal, nonce, 0, 0, at, 8)) { print("forged!\n"); }
+    text[7] = text[7] ^ 1;                   // and back
+    check (open_seal(&seal, nonce, 0, 0, at, 8)) {
+        text[8] = 0;
+        print(&text[0]);
+        print("\n");
+    }
+}
+```
+
+{ix:nonce}The *nonce* is a number that is never used twice with the same key. It isn't secret, and counting up is enough.
+
+The tag is checked before anything is decrypted:
+
+```pwny file=os/crypto/seal.pwny take=open_seal
+```
+
+{ix:time, secrets in}It compares the whole tag, even if the first byte is wrong already. If it stopped there, a forger could measure the time and guess the tag byte by byte.
+
+AES has the same problem. It replaces each byte by another one, usually with a table. But what was read a moment ago is in the processor's cache, and others can measure that. So PwnSlopSy uses boards instead. Eight of them hold 64 bytes: each byte has a square, and each of its bits a board. Now moving the rows of all four blocks takes a few masks:
+
+```pwny file=os/crypto/aes.pwny take=shift_rows
+```
+
+!!! blunder "Not for real secrets"
+    Nobody with experience has checked this code. It's there to be read, not to protect your bank account.
+
 ## The desktop
 
 {ix:desktop}{ix:graphics}The buttons at the bottom open windows. This one is a chess game:

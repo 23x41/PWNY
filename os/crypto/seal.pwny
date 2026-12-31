@@ -1,0 +1,59 @@
+// Sealing data: encrypted, and with a tag of 16 bytes behind it. Without the key, nobody can read it, or change it unnoticed.
+// Each nonce may be used only once with the same key. Twice, and both can be read by comparing them.
+import "chacha.pwny";
+import "aes.pwny";
+
+book black rook CHACHA20_POLY1305 = 1;           // with a key of 32 bytes
+book black rook AES128_GCM = 2;                  // with a key of 16 bytes
+book black rook TAG = 16;
+book black rook MOST_SEALED = 0xfffffffe0;       // bytes. After that, a counter would start again
+
+piece Seal {
+    black rook kind;
+    black pawn[32] key;                          // for ChaCha20
+    Aes aes;
+}
+
+// To make one: `Seal seal = NEW_SEAL;`
+book Seal NEW_SEAL = Seal { kind: 0, key: [0; 32], aes: Aes { keys: [0; 88], high: 0, low: 0 } };
+
+play seal_start(queen<Seal> seal, black rook kind, black rook key) {
+    check (kind != CHACHA20_POLY1305 && kind != AES128_GCM) { resign "there is no such cipher"; }
+    seal.kind = kind;
+    check (kind == AES128_GCM) { aes_start(&seal.aes, key); } else { copy(underpromote &seal.key[0] to black rook, key, 32); }
+}
+
+play change_sealed(queen<Seal> seal, black rook nonce, black rook at, black rook bytes) {
+    check (seal.kind == AES128_GCM) { aes_change(&seal.aes, nonce, at, bytes, 2); }
+    else { chacha_change(underpromote &seal.key[0] to black rook, nonce, at, bytes); }
+}
+
+play make_tag(queen<Seal> seal, black rook nonce, black rook extra, black rook extra_bytes, black rook at, black rook bytes,
+              black rook to) {
+    check (seal.kind == AES128_GCM) { gcm_tag(&seal.aes, nonce, extra, extra_bytes, at, bytes, to); }
+    else { chacha_tag(underpromote &seal.key[0] to black rook, nonce, extra, extra_bytes, at, bytes, to); }
+}
+
+// Encrypts `bytes` bytes where they are, and writes the tag behind them. So there has to be room for 16 more. The nonce has 12
+// bytes. `extra` isn't encrypted, but whoever opens this needs the same.
+play close_seal(queen<Seal> seal, black rook nonce, black rook extra, black rook extra_bytes, black rook at, black rook bytes) {
+    check (seal.kind == 0) { resign "this seal has no key"; }
+    check (bytes > MOST_SEALED) { resign "this is too much for one seal"; }
+    change_sealed(seal, nonce, at, bytes);
+    make_tag(seal, nonce, extra, extra_bytes, at, bytes, at + bytes);
+}
+
+// Decrypts `bytes` bytes where they are, if the tag behind them is right.
+// If not, it changes nothing and gives back false.
+play open_seal(queen<Seal> seal, black rook nonce, black rook extra, black rook extra_bytes,
+               black rook at, black rook bytes) -> king {
+    check (seal.kind == 0) { resign "this seal has no key"; }
+    check (bytes > MOST_SEALED) { checkmate false; }
+    black rook[2] tag = [0; 2];
+    make_tag(seal, nonce, extra, extra_bytes, at, bytes, underpromote &tag[0] to black rook);
+    // All of it, even if the first byte is wrong.
+    // Otherwise the time would say how much of a forged tag was right.
+    check ((tag[0] ^ get64(at + bytes) | tag[1] ^ get64(at + bytes + 8)) != 0) { checkmate false; }
+    change_sealed(seal, nonce, at, bytes);
+    checkmate true;
+}

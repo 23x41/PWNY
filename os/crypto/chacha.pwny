@@ -1,0 +1,174 @@
+// ChaCha20 encrypts: from a key, a nonce and a counter it makes blocks of 64 bytes that look like chance, and they change the
+// bits of the data. The same again brings the data back. Poly1305 makes a tag of 16 bytes, which shows if anything was changed.
+// Both only add, multiply and move bits, so the time they need says nothing about the key.
+import "../bytes.pwny";
+
+// This runs 80 times for each block, so it's in assembly. In Pwny, all of it took twice as long.
+// `s` is the address of the 16 numbers, and the others say which four of them.
+// With w, x, y and z for the four numbers: w = w + x; z = z ^ w, turned by 16; y = y + z; x = x ^ y, turned by 12.
+// And then the same once more, turned by 8 and 7.
+play quarter_round(black rook s, black rook a, black rook b, black rook c, black rook d) {
+    asm("mov eax, [rdi]" "mov r8d, [rsi]" "mov r9d, [rdx]" "mov r10d, [rcx]"
+        "add eax, r8d" "xor r10d, eax" "rol r10d, 16" "add r9d, r10d" "xor r8d, r9d" "rol r8d, 12"
+        "add eax, r8d" "xor r10d, eax" "rol r10d, 8" "add r9d, r10d" "xor r8d, r9d" "rol r8d, 7"
+        "mov [rdi], eax" "mov [rsi], r8d" "mov [rdx], r9d" "mov [rcx], r10d",
+        rdi: s + a * 4, rsi: s + b * 4, rdx: s + c * 4, rcx: s + d * 4);
+}
+
+// Writes 64 bytes to `to`. The key has 32 bytes, and the nonce 12.
+play chacha_block(black rook key, black rook nonce, black rook counter, black rook to) {
+    black bishop[16] start = [0x61707865, 0x3320646e, 0x79622d32, 0x6b206574, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0];
+    black rook at = underpromote &start[0] to black rook;
+    copy(at + 16, key, 32);
+    set32(at + 48, counter);
+    copy(at + 52, nonce, 12);
+    black bishop[16] s = start;
+    black rook state = underpromote &s[0] to black rook;
+    white rook i = 0;
+    perpetual (i < 10) {
+        quarter_round(state, 0, 4, 8, 12);
+        quarter_round(state, 1, 5, 9, 13);
+        quarter_round(state, 2, 6, 10, 14);
+        quarter_round(state, 3, 7, 11, 15);
+        quarter_round(state, 0, 5, 10, 15);
+        quarter_round(state, 1, 6, 11, 12);
+        quarter_round(state, 2, 7, 8, 13);
+        quarter_round(state, 3, 4, 9, 14);
+        i = i + 1;
+    }
+    i = 0;
+    perpetual (i < 16) {
+        set32(to + underpromote i to black rook * 4, promote (s[i] + start[i]) to black rook);
+        i = i + 1;
+    }
+}
+
+// Changes the bits at `to` where those at `from` are set.
+play mix_in(black rook to, black rook from, black rook bytes) {
+    black rook i = 0;
+    perpetual (i + 8 <= bytes) { set64(to + i, get64(to + i) ^ get64(from + i)); i = i + 8; }
+    perpetual (i < bytes) { set8(to + i, get8(to + i) ^ get8(from + i)); i = i + 1; }
+}
+
+// Encrypts or decrypts. Block 0 is for the tag, so the data starts with block 1.
+play chacha_change(black rook key, black rook nonce, black rook at, black rook bytes) {
+    black rook[8] block = [0; 8];
+    black rook stream = underpromote &block[0] to black rook;
+    black rook done = 0;
+    perpetual (done < bytes) {
+        chacha_block(key, nonce, done / 64 + 1, stream);
+        black rook part = 64;
+        check (part > bytes - done) { part = bytes - done; }
+        mix_in(at + done, stream, part);
+        done = done + part;
+    }
+}
+
+// ---- Poly1305 ----
+
+// The data is one long number in base 2^130 - 5. Here it is in five parts of 26 bits, so that nothing gets too large for 64 bits.
+piece Poly {
+    black rook[5] sum;
+    black rook[5] by;
+    black rook end;                              // where the last 16 bytes of the key are
+}
+
+book black rook PART = 0x3ffffff;
+
+play poly_start(queen<Poly> poly, black rook key) {
+    poly.sum = [0; 5];
+    poly.by = [
+        get32(key) & 0x3ffffff, get32(key + 3) >> 2 & 0x3ffff03, get32(key + 6) >> 4 & 0x3ffc0ff,
+        get32(key + 9) >> 6 & 0x3f03fff, get32(key + 12) >> 8 & 0xfffff,
+    ];
+    poly.end = key + 16;
+}
+
+// Adds blocks of 16 bytes. After each one, the sum is multiplied.
+play poly_blocks(queen<Poly> poly, black rook at, black rook blocks) {
+    black rook r0 = poly.by[0]; black rook r1 = poly.by[1]; black rook r2 = poly.by[2];
+    black rook r3 = poly.by[3]; black rook r4 = poly.by[4];
+    // What is above 130 bits comes back at the bottom, five times.
+    black rook s1 = r1 * 5; black rook s2 = r2 * 5; black rook s3 = r3 * 5; black rook s4 = r4 * 5;
+    black rook a = poly.sum[0]; black rook b = poly.sum[1]; black rook c = poly.sum[2];
+    black rook d = poly.sum[3]; black rook e = poly.sum[4];
+    perpetual (blocks > 0) {
+        a = a + (get32(at) & PART);
+        b = b + (get32(at + 3) >> 2 & PART);
+        c = c + (get32(at + 6) >> 4 & PART);
+        d = d + (get32(at + 9) >> 6);
+        e = e + (get32(at + 12) >> 8 | 1 << 24);
+        black rook v = a * r0 + b * s4 + c * s3 + d * s2 + e * s1;
+        black rook w = a * r1 + b * r0 + c * s4 + d * s3 + e * s2 + (v >> 26);
+        black rook x = a * r2 + b * r1 + c * r0 + d * s4 + e * s3 + (w >> 26);
+        black rook y = a * r3 + b * r2 + c * r1 + d * r0 + e * s4 + (x >> 26);
+        black rook z = a * r4 + b * r3 + c * r2 + d * r1 + e * r0 + (y >> 26);
+        a = (v & PART) + (z >> 26) * 5;
+        b = (w & PART) + (a >> 26);
+        a = a & PART;
+        c = x & PART; d = y & PART; e = z & PART;
+        at = at + 16;
+        blocks = blocks - 1;
+    }
+    poly.sum = [a, b, c, d, e];
+}
+
+// Data of any length, with zeros up to the next 16 bytes
+play poly_add(queen<Poly> poly, black rook at, black rook bytes) {
+    poly_blocks(poly, at, bytes / 16);
+    black rook rest = bytes % 16;
+    check (rest == 0) { checkmate; }
+    black rook[2] last = [0; 2];
+    black rook place = underpromote &last[0] to black rook;
+    copy(place, at + bytes - rest, rest);
+    poly_blocks(poly, place, 1);
+}
+
+play poly_end(queen<Poly> poly, black rook to) {
+    black rook a = poly.sum[0]; black rook b = poly.sum[1]; black rook c = poly.sum[2];
+    black rook d = poly.sum[3]; black rook e = poly.sum[4];
+    // Twice around, until every part really has 26 bits
+    white rook i = 0;
+    perpetual (i < 2) {
+        b = b + (a >> 26); a = a & PART;
+        c = c + (b >> 26); b = b & PART;
+        d = d + (c >> 26); c = c & PART;
+        e = e + (d >> 26); d = d & PART;
+        a = a + (e >> 26) * 5; e = e & PART;
+        i = i + 1;
+    }
+    b = b + (a >> 26); a = a & PART;
+    // If the sum is 2^130 - 5 or more, take that away. Both are worked out, and `all` chooses without a `check`.
+    black rook v = a + 5;
+    black rook w = b + (v >> 26);
+    black rook x = c + (w >> 26);
+    black rook y = d + (x >> 26);
+    black rook z = e + (y >> 26);
+    black rook all = 0 - (z >> 26);
+    a = a & ~all | v & PART & all;
+    b = b & ~all | w & PART & all;
+    c = c & ~all | x & PART & all;
+    d = d & ~all | y & PART & all;
+    e = e & ~all | z & PART & all;
+    black rook low = a | b << 26 | c << 52;
+    black rook high = c >> 12 | d << 14 | e << 40;
+    black rook more = get64(poly.end);
+    black rook sum = low + more;
+    black rook carry = (low & more | (low | more) & ~sum) >> 63;
+    set64(to, sum);
+    set64(to + 8, high + get64(poly.end + 8) + carry);
+}
+
+// The tag for encrypted data, and for `extra`, which anybody may read but nobody may change
+play chacha_tag(black rook key, black rook nonce, black rook extra, black rook extra_bytes, black rook at, black rook bytes,
+                black rook to) {
+    black rook[8] once = [0; 8];
+    chacha_block(key, nonce, 0, underpromote &once[0] to black rook);
+    Poly poly = Poly { sum: [0; 5], by: [0; 5], end: 0 };
+    poly_start(&poly, underpromote &once[0] to black rook);
+    poly_add(&poly, extra, extra_bytes);
+    poly_add(&poly, at, bytes);
+    black rook[2] lengths = [extra_bytes, bytes];
+    poly_blocks(&poly, underpromote &lengths[0] to black rook, 1);
+    poly_end(&poly, to);
+}

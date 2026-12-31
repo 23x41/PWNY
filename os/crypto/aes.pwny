@@ -1,0 +1,276 @@
+// AES-128-GCM. AES encrypts blocks of 16 bytes, and GCM makes a cipher for any length and a tag out of it.
+// AES is usually written with a table. But which part of a table is in the cache can be measured, and that gives the key away.
+// So this one has no table. It puts four blocks on eight boards: each byte has a square, and each of its bits a board.
+// Then `^` and `&` work on 64 bytes at once, and always take the same time.
+import "../bytes.pwny";
+
+piece Aes {
+    black rook[88] keys;                         // eleven keys, on eight boards each
+    black rook high;                             // for the tag: zeros, encrypted
+    black rook low;
+}
+
+// ---- Boards ----
+
+play swap_bits(queen<black rook> q, white rook i, white rook k, black rook by, black rook which) {
+    black rook a = q[i];
+    black rook b = q[k];
+    q[i] = a & which | (b & which) << by;
+    q[k] = a >> by & which | b & ~which;
+}
+
+// Turns eight numbers into eight boards, and back. Byte n of block b is on rank n % 8 and file 2 * b + n / 8, both from 0.
+play turn_boards(queen<black rook> q) {
+    swap_bits(q, 0, 1, 1, 0x5555555555555555);
+    swap_bits(q, 2, 3, 1, 0x5555555555555555);
+    swap_bits(q, 4, 5, 1, 0x5555555555555555);
+    swap_bits(q, 6, 7, 1, 0x5555555555555555);
+    swap_bits(q, 0, 2, 2, 0x3333333333333333);
+    swap_bits(q, 1, 3, 2, 0x3333333333333333);
+    swap_bits(q, 4, 6, 2, 0x3333333333333333);
+    swap_bits(q, 5, 7, 2, 0x3333333333333333);
+    swap_bits(q, 0, 4, 4, 0x0f0f0f0f0f0f0f0f);
+    swap_bits(q, 1, 5, 4, 0x0f0f0f0f0f0f0f0f);
+    swap_bits(q, 2, 6, 4, 0x0f0f0f0f0f0f0f0f);
+    swap_bits(q, 3, 7, 4, 0x0f0f0f0f0f0f0f0f);
+}
+
+// Replaces each byte by another one, as the table of AES would. These steps were found by Joan Boyar and René Peralta.
+play replace_bytes(queen<black rook> q) {
+    black rook x0 = q[7]; black rook x1 = q[6]; black rook x2 = q[5]; black rook x3 = q[4];
+    black rook x4 = q[3]; black rook x5 = q[2]; black rook x6 = q[1]; black rook x7 = q[0];
+    black rook y14 = x3 ^ x5; black rook y13 = x0 ^ x6; black rook y9 = x0 ^ x3; black rook y8 = x0 ^ x5;
+    black rook t0 = x1 ^ x2; black rook y1 = t0 ^ x7; black rook y4 = y1 ^ x3; black rook y12 = y13 ^ y14;
+    black rook y2 = y1 ^ x0; black rook y5 = y1 ^ x6; black rook y3 = y5 ^ y8; black rook t1 = x4 ^ y12;
+    black rook y15 = t1 ^ x5; black rook y20 = t1 ^ x1; black rook y6 = y15 ^ x7; black rook y10 = y15 ^ t0;
+    black rook y11 = y20 ^ y9; black rook y7 = x7 ^ y11; black rook y17 = y10 ^ y11; black rook y19 = y10 ^ y8;
+    black rook y16 = t0 ^ y11; black rook y21 = y13 ^ y16; black rook y18 = x0 ^ y16;
+
+    black rook t2 = y12 & y15; black rook t4 = y3 & y6 ^ t2; black rook t6 = y4 & x7 ^ t2;
+    black rook t7 = y13 & y16; black rook t9 = y5 & y1 ^ t7; black rook t11 = y2 & y7 ^ t7;
+    black rook t12 = y9 & y11; black rook t14 = y14 & y17 ^ t12; black rook t16 = y8 & y10 ^ t12;
+    black rook t21 = t4 ^ t14 ^ y20; black rook t22 = t6 ^ t16 ^ y19;
+    black rook t23 = t9 ^ t14 ^ y21; black rook t24 = t11 ^ t16 ^ y18;
+    black rook t25 = t21 ^ t22; black rook t26 = t21 & t23; black rook t27 = t24 ^ t26;
+    black rook t29 = t25 & t27 ^ t22; black rook t30 = t23 ^ t24; black rook t31 = t22 ^ t26;
+    black rook t33 = t31 & t30 ^ t24; black rook t34 = t23 ^ t33; black rook t35 = t27 ^ t33;
+    black rook t36 = t24 & t35; black rook t37 = t36 ^ t34; black rook t38 = t27 ^ t36;
+    black rook t40 = t25 ^ t29 & t38; black rook t41 = t40 ^ t37; black rook t42 = t29 ^ t33;
+    black rook t43 = t29 ^ t40; black rook t44 = t33 ^ t37; black rook t45 = t42 ^ t41;
+    black rook z0 = t44 & y15; black rook z1 = t37 & y6; black rook z2 = t33 & x7; black rook z3 = t43 & y16;
+    black rook z4 = t40 & y1; black rook z5 = t29 & y7; black rook z6 = t42 & y11; black rook z7 = t45 & y17;
+    black rook z8 = t41 & y10; black rook z9 = t44 & y12; black rook z10 = t37 & y3; black rook z11 = t33 & y4;
+    black rook z12 = t43 & y13; black rook z13 = t40 & y5; black rook z14 = t29 & y2; black rook z15 = t42 & y9;
+    black rook z16 = t45 & y14; black rook z17 = t41 & y8;
+
+    black rook t46 = z15 ^ z16; black rook t47 = z10 ^ z11; black rook t48 = z5 ^ z13; black rook t49 = z9 ^ z10;
+    black rook t50 = z2 ^ z12; black rook t51 = z2 ^ z5; black rook t52 = z7 ^ z8; black rook t53 = z0 ^ z3;
+    black rook t54 = z6 ^ z7; black rook t55 = z16 ^ z17; black rook t56 = z12 ^ t48; black rook t57 = t50 ^ t53;
+    black rook t58 = z4 ^ t46; black rook t59 = z3 ^ t54; black rook t60 = t46 ^ t57; black rook t61 = z14 ^ t57;
+    black rook t62 = t52 ^ t58; black rook t63 = t49 ^ t58; black rook t64 = z4 ^ t59; black rook t65 = t61 ^ t62;
+    black rook t66 = z1 ^ t63; black rook t67 = t64 ^ t65;
+    black rook s3 = t53 ^ t66;
+    q[7] = t59 ^ t63;
+    q[6] = ~(t64 ^ s3);
+    q[5] = ~(t55 ^ t67);
+    q[4] = s3;
+    q[3] = t51 ^ t66;
+    q[2] = t47 ^ t65;
+    q[1] = ~(t56 ^ t62);
+    q[0] = ~(t48 ^ t60);
+}
+
+// The 16 bytes of a block are a small board of 4 by 4.
+// Its second row moves by one place, the third by two, the fourth by three.
+play shift_rows(black rook b) -> black rook {
+    checkmate b & 0x000000ff000000ff
+        | (b & 0x0000ff0000000000) >> 32 | (b & 0x000000000000aa00) << 31
+        | (b & 0x0000000000005500) << 33
+        | (b & 0x0055000000550000) << 1 | (b & 0x00aa000000aa0000) >> 1
+        | (b & 0x00000000ff000000) << 32 | (b & 0xaa00000000000000) >> 33
+        | (b & 0x5500000000000000) >> 31;
+}
+
+play next_row(black rook b) -> black rook { checkmate b >> 8 & 0x00ffffff00ffffff | (b & 0x000000ff000000ff) << 24; }
+play second_row(black rook b) -> black rook { checkmate b >> 16 & 0x0000ffff0000ffff | (b & 0x0000ffff0000ffff) << 16; }
+
+play mix_columns(queen<black rook> q) {
+    black rook[8] next = [0; 8];                 // each byte with the one below it
+    black rook[8] rest = [0; 8];
+    white rook i = 0;
+    perpetual (i < 8) {
+        black rook below = next_row(q[i]);
+        next[i] = q[i] ^ below;
+        rest[i] = below ^ second_row(next[i]);
+        i = i + 1;
+    }
+    // Twice each byte: every bit goes one board up, and the highest one changes four of them.
+    black rook top = next[7];
+    q[0] = rest[0] ^ top;
+    q[1] = rest[1] ^ next[0] ^ top;
+    q[2] = rest[2] ^ next[1];
+    q[3] = rest[3] ^ next[2] ^ top;
+    q[4] = rest[4] ^ next[3] ^ top;
+    q[5] = rest[5] ^ next[4];
+    q[6] = rest[6] ^ next[5];
+    q[7] = rest[7] ^ next[6];
+}
+
+// Encrypts four blocks.
+play aes_blocks(queen<Aes> aes, queen<black rook> q) {
+    turn_boards(q);
+    white rook round = 0;
+    perpetual (true) {
+        white rook i = 0;
+        perpetual (i < 8) { q[i] = q[i] ^ aes.keys[round * 8 + i]; i = i + 1; }
+        check (round == 10) { draw; }
+        round = round + 1;
+        replace_bytes(q);
+        i = 0;
+        perpetual (i < 8) { q[i] = shift_rows(q[i]); i = i + 1; }
+        check (round < 10) { mix_columns(q); }
+    }
+    turn_boards(q);
+}
+
+// The key has 16 bytes. Each of the ten keys after it is made from the one before.
+play aes_start(queen<Aes> aes, black rook key) {
+    black rook a = get32(key);
+    black rook b = get32(key + 4);
+    black rook c = get32(key + 8);
+    black rook d = get32(key + 12);
+    black rook change = 1;
+    white rook round = 0;
+    perpetual (round <= 10) {
+        black rook[8] q = [0; 8];
+        white rook i = 0;
+        perpetual (i < 8) { q[i] = a | b << 32; q[i + 1] = c | d << 32; i = i + 2; }
+        turn_boards(&q[0]);
+        i = 0;
+        perpetual (i < 8) { aes.keys[round * 8 + i] = q[i]; i = i + 1; }
+        q = [0; 8];
+        q[0] = d >> 8 | d << 24 & 0xff000000;
+        turn_boards(&q[0]);
+        replace_bytes(&q[0]);
+        turn_boards(&q[0]);
+        a = a ^ q[0] & 0xffffffff ^ change;
+        b = b ^ a;
+        c = c ^ b;
+        d = d ^ c;
+        change = change << 1 ^ (change >> 7) * 0x11b;
+        round = round + 1;
+    }
+    black rook[8] zeros = [0; 8];
+    aes_blocks(aes, &zeros[0]);
+    aes.high = get64b(underpromote &zeros[0] to black rook);
+    aes.low = get64b(underpromote &zeros[1] to black rook);
+}
+
+// Encrypts or decrypts with the nonce of 12 bytes and a counter. Block 1 is for the tag, so the data starts with block 2.
+play aes_change(queen<Aes> aes, black rook nonce, black rook at, black rook bytes, black rook counter) {
+    black rook[8] q = [0; 8];
+    black rook stream = underpromote &q[0] to black rook;
+    black rook done = 0;
+    perpetual (done < bytes) {
+        black rook i = 0;
+        perpetual (i < 64) {
+            copy(stream + i, nonce, 12);
+            set32b(stream + i + 12, counter);
+            counter = counter + 1;
+            i = i + 16;
+        }
+        aes_blocks(aes, &q[0]);
+        black rook part = 64;
+        check (part > bytes - done) { part = bytes - done; }
+        i = 0;
+        perpetual (i + 8 <= part) { set64(at + done + i, get64(at + done + i) ^ get64(stream + i)); i = i + 8; }
+        perpetual (i < part) { set8(at + done + i, get8(at + done + i) ^ get8(stream + i)); i = i + 1; }
+        done = done + part;
+    }
+}
+
+// ---- The tag ----
+
+// Multiplies without carrying: `^` in place of `+`. Only every fourth bit takes part at a time, so what the processor carries
+// falls into the gaps. This gives the lower 64 bits of the result.
+play times(black rook x, black rook y) -> black rook {
+    black rook a = x & 0x1111111111111111; black rook b = x & 0x2222222222222222;
+    black rook c = x & 0x4444444444444444; black rook d = x & 0x8888888888888888;
+    black rook e = y & 0x1111111111111111; black rook f = y & 0x2222222222222222;
+    black rook g = y & 0x4444444444444444; black rook h = y & 0x8888888888888888;
+    checkmate (a * e ^ b * h ^ c * g ^ d * f) & 0x1111111111111111
+        | (a * f ^ b * e ^ c * h ^ d * g) & 0x2222222222222222
+        | (a * g ^ b * f ^ c * e ^ d * h) & 0x4444444444444444
+        | (a * h ^ b * g ^ c * f ^ d * e) & 0x8888888888888888;
+}
+
+// The first bit becomes the last. Backwards, the upper half of a product is the lower one.
+play backwards(black rook x) -> black rook {
+    x = x >> 1 & 0x5555555555555555 | (x & 0x5555555555555555) << 1;
+    x = x >> 2 & 0x3333333333333333 | (x & 0x3333333333333333) << 2;
+    x = x >> 4 & 0x0f0f0f0f0f0f0f0f | (x & 0x0f0f0f0f0f0f0f0f) << 4;
+    x = x >> 8 & 0x00ff00ff00ff00ff | (x & 0x00ff00ff00ff00ff) << 8;
+    x = x >> 16 & 0x0000ffff0000ffff | (x & 0x0000ffff0000ffff) << 16;
+    checkmate x >> 32 | x << 32;
+}
+
+// Adds blocks of 16 bytes to the sum, and multiplies it after each one.
+play gcm_blocks(queen<Aes> aes, queen<black rook> sum, black rook at, black rook blocks) {
+    black rook h = aes.high; black rook l = aes.low;
+    black rook h_back = backwards(h); black rook l_back = backwards(l);
+    perpetual (blocks > 0) {
+        black rook x = sum[0] ^ get64b(at);
+        black rook y = sum[1] ^ get64b(at + 8);
+        black rook x_back = backwards(x); black rook y_back = backwards(y);
+        // Three products instead of four, for both halves
+        black rook low = times(y, l);
+        black rook high = times(x, h);
+        black rook middle = times(x ^ y, h ^ l) ^ low ^ high;
+        black rook low_back = times(y_back, l_back);
+        black rook high_back = times(x_back, h_back);
+        black rook middle_up = backwards(times(x_back ^ y_back, h_back ^ l_back) ^ low_back ^ high_back) >> 1;
+        black rook a = low;
+        black rook b = backwards(low_back) >> 1 ^ middle;
+        black rook c = high ^ middle_up;
+        black rook d = backwards(high_back) >> 1;
+        d = d << 1 | c >> 63;
+        c = c << 1 | b >> 63;
+        b = b << 1 | a >> 63;
+        a = a << 1;
+        // Back to 128 bits
+        c = c ^ a ^ a >> 1 ^ a >> 2 ^ a >> 7;
+        b = b ^ a << 63 ^ a << 62 ^ a << 57;
+        d = d ^ b ^ b >> 1 ^ b >> 2 ^ b >> 7;
+        c = c ^ b << 63 ^ b << 62 ^ b << 57;
+        sum[0] = d;
+        sum[1] = c;
+        at = at + 16;
+        blocks = blocks - 1;
+    }
+}
+
+// Data of any length, with zeros up to the next 16 bytes
+play gcm_add(queen<Aes> aes, queen<black rook> sum, black rook at, black rook bytes) {
+    gcm_blocks(aes, sum, at, bytes / 16);
+    black rook rest = bytes % 16;
+    check (rest == 0) { checkmate; }
+    black rook[2] last = [0; 2];
+    black rook place = underpromote &last[0] to black rook;
+    copy(place, at + bytes - rest, rest);
+    gcm_blocks(aes, sum, place, 1);
+}
+
+// The tag for encrypted data, and for `extra`, which anybody may read but nobody may change
+play gcm_tag(queen<Aes> aes, black rook nonce, black rook extra, black rook extra_bytes, black rook at, black rook bytes,
+             black rook to) {
+    black rook[2] sum = [0; 2];
+    gcm_add(aes, &sum[0], extra, extra_bytes);
+    gcm_add(aes, &sum[0], at, bytes);
+    black rook[2] lengths = [0; 2];
+    set64b(underpromote &lengths[0] to black rook, extra_bytes * 8);
+    set64b(underpromote &lengths[1] to black rook, bytes * 8);
+    gcm_blocks(aes, &sum[0], underpromote &lengths[0] to black rook, 1);
+    set64b(to, sum[0]);
+    set64b(to + 8, sum[1]);
+    aes_change(aes, nonce, to, 16, 1);
+}

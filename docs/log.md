@@ -821,3 +821,18 @@ TLS 1.3 makes all its keys with HKDF, which is made of HMAC, which is made of a 
 - A function can't give back a whole piece, so a new one is a copy of `NEW_HMAC`. A `book` can't be part of another `book` if it's a piece, so that one is written out in full.
 - Python has HMAC but no HKDF. The test builds it from HMAC in a few lines. Since both could then have the same mistake, the published values of RFC 4231 and RFC 5869 are in there as well.
 - There is no command for this. The system doesn't even contain `hmac.pwny` yet, since nothing in it would call it. The TLS handshake will.
+
+## Online, step 27: two ciphers
+
+TLS 1.3 encrypts everything with a cipher that also makes a tag. AES-128-GCM is required by the standard, and ChaCha20-Poly1305 is the one that works well without help from the processor.
+
+- `seal.pwny` puts both behind the same three functions. The handshake and the records won't have to know which one it is.
+- The usual table for AES is fast, but which part of it is in the cache depends on the key. Boards don't have that problem, and Pwny is made for them: 64 bytes on eight boards, and every step is a few masks. Four blocks at a time is what GCM wants anyway, because it only encrypts counters.
+- Replacing the bytes takes 113 steps that Joan Boyar and René Peralta found. They can't be understood by reading them, but the test covers them well: any mistake changes nearly every byte.
+- Multiplying for GCM's tag has the same trap. Ordinary multiplication with gaps between the bits works without a table.
+- One function of ChaCha20 is in assembly, because it runs 80 times for 64 bytes. That made ChaCha20 more than twice as fast. AES stayed in Pwny, at about 9 MB a second.
+- The instructions for AES that newer processors have aren't used. There would have to be a second version for all others, and TLS lets us ask for ChaCha20 first.
+- A nonce that is used twice would be a disaster, but `close_seal` can't notice it. TLS makes them by counting.
+- `open_seal` checks the tag before it decrypts, so forged data never gets to anybody, not even for a moment.
+- The test asks OpenSSL through Python, which has it for its own use. So nothing else has to be installed.
+- Not in here: AES-256, which the plan doesn't have and no server insists on.
