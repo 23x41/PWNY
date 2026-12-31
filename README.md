@@ -122,6 +122,7 @@ unchanged and online: CATG64 and InvisOS at the same time, with their desktops, 
   - [x] The TLS 1.3 connection itself: the greeting, encrypted data, new keys and a proper end. Older versions are refused with a clear message
   - [x] `get https://`, `speed https://`, `nc --tls`, and `tls HOST`, which shows the certificates and settings of a server
   - [x] Hard tests for TLS: a published connection byte for byte, OpenSSL, forged certificates, and somebody in the middle who changes every byte once
+  - [x] Proportional letters of any size, bold and italic, with about 3000 signs of Unicode. `fonts` shows them, or a file with them
 
 ## Quick start
 
@@ -407,6 +408,11 @@ you add `erase`, and never touches the disks of PwnSlopSy itself and of the virt
 On the desktop, `Files` shows the same in a window. Click on a name to choose it, and again to open it. The buttons below make, rename, copy and remove, and
 type the commands for that in the terminal. The mouse wheel and the arrow keys work, too. A file opens in the editor, which has room for texts of up to 256 KiB.
 Ctrl+S saves. If you close the editor's window, the text is still there when you open it again, and changes are only given up after a question.
+
+`fonts note.txt` shows a text with proportional letters, and `fonts` alone shows examples. The buttons, or the keys `+`, `-`, `b`, `i` and `f`, change
+the size and make the letters bold, italic or equally wide. Texts are in UTF-8. There are about 3000 signs: Latin letters with all accents, Greek,
+Cyrillic, and symbols. Others, such as Chinese, Arabic or Hebrew letters, appear as boxes. File names and what you type are still limited to ASCII.
+The letters come from the DejaVu fonts, whose notice is in `os/glyphs.pwny`.
 
 With the PC off, `python3 os/files.py list files.img` shows what is on the disk, `get files.img / FOLDER` copies everything from it,
 and `check` looks for mistakes.

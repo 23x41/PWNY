@@ -586,7 +586,7 @@ def own_program(cipher):
         file.write(server_file('p256'))
         file.flush()
         s = subprocess.Popen(['openssl', 's_server', '-accept', '127.0.0.1:0', '-cert', file.name, '-cert_chain', file.name, '-key', file.name,
-                              '-tls1_3', '-ciphersuites', cipher, '-naccept', '1'], stdin=subprocess.PIPE,
+                              '-tls1_3', '-ciphersuites', cipher, '-naccept', '1', '-num_tickets', '0'], stdin=subprocess.PIPE,
                              stdout=subprocess.PIPE, stderr=subprocess.STDOUT, bufsize=0)
         lines = []
         while not (lines and lines[-1].startswith(b'ACCEPT')):
@@ -599,10 +599,11 @@ def own_program(cipher):
         with line.makefile('rb') as stream:
             while head := stream.read(5):
                 record = head + stream.read(int.from_bytes(head[3:], 'big'))
-                c.send(record)
+                # Counted first, so that the whole greeting is counted before the server says that it's over
                 with came:
                     records.append(record)
                     came.notify()
+                c.send(record)
         c.p.stdin.close()
 
     def to_server():

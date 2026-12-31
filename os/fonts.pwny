@@ -1,0 +1,416 @@
+// Proportional letters in any size, bold, italic, with or without a fixed width, and most of Unicode that is written from
+// left to right.
+//
+// The letters are lines and curves in glyphs.pwny. The first time that one is needed in a size, it becomes a small picture that
+// says for each dot how much of it is covered, from 0 to 255. These pictures are kept, since text repeats its letters.
+// Needs nothing of the system, so programs can use it, too. Whoever does calls `start_fonts` first.
+import "bytes.pwny";
+import "picture.pwny";
+import "glyphs.pwny";
+
+// Styles can be added to each other.
+book white rook BOLD_STYLE = 1;
+book white rook MONO_STYLE = 2;                  // all letters have the same width
+book white rook ITALIC_STYLE = 4;
+
+book white rook LARGEST_LETTERS = 128;           // dots. Sizes above that count as this one
+book black rook STRANGE = 0xfffd;                // for bytes that aren't text
+book black rook FONT_MEMORY = 0x100000;          // a good amount for `start_fonts`
+
+// ---- Text as signs ----
+
+// The next sign of a text in UTF-8, which has so many bytes. `at` moves behind it. What makes no sense becomes STRANGE, once
+// for each beginning that has no right end, as in all browsers.
+play next_sign(queen<black pawn> text, queen<white rook> at, white rook bytes) -> black rook {
+    black rook first = promote text[*at] to black rook;
+    *at = *at + 1;
+    check (first < 0x80) { checkmate first; }
+    white rook more = 1;
+    black rook sign = first & 0x1f;
+    // The second byte has limits: without them, there would be two ways to write the same sign, or signs that don't exist.
+    black rook lowest = 0x80;
+    black rook highest = 0xbf;
+    check (first < 0xc2 || first > 0xf4) { checkmate STRANGE; }
+    check (first >= 0xe0) {
+        more = 2;
+        sign = first & 15;
+        check (first == 0xe0) { lowest = 0xa0; }
+        check (first == 0xed) { highest = 0x9f; }
+    }
+    check (first >= 0xf0) {
+        more = 3;
+        check (first == 0xf0) { lowest = 0x90; }
+        check (first == 0xf4) { highest = 0x8f; }
+    }
+    perpetual (more > 0) {
+        check (*at >= bytes) { checkmate STRANGE; }
+        black rook next = promote text[*at] to black rook;
+        check (next < lowest || next > highest) { checkmate STRANGE; }
+        sign = sign << 6 | next & 0x3f;
+        lowest = 0x80;
+        highest = 0xbf;
+        *at = *at + 1;
+        more = more - 1;
+    }
+    checkmate sign;
+}
+
+// Signs that only say something about their neighbors, and are never visible themselves.
+play is_hidden(black rook sign) -> king {
+    check (sign < 0x20 || sign >= 0x7f && sign < 0xa0 || sign == 0xad || sign == 0x34f || sign == 0xfeff) { checkmate true; }
+    check (sign >= 0x200b && sign < 0x2010 || sign >= 0x202a && sign < 0x202f || sign >= 0x2060 && sign < 0x2070) { checkmate true; }
+    checkmate sign >= 0xfe00 && sign < 0xfe10 || sign >= 0xe0000 && sign < 0xe1000;
+}
+
+// ---- Finding an outline ----
+
+// Where the outline of a sign begins in OUTLINES, or -1.
+play search_face(queen<black rook> face, white rook signs, black rook sign) -> white rook {
+    white rook low = 0;
+    white rook high = signs;
+    perpetual (low < high) {
+        white rook middle = (low + high) / 2;
+        check (face[middle] >> 32 < sign) { low = middle + 1; } else { high = middle; }
+    }
+    check (low == signs || face[low] >> 32 != sign) { checkmate -1; }
+    checkmate underpromote face[low] & 0xffffffff to white rook;
+}
+
+// What the wanted face lacks comes from a plainer one. If all of them lack it, there is a box.
+play find_outline(black rook sign, white rook style) -> white rook {
+    white rook at = -1;
+    check (style & 3 == 3) { at = search_face(&MONO_BOLD[0], MONO_BOLD_SIGNS, sign); }
+    check (at < 0 && style & MONO_STYLE != 0) { at = search_face(&MONO[0], MONO_SIGNS, sign); }
+    check (at < 0 && style & BOLD_STYLE != 0) { at = search_face(&BOLD[0], BOLD_SIGNS, sign); }
+    check (at < 0) { at = search_face(&SANS[0], SANS_SIGNS, sign); }
+    check (at < 0) { at = search_face(&SANS[0], SANS_SIGNS, 0); }
+    checkmate at;
+}
+
+// Reads a number of an outline: one letter for numbers near 0, up to three for others.
+play next_number(queen<white rook> at) -> white rook {
+    white rook n = outline_digit(at);
+    check (n == 90) { n = 2790 + outline_digit(at) * 91; n = n + outline_digit(at); }
+    else check (n >= 60) { n = 60 + (n - 60) * 91; n = n + outline_digit(at); }
+    check (n & 1 != 0) { checkmate -(n / 2) - 1; }
+    checkmate n / 2;
+}
+
+play outline_digit(queen<white rook> at) -> white rook {
+    white rook n = promote OUTLINES[*at] to white rook - 35;
+    *at = *at + 1;
+    check (n > 57) { checkmate n - 1; }          // there is no backslash
+    checkmate n;
+}
+
+// ---- From lines to dots ----
+
+// Places are in 256ths of a dot, and count from the left and the top of the letter's picture.
+black rook ink_at = 0;                           // the address of numbers with 4 bytes, one for each dot, and two more in each row
+white rook ink_width = 0;
+white rook ink_height = 0;
+white rook ink_left = 0;                         // where the picture begins, seen from the start of the letter on its line
+white rook ink_top = 0;
+
+play add_ink(white rook row, white rook column, white rook amount) {
+    queen<white bishop> cell = underpromote ink_at to queen<white bishop>;
+    cell = &cell[row * (ink_width + 2) + column];
+    *cell = *cell + underpromote amount to white bishop;
+}
+
+// A piece of a line inside one row of dots, `down` high. Everything to the right of it is covered,
+// or no longer covered. Each dot only notes the difference to the one on its left. The dots that the
+// line itself crosses are covered in part.
+play add_in_row(white rook row, white rook from, white rook to, white rook down) {
+    white rook x = from;
+    white rook done = 0;
+    perpetual (true) {
+        white rook column = x >> 8;
+        white rook next = to;
+        check (to > x) { next = smaller(column + 1 << 8, to); }
+        check (to < x) {
+            check (x & 255 == 0) { column = column - 1; }
+            next = larger(column << 8, to);
+        }
+        white rook amount = down - done;
+        check (next != to) { amount = down * (next - from) / (to - from) - done; }
+        // Twice how far the middle is from the dot's left edge
+        white rook across = x + next - (column << 9);
+        add_ink(row, column, amount * (512 - across));
+        add_ink(row, column + 1, amount * across);
+        done = done + amount;
+        x = next;
+        check (x == to) { checkmate; }
+    }
+}
+
+play add_edge(white rook from_x, white rook from_y, white rook to_x, white rook to_y) {
+    white rook x = from_x;
+    white rook y = from_y;
+    perpetual (y != to_y) {
+        white rook row = y >> 8;
+        white rook next = 0;
+        check (to_y > y) { next = smaller(row + 1 << 8, to_y); }
+        else {
+            check (y & 255 == 0) { row = row - 1; }
+            next = larger(row << 8, to_y);
+        }
+        white rook next_x = to_x;
+        check (next != to_y) { next_x = from_x + (next - from_y) * (to_x - from_x) / (to_y - from_y); }
+        add_in_row(row, x, next_x, next - y);
+        x = next_x;
+        y = next;
+    }
+}
+
+play size_without_sign(white rook n) -> white rook { check (n < 0) { checkmate -n; } checkmate n; }
+
+// A curve that starts towards `bend`, as short lines. They are never further from it than a 32nd of a dot.
+play add_curve(queen<Corner> from, queen<Corner> bend, queen<Corner> to) {
+    white rook wide = size_without_sign(from.x - 2 * bend.x + to.x) + size_without_sign(from.y - 2 * bend.y + to.y);
+    white rook parts = 1;
+    perpetual (parts * parts * 32 < wide) { parts = parts + 1; }
+    white rook x = from.x;
+    white rook y = from.y;
+    white rook i = 1;
+    perpetual (i <= parts) {
+        white rook a = (parts - i) * (parts - i);
+        white rook b = 2 * i * (parts - i);
+        white rook c = i * i;
+        white rook next_x = (a * from.x + b * bend.x + c * to.x) / (parts * parts);
+        white rook next_y = (a * from.y + b * bend.y + c * to.y) / (parts * parts);
+        add_edge(x, y, next_x, next_y);
+        x = next_x;
+        y = next_y;
+        i = i + 1;
+    }
+}
+
+piece Corner { white rook x; white rook y; king bends; }
+
+// How many dots the small letters without a neck are high, such as x. It's always a whole number, so that their upper edges are sharp.
+play small_height(white rook size) -> white rook { checkmate larger((size * 560 + 512) / 1024, 1); }
+
+// Reads a point of an outline. `x` and `y` are in the outline's own units, and move along.
+play next_point(queen<white rook> at, queen<Corner> last, queen<Corner> to, white rook size, white rook style) {
+    white rook right = next_number(at);
+    last.x = last.x + (right >> 1);
+    last.y = last.y + next_number(at);
+    white rook x = last.x * 256;
+    check (style & ITALIC_STYLE != 0) { x = x + (last.y - 373) * 50; }      // 11 degrees, around the middle of a capital
+    *to = Corner {
+        x: (x * size >> 10) - (ink_left << 8),
+        y: (ink_top << 8) - (last.y * small_height(size) * 256 + 280) / 560,
+        bends: right & 1 != 0,
+    };
+}
+
+// Finds out how large the picture has to be.
+play measure_outline(white rook start, white rook size, white rook style) {
+    white rook at = start;
+    white rook lines = next_number(&at);
+    ink_left = 0;
+    ink_top = 0;
+    ink_width = 0;
+    ink_height = 0;
+    check (lines == 0) { checkmate; }
+    Area area = Area { left: 1 << 40, top: 1 << 40, right: -(1 << 40), bottom: -(1 << 40) };
+    Corner last = Corner { x: 0, y: 0, bends: false };
+    Corner point = last;
+    perpetual (lines > 0) {
+        white rook points = next_number(&at);
+        perpetual (points > 0) {
+            next_point(&at, &last, &point, size, style);
+            Area here = Area { left: point.x, top: point.y, right: point.x, bottom: point.y };
+            join(&area, &here);
+            points = points - 1;
+        }
+        lines = lines - 1;
+    }
+    ink_left = area.left >> 8;
+    ink_top = -(area.top >> 8);
+    ink_width = (area.right + 255 >> 8) - ink_left;
+    ink_height = (area.bottom + 255 >> 8) + ink_top;
+}
+
+play put_outline(white rook start, white rook size, white rook style) {
+    white rook at = start;
+    white rook lines = next_number(&at);
+    Corner last = Corner { x: 0, y: 0, bends: false };
+    perpetual (lines > 0) {
+        white rook points = next_number(&at);
+        Corner first = last;
+        next_point(&at, &last, &first, size, style);
+        Corner here = first;
+        Corner bend = first;
+        king bends = false;
+        perpetual (points > 0) {
+            // The last point is the first one again, so that the line is closed.
+            Corner next = first;
+            points = points - 1;
+            check (points > 0) { next_point(&at, &last, &next, size, style); }
+            check (!next.bends) {
+                check (bends) { add_curve(&here, &bend, &next); } else { add_edge(here.x, here.y, next.x, next.y); }
+                here = next;
+                bends = false;
+                tempo;
+            }
+            check (bends) {
+                // Between two bends, the line goes through the middle.
+                Corner middle = Corner { x: (bend.x + next.x) / 2, y: (bend.y + next.y) / 2, bends: false };
+                add_curve(&here, &bend, &middle);
+                here = middle;
+            }
+            bend = next;
+            bends = true;
+        }
+        lines = lines - 1;
+    }
+}
+
+// ---- The pictures that are kept ----
+
+// What it covers comes right behind it, a byte for each dot.
+piece Glyph {
+    black rook key;
+    white rook step;                             // how far it is to the next letter
+    white rook left;                             // where its picture begins, seen from the start of the letter
+    white rook top;                              // and how far above the line
+    white rook width;
+    white rook height;
+}
+book black rook GLYPH_HEAD = 48;
+book black rook GLYPH_PLACES = 4096;
+
+black rook[4096] glyph_places = [0; 4096];       // addresses, at a place that follows from the key or behind it
+black rook glyphs_kept = 0;
+black rook glyph_memory = 0;
+black rook glyph_used = 0;
+black rook glyph_room = 0;
+
+// Gives it some memory for its pictures, best FONT_MEMORY. If that is full, it starts from the beginning.
+play start_fonts(black rook memory, black rook bytes) {
+    glyph_memory = memory;
+    glyph_room = bytes;
+    forget_glyphs();
+}
+
+play forget_glyphs() {
+    fill(underpromote &glyph_places[0] to black rook, GLYPH_PLACES * 8, 0);
+    glyphs_kept = 0;
+    glyph_used = 0;
+}
+
+play right_size(white rook size) -> white rook { checkmate larger(smaller(size, LARGEST_LETTERS), 1); }
+
+// The picture of a sign. It only stays there until the next call.
+play glyph_of(black rook sign, white rook wanted_size, white rook style) -> queen<Glyph> {
+    white rook size = right_size(wanted_size);
+    black rook key = sign << 16 | underpromote size << 8 | style & 7 to black rook;
+    black rook place = (key * 0x9e3779b97f4a7c15) >> 52;
+    perpetual (glyph_places[place] != 0) {
+        queen<Glyph> old = underpromote glyph_places[place] to queen<Glyph>;
+        check (old.key == key) { checkmate old; }
+        place = (place + 1) % GLYPH_PLACES;
+    }
+    white rook outline = find_outline(sign, style);
+    white rook step = (next_number(&outline) * size + 512) / 1024;
+    check (is_hidden(sign)) { step = 0; ink_left = 0; ink_top = 0; ink_width = 0; ink_height = 0; } else { measure_outline(outline, size, style); }
+    black rook dots = underpromote ink_width * ink_height to black rook;
+    // The picture, and behind it the place to work in, which nobody needs afterwards
+    black rook covers = GLYPH_HEAD + (dots + 7 & ~7);
+    black rook ink = underpromote (ink_width + 2) * ink_height * 4 to black rook;
+    check (glyph_used + covers + ink > glyph_room || glyphs_kept >= GLYPH_PLACES / 4 * 3) {
+        forget_glyphs();
+        place = (key * 0x9e3779b97f4a7c15) >> 52;
+    }
+    check (covers + ink > glyph_room) { resign "there isn't enough memory for a letter"; }
+    black rook address = glyph_memory + glyph_used;
+    queen<Glyph> glyph = underpromote address to queen<Glyph>;
+    *glyph = Glyph { key: key, step: step, left: ink_left, top: ink_top, width: ink_width, height: ink_height };
+    glyph_places[place] = address;
+    glyphs_kept = glyphs_kept + 1;
+    glyph_used = glyph_used + covers;
+    check (dots == 0) { checkmate glyph; }
+    ink_at = address + covers;
+    fill(address + covers, ink, 0);
+    put_outline(outline, size, style);
+    queen<black pawn> cover = underpromote address + GLYPH_HEAD to queen<black pawn>;
+    queen<white bishop> cell = underpromote ink_at to queen<white bishop>;
+    white rook y = 0;
+    perpetual (y < ink_height) {
+        white rook sum = 0;
+        white rook x = 0;
+        perpetual (x < ink_width) {
+            sum = sum + promote cell[x] to white rook;
+            // Lines can go around in both directions, and twice around the same place.
+            cover[x] = underpromote smaller((size_without_sign(sum) * 255 + 0x10000) >> 17, 255) to black pawn;
+            x = x + 1;
+        }
+        cover = &cover[ink_width];
+        cell = &cell[ink_width + 2];
+        y = y + 1;
+    }
+    checkmate glyph;
+}
+
+// ---- Drawing and measuring ----
+
+// How far it is to the next letter.
+play sign_width(black rook sign, white rook size, white rook style) -> white rook {
+    check (is_hidden(sign)) { checkmate 0; }
+    white rook at = find_outline(sign, style);
+    checkmate (next_number(&at) * right_size(size) + 512) / 1024;
+}
+
+// How much room a line of text needs above and below the place where its letters stand.
+play room_above(white rook size) -> white rook { checkmate (small_height(right_size(size)) * 951 + 559) / 560; }
+play room_below(white rook size) -> white rook { checkmate (small_height(right_size(size)) * 242 + 559) / 560; }
+
+// Draws a sign that stands on the line `y`, and gives back how far it is to the next one.
+play draw_sign(queen<Picture> to, white rook x, white rook y, black rook sign, white rook size, white rook style,
+               black bishop paint) -> white rook {
+    queen<Glyph> glyph = glyph_of(sign, size, style);
+    white rook left = x + glyph.left;
+    white rook top = y - glyph.top;
+    Area area = Area { left: left, top: top, right: left + glyph.width, bottom: top + glyph.height };
+    cut(&area, &to.clip);
+    queen<black pawn> covers = underpromote underpromote glyph to black rook + GLYPH_HEAD to queen<black pawn>;
+    black rook red_blue = promote paint & 0xff00ff to black rook;
+    black rook green = promote paint & 0xff00 to black rook;
+    white rook at = area.top;
+    perpetual (at < area.bottom) {
+        queen<black bishop> dot = &to.dots[at * to.width];
+        queen<black pawn> cover = &covers[(at - top) * glyph.width];
+        white rook i = area.left;
+        perpetual (i < area.right) {
+            black rook much = promote cover[i - left] to black rook;
+            check (much != 0) {
+                much = much + (much >> 7);       // from 0 to 256
+                black rook old = promote dot[i] to black rook;
+                black rook mixed = (old & 0xff00ff) * (256 - much) + red_blue * much >> 8 & 0xff00ff;
+                mixed = mixed | (old & 0xff00) * (256 - much) + green * much >> 8 & 0xff00;
+                dot[i] = underpromote mixed to black bishop;
+            }
+            i = i + 1;
+        }
+        at = at + 1;
+    }
+    checkmate glyph.step;
+}
+
+// Draws text in UTF-8, and gives back where the next letter would go.
+play draw_signs(queen<Picture> to, white rook x, white rook y, queen<black pawn> text, white rook bytes, white rook size,
+                white rook style, black bishop paint) -> white rook {
+    white rook at = 0;
+    white rook end = x;
+    perpetual (at < bytes) { end = end + draw_sign(to, end, y, next_sign(text, &at, bytes), size, style, paint); }
+    checkmate end;
+}
+
+play signs_width(queen<black pawn> text, white rook bytes, white rook size, white rook style) -> white rook {
+    white rook at = 0;
+    white rook width = 0;
+    perpetual (at < bytes) { width = width + sign_width(next_sign(text, &at, bytes), size, style); }
+    checkmate width;
+}

@@ -790,6 +790,7 @@ Anybody could write anything into it. So PwnSlopSy checks every move with the ru
 | Guests | the virtual PCs, with buttons to start, show and capture them |
 | Files | what is in a folder, with buttons to make, rename, copy and remove |
 | Editor | a text, once you have opened one |
+| Fonts | letters of all kinds, once you have typed `fonts` |
 | Help | the most important things about the desktop |
 
 A button in Tasks, Files or Network types a command in the terminal, so you can see what it does.
@@ -823,12 +824,30 @@ The screen is 1024 dots wide and 768 high, and each dot is a `black bishop` with
 
 Drawing directly on the screen would flicker. So PwnSlopSy draws into a picture in memory and copies it to the graphics card when it's done. A rectangle is one instruction for each of its rows:
 
-```pwny file=os/paint.pwny take=fill_box
+```pwny file=os/picture.pwny take=fill_box
 ```
 
 `cut` makes the rectangle smaller where it would leave the picture. `rep stosd` writes `rax` into memory `rcx` times.
 
 {ix:windows}Every window has a picture of its own. When something changes, only that part of the screen is put together again, from the back to the front: the background, the windows, the taskbar, and the pointer last.
+
+### Letters of any size
+
+{ix:fonts}{ix:Unicode}The letters in windows and on the text screen are little pictures of 8 x 16 dots, and there are only 256 of them. A web page needs more: wide and narrow letters, titles, bold words, and other alphabets. The command `fonts` shows what there is, and `fonts FILE` shows a text from the disk:
+
+```pwny file=os/pwnslopsy.pwny hide bare noserial ready="pwny> " keys=f,o,n,t,s,ret until="fonts\npwny> " shot=1 caption="About 3000 signs, from the fonts DejaVu Sans and DejaVu Sans Mono."
+```
+
+The buttons, or the keys `+`, `-`, `b`, `i` and `f`, change the size and the style. The arrows, Page Up, Page Down and the wheel scroll.
+
+{ix:outline}These letters aren't pictures but *outlines*: lines and curves around the ink, which can be drawn in any size. For each dot, PwnSlopSy works out how much of it is inside. A dot that is half covered gets half of the color, so slanted edges look smooth:
+
+```pwny file=os/fonts.pwny take=add_in_row
+```
+
+Imagine walking around the letter. Where you go down, everything to your right becomes ink, and where you go up on the other side, it stops being ink. So each dot only notes a difference, and adding them up from left to right gives the letter. There is no need to ask for each dot whether it's inside.
+
+{ix:UTF-8}Texts are in UTF-8, where a sign has one to four bytes. Files and pages can contain anything, so `next_sign` checks every byte. What makes no sense becomes `�`, and the text goes on behind it.
 
 ## What comes next
 
@@ -1035,7 +1054,8 @@ The timer stops every guest 1000 times a second, even one that has turned interr
 ## What it doesn't have
 
 - Sound.
-- A web browser. `get` shows a page as the text that the server sends.
+- A web browser. `get` shows a page as the text that the server sends. Its letters are there already.
+- Text from right to left, and Chinese, Japanese or Korean letters.
 - More than one processor core.
 - Starting through UEFI, the newer replacement for BIOS.
 

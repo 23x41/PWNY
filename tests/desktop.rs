@@ -628,6 +628,61 @@ fn edits_text() {
     assert!(files_tool(&["check", &f.disk]).starts_with("no mistakes"));
 }
 
+/// How far the ink reaches from left to right in some rows of the Fonts window, and how much there is.
+fn ink((width, _, pixels): &(usize, usize, Vec<u8>), rows: std::ops::Range<usize>) -> (usize, usize) {
+    // Without the scroll bar, and without the pointer, which rests in a corner
+    let dark = |x: usize, y: usize| pixels[((136 + y) * width + 161 + x) * 3] < 0xf0;
+    let columns: Vec<usize> = (0..660).map(|x| rows.clone().filter(|y| dark(x, *y)).count()).collect();
+    let first = columns.iter().position(|n| *n > 0).unwrap_or(0);
+    let last = columns.iter().rposition(|n| *n > 0).unwrap_or(0);
+    (last - first, columns.iter().sum())
+}
+
+#[test]
+fn shows_fonts() {
+    let mut f = Files::start("desktop_fonts");
+    f.pc.send("fonts\r");
+    f.says("Italic");
+    f.pc.point(1000, 20);
+    // Five rows of examples below the line, whose letters aren't those of the text screen
+    f.pc.wait_picture(|p| (0..5).all(|i| ink(p, 206 + i * 24..206 + i * 24 + 22).0 > 200));
+    f.pc.send("fonts docs/note.txt\r");
+    f.says("/docs/note.txt");
+    f.pc.wait_picture(|p| ink(p, 100..420) == (0, 0));
+    let plain = ink(&f.pc.picture(), 46..66);
+    assert!((50..70).contains(&plain.0), "{plain:?}");
+    // The window is in front, so the keys are for it.
+    f.pc.press("b");
+    f.pc.wait_picture(|p| ink(p, 46..66).1 > plain.1 && ink(p, 46..66).0 > plain.0);
+    f.pc.press("b f");
+    f.pc.wait_picture(|p| ink(p, 46..66).0 > 85);
+    f.pc.press("f shift-equal");
+    f.says("17");
+    f.pc.click(161 + 26, 136 + 20);
+    f.says("16");
+    f.pc.point(1000, 20);
+    f.pc.wait_picture(|p| ink(p, 46..66) == plain);
+    // A long one can be scrolled, and an empty one is only empty.
+    f.pc.send("fonts many/item39\r");
+    f.says("/many/item39");
+    f.pc.press("end");
+    // The last line is empty.
+    f.pc.wait_picture(|p| ink(p, 46..66).1 > 0 && ink(p, 408..425) == (0, 0));
+    f.pc.send("fonts many/item0\r");
+    f.says("/many/item0");
+    f.pc.wait_picture(|p| ink(p, 46..420) == (0, 0));
+    f.pc.send("fonts nothing\r");
+    f.pc.wait("nothing: there is nothing with this name");
+    f.pc.send("fonts docs\r");
+    f.pc.wait("docs: this is a folder");
+    f.pc.send("fonts a b\r");
+    f.pc.wait("it goes like this: fonts, or fonts FILE");
+    f.pc.click(161 + 370, 136 + 20);
+    f.pc.wait_no_text(&f.letters, "Examples");
+    f.pc.send("text\rfonts\r");
+    f.pc.wait("the fonts need the desktop");
+}
+
 #[test]
 fn saves_and_loads_chess_games() {
     let mut f = Files::start("desktop_games");

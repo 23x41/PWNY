@@ -441,8 +441,8 @@ fn types_in_a_window() {
     let (mut pc, letters) = start_desktop("typing", &packed);
     pc.type_line("start inner");
     pc.wait("[inner] Type `help` for the commands.");
+    // What is typed can come back in several lines, if the PC is slow.
     pc.type_line("memory");
-    pc.wait("[inner] pwny> memory");
     pc.wait("MiB free of 64");
     // Its own desktop is there, half as large. With the whole screen, it can be read.
     pc.press("alt-f2");

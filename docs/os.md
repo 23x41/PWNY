@@ -37,7 +37,11 @@ You can type in the window or in the terminal. Everything it prints appears in b
 | `files.py` | makes, reads and checks such disks on other systems |
 | `vm.pwny` | what a virtual PC consists of, and running its processor |
 | `display.pwny` | graphics: the real card and the guests' |
-| `paint.pwny` | drawing: rectangles, letters, and pictures into other pictures |
+| `picture.pwny` | drawing: rectangles, shadows, and pictures into other pictures |
+| `paint.pwny` | text in the letters of the text screen |
+| `fonts.pwny` | proportional letters of any size, and UTF-8 |
+| `glyphs.pwny` | the outlines of these letters, written by `glyphs.py` |
+| `fonts_window.pwny` | the command `fonts` and its window |
 | `desktop.pwny` | the desktop: windows, taskbar, pointer |
 | `apps.pwny` | what is inside each window |
 | `files_window.pwny` | the Files window |
@@ -532,6 +536,7 @@ command `desktop` starts it too.
 - The mouse's moves wait in the line that `keyboard.pwny` has for the system, and `follow_mouse` takes them.
 - The letters are those of the text screen, saved before the first change to graphics. In a virtual PC there are none, so
   they come from the BIOS. Without any, there is no desktop.
+- The Fonts window uses other letters, which the next section is about. All other windows still have those of the text screen.
 - `idle` calls `run_desktop`, as it does for the network and the guests. So it goes on while a command waits.
 - The text that the system prints goes to `own_screen` meanwhile, and `text` shows it again. The terminal is a
   window that compares `own_screen` with what it shows 50 times a second, and draws the letters that changed.
@@ -582,6 +587,30 @@ How it finds a move:
 - Easy looks 1 move ahead, Medium 3. Hard has up to 5 seconds, which with KVM is about 6 moves in the middle of a game. All
   add some luck to what each move is worth, Easy most of all, so no two games are the same.
 
+## Fonts
+`fonts.pwny` needs nothing of the system, so tasks can use it, too. Whoever does gives it memory with `start_fonts`, best 1 MiB (`FONT_MEMORY`).
+
+| Function | What it does |
+|---|---|
+| `next_sign` | reads the next sign of a text in UTF-8. Wrong bytes become U+FFFD, as many as in browsers |
+| `sign_width`, `signs_width` | how far it is to the next letter, without drawing anything |
+| `room_above`, `room_below` | how much room a line needs above and below the place where letters stand |
+| `draw_sign`, `draw_signs` | draw into a `Picture`, and say how far they got |
+
+A size is in dots, from 1 to 128. Styles can be added up: `BOLD_STYLE`, `ITALIC_STYLE` and `MONO_STYLE`, where all letters have the same width.
+
+- `glyphs.py` takes the outlines from four DejaVu fonts, rounds them to 1024 units, and writes them as text, about 590 KB. `glyphs.pwny` explains the format.
+- `find_outline` looks in the face for the style, and then in plainer ones. If none has the sign, there is a box.
+- `put_outline` walks along the lines and curves. `add_in_row` notes for each dot how much more is covered than in the one on its left, and `glyph_of` adds that up. So every
+  dot gets exactly the part that is covered, in 255 steps.
+- The height is changed a little, so that small letters such as x are a whole number of dots high. Otherwise, their upper edges would be blurred.
+- Widths are whole dots, too. Letters that belong closer together, such as AV, aren't moved.
+- Italic letters are the upright ones, leaning by 11 degrees around the middle of a capital.
+- `glyph_of` keeps the finished pictures in that memory, up to 3072. When it is full, it forgets all of them and starts again.
+- Accents that are signs of their own have no width, and land on the letter before them. There is no writing from right to left, and nothing that joins letters.
+
+`break_lines` in `fonts_window.pwny` breaks a whole file into lines once, and again when the size or the style changes.
+
 ## Guests
 What a guest can expect is in [hypervisor.md](hypervisor.md). How it works here:
 
@@ -628,6 +657,8 @@ gets 10 MB from the other, while 2 MB go the other way, and then saves a file th
 `tests/frames.rs` lets `frames.pwny` show frames of every kind, and damages each 4000 times (`tests/frames/show.pwny`).
 `tests/http.rs` gives `http.pwny` answers of web servers in the same way, and addresses (`tests/http/answers.pwny`). More seeds: `PWNY_HTTP_SEEDS=100 cargo test --test http`.
 It also asks `pages.pwny` right, wrong and damaged questions, and checks that no path leads out of the folder (`tests/http/questions.pwny`).
+`tests/letters.rs` compares `fonts.pwny` with pictures made by FreeType (`tests/letters/freetype.txt`), and its UTF-8 with Rust's. It also draws every sign, with a place behind the memory
+that has to stay as it is. `python3 tests/letters/freetype.py PROGRAM` compares all signs with FreeType, if that and the DejaVu fonts are installed. `PROGRAM` is made from `tests/letters/draw.pwny`.
 `tests/names.rs` gives `names.pwny` right answers, whose result it knows, and damaged ones (`tests/names/answers.pwny`). Each lies right before memory that nobody may read. More
 seeds: `PWNY_NAME_SEEDS=500 cargo test --test names`.
 `tests/network.rs` is the other end of the network cable, with `tests/pc/net.rs`. `Peer` in there is the other side of a TCP connection, and decides about every

@@ -1,0 +1,101 @@
+// Draws the signs that are asked for, or reads text. The first number says which.
+import "../../os/fonts.pwny";
+import "../crypto/linux.pwny";
+
+black rook[131072] room = [0; 131072];           // 1 MiB
+black pawn[65536] text = [0; 65536];
+black bishop[4096] dots = [0; 4096];
+
+play read_number() -> black rook {
+    black rook n = 0;
+    read(underpromote &n to black rook, 8);
+    checkmate n;
+}
+
+play write(black rook at, black rook bytes) {
+    black rook done = 0;
+    perpetual (done < bytes) { done = done + linux(1, 1, at + done, bytes - done); }
+}
+
+play write_number(white rook n) { white rook m = n; write(underpromote &m to black rook, 8); }
+
+play checksum(queen<Glyph> glyph) -> black rook {
+    black rook at = underpromote glyph to black rook + 8;
+    black rook end = at + GLYPH_HEAD - 8 + underpromote glyph.width * glyph.height to black rook;
+    black rook sum = 7;
+    perpetual (at < end) { sum = (sum ^ get8(at)) * 0x100000001b3; at = at + 1; }
+    checkmate sum;
+}
+
+// Every sign there could be, in all sizes and styles, although only a part of the combinations.
+play draw_everything() {
+    black rook guard = 0x1122334455667788;
+    white rook last = 131071;
+    room[last] = guard;
+    start_fonts(underpromote &room[0] to black rook, 0x100000 - 8);
+    black rook sign = 0;
+    white rook turn = 0;
+    perpetual (sign < 0x30000) {
+        white rook size = 1 + turn * 37 % 128;
+        white rook style = turn / 3 % 8;
+        queen<Glyph> glyph = glyph_of(sign, size, style);
+        check (glyph.step != sign_width(sign, size, style)) { resign "two different widths"; }
+        check (room[last] != guard) { resign "it wrote behind its memory"; }
+        // The same again, after everything was forgotten
+        check (turn % 16 == 0) {
+            black rook sum = checksum(glyph);
+            forget_glyphs();
+            check (checksum(glyph_of(sign, size, style)) != sum) { resign "it looks different the second time"; }
+        }
+        turn = turn + 1;
+        check (sign < 0x3000) { check (turn % 3 == 0) { sign = sign + 1; } } else { sign = sign + 13; }
+    }
+    print_int(turn);
+}
+
+// Letters that are cut off by the picture's edges never leave its clip, and what is inside is the same as without.
+play cut_off() {
+    Picture to = Picture { dots: &dots[0], width: 64, height: 64, clip: Area { left: 9, top: 11, right: 50, bottom: 47 } };
+    black bishop[4096] whole = [0; 4096];
+    white rook x = -70;
+    perpetual (x < 80) {
+        white rook y = (x * 7 + 700) % 120 - 10;
+        to.clip = Area { left: 0, top: 0, right: 64, bottom: 64 };
+        fill_box(&to, 0, 0, 64, 64, 0x102030);
+        draw_sign(&to, x, y, 0x57, 60, ITALIC_STYLE, 0xffffff);
+        whole = dots;
+        fill_box(&to, 0, 0, 64, 64, 0x102030);
+        to.clip = Area { left: 9, top: 11, right: 50, bottom: 47 };
+        draw_sign(&to, x, y, 0x57, 60, ITALIC_STYLE, 0xffffff);
+        white rook i = 0;
+        perpetual (i < 4096) {
+            black bishop want = 0x102030;
+            check (contains(&to.clip, i % 64, i / 64)) { want = whole[i]; }
+            check (dots[i] != want) { resign "a wrong dot"; }
+            i = i + 1;
+        }
+        x = x + 1;
+    }
+}
+
+opening {
+    start_fonts(underpromote &room[0] to black rook, 0x100000);
+    black rook what = read_number();
+    check (what == 0) {
+        black rook amount = read_number();
+        perpetual (amount > 0) {
+            black rook sign = read_number();
+            white rook size = underpromote read_number() to white rook;
+            queen<Glyph> glyph = glyph_of(sign, size, underpromote read_number() to white rook);
+            write(underpromote glyph to black rook + 8, GLYPH_HEAD - 8 + underpromote glyph.width * glyph.height to black rook);
+            amount = amount - 1;
+        }
+    }
+    check (what == 1) {
+        white rook bytes = underpromote read_number() to white rook;
+        read(underpromote &text[0] to black rook, underpromote bytes to black rook);
+        white rook at = 0;
+        perpetual (at < bytes) { write_number(underpromote next_sign(&text[0], &at, bytes) to white rook); }
+    }
+    check (what == 2) { draw_everything(); cut_off(); }
+}

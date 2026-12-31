@@ -924,3 +924,20 @@ Much of this was there since steps 30 to 32. This step looked for what was missi
 - Forged certificates were tested alone, and now also as part of a connection and in the real system. The servers count how often somebody trusted them, and it has to be never.
 - The `openssl` command is only needed for one thing that Python can't do: changing keys while a connection is open. It can also ask for a second hello, but then its server refuses the small record in front of our answer, also from OpenSSL's own client. So only our own server tests that.
 - To test the tests, I put nine mistakes into the code, such as not looking at the signature or at half of the proof. All were noticed.
+
+## Online, step 34: letters for the browser
+
+The browser needs letters of different widths and sizes, bold, italic, and more than 256 of them. The command `fonts` shows them until there is a browser.
+
+- Outlines instead of finished pictures. Web pages ask for any size, and one set of outlines takes less room than pictures in four or five sizes.
+- The letters are from DejaVu, as the chess pieces are. Its license allows this if its notice stays with them, so that is in `glyphs.pwny`.
+- About 3000 signs, not all of the 6000 in there. The bold and the equally wide faces only have what looks different in them. All of that is 590 KB, and the system's image is now 2.3 MB of 4 at most.
+- Numbers in an outline are mostly small, so one letter of text is enough for them. As text, they can be in the source like everything else, and nothing has to be unpacked at the start.
+- There are no numbers with a point in Pwny. Places are in 256ths of a dot, and the part of a dot that is covered is worked out exactly from that, not by looking at some places inside of it.
+- Small letters are stretched to a whole number of dots. That is the only thing done for sharpness, and it is what makes text of 11 to 16 dots easy to read.
+- Italic letters only lean. The real italic face of DejaVu Sans is made in the same way, so two more faces wouldn't be worth 300 KB.
+- Drawing the first letter takes a while, and the same letter again only has to be copied. So the pictures are kept. Finding out which one was used last would be more work than drawing all again when the memory is full.
+- `Picture` moved out of `paint.pwny` into a file of its own. A page will be a task one day, and it can't import the graphics card.
+- FreeType can draw without its own changes for sharpness. In all 55,000 pictures that I compared, no dot differs by more than 31 of 255, and in half of them by at most 8. The rest is rounding: we round the outline, and FreeType the places.
+- Not in here: moving pairs such as AV closer together, writing from right to left, and Chinese, Japanese and Korean, whose letters alone would be larger than the whole system.
+- While testing this, two older tests failed once on a busy PC, and both were wrong themselves. One took a ticket of OpenSSL's server for its answer to a command, and now that server sends no tickets. The other expected a typed word to come back in one piece.

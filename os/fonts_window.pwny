@@ -1,0 +1,228 @@
+// The command `fonts` and its window: all kinds of letters, or a file that is shown with them. The browser will need the same
+// letters, so this is also the place to try them out.
+import "apps.pwny";
+import "field.pwny";
+import "file_commands.pwny";
+import "fonts.pwny";
+
+book white rook FONTS_TOP = 44;                  // where the page begins
+book white rook FONTS_EDGE = 16;
+book white rook FONTS_BUTTONS = 8;
+book black rook MOST_READ = 0x40000;             // bytes of a file: 256 KiB
+
+king fonts_ready = false;
+black pawn[256] read_path = [0; 256];            // empty if there is no file, only the examples
+black rook read_at = 0;                          // where its text is
+white rook read_bytes = 0;
+black rook read_starts = 0;                      // 4 bytes for each line on the page: where it begins in the text
+white rook read_lines = 0;
+white rook read_first = 0;                       // the first visible line
+white rook fonts_size = 16;
+white rook fonts_style = 0;
+
+// ---- Lines ----
+
+play read_start(white rook number) -> white rook { checkmate underpromote get32(read_starts + underpromote number * 4 to black rook) to white rook; }
+play fonts_row() -> white rook { checkmate room_above(fonts_size) + room_below(fonts_size); }
+play fonts_rows() -> white rook { checkmate larger((app_height(FONTS) - FONTS_TOP - 8) / fonts_row(), 1); }
+
+// A tab leads to the next of the places that are four times as wide as an `m`.
+play width_at(black rook sign, white rook x) -> white rook {
+    check (sign != 9) { checkmate sign_width(sign, fonts_size, fonts_style); }
+    white rook wide = larger(sign_width(0x6d, fonts_size, fonts_style) * 4, 1);
+    checkmate wide - x % wide;
+}
+
+play add_start(white rook at) {
+    set32(read_starts + underpromote read_lines * 4 to black rook, underpromote at to black rook);
+    read_lines = read_lines + 1;
+}
+
+// Breaks the text into lines: after a space, or inside of a word that is too long for a whole line.
+play break_lines() {
+    white rook room = app_width(FONTS) - SCROLL_WIDTH - 2 * FONTS_EDGE;
+    queen<black pawn> text = underpromote read_at to queen<black pawn>;
+    // Most signs are among the first 128, so their widths are only looked up once.
+    white rook[128] widths = [0; 128];
+    white rook i = 0;
+    perpetual (i < 128) { widths[i] = sign_width(underpromote i to black rook, fonts_size, fonts_style); i = i + 1; }
+    read_lines = 0;
+    add_start(0);
+    white rook at = 0;
+    white rook start = 0;
+    white rook word_start = 0;                   // the place behind the last space
+    white rook x = 0;
+    perpetual (at < read_bytes) {
+        white rook here = at;
+        black rook sign = next_sign(text, &at, read_bytes);
+        check (sign == 10) { add_start(at); start = at; word_start = at; x = 0; tempo; }
+        white rook wide = 0;
+        check (sign < 128 && sign != 9) { wide = widths[sign]; } else { wide = width_at(sign, x); }
+        // Spaces may stand out at the end, since nobody sees them.
+        check (x + wide > room && sign != 32 && sign != 9 && here > start) {
+            check (word_start == start) { word_start = here; }
+            start = word_start;
+            add_start(start);
+            at = start;
+            x = 0;
+            tempo;
+        }
+        x = x + wide;
+        check (sign == 32 || sign == 9) { word_start = at; }
+    }
+}
+
+play scroll_fonts(white rook lines) { read_first = larger(smaller(read_first + lines, read_lines - fonts_rows()), 0); }
+
+// Another size or style. What was at the top stays there.
+play fonts_changed(white rook size, white rook style) {
+    white rook top = 0;
+    check (read_path[0] != 0) { top = read_start(read_first); }
+    fonts_size = larger(smaller(size, 96), 6);
+    fonts_style = style;
+    check (read_path[0] == 0) { checkmate; }
+    break_lines();
+    read_first = 0;
+    perpetual (read_first + 1 < read_lines && read_start(read_first + 1) <= top) { read_first = read_first + 1; }
+    scroll_fonts(0);
+}
+
+// ---- The page ----
+
+// Writes one line from the left edge.
+play example(queen<Picture> to, white rook y, queen<black pawn> text, white rook size, white rook style) {
+    draw_signs(to, FONTS_EDGE, y, text, length_of(text), size, style, INK);
+}
+
+play draw_examples(queen<Picture> to) {
+    queen<black pawn> fox = "The quick brown fox jumps over the lazy dog";
+    example(to, 86, "PwnSlopSy", 40, BOLD_STYLE);
+    draw_signs(to, 290, 86, "has letters", 11, 40, ITALIC_STYLE, GOLD_PAINT);
+    example(to, 114, fox, 11, fonts_style);
+    example(to, 134, fox, 13, fonts_style);
+    example(to, 158, fox, 16, fonts_style);
+    example(to, 186, fox, 20, fonts_style);
+    fill_box(to, FONTS_EDGE, 202, to.width - 2 * FONTS_EDGE, 1, SHADE);
+    // The others have the size that the buttons choose.
+    white rook row = fonts_row() + 4;
+    white rook y = 206 + room_above(fonts_size);
+    example(to, y, "Grüße, déjà vu, łódź, İstanbul, Tiếng Việt", fonts_size, fonts_style);
+    example(to, y + row, "Ελληνικά · Русский · Српски · Українська", fonts_size, fonts_style);
+    example(to, y + 2 * row, "“quotes” – 10 € £ © ½ x² → ⇒ ✓ ☂ ♫", fonts_size, fonts_style);
+    example(to, y + 3 * row, "√2 ≈ 1.414, ∑ ∫ ∞ ≠ ≤, a ∈ A ∪ B", fonts_size, fonts_style);
+    example(to, y + 4 * row, "♔ ♕ ♖ ♗ ♘ ♙ ♚ ♛ ♜ ♝ ♞ ♟", fonts_size, fonts_style);
+}
+
+play draw_read_text(queen<Picture> to) {
+    queen<black pawn> text = underpromote read_at to queen<black pawn>;
+    white rook y = FONTS_TOP + 4 + room_above(fonts_size);
+    white rook number = read_first;
+    perpetual (number < read_lines && number < read_first + fonts_rows() + 1) {
+        white rook at = read_start(number);
+        white rook end = read_bytes;
+        check (number + 1 < read_lines) { end = read_start(number + 1); }
+        white rook x = 0;
+        perpetual (at < end) {
+            black rook sign = next_sign(text, &at, read_bytes);
+            check (sign == 9) { x = x + width_at(sign, x); tempo; }
+            x = x + draw_sign(to, FONTS_EDGE + x, y, sign, fonts_size, fonts_style, INK);
+        }
+        y = y + fonts_row();
+        number = number + 1;
+    }
+    draw_scroll(to, to.width - SCROLL_WIDTH, FONTS_TOP, to.height - FONTS_TOP, read_first, fonts_rows(), read_lines);
+}
+
+// A button for something that is on or off
+play draw_switch(queen<Picture> to, white rook x, white rook width, queen<black pawn> text, white rook style) {
+    draw_button(to, x, FONTS_BUTTONS, width, text);
+    check (fonts_style & style != 0) { fill_box(to, x, FONTS_BUTTONS + BUTTON_HEIGHT - 3, width, 3, GOLD_PAINT); }
+}
+
+play draw_fonts(queen<Picture> to) {
+    fill_box(to, 0, 0, to.width, to.height, PAPER);
+    draw_button(to, 12, FONTS_BUTTONS, 28, "-");
+    draw_number(to, 50, FONTS_BUTTONS + 6, underpromote fonts_size to black rook, INK);
+    draw_button(to, 76, FONTS_BUTTONS, 28, "+");
+    draw_switch(to, 116, 56, "Bold", BOLD_STYLE);
+    draw_switch(to, 180, 72, "Italic", ITALIC_STYLE);
+    draw_switch(to, 260, 64, "Fixed", MONO_STYLE);
+    fill_box(to, 0, FONTS_TOP, to.width, to.height - FONTS_TOP, WHITE_PAINT);
+    Area whole = to.clip;
+    to.clip.top = FONTS_TOP;                     // large letters stay out of the buttons
+    check (read_path[0] == 0) { draw_examples(to); } else { draw_read_text(to); }
+    to.clip = whole;
+    check (read_path[0] != 0) {
+        draw_button(to, 332, FONTS_BUTTONS, 88, "Examples");
+        // The end of a long path says more than its beginning.
+        white rook hidden = larger(length_of(&read_path[0]) - 28, 0);
+        draw_plain(to, 432, FONTS_BUTTONS + 6, &read_path[hidden], 28, GOLD_PAINT);
+    }
+}
+
+play show_fonts() { draw_fonts(&windows[FONTS].picture); window_changed(FONTS); }
+
+play click_fonts(white rook x, white rook y) {
+    check (hits(x, y, 12, FONTS_BUTTONS, 28)) { fonts_changed(fonts_size - 1, fonts_style); }
+    check (hits(x, y, 76, FONTS_BUTTONS, 28)) { fonts_changed(fonts_size + 1, fonts_style); }
+    check (hits(x, y, 116, FONTS_BUTTONS, 56)) { fonts_changed(fonts_size, fonts_style ^ BOLD_STYLE); }
+    check (hits(x, y, 180, FONTS_BUTTONS, 72)) { fonts_changed(fonts_size, fonts_style ^ ITALIC_STYLE); }
+    check (hits(x, y, 260, FONTS_BUTTONS, 64)) { fonts_changed(fonts_size, fonts_style ^ MONO_STYLE); }
+    check (hits(x, y, 332, FONTS_BUTTONS, 88)) { read_path[0] = 0; }
+    show_fonts();
+}
+
+play key_fonts(black pawn letter) {
+    check (letter == '-') { fonts_changed(fonts_size - 1, fonts_style); }
+    check (letter == '+' || letter == '=') { fonts_changed(fonts_size + 1, fonts_style); }
+    check (letter == 'b') { fonts_changed(fonts_size, fonts_style ^ BOLD_STYLE); }
+    check (letter == 'i') { fonts_changed(fonts_size, fonts_style ^ ITALIC_STYLE); }
+    check (letter == 'f') { fonts_changed(fonts_size, fonts_style ^ MONO_STYLE); }
+    check (letter == UP) { scroll_fonts(-1); }
+    check (letter == DOWN) { scroll_fonts(1); }
+    check (letter == PAGE_UP) { scroll_fonts(-fonts_rows()); }
+    check (letter == PAGE_DOWN || letter == ' ') { scroll_fonts(fonts_rows()); }
+    check (letter == HOME) { scroll_fonts(-read_lines); }
+    check (letter == END) { scroll_fonts(read_lines); }
+    show_fonts();
+}
+
+// ---- The command ----
+
+play read_for_fonts(queen<black pawn> path) -> king {
+    Place place = Place { folder: 0, node: 0, kind: 0, size: 0, birth: 0, name: [0; 60] };
+    check (!find(path, &place)) { checkmate false; }
+    check (place.kind == A_FOLDER) { checkmate fail("this is a folder"); }
+    check (place.size > MOST_READ) { checkmate fail("there is only room for 256 KiB"); }
+    check (read_at == 0) { read_at = take_memory(MOST_READ); }
+    // Every byte could be a line, and there is one more behind the last.
+    check (read_starts == 0) { read_starts = take_memory((MOST_READ + 1) * 4); }
+    check (read_at == 0 || read_starts == 0) { checkmate fail("there isn't enough memory for the text"); }
+    read_path[0] = 0;                            // if this fails, half of a file isn't shown as if it was all
+    check (read_file(place.node, place.birth, 0, read_at, place.size) != place.size) { checkmate false; }
+    read_bytes = underpromote place.size to white rook;
+    read_first = 0;
+    break_lines();
+    checkmate true;
+}
+
+play fonts_command() {
+    check (!split_words(&line[0])) { checkmate; }
+    check (word_count > 2) { how_to("fonts, or fonts FILE"); checkmate; }
+    check (!desktop_on) { print("the fonts need the desktop\n"); checkmate; }
+    check (!fonts_ready) {
+        black rook memory = take_memory(FONT_MEMORY);
+        check (memory == 0) { print("not enough memory for the fonts\n"); checkmate; }
+        start_fonts(memory, FONT_MEMORY);
+        fonts_ready = true;
+    }
+    check (word_count == 1) { read_path[0] = 0; }
+    else {
+        check (!files_on) { print("there is no disk for files, `format` lists all disks\n"); checkmate; }
+        black pawn[256] path = [0; 256];
+        check (!full_path(word(1), &path[0]) || !read_for_fonts(&path[0])) { say_why(word(1)); checkmate; }
+        read_path = path;
+    }
+    open_window(FONTS);
+    check (windows[FONTS].open) { show_fonts(); }
+}
