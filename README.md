@@ -114,6 +114,7 @@ unchanged and online: CATG64 and InvisOS at the same time, with their desktops, 
   - [x] `connections`, `arp` and `route` show what PwnSlopSy knows about the network, and `speed` measures a line
   - [x] `serve FOLDER` is a small web server that shows a folder to every browser in the network
   - [x] The Network window shows connections and every frame that passes by, and has buttons for the tools
+  - [x] SHA-256, SHA-384, HMAC and HKDF in `os/crypto`, the first part of TLS 1.3. No command uses the last three yet
 
 ## Quick start
 

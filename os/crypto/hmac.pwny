@@ -1,0 +1,123 @@
+// HMAC and HKDF, with SHA-256 or SHA-384. `size` is the number of bytes in a hash, 32 or 48, and says which one it is.
+// HMAC: a hash that only somebody with the key can make. So it shows that a message is from them, and complete.
+// HKDF: makes as many keys as needed out of one secret. Nobody can get from one of them to another, or back to the secret.
+import "sha256.pwny";
+import "sha384.pwny";
+
+// ---- One of the two hashes ----
+
+piece Hash {
+    black rook size;
+    Sha256 short;
+    Sha384 long;
+}
+
+play begin_hash(queen<Hash> hash, black rook size) {
+    check (size != 32 && size != 48) { resign "a hash has 32 or 48 bytes"; }
+    hash.size = size;
+    check (size == 32) { sha256_start(&hash.short); } else { sha384_start(&hash.long); }
+}
+
+play add_to_hash(queen<Hash> hash, black rook address, black rook bytes) {
+    check (hash.size == 32) { sha256_add(&hash.short, address, bytes); } else { sha384_add(&hash.long, address, bytes); }
+}
+
+// Writes `size` bytes to `to`. After that, `hash` has to start again.
+play end_hash(queen<Hash> hash, black rook to) {
+    check (hash.size == 32) { sha256_end(&hash.short, to); } else { sha384_end(&hash.long, to); }
+}
+
+// ---- HMAC ----
+
+piece Hmac {
+    Hash hash;
+    black pawn[128] key;                         // filled up with zeros to a block of the hash
+}
+
+// To make one: `Hmac mac = NEW_HMAC;`
+book Hmac NEW_HMAC = Hmac {
+    hash: Hash {
+        size: 0,
+        short: Sha256 { state: [0; 8], block: [0; 64], bytes: 0 },
+        long: Sha384 { state: [0; 8], block: [0; 128], bytes: 0 },
+    },
+    key: [0; 128],
+};
+
+// Starts a hash with the key, after changing the same bits in each of its bytes.
+play begin_with_key(queen<Hmac> mac, black rook size, black pawn change) {
+    black pawn[128] changed = [0; 128];
+    white rook block = 64;
+    check (size == 48) { block = 128; }
+    white rook i = 0;
+    perpetual (i < block) { changed[i] = mac.key[i] ^ change; i = i + 1; }
+    begin_hash(&mac.hash, size);
+    add_to_hash(&mac.hash, underpromote &changed[0] to black rook, underpromote block to black rook);
+}
+
+play hmac_start(queen<Hmac> mac, black rook size, black rook key, black rook key_bytes) {
+    black rook block = 64;
+    check (size == 48) { block = 128; }
+    black rook place = underpromote &mac.key[0] to black rook;
+    fill(place, 128, 0);
+    check (key_bytes > block) {
+        begin_hash(&mac.hash, size);
+        add_to_hash(&mac.hash, key, key_bytes);
+        end_hash(&mac.hash, place);
+    } else {
+        copy(place, key, key_bytes);
+    }
+    begin_with_key(mac, size, 0x36);
+}
+
+play hmac_add(queen<Hmac> mac, black rook address, black rook bytes) { add_to_hash(&mac.hash, address, bytes); }
+
+// Writes as many bytes to `to` as the hash has. One hash alone wouldn't do: whoever sees it could go on where it stopped and
+// add to the message without the key. The second one, around the first, prevents that.
+play hmac_end(queen<Hmac> mac, black rook to) {
+    black rook size = mac.hash.size;
+    black pawn[48] inner = [0; 48];
+    black rook at = underpromote &inner[0] to black rook;
+    end_hash(&mac.hash, at);
+    begin_with_key(mac, size, 0x5c);
+    add_to_hash(&mac.hash, at, size);
+    end_hash(&mac.hash, to);
+}
+
+// ---- HKDF ----
+
+// The first half: a secret of any length, which may be easier to guess in some places than in others, becomes an even key of
+// `size` bytes. The salt can be known to everybody, and it can be empty.
+play hkdf_extract(black rook size, black rook salt, black rook salt_bytes, black rook secret, black rook secret_bytes,
+                  black rook to) {
+    Hmac mac = NEW_HMAC;
+    hmac_start(&mac, size, salt, salt_bytes);
+    hmac_add(&mac, secret, secret_bytes);
+    hmac_end(&mac, to);
+}
+
+// The second half: `bytes` bytes out of a key of `size` bytes. `use` says what they are for,
+// and another use gives other bytes. More than 255 hashes aren't possible. Then nothing is written,
+// and it gives back false.
+play hkdf_expand(black rook size, black rook key, black rook use, black rook use_bytes, black rook to,
+                 black rook bytes) -> king {
+    check (bytes > 255 * size) { checkmate false; }
+    black pawn[48] part = [0; 48];
+    black rook at = underpromote &part[0] to black rook;
+    black pawn[1] number = [0];
+    Hmac mac = NEW_HMAC;
+    black rook done = 0;
+    perpetual (done < bytes) {
+        number[0] = number[0] + 1;
+        hmac_start(&mac, size, key, size);
+        check (done > 0) { hmac_add(&mac, at, size); }
+        hmac_add(&mac, use, use_bytes);
+        hmac_add(&mac, underpromote &number[0] to black rook, 1);
+        hmac_end(&mac, at);
+        black rook now = size;
+        check (now > bytes - done) { now = bytes - done; }
+        copy(to + done, at, now);
+        done = done + now;
+    }
+    checkmate true;
+}

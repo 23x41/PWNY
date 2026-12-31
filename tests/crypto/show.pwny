@@ -1,0 +1,12 @@
+// Shows bytes as a line of hexadecimal digits.
+import "../../os/bytes.pwny";
+
+play show(black rook at, black rook bytes) {
+    black rook i = 0;
+    perpetual (i < bytes) {
+        black pawn[3] hex = ["0123456789abcdef"[get8(at + i) >> 4], "0123456789abcdef"[get8(at + i) & 15], 0];
+        print(&hex[0]);
+        i = i + 1;
+    }
+    print("\n");
+}

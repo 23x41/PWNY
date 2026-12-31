@@ -19,7 +19,7 @@ You can type in the window or in the terminal. Everything it prints appears in b
 | `bytes.pwny` | reading and writing memory by its address |
 | `date.pwny`, `calendar.pwny` | the PC's clock, and turning seconds into dates |
 | `random.pwny` | random numbers |
-| `crypto/` | hashes, for the random numbers |
+| `crypto/` | hashes (`sha256.pwny`, `sha384.pwny`), and keys made with them (`hmac.pwny`) |
 | `tasks.pwny` | tasks: turns, sleeping, starting and ending, what they print, and their system calls |
 | `protection.pwny` | memory of its own for each task |
 | `calls.pwny`, `system.pwny` | the system calls, and functions for programs that use them |
@@ -160,6 +160,18 @@ time, so they say nothing about earlier ones. What goes in:
 
 `fill_random` gives back false if the processor has no source and there were fewer than 256 keys and mouse movements so far. Then the numbers must not be used for
 keys. Frames don't count for that, because somebody else may know when they were sent. `random` shows 32 bytes and where they came from.
+
+## Hashes and keys
+`crypto/` has what TLS 1.3 needs, and will grow with it. Its files only import `bytes.pwny`, so programs and Linux can use them too.
+
+- `sha256_start`, `sha256_add` and `sha256_end` hash data that comes in pieces of any length. `sha384.pwny` has the same three for SHA-384.
+- `hmac.pwny` has HMAC in the same form (`Hmac mac = NEW_HMAC;`, then `hmac_start`, `hmac_add`, `hmac_end`), and HKDF with `hkdf_extract` and `hkdf_expand`.
+  The first number they get is the size of the hash, 32 or 48. It says which one is used. Any other size stops the program.
+- `hkdf_expand` gives back false for more than 255 hashes, and then writes nothing.
+- How long all of this takes depends on the lengths, but not on what is in the keys.
+- The system itself only uses SHA-256 so far: for random numbers, the journal, `nc --hash` and the cookies in `listening.pwny`.
+
+`tests/crypto.rs` compares everything with Python's, for many lengths, and with the published values of RFC 4231 and RFC 5869.
 
 ## Files
 Files are on a disk of their own, up to 4 GiB of it. `start_files` looks at all four places for IDE disks and takes the first one that starts with

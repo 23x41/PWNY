@@ -1,0 +1,78 @@
+// HMAC and HKDF with both hashes, for keys, messages and results of many lengths, and the published examples.
+import "../../os/crypto/hmac.pwny";
+import "show.pwny";
+
+black pawn[400] data = [0; 400];
+black pawn[12240] result = [0; 12240];
+
+play place(white rook i) -> black rook { checkmate underpromote &data[i] to black rook; }
+
+// Shows the HMAC of the message, which comes in two pieces.
+play mac(black rook size, black rook key, black rook key_bytes, black rook message, black rook bytes) {
+    black rook to = underpromote &result[0] to black rook;
+    Hmac mac = NEW_HMAC;
+    hmac_start(&mac, size, key, key_bytes);
+    hmac_add(&mac, message, bytes / 3);
+    hmac_add(&mac, message + bytes / 3, bytes - bytes / 3);
+    hmac_end(&mac, to);
+    show(to, size);
+}
+
+play text(queen<black pawn> letters) -> black rook { checkmate underpromote letters to black rook; }
+
+play expand(black rook size, black rook key, black rook use, black rook use_bytes, black rook bytes) {
+    black rook to = underpromote &result[0] to black rook;
+    fill(to, 12240, 0xee);
+    check (!hkdf_expand(size, key, use, use_bytes, to, bytes)) {
+        check (result[0] != 0xee) { resign "something was written"; }
+        print("too much\n");
+        checkmate;
+    }
+    // Not one byte more than asked for
+    check (bytes < 12240 && get8(to + bytes) != 0xee) { resign "too much was written"; }
+    show(to, bytes);
+}
+
+play published() {
+    black pawn[131] key = [0xaa; 131];
+    black rook long = underpromote &key[0] to black rook;
+    mac(32, text("Jefe"), 4, text("what do ya want for nothing?"), 28);
+    mac(48, text("Jefe"), 4, text("what do ya want for nothing?"), 28);
+    mac(32, long, 131, text("Test Using Larger Than Block-Size Key - Hash Key First"), 54);
+    mac(48, long, 131, text("Test Using Larger Than Block-Size Key - Hash Key First"), 54);
+    // The first and the third one for HKDF, with and without salt and use
+    black pawn[22] secret = [0x0b; 22];
+    black pawn[10] use = [0xf0, 0xf1, 0xf2, 0xf3, 0xf4, 0xf5, 0xf6, 0xf7, 0xf8, 0xf9];
+    black pawn[32] even = [0; 32];
+    black rook to = underpromote &even[0] to black rook;
+    hkdf_extract(32, place(0), 13, underpromote &secret[0] to black rook, 22, to);
+    show(to, 32);
+    expand(32, to, underpromote &use[0] to black rook, 10, 42);
+    hkdf_extract(32, 0, 0, underpromote &secret[0] to black rook, 22, to);
+    show(to, 32);
+    expand(32, to, 0, 0, 42);
+}
+
+opening {
+    white rook i = 0;
+    perpetual (i < 400) { data[i] = underpromote i to black pawn; i = i + 1; }
+    published();
+    black rook size = 32;
+    perpetual (size <= 48) {
+        black rook n = 0;
+        // Around 64 and 128 bytes, a key fills a block exactly.
+        perpetual (n <= 200) { mac(size, place(3), n, place(7), n * 7 % 301); n = n + 1; }
+        n = 0;
+        perpetual (n <= 150) {
+            black pawn[48] key = [0; 48];
+            black rook to = underpromote &key[0] to black rook;
+            hkdf_extract(size, place(5), n, place(9), n * 5 % 203, to);
+            show(to, size);
+            expand(size, to, place(1), n * 3 % 101, n);
+            n = n + 1;
+        }
+        expand(size, place(0), place(1), 9, 255 * size);
+        expand(size, place(0), place(1), 9, 255 * size + 1);
+        size = size + 16;
+    }
+}

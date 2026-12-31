@@ -809,3 +809,15 @@ The Network window has four views and buttons for the tools. This is the end of 
 - While traffic is shown, a click on a tool doesn't change the view. Seeing what `ping` or `get` really sends is what it's for.
 - The traffic keeps 64 frames for each look. Copying all of them would slow a download down, for lines that nobody can read. The rest is counted, so the list doesn't pretend to be complete. `sniff` is there for that.
 - Unlike `sniff`, it has no filter, and no bytes. A click takes over an address, and everything else is for the command.
+
+## Online, step 26: hashes and keys
+
+TLS 1.3 makes all its keys with HKDF, which is made of HMAC, which is made of a hash. This is where phase 5 begins.
+
+- SHA-256 was there since step 5. SHA-384 is written out next to it, although the two look alike. One function for both would need the numbers 32 and 64 as variables everywhere, and nobody could compare it with the standard line by line.
+- The constants were worked out from the prime numbers, not copied.
+- TLS chooses between the two hashes while it runs. So HMAC and HKDF get the size, 32 or 48, and there is only one of each.
+- An `Hmac` has room for both hashes, about 500 bytes. Pieces can't share memory in Pwny, and there will only be a few of them.
+- A function can't give back a whole piece, so a new one is a copy of `NEW_HMAC`. A `book` can't be part of another `book` if it's a piece, so that one is written out in full.
+- Python has HMAC but no HKDF. The test builds it from HMAC in a few lines. Since both could then have the same mistake, the published values of RFC 4231 and RFC 5869 are in there as well.
+- There is no command for this. The system doesn't even contain `hmac.pwny` yet, since nothing in it would call it. The TLS handshake will.

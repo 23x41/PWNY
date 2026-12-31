@@ -500,6 +500,45 @@ Anybody could send such a complaint, though. So it only counts if the packet in 
 
 A frame can come from anyone and say anything. So every length in it is compared with what really arrived before it is used.
 
+### Keys out of a secret
+
+{ix:TLS}Whatever PwnSlopSy sends can be read and changed on the way. *TLS* prevents both, and PwnSlopSy is learning it piece by piece. The first pieces are here, but no command uses them yet.
+
+{ix:hash}{ix:SHA-256}A *hash* such as SHA-256 makes 32 bytes out of any amount of data. Change one bit, and all of them look different. But a hash alone doesn't stop anybody: whoever changes a message can hash it again.
+
+{ix:HMAC}*HMAC* mixes a key into the hash. Only somebody with the key can make the right one, so it shows who a message is from:
+
+```pwny
+import "crypto/hmac.pwny";
+
+play sign(queen<black pawn> key, queen<black pawn> message, black rook bytes) {
+    Hmac mac = NEW_HMAC;
+    hmac_start(&mac, 32, underpromote key to black rook, 6);
+    hmac_add(&mac, underpromote message to black rook, bytes);
+    black bishop[8] result = [0; 8];
+    hmac_end(&mac, underpromote &result[0] to black rook);
+    print(message);
+    print(": ");
+    print_int(promote result[0] to white rook);
+    print("\n");
+}
+
+opening {
+    sign("secret", "e2 to e4", 8);
+    sign("secret", "e2 to e3", 8);
+    sign("Secret", "e2 to e4", 8);
+}
+```
+
+This prints only 4 of the 32 bytes, as a number. The 32 in `hmac_start` stands for SHA-256. With 48, it's SHA-384.
+
+{ix:HKDF}Two computers with TLS share one secret, but they need several keys: one for each direction, and new ones later. *HKDF* makes them. Each key is an HMAC of the one before, of what the key is for, and of a number:
+
+```pwny file=os/crypto/hmac.pwny take=hkdf_expand
+```
+
+Knowing one of these keys doesn't help with finding another.
+
 ## The desktop
 
 {ix:desktop}{ix:graphics}The buttons at the bottom open windows. This one is a chess game:
