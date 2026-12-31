@@ -1,0 +1,180 @@
+// A connection that may be encrypted with TLS. For whoever uses it, both kinds look the same.
+//
+// `tls.pwny` never waits, and `tcp.pwny` doesn't know what it carries. This moves the bytes from one to the other.
+import "internet.pwny";
+import "crypto/tls.pwny";
+
+piece Wire {
+    queen<Connection> c;
+    queen<Tls> tls;                              // vacant if nothing is encrypted
+    black rook memory;                           // for TLS, and behind it a part of what came, still encrypted
+    black rook from;                             // so much of that part was read already
+    black rook end;
+    king ends;                                   // we have said everything
+    king cut;                                    // the connection ended before the server said so
+    black rook connected;                        // the ticks that both parts of the beginning took
+    black rook greeted;
+}
+
+book Wire NO_WIRE = Wire {
+    c: underpromote 0 to queen<Connection>, tls: underpromote 0 to queen<Tls>, memory: 0, from: 0, end: 0, ends: false, cut: false,
+    connected: 0, greeted: 0,
+};
+
+// ---- Moving bytes ----
+
+// Hands on what TLS wants to send, as much as there is room for.
+play push_wire(queen<Wire> w) {
+    queen<Tls> t = w.tls;
+    black rook put = 1;
+    perpetual (tls_waiting(t) > 0 && put > 0) {
+        put = put_bytes(w.c, tls_waiting_at(t), tls_waiting(t));
+        tls_sent(t, put);
+    }
+    check (w.ends && tls_waiting(t) == 0) { end_sending(w.c); }
+}
+
+// Decrypts some of what came. False if there is nothing to do right now.
+play run_wire(queen<Wire> w) -> king {
+    queen<Tls> t = w.tls;
+    push_wire(w);
+    check (t.plain_bytes > 0 || t.state >= TLS_ENDED) { checkmate false; }
+    black rook part = w.memory + TLS_MEMORY;
+    check (w.from == w.end) {
+        w.from = 0;
+        w.end = take_bytes(w.c, part, AT_ONCE);
+        check (w.end == 0) {
+            check (nothing_more(w.c)) { w.cut = true; tls_cut(t); }
+            checkmate false;
+        }
+    }
+    w.from = w.from + tls_input(t, part + w.from, w.end - w.from);
+    push_wire(w);
+    checkmate true;
+}
+
+// ---- The same as for a connection ----
+
+play put_wire(queen<Wire> w, black rook from, black rook bytes) -> black rook {
+    check (w.tls == vacant) { checkmate put_bytes(w.c, from, bytes); }
+    push_wire(w);
+    black rook put = tls_write(w.tls, from, bytes);
+    push_wire(w);
+    checkmate put;
+}
+
+play take_wire(queen<Wire> w, black rook to, black rook most) -> black rook {
+    check (w.tls == vacant) { checkmate take_bytes(w.c, to, most); }
+    queen<Tls> t = w.tls;
+    perpetual (t.plain_bytes == 0) { check (!run_wire(w)) { checkmate 0; } }
+    black rook amount = lower_of(most, t.plain_bytes);
+    copy(to, t.plain, amount);
+    t.plain = t.plain + amount;
+    t.plain_bytes = t.plain_bytes - amount;
+    checkmate amount;
+}
+
+// So many bytes of ours haven't arrived yet, as far as we know.
+play unsent(queen<Wire> w) -> black rook {
+    check (w.tls == vacant) { checkmate w.c.out_used; }
+    checkmate w.c.out_used + tls_waiting(w.tls);
+}
+
+// Nothing more comes from us.
+play end_wire(queen<Wire> w) {
+    check (w.tls == vacant) { end_sending(w.c); checkmate; }
+    tls_close(w.tls);
+    w.ends = true;
+    push_wire(w);
+}
+
+// Has everything come that will ever come? With TLS, only the server itself can say so.
+play wire_over(queen<Wire> w) -> king {
+    check (w.tls == vacant) { checkmate nothing_more(w.c); }
+    checkmate w.tls.plain_bytes == 0 && w.tls.state >= TLS_ENDED;
+}
+
+play wire_broken(queen<Wire> w) -> king { checkmate w.c.state == BROKEN || w.tls != vacant && w.tls.state == TLS_FAILED; }
+
+// Did it break before the other side had said everything?
+play wire_cut_off(queen<Wire> w) -> king {
+    check (w.tls == vacant) { checkmate w.c.state == BROKEN && !w.c.in_ended; }
+    checkmate w.tls.state == TLS_FAILED;
+}
+
+// Why it broke
+play print_broken(queen<Wire> w) {
+    queen<Tls> t = w.tls;
+    check (t == vacant || t.state != TLS_FAILED || w.cut && w.c.state == BROKEN) { print(w.c.broken); }
+    else { check (t.doubts) { print("the server's certificate is no good: "); } print(t.problem); }
+    print("\n");
+}
+
+// We need it no more. If it isn't `good`, the other side hears that this wasn't all.
+play leave_wire(queen<Wire> w, king good) {
+    queen<Tls> t = w.tls;
+    check (t != vacant) {
+        // If TLS failed, the server gets the reason, and that already says that something is wrong.
+        check (t.state == TLS_FAILED) { good = true; }
+        check (good) {
+            end_wire(w);
+            check (tls_waiting(t) > 0) { good = false; }
+            // Whatever is still there would turn a proper end into a reset.
+            perpetual (take_bytes(w.c, w.memory + TLS_MEMORY, AT_ONCE) > 0) { }
+        }
+        tls_forget(t);
+        give_memory(w.memory);
+        w.tls = vacant;
+    }
+    check (good) { leave_connection(w.c); } else { give_up_connection(w.c); }
+}
+
+// ---- Connecting ----
+
+// Connects and says hello. If it gives back true, TLS is open or has failed, and `tls` knows why. Otherwise there is no connection, and
+// somebody has said why. `keep` is 0, or the address of TLS_MOST_MESSAGE bytes for the certificates.
+play greet_server(queen<Wire> w, queen<black pawn> host, black rook port, black rook keep) -> king {
+    *w = NO_WIRE;
+    black pawn[96] chance = [0; 96];
+    black rook chance_at = underpromote &chance[0] to black rook;
+    check (!fill_random(chance_at, 96)) {
+        print("there are no good random numbers for keys: this processor has no source, so type and move the mouse a little\n");
+        checkmate false;
+    }
+    w.memory = take_memory(TLS_MEMORY + AT_ONCE);
+    check (w.memory == 0) { print("not enough memory\n"); checkmate false; }
+    black rook start = ticks;
+    black rook number = connect_to(host, port);
+    check (number == 0) { give_memory(w.memory); checkmate false; }
+    w.c = connection_named(number);
+    w.connected = ticks - start;
+    start = ticks;
+    w.tls = tls_start(w.memory, underpromote host to black rook, length_of_name(host), seconds_now(), chance_at);
+    fill(chance_at, 96, 0);
+    w.tls.keep = keep;
+    black rook heard = ticks;
+    perpetual (w.tls.state < TLS_OPEN) {
+        king silent = ticks - heard > SILENCE;
+        check (silent) { print("nothing has come for 30 seconds\n"); }
+        check (silent || wants_stop()) { leave_wire(w, false); checkmate false; }
+        check (run_wire(w)) { heard = ticks; poll_network(); } else check (w.tls.state < TLS_OPEN) { idle(); }
+    }
+    w.greeted = ticks - start;
+    checkmate true;
+}
+
+// Connects, with TLS or without. False, with a message, if it doesn't work, and then there is nothing to leave.
+play open_wire(queen<Wire> w, queen<black pawn> host, black rook port, king encrypted) -> king {
+    check (!encrypted) {
+        *w = NO_WIRE;
+        black rook number = connect_to(host, port);
+        check (number == 0) { checkmate false; }
+        w.c = connection_named(number);
+        checkmate true;
+    }
+    check (!greet_server(w, host, port, 0)) { checkmate false; }
+    check (w.tls.state != TLS_FAILED) { checkmate true; }
+    print_broken(w);
+    leave_wire(w, false);
+    checkmate false;
+}

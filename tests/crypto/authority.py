@@ -1,5 +1,5 @@
 """Makes certificates for the other scripts here. Comes after `openssl.py`."""
-import calendar, time
+import base64, calendar, time
 
 spki = function('i2d_PUBKEY', ctypes.c_int, P, ctypes.POINTER(P))
 
@@ -108,5 +108,19 @@ def certificate(subject, key, issuer, signer, extras=(), start='2027-01-01', end
     if damage:
         signature = flipped(signature, damage)
     return seq(body, way, der(3, b'\0' + signature))
+
+
+def pem(kind, data):
+    return f'-----BEGIN {kind}-----\n{base64.encodebytes(data).decode()}-----END {kind}-----\n'
+
+
+to_pkcs8 = function('EVP_PKEY2PKCS8', P, P)
+pkcs8 = function('i2d_PKCS8_PRIV_KEY_INFO', ctypes.c_int, P, ctypes.POINTER(P))
+
+
+def private(key):
+    place = P()
+    n = pkcs8(to_pkcs8(key.key), ctypes.byref(place))
+    return ctypes.string_at(place, n)
 
 

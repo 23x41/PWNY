@@ -326,7 +326,7 @@ The first one shows the page, the second saves it in the folder `/docs`. {ix:red
 
 A redirect can lead to another one, and at worst back to the first. So `get` gives up after ten.
 
-{ix:chunk}How does it know that a page is complete? Either its length stands in front of it, or it comes in *chunks*, each with its own length, and one of length 0 at the end. If the connection ends before that, the page isn't saved, and a file that had the name before stays as it was. Addresses with `https://` are encrypted, and `get` can't read those yet.
+{ix:chunk}How does it know that a page is complete? Either its length stands in front of it, or it comes in *chunks*, each with its own length, and one of length 0 at the end. If the connection ends before that, the page isn't saved, and a file that had the name before stays as it was. With `https://` in front, the page is encrypted, which is what the end of this chapter is about.
 
 ### Your own pages
 
@@ -502,7 +502,7 @@ A frame can come from anyone and say anything. So every length in it is compared
 
 ### Keys out of a secret
 
-{ix:TLS}Whatever PwnSlopSy sends can be read and changed on the way. *TLS* prevents both, and PwnSlopSy is learning it piece by piece. The first pieces are here, but no command uses them yet.
+{ix:TLS}Whatever PwnSlopSy sends can be read and changed on the way. *TLS* prevents both, and is made of several pieces. The next pages show them one by one, and then how they fit together.
 
 {ix:hash}{ix:SHA-256}A *hash* such as SHA-256 makes 32 bytes out of any amount of data. Change one bit, and all of them look different. But a hash alone doesn't stop anybody: whoever changes a message can hash it again.
 
@@ -714,7 +714,37 @@ So a record that is missing, repeated or in the wrong place doesn't open. After 
 
 At the end, each side says that it's done. If the connection just stops, somebody may have cut it off, and PwnSlopSy says so.
 
-PwnSlopSy only knows version 1.3, from 2018. Older ones have too many traps, so a server that has nothing newer is refused. No command uses TLS yet.
+PwnSlopSy only knows version 1.3, from 2018. Older ones have too many traps, so a server that has nothing newer is refused.
+
+### Who is there?
+
+{ix:https}Now `get` can load encrypted pages, and `nc --tls` talks to any port with TLS:
+
+```sh norun
+pwny> get https://example.com/ page.html
+pwny> nc --tls example.com 443 HEAD / HTTP/1.0\r\nHost: example.com\r\n\r
+```
+
+{ix:tls, command}`tls` shows whom you are talking to, here from QEMU with an imitated processor, which is slow at checking signatures. The other three certificates are left out:
+
+```sh norun
+pwny> tls github.com
+connected in 36 ms, and the greeting took 1133 ms
+TLS 1.3 with X25519 and ChaCha20-Poly1305. The server signs with ECDSA and SHA-256
+1. github.com
+   for github.com, www.github.com
+   signed by YE2, Let's Encrypt, with ECDSA and SHA-384
+   valid from 2026-12-27 23:42:10 to 2027-03-27 23:42:09, 86 more days
+   key: ECDSA, P-256
+trusted, because of ISRG Root X2
+```
+
+If a server can't prove who it is, `get` and `nc` stop before they have sent a single word of yours. `tls` still shows its certificates, and what is wrong with them. If all servers seem to have run out, look at your PC's clock with `date`.
+
+The commands don't care whether a connection is encrypted. They take bytes from a `Wire`, which decrypts them if it has to:
+
+```pwny file=os/wire.pwny take=take_wire
+```
 
 !!! blunder "Not for real secrets"
     Nobody with experience has checked this code. It's there to be read, not to protect your bank account.
@@ -1003,7 +1033,7 @@ The timer stops every guest 1000 times a second, even one that has turned interr
 ## What it doesn't have
 
 - Sound.
-- A web browser, and encrypted connections. `get` only loads pages with `http://`, but its guests can load the others.
+- A web browser. `get` shows a page as the text that the server sends.
 - More than one processor core.
 - Starting through UEFI, the newer replacement for BIOS.
 

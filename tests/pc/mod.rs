@@ -33,10 +33,15 @@ pub fn build(test: &str, file: &str) -> PathBuf {
     let dir = Path::new(env!("CARGO_TARGET_TMPDIR")).join(test);
     let _ = fs::remove_dir_all(&dir);
     fs::create_dir_all(&dir).unwrap();
+    compile(&Path::new(env!("CARGO_MANIFEST_DIR")).join(file), &dir)
+}
+
+/// The same for any file. The image goes into `dir`.
+pub fn compile(file: &Path, dir: &Path) -> PathBuf {
     let image = dir.join("disk.img");
     let out = Command::new(env!("CARGO_BIN_EXE_pwnyc"))
         .arg("--bare")
-        .arg(Path::new(env!("CARGO_MANIFEST_DIR")).join(file))
+        .arg(file)
         .arg("-o")
         .arg(&image)
         .output()

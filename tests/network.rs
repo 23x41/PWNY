@@ -928,7 +928,7 @@ fn gets_pages() {
         ("/a/moved", moved("../b/./next?x=1#place")),
         ("/b/next?x=1", moved("/large")),
         ("/circle", moved("/circle")),
-        ("/secret", moved("https://example.com/x")),
+        ("/secret", moved("https://localhost:1/x")),
         ("/half", vec![b"HTTP/1.1 200 OK\r\nContent-Length: 100\r\n\r\nonly this".to_vec()]),
         ("/huge", vec![b"HTTP/1.1 200 OK\r\nContent-Length: 90000000\r\n\r\nx".to_vec()]),
         ("/empty", vec![b"HTTP/1.1 200 OK\r\nContent-Length: 0\r\n\r\n".to_vec()]),
@@ -958,10 +958,10 @@ fn gets_pages() {
     get(&format!("{here}/huge index.html"), &["there isn't enough room on the disk\n"]);
     get(&format!("{here}/missing index.html"), &["the server says 404 Not Found\n"]);
     get(&format!("{here}/circle index.html"), &["the servers send us around in circles\n"]);
-    get(&format!("{here}/secret index.html"), &["it goes on at https://example.com/x\nhttps is encrypted"]);
+    get(&format!("{here}/secret index.html"), &["it goes on at https://localhost:1/x\nthe other side refuses it\n"]);
     get(&format!("{here}/other index.html"), &["this isn't an answer of a web server\n"]);
     get(&format!("{here}/ no/folder"), &["no/folder: "]);
-    get("ftp://10.0.2.2/", &["only addresses with http:// work\n"]);
+    get("ftp://10.0.2.2/", &["only addresses with http:// and https:// work\n"]);
     get("", &["it goes like this: get URL"]);
     // Nothing is left of all that.
     pc.send("test\r");
@@ -982,6 +982,118 @@ fn gets_pages() {
     assert!(got("/moved") == large, "a wrong byte");
     assert_eq!(got("/index.html"), b"the first page");
     assert_eq!(got("/nothing"), b"");
+}
+
+/// PwnSlopSy with one more authority to trust, and servers with certificates from there. Gives back its image, the servers and their ports.
+fn with_authority(name: &str) -> (std::path::PathBuf, std::process::Child, Vec<u16>) {
+    use std::io::{BufRead, BufReader};
+    use std::process::{Command, Stdio};
+    let parts = [include_str!("crypto/openssl.py"), include_str!("crypto/authority.py"), include_str!("crypto/server.py")];
+    let mut servers = Command::new("python3").args(["-c", &parts.concat()]).stdin(Stdio::piped()).stdout(Stdio::piped()).spawn().unwrap();
+    let mut says = String::new();
+    BufReader::new(servers.stdout.as_mut().unwrap()).read_line(&mut says).unwrap();
+    let mut words = says.split_whitespace();
+    let root = words.next().expect("the servers don't start");
+    let ports = words.map(|word| word.parse().unwrap()).collect();
+
+    let dir = std::path::Path::new(env!("CARGO_TARGET_TMPDIR")).join(name);
+    let _ = std::fs::remove_dir_all(&dir);
+    let copy = Command::new("cp").arg("-r").arg(concat!(env!("CARGO_MANIFEST_DIR"), "/os")).arg(&dir).status().unwrap();
+    assert!(copy.success());
+    let file = dir.join("pwnslopsy.pwny");
+    let bytes: Vec<String> = (0..root.len()).step_by(2).map(|i| format!("0x{}", &root[i..i + 2])).collect();
+    let source = std::fs::read_to_string(&file).unwrap();
+    let changed = source
+        .replace("opening {", &format!("black pawn[{}] test_root = [{}];\n\nopening {{", bytes.len(), bytes.join(", ")))
+        .replace("    shell();", &format!("    trust_also(underpromote &test_root[0] to black rook, {});\n    shell();", bytes.len()));
+    assert!(changed.contains("test_root = ") && changed.contains("trust_also("));
+    std::fs::write(&file, changed).unwrap();
+    (pc::compile(&file, &dir), servers, ports)
+}
+
+/// `get`, `nc`, `speed` and `tls` with OpenSSL on the other side. Servers that can't prove who they are get nothing.
+#[test]
+fn encrypts() {
+    let (image, mut servers, ports) = with_authority("net_tls");
+    let [plain, web, echo, expired, other, stranger, old] = ports[..] else { panic!("{ports:?}") };
+    let (disk, large) = disk_with_file(&image, 300_000);
+    let drive = format!("format=raw,index=2,file={disk}");
+    let mut pc = Pc::start(&image, &[IMITATED, &["-nic", "user,model=e1000", "-drive", &drive]].concat());
+    pc.wait("pwny> ");
+    // Something that is typed. Before the greeting is over, keys would wait for the prompt.
+    pc.send(&format!("nc --tls 10.0.2.2 {echo}\r"));
+    pc.wait("connected. ");
+    pc.send("hello\rking\x04");
+    pc.wait("nothing more is sent\nhello\nking\npwny> ");
+    let mut order = |what: &str, answers: &[&str]| {
+        pc.send(&format!("{what}\r"));
+        for answer in answers {
+            pc.wait(answer);
+        }
+        pc.wait("pwny> ");
+    };
+    let here = format!("https://10.0.2.2:{web}");
+    order(&format!("get {here}"), &["well hidden\n"]);
+    // The end is only where the server says so. Otherwise somebody could cut a page short.
+    order(&format!("get {here}/large page"), &["/page: 300000 bytes in "]);
+    order(&format!("get {here}/cut page"), &["the connection was cut off, so something may be missing\n"]);
+    order(&format!("get {here}/down"), &[&format!("it goes on at http://10.0.2.2:{plain}/, and that isn't encrypted\nfor everybody\n")]);
+    order(&format!("speed {here}/large"), &["down  300000 bytes in "]);
+
+    // More than fits into the buffers, in both directions.
+    order(&format!("nc --tls 10.0.2.2 {echo} < large > back"), &["sent 300000 bytes\n", "/back: 300000 bytes in "]);
+    order(&format!("nc --hash --tls 10.0.2.2 {echo} < large"), &["300000 bytes in "]);
+    order("nc --tls --listen 90", &["--tls only works when you call\n"]);
+
+    order(&format!("tls 10.0.2.2 {echo}"), &[
+        "the greeting took ",
+        "TLS 1.3 with X25519 and ChaCha20-Poly1305. The server signs with RSA-PSS and SHA-256\n",
+        "1. Rook\n   for 10.0.2.2, rook.example\n   signed by Middle?of the board, with ECDSA and SHA-256\n",
+        "   valid from 2020-01-01 00:00:00 to 2040-01-01 00:00:00, ",
+        " more days\n   key: RSA, 2048 bits\n",
+        "2. Middle?of the board\n   signed by Test Root, with ECDSA and SHA-256\n",
+        "   key: ECDSA, P-384\ntrusted, because of your own authority\n",
+    ]);
+
+    // Those who are refused. `tls` still shows what they have.
+    let bad = "the server's certificate is no good: ";
+    for (port, why, shows) in [
+        (expired, format!("{bad}it has run out\n"), "to 2021-01-01 00:00:00\n"),
+        (other, format!("{bad}it's for another name\n"), "for pawn.example, rook.example\n"),
+        (stranger, format!("{bad}nobody we trust has signed it\n"), "signed by Nobody, "),
+        (old, "the server only knows other versions of TLS\n".to_string(), "the greeting took "),
+        (plain, "the server doesn't speak TLS there\n".to_string(), "the greeting took "),
+    ] {
+        order(&format!("get https://10.0.2.2:{port}/ page"), &[&why]);
+        order(&format!("nc --tls 10.0.2.2 {port} secret"), &[&why]);
+        order(&format!("tls 10.0.2.2 {port}"), &[shows, &why]);
+    }
+    order("tls", &["it goes like this: tls HOST"]);
+    order("tls localhost 0", &["0 isn't a port"]);
+    order("tls localhost 1", &["the other side refuses it"]);
+    order("test", &["taken and given back"]);
+    assert_eq!(pc.got.matches("trusted, because of").count(), 1);
+    drop(pc);
+    servers.kill().unwrap();
+    servers.wait().unwrap();
+    assert!(files_tool(&["check", &disk]).starts_with("no mistakes: 3 files and folders"));
+    for name in ["/page", "/back"] {
+        let to = image.with_file_name("got");
+        let _ = std::fs::remove_file(&to);
+        files_tool(&["get", &disk, name, to.to_str().unwrap()]);
+        assert!(std::fs::read(&to).unwrap() == large, "a wrong byte in {name}");
+    }
+}
+
+/// A processor without random numbers, so nobody may make keys.
+#[test]
+fn needs_random_numbers() {
+    let options = ["-cpu", "max,-rdrand,-rdseed", "-nic", "user,model=e1000"];
+    let mut pc = Pc::start(&build("net_random", OS), &options);
+    pc.wait("pwny> ");
+    pc.send("tls 10.0.2.2 1\r");
+    pc.wait("there are no good random numbers for keys");
+    pc.wait("pwny> ");
 }
 
 fn files_tool(arguments: &[&str]) -> String {
@@ -1876,7 +1988,6 @@ fn measures_a_line() {
     for (order, says) in [
         ("speed", "it goes like this: speed HOST"),
         ("speed localhost 0", "0 isn't a port"),
-        ("speed https://10.0.2.2/", "https is encrypted"),
         ("speed localhost", "the other side refuses it"),
     ] {
         pc.send(&format!("{order}\r"));

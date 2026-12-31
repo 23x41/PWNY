@@ -47,7 +47,7 @@ play try_addresses() {
     typed("example.com/a%20b", "example.com 80 /a%20b");
     typed("example.com/../../a/./b/..", "example.com 80 /a/");
     typed("example.com//a/.../b", "example.com 80 //a/.../b");
-    typed("ftp://example.com", "only addresses with http:// work");
+    typed("ftp://example.com", "only addresses with http:// and https:// work");
     typed("http://", "this isn't the name of a host");
     typed("", "this isn't the name of a host");
     typed("/a", "this isn't the name of a host");
@@ -80,7 +80,7 @@ play try_addresses() {
     linked("g?y/../x", "a 81 /b/c/g?y/../x");
     linked("http://b", "b 80 /");
     linked("https://b/c", "s b 443 /c");
-    linked("mailto:king@b", "only addresses with http:// work");
+    linked("mailto:king@b", "only addresses with http:// and https:// work");
     linked("http:g", "there is no // after the http:");
     // As long as possible, and one more. Three letters stay free for one that isn't visible.
     black pawn[2100] long = [0; 2100];

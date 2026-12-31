@@ -70,6 +70,10 @@ piece Tls {
     king wants_ours;                             // it asked for a certificate of ours, and we have none
     king owes_update;                            // it wants us to change our key
     king said_end;
+    king doubts;                                 // `problem` is about the certificate
+    black rook scheme;                           // how the server signed, as TLS numbers it
+    black rook keep;                             // 0, or where a copy of the certificates goes, with room for TLS_MOST_MESSAGE bytes
+    black rook kept_bytes;
 }
 
 // ---- Reading and writing numbers and lists ----
@@ -469,20 +473,29 @@ play hear_hello(queen<Tls> t, queen<Der> body, black rook message, black rook by
     checkmate true;
 }
 
-play hear_certificates(queen<Tls> t, queen<Der> body) -> king {
+// Finds the certificates in the server's message. `some` has room for 11, which is one more than allowed.
+play read_certificate_list(queen<Tls> t, queen<Der> body, queen<Der> some, queen<black rook> count) -> king {
     Der about = NO_DER;
     Der list = NO_DER;
-    Der[11] some = [NO_DER; 11];
-    white rook count = 0;
+    *count = 0;
     check (!tls_part(body, 1, &about) || !tls_part(body, 3, &list) || body.at != body.end || about.at != about.end) { checkmate unreadable(t); }
     perpetual (list.at < list.end) {
         Der one = NO_DER;
         Der extras = NO_DER;
         check (!tls_part(&list, 3, &one) || !tls_part(&list, 2, &extras) || one.at == one.end) { checkmate unreadable(t); }
         check (extras.at != extras.end) { checkmate tls_fail(t, NOBODY_ASKED, "the server sent something that nobody asked for"); }
-        check (count < 11) { some[count] = one; count = count + 1; }
+        check (*count < 11) { some[*count] = one; *count = *count + 1; }
     }
-    king good = check_certificates(&some[0], underpromote count to black rook, underpromote &t.host[0] to black rook, t.host_bytes, t.now);
+    checkmate true;
+}
+
+play hear_certificates(queen<Tls> t, queen<Der> body) -> king {
+    Der[11] some = [NO_DER; 11];
+    black rook count = 0;
+    check (t.keep != 0) { t.kept_bytes = der_length(body); copy(t.keep, body.at, t.kept_bytes); }
+    check (!read_certificate_list(t, body, &some[0], &count)) { checkmate false; }
+    king good = check_certificates(&some[0], count, underpromote &t.host[0] to black rook, t.host_bytes, t.now);
+    t.doubts = true;
     check (!good) { checkmate tls_fail(t, BAD_CERTIFICATE, mistrust); }
     // Later messages take its place, so we keep a copy of the key.
     queen<PublicKey> key = &sent(0).key;
@@ -497,8 +510,22 @@ play hear_certificates(queen<Tls> t, queen<Der> body) -> king {
     t.key.key.end = place + first;
     t.key.power.at = place + first;
     t.key.power.end = place + first + second;
+    t.doubts = false;
     t.state = TLS_SIGNATURE;
     checkmate true;
+}
+
+// What a number for a way to sign stands for. Gives back the kind of key that it needs.
+play read_scheme(black rook scheme, queen<Way> way) -> white rook {
+    way.kind = UNKNOWN_WAY;
+    way.hash = 32;
+    check (scheme == 0x0804) { way.kind = WITH_PSS; }
+    check (scheme == 0x0805) { way.kind = WITH_PSS; way.hash = 48; }
+    check (scheme == 0x0806) { way.kind = WITH_PSS; way.hash = 64; }
+    check (scheme == 0x0403) { way.kind = WITH_ECDSA; checkmate P256_KEY; }
+    check (scheme == 0x0503) { way.kind = WITH_ECDSA; way.hash = 48; checkmate P384_KEY; }
+    check (scheme == 0x0807) { way.kind = WITH_ED25519; checkmate ED25519_KEY; }
+    checkmate RSA_KEY;
 }
 
 // The server signs everything that was said. So it has the key of its certificate, and it's talking to us right now.
@@ -507,13 +534,8 @@ play hear_signature(queen<Tls> t, queen<Der> body) -> king {
     Der signature = NO_DER;
     check (!tls_number(body, 2, &scheme) || !tls_part(body, 2, &signature) || body.at != body.end) { checkmate unreadable(t); }
     Way way = Way { kind: UNKNOWN_WAY, hash: 32 };
-    white rook needs = RSA_KEY;
-    check (scheme == 0x0804) { way.kind = WITH_PSS; }
-    check (scheme == 0x0805) { way.kind = WITH_PSS; way.hash = 48; }
-    check (scheme == 0x0806) { way.kind = WITH_PSS; way.hash = 64; }
-    check (scheme == 0x0403) { way.kind = WITH_ECDSA; needs = P256_KEY; }
-    check (scheme == 0x0503) { way.kind = WITH_ECDSA; way.hash = 48; needs = P384_KEY; }
-    check (scheme == 0x0807) { way.kind = WITH_ED25519; needs = ED25519_KEY; }
+    white rook needs = read_scheme(scheme, &way);
+    t.scheme = scheme;
     check (way.kind == UNKNOWN_WAY || needs != t.key.kind) { checkmate tls_fail(t, ILLEGAL, "the server signed in a way that we didn't offer"); }
     black pawn[130] signed = [' '; 130];
     black rook start = underpromote &signed[0] to black rook;

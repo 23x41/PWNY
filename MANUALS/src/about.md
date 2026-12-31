@@ -81,6 +81,7 @@ Please report it at `https://github.com/23x41/PWNY/issues`. The page number and 
 | 57 | December 2026 | Checking signatures with RSA, ECDSA and Ed25519 ({ref:pwnslopsy}) |
 | 58 | December 2026 | Certificates, and the command `authorities` ({ref:pwnslopsy}) |
 | 59 | December 2026 | TLS 1.3, still without a command ({ref:pwnslopsy}) |
+| 60 | December 2026 | Encrypted pages with `get https://`, `nc --tls`, and the command `tls` ({ref:pwnslopsy}) |
 
 ## Type and tools
 

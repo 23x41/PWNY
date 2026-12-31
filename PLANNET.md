@@ -1,6 +1,6 @@
 # PwnSlopSy goes online: TCP, TLS 1.3, tools and a web browser
 
-**Status:** steps 1 to 31 are done. `[x]` marks finished steps, and `docs/log.md` says how each was built.
+**Status:** steps 1 to 32 are done. `[x]` marks finished steps, and `docs/log.md` says how each was built.
 
 **Goal:** PwnSlopSy opens `https://` pages in its own browser, checks who the server is, and has a full set of network tools. All of it in Pwny.
 
@@ -53,7 +53,7 @@
 29. [x] (L) Checking signatures: ECDSA with P-256 and P-384, RSA with PSS and PKCS#1, and Ed25519.
 30. [x] (L) Certificates: read them, follow the chain, check names, dates and what each may be used for. Mozilla's list of authorities is on the disk.
 31. [x] (L) The TLS 1.3 handshake, records, new keys and a proper end. Only 1.3: older versions are refused with a clear message.
-32. [ ] (S) `get https://`, `nc --tls`, and `tls HOST`, which shows a server's certificates and settings.
+32. [x] (S) `get https://`, `nc --tls`, and `tls HOST`, which shows a server's certificates and settings.
 33. [ ] (M) Hard tests: the published test values, OpenSSL as the other side, and servers with expired, wrong or forged certificates. **Done when** every bad one is refused.
 
 ## Phase 6: The web browser

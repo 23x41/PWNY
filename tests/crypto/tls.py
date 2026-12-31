@@ -468,20 +468,6 @@ for i in range(300):
 # ---- OpenSSL ----
 
 
-def pem(kind, data):
-    return f'-----BEGIN {kind}-----\n{base64.encodebytes(data).decode()}-----END {kind}-----\n'
-
-
-to_pkcs8 = function('EVP_PKEY2PKCS8', P, P)
-pkcs8 = function('i2d_PKCS8_PRIV_KEY_INFO', ctypes.c_int, P, ctypes.POINTER(P))
-
-
-def private(key):
-    place = P()
-    n = pkcs8(to_pkcs8(key.key), ctypes.byref(place))
-    return ctypes.string_at(place, n)
-
-
 def openssl(kind, settings=lambda c: None, answer=HI, data=0, **client):
     context = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
     with tempfile.NamedTemporaryFile('w', suffix='.pem') as file:

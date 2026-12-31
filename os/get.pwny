@@ -1,6 +1,7 @@
 // `get URL`: shows a page from a web server, or saves it.
 import "http.pwny";
 import "internet.pwny";
+import "wire.pwny";
 import "file_commands.pwny";
 
 book white rook MOST_MOVES = 10;                 // how often a server may send us somewhere else
@@ -81,9 +82,11 @@ play follow_page(queen<black pawn> path, black rook what, black rook memory) {
         check (moves > MOST_MOVES) { print("the servers send us around in circles\n"); draw; }
         queen<black pawn> wrong = read_web_address(&web_answer.location[0], &web_page, &next_page);
         check (wrong != vacant) { print("the server sends us somewhere else, but "); print(wrong); print("\n"); draw; }
+        king was_encrypted = web_page.encrypted;
         web_page = next_page;
         print("it goes on at ");
         print_web_address(&web_page);
+        check (was_encrypted && !web_page.encrypted) { print(", and that isn't encrypted"); }
         print("\n");
     }
 }
@@ -92,12 +95,10 @@ play follow_page(queen<black pawn> path, black rook what, black rook memory) {
 play get_page(queen<black pawn> path, black rook what, black rook memory) -> king {
     king saves = what == SAVE;
     queen<WebAnswer> a = &web_answer;
-    check (web_page.encrypted) { print("https is encrypted, and PwnSlopSy can't do that yet\n"); checkmate false; }
-    black rook number = connect_to(&web_page.host[0], web_page.port);
-    check (number == 0) { checkmate false; }
-    queen<Connection> c = connection_named(number);
+    Wire w = NO_WIRE;
+    check (!open_wire(&w, &web_page.host[0], web_page.port, web_page.encrypted)) { checkmate false; }
     // The buffer is new and empty, and has room for this.
-    put_bytes(c, memory, write_web_question(&web_page, memory));
+    put_wire(&w, memory, write_web_question(&web_page, memory));
     start_answer(a);
     Writer writer = Writer { node: 0, place: 0, era: 0, size: 0, waiting: 0, buffer: [0; 4096] };
     king knows = false;                          // what to do with the page
@@ -110,10 +111,10 @@ play get_page(queen<black pawn> path, black rook what, black rook memory) -> kin
     black pawn last = '\n';
     perpetual (good && !moves && a.state < ALL_HERE) {
         check (wants_stop()) { good = false; draw; }
-        black rook got = take_bytes(c, memory, AT_ONCE);
-        check (got == 0 && nothing_more(c)) {
+        black rook got = take_wire(&w, memory, AT_ONCE);
+        check (got == 0 && wire_over(&w)) {
             // If the connection broke, the page isn't complete, whatever the server had said.
-            check (c.state == BROKEN) { print(c.broken); print("\n"); good = false; draw; }
+            check (wire_broken(&w)) { print_broken(&w); good = false; draw; }
             end_answer(a);
         }
         else check (got == 0) {
@@ -163,7 +164,7 @@ play get_page(queen<black pawn> path, black rook what, black rook memory) -> kin
         check (what == MEASURE && knows && ticks - start >= LONG_ENOUGH) { draw; }
         poll_network();
     }
-    leave_connection(c);
+    leave_wire(&w, true);
     check (last != '\n') { print("\n"); }
     check (moves) { checkmate true; }
     check (a.state == NONSENSE) { print(a.broken); print("\n"); good = false; }

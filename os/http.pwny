@@ -89,7 +89,7 @@ play read_web_address(queen<black pawn> text, queen<WebAddress> base, queen<WebA
     to.path[0] = 0;
     check (scheme > 0) {
         to.encrypted = scheme == 5 && same_letters(text, "https", 5);
-        check (!to.encrypted && !(scheme == 4 && same_letters(text, "http", 4))) { checkmate "only addresses with http:// work"; }
+        check (!to.encrypted && !(scheme == 4 && same_letters(text, "http", 4))) { checkmate "only addresses with http:// and https:// work"; }
         check (text[scheme + 1] != '/' || text[scheme + 2] != '/') { checkmate "there is no // after the http:"; }
         at = scheme + 3;
         has_host = true;

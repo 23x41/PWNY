@@ -896,3 +896,18 @@ All parts from steps 26 to 30 come together here, but no command uses them befor
 - Without a goodbye, a connection that ends counts as cut off. Many programs let that pass, but then nobody notices that half a file is missing.
 - OpenSSL is a good partner for a test, but it does nothing wrong. So there is a server in Python as well, which can replace any part of what it says.
 - To test the tests, I put ten mistakes into the code. Two weren't noticed: a missing limit for long messages, and never changing our key. Both have a test now.
+
+## Online, step 32: https
+
+`get` and `speed` load `https://` pages, `nc --tls` talks to any port with TLS, and `tls HOST` shows who a server is.
+
+- `wire.pwny` stands between the commands and TCP. With and without TLS it has the same functions, so `get` has no second way through its code. The browser can use it, too.
+- There is no switch to trust a server anyway. Everybody would get used to it, and then the check is worth nothing. `tls` shows what is wrong instead.
+- `tls` needs the certificates after the greeting, but later messages take their place in memory. So `tls.pwny` can keep a copy, and `tls` reads and checks that again.
+- A certificate can contain any letters. With a new line in it, somebody could write "trusted" on our screen, so everything that isn't plain becomes a `?`.
+- An address that leads from `https` to `http` is followed, as in other programs, but `get` says that this part isn't encrypted.
+- A page without a length ends with the connection. With TLS, only the server's goodbye counts as that end, so nobody can cut a page short.
+- The words behind `nc --tls` go out as one record. One for each word would show from outside how long they are.
+- The kernel only trusts Mozilla's authorities, and there is no command to add one. The test builds a system of its own that trusts one more.
+- Without `rdrand` and before enough keys were pressed, there is no connection, since its keys could be guessed.
+- Next to the tests, I tried example.com, Wikipedia, GitHub, Google and Cloudflare once. In QEMU without KVM the greeting takes about a second there, nearly all of it for the signatures.

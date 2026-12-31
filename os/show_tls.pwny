@@ -1,0 +1,170 @@
+// `tls HOST`: what a server's certificates say, and what both sides agreed on.
+import "wire.pwny";
+import "file_commands.pwny";
+
+book black rook MOST_NAMES = 6;                  // Some certificates are for hundreds.
+book black rook LONGEST_SHOWN = 60;
+
+// Text out of a certificate. Somebody could put a new line into it, and then their own words would look like ours.
+play print_inside(queen<Der> text) {
+    black rook at = text.at;
+    black rook shown = 0;
+    perpetual (at < text.end && shown < LONGEST_SHOWN) {
+        black rook letter = get8(at);
+        at = at + 1;
+        // Letters beyond ASCII have several bytes, and get one `?`.
+        check (letter >= 0x80 && letter < 0xc0) { tempo; }
+        check (letter < 32 || letter >= 127) { letter = 63; }
+        console(underpromote letter to black pawn);
+        shown = shown + 1;
+    }
+    check (at < text.end) { print("..."); }
+}
+
+// Finds a part of an owner's name, such as the country. Each part has a kind and a text.
+play name_part(queen<Der> name, queen<black pawn> wanted, queen<Der> to) -> king {
+    Der whole = *name;
+    Der list = NO_DER;
+    check (!open_der(&whole, DER_LIST, &list)) { checkmate false; }
+    perpetual (list.at < list.end) {
+        Der some = NO_DER;
+        check (!open_der(&list, 0x31, &some)) { checkmate false; }
+        perpetual (some.at < some.end) {
+            Der one = NO_DER;
+            Der kind = NO_DER;
+            check (!open_der(&some, DER_LIST, &one) || !open_der(&one, 0x06, &kind)) { checkmate false; }
+            check (is_hex(&kind, wanted) && open_der(&one, next_kind(&one), to)) { checkmate true; }
+        }
+    }
+    checkmate false;
+}
+
+play print_owner_name(queen<Der> name) {
+    Der text = NO_DER;
+    king has_own = name_part(name, "550403", &text);
+    check (has_own) { print_inside(&text); }
+    // Most authorities have short names like R12, so the company says more.
+    king has_company = name_part(name, "55040a", &text) || !has_own && name_part(name, "55040b", &text);
+    check (has_company) { check (has_own) { print(", "); } print_inside(&text); }
+    check (!has_own && !has_company) { print("somebody without a name"); }
+}
+
+play print_hash_name(black rook bytes) { print(" and SHA-"); print_count(bytes * 8); }
+
+play print_way(queen<Way> way) {
+    check (way.kind == UNKNOWN_WAY) { print("in a way that is unsafe or unknown"); checkmate; }
+    check (way.kind == WITH_ED25519) { print("with Ed25519"); checkmate; }
+    check (way.kind == WITH_RSA) { print("with RSA"); }
+    check (way.kind == WITH_PSS) { print("with RSA-PSS"); }
+    check (way.kind == WITH_ECDSA) { print("with ECDSA"); }
+    print_hash_name(way.hash);
+}
+
+play print_key_kind(queen<PublicKey> key) {
+    check (key.kind == NO_KEY) { print("unknown"); }
+    check (key.kind == P256_KEY) { print("ECDSA, P-256"); }
+    check (key.kind == P384_KEY) { print("ECDSA, P-384"); }
+    check (key.kind == ED25519_KEY) { print("Ed25519"); }
+    check (key.kind == RSA_KEY) {
+        black rook bits = der_length(&key.key) * 8;
+        black rook first = 0;
+        check (bits > 0) { first = get8(key.key.at); }
+        perpetual (bits > 0 && first < 128) { first = first * 2 + 1; bits = bits - 1; }
+        print("RSA, ");
+        print_count(bits);
+        print(" bits");
+    }
+}
+
+// The names of web servers in it
+play print_hosts(queen<Certificate> c) {
+    Der names = c.names;
+    black rook count = 0;
+    perpetual (names.at < names.end) {
+        Der one = NO_DER;
+        black rook kind = next_kind(&names);
+        check (!open_der(&names, kind, &one)) { draw; }
+        king is_address = kind == ADDRESS_KIND && der_length(&one) == 4;
+        check (kind != NAME_KIND && !is_address) { tempo; }
+        count = count + 1;
+        check (count > MOST_NAMES) { tempo; }
+        check (count == 1) { print("   for "); } else { print(", "); }
+        check (is_address) { print_address(get32b(one.at)); } else { print_inside(&one); }
+    }
+    check (count > MOST_NAMES) { print(", and "); print_count(count - MOST_NAMES); print(" more"); }
+    check (count > 0) { print("\n"); }
+}
+
+play print_certificate(white rook number) {
+    queen<Certificate> c = sent(number);
+    print_int(number + 1);
+    print(". ");
+    check (!readable[number]) { print("can't be read\n"); checkmate; }
+    print_owner_name(&c.subject);
+    print("\n");
+    print_hosts(c);
+    print("   signed by ");
+    print_owner_name(&c.issuer);
+    print(", ");
+    print_way(&c.way);
+    print("\n   valid from ");
+    print_date(c.from);
+    print(" to ");
+    print_date(c.until);
+    black rook now = seconds_now();
+    check (now >= c.from && now <= c.until) {
+        print(", ");
+        black rook days = (c.until - now) / 86400;
+        print_count(days);
+        check (days == 1) { print(" more day"); } else { print(" more days"); }
+    }
+    print("\n   key: ");
+    print_key_kind(&c.key);
+    print("\n");
+}
+
+play print_settings(queen<Tls> t) {
+    check (t.cipher == 0) { checkmate; }
+    print("TLS 1.3 with X25519 and ");
+    check (t.cipher == 0x1301) { print("AES-128-GCM"); } else { print("ChaCha20-Poly1305"); }
+    Way way = Way { kind: UNKNOWN_WAY, hash: 32 };
+    check (t.scheme != 0) { read_scheme(t.scheme, &way); print(". The server signs "); print_way(&way); }
+    print("\n");
+}
+
+// `tls HOST` or `tls HOST PORT`
+play tls_command() {
+    check (word_count < 2 || word_count > 3) { how_to("tls HOST, or tls HOST PORT"); checkmate; }
+    black rook port = 443;
+    check (word_count == 3) { port = read_port(word(2)); }
+    check (port == 0) { not_a_port(word(2)); checkmate; }
+    black rook keep = take_memory(TLS_MOST_MESSAGE);
+    check (keep == 0) { print("not enough memory\n"); checkmate; }
+    Wire w = NO_WIRE;
+    check (!greet_server(&w, word(1), port, keep)) { give_memory(keep); checkmate; }
+    queen<Tls> t = w.tls;
+    print("connected in ");
+    print_count(w.connected);
+    print(" ms, and the greeting took ");
+    print_count(w.greeted);
+    print(" ms\n");
+    print_settings(t);
+    // It was checked during the greeting, but the messages after that have taken its place. So it's read again, from our copy.
+    Der body = Der { at: keep, end: keep + t.kept_bytes };
+    Der[11] some = [NO_DER; 11];
+    black rook count = 0;
+    check (t.kept_bytes > 0 && read_certificate_list(t, &body, &some[0], &count)) {
+        king trusted = check_certificates(&some[0], count, underpromote &t.host[0] to black rook, t.host_bytes, t.now);
+        white rook i = 0;
+        perpetual (i < underpromote sent_count to white rook) { print_certificate(i); i = i + 1; }
+        check (trusted) {
+            print("trusted, because of ");
+            i = 0;
+            perpetual (trusted_name[i] != '|') { console(trusted_name[i]); i = i + 1; }
+            print("\n");
+        }
+    }
+    check (t.state == TLS_FAILED) { print_broken(&w); }
+    leave_wire(&w, true);
+    give_memory(keep);
+}

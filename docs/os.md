@@ -22,6 +22,8 @@ You can type in the window or in the terminal. Everything it prints appears in b
 | `crypto/` | hashes (`sha256.pwny`, `sha384.pwny`), keys made with them (`hmac.pwny`), ciphers (`chacha.pwny`, `aes.pwny`, and `seal.pwny` for both), shared secrets (`x25519.pwny`), and signatures (`ecdsa.pwny`, `rsa.pwny`, `ed25519.pwny`, with `numbers.pwny` and `der.pwny`), certificates (`certificates.pwny`), and TLS 1.3 itself (`tls.pwny`) |
 | `authorities.pwny` | whom Mozilla trusts to sign certificates, written by `authorities.py` |
 | `trust.pwny` | the command `authorities` |
+| `wire.pwny` | connections that may be encrypted, for `get`, `speed` and `nc` |
+| `show_tls.pwny` | the command `tls` |
 | `tasks.pwny` | tasks: turns, sleeping, starting and ending, what they print, and their system calls |
 | `protection.pwny` | memory of its own for each task |
 | `calls.pwny`, `system.pwny` | the system calls, and functions for programs that use them |
@@ -164,7 +166,7 @@ time, so they say nothing about earlier ones. What goes in:
 keys. Frames don't count for that, because somebody else may know when they were sent. `random` shows 32 bytes and where they came from.
 
 ## Hashes, keys and ciphers
-`crypto/` has what TLS 1.3 needs, and will grow with it. Its files only import `bytes.pwny`, `calendar.pwny` and `authorities.pwny`, so programs and Linux can use them too.
+`crypto/` has what TLS 1.3 needs. Its files only import `bytes.pwny`, `calendar.pwny` and `authorities.pwny`, so programs and Linux can use them too.
 
 - `sha256_start`, `sha256_add` and `sha256_end` hash data that comes in pieces of any length. `sha384.pwny` has the same three for SHA-384. For SHA-512, use
   `sha512_start` and `sha512_end` with `sha384_add`. `hash.pwny` has one `Hash` for all three.
@@ -172,7 +174,7 @@ keys. Frames don't count for that, because somebody else may know when they were
   The first number they get is the size of the hash, 32, 48 or 64. It says which one is used. Any other size stops the program.
 - `hkdf_expand` gives back false for more than 255 hashes, and then writes nothing.
 - How long all of this takes depends on the lengths, but not on what is in the keys.
-- The system itself only uses SHA-256 so far: for random numbers, the journal, `nc --hash` and the cookies in `listening.pwny`.
+- Besides TLS, the system uses SHA-256 for random numbers, the journal, `nc --hash` and the cookies in `listening.pwny`.
 
 `seal.pwny` encrypts with ChaCha20-Poly1305 or AES-128-GCM (`Seal seal = NEW_SEAL;`, then `seal_start` with the kind and the key):
 
@@ -242,6 +244,19 @@ For the ciphers it also changes single bits, and each time `open_seal` has to re
 We offer ChaCha20-Poly1305 and AES-128-GCM, X25519, and all signatures that can be checked. If the server asks for another hello, that works too. If it asks for a certificate of ours, it
 gets an empty answer. After about a million records, our key changes. Tickets for faster connections later are ignored, and data in the first message doesn't exist. Checking certificates
 uses global variables, so only one task at a time may call `tls_input`.
+
+If `keep` is the address of `TLS_MOST_MESSAGE` bytes, a copy of the server's certificates goes there, also of bad ones. `doubts` says that `problem` is about the certificate.
+
+`wire.pwny` puts TLS on top of a connection. A `Wire` works the same with and without it, so `get` and `nc` don't have to know:
+
+- `open_wire(wire, host, port, encrypted)` connects and waits until the server has proved who it is. If it gives back false, it has said why, and nothing has to be left.
+- `put_wire`, `take_wire` and `end_wire` are like `put_bytes`, `take_bytes` and `end_sending`. Call `take_wire` again and again, even if you only send, because it also moves what waits.
+- `wire_over` says that nothing more comes. With TLS, only a goodbye from the server counts. After that, `wire_broken` and `wire_cut_off` say if something went wrong, and `print_broken` prints it.
+- `leave_wire` says goodbye, or breaks the connection if something is missing. It also wipes the keys.
+- `greet_server` is for `tls`, which wants to know more, also about servers that are refused.
+
+What a certificate says is printed with `?` for every letter that isn't plain, since a new line in it could look like words of ours.
+The test `encrypts` in `tests/network.rs` builds a system with one more authority, and `tests/crypto/server.py` has servers with good and bad certificates from there.
 
 `tls.py` is the other side for `tls.pwny`, through pipes: OpenSSL, and a server of our own with nearly 500 cases. That one can replace any part of what it says, and then the reason and the number have to be right.
 `authority.py` makes certificates for both scripts. `certificates.py` makes more than 900 chains with exactly one thing wrong, and says which answer has to come. `real_chains.txt` has those of six real web servers.

@@ -114,12 +114,13 @@ unchanged and online: CATG64 and InvisOS at the same time, with their desktops, 
   - [x] `connections`, `arp` and `route` show what PwnSlopSy knows about the network, and `speed` measures a line
   - [x] `serve FOLDER` is a small web server that shows a folder to every browser in the network
   - [x] The Network window shows connections and every frame that passes by, and has buttons for the tools
-  - [x] SHA-256, SHA-384, HMAC and HKDF in `os/crypto`, the first part of TLS 1.3. No command uses the last three yet
-  - [x] ChaCha20-Poly1305 and AES-128-GCM, which encrypt data and show if anybody changed it. No command uses them yet either
+  - [x] SHA-256, SHA-384, HMAC and HKDF in `os/crypto`, the first part of TLS 1.3
+  - [x] ChaCha20-Poly1305 and AES-128-GCM, which encrypt data and show if anybody changed it
   - [x] X25519, with which two sides agree on a secret while others listen. A test shows that its time doesn't depend on the key
-  - [x] Checking signatures: ECDSA with P-256 and P-384, RSA with PKCS#1 and PSS, and Ed25519. No command uses this yet
+  - [x] Checking signatures: ECDSA with P-256 and P-384, RSA with PKCS#1 and PSS, and Ed25519
   - [x] Certificates: who signed them, for which names, until when and what for. Mozilla's list of authorities is part of the system, and `authorities` shows it
-  - [x] The TLS 1.3 connection itself: the greeting, encrypted data, new keys and a proper end. Older versions are refused with a clear message. No command uses it yet, so `get` still only knows `http://`
+  - [x] The TLS 1.3 connection itself: the greeting, encrypted data, new keys and a proper end. Older versions are refused with a clear message
+  - [x] `get https://`, `speed https://`, `nc --tls`, and `tls HOST`, which shows the certificates and settings of a server
 
 ## Quick start
 
@@ -286,7 +287,7 @@ These show what PwnSlopSy knows about the network right now:
 
 | Command | What it shows |
 |---|---|
-| `authorities`, `authorities isrg` | who may sign the certificates of web servers, from Mozilla's list. Nothing uses them yet |
+| `authorities`, `authorities isrg` | who may sign the certificates of web servers, from Mozilla's list |
 | `connections` | which ports listen and for whom, and every connection with its state and how many bytes went each way |
 | `arp` | which card belongs to which address nearby, and when it last told us. It says if a card has changed, or has several addresses |
 | `arp 10.0.2.2` | the same for one computer, which is asked again |
@@ -310,8 +311,18 @@ get http://example.com/index.html page.html
 get http://example.com/index.html /docs
 ```
 
-It follows up to 10 redirects, and a page that doesn't arrive completely is never saved. A file that has the name already is replaced. Pages with `https://` don't work yet,
-because they are encrypted. Escape stops it.
+It follows up to 10 redirects, and a page that doesn't arrive completely is never saved. A file that has the name already is replaced. Escape stops it.
+
+With `https://`, the page is encrypted, and the server has to prove who it is. If it can't, `get` says why and asks for nothing. `tls` shows more about a server:
+
+```
+get https://example.com/
+tls example.com
+tls 10.0.0.7 8443
+```
+
+It lists the certificates with their names, dates and keys, how both sides encrypt, and because of whom the server is trusted, or why not. Only TLS 1.3 works, so some older servers are refused.
+A wrong clock in your PC also makes certificates look too old or too new: `date` shows it. Nobody with experience has checked this code, so don't use it for real secrets.
 
 `serve FOLDER` is the other side of that. It shows a folder from the disk for files to web browsers, and to `get` on another PwnSlopSy:
 
@@ -338,7 +349,7 @@ nc example.com 80 GET / HTTP/1.0\nHost: example.com\n
 ```
 
 Without words, `nc HOST PORT` sends each line that you type. Ctrl+D ends what you send, and Escape ends the connection.
-`nc --hash` shows only how much came, how fast, and its SHA-256. `help network` lists these commands.
+`nc --hash` shows only how much came, how fast, and its SHA-256. `nc --tls` encrypts, as `https` does, and only talks to servers that can prove who they are. `help network` lists these commands.
 
 With a disk for files, `< FILE` at the end sends a file, and `> FILE` saves what comes. There has to be a space around the arrows, and a file that has the name already is replaced:
 

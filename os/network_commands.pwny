@@ -12,6 +12,8 @@ import "ways.pwny";
 import "speed.pwny";
 import "serve.pwny";
 import "trust.pwny";
+import "wire.pwny";
+import "show_tls.pwny";
 
 black rook[300] word_lengths = [0; 300];
 
@@ -30,18 +32,18 @@ play help_network() {
     print("          see `sniff help`\n");
     print("scan      the computers in your network, or open ports: scan NAME\n");
     print("          Certain ones: scan NAME 22,80,8000-8100. Slower: scan --speed 10 ...\n");
-    print("arp       the cards nearby that we know. arp NAME asks anew\n");
-    print("route     which way messages take: route, or route NAME\n");
+    print("arp, route    the cards nearby, and which way messages take: route NAME\n");
     print("connections   who is connected, and which ports listen\n");
     print("speed     measure a line: speed URL, or speed HOST and there speed --listen\n");
     print("get       a page from a web server: get URL. To save it: get URL FILE\n");
     print("serve     show a folder to web browsers: serve FOLDER, or serve FOLDER PORT\n");
     print("authorities   who may sign the certificates of web servers: authorities WORD\n");
+    print("tls       the certificates and settings of a server: tls HOST\n");
     print("nc        talk to a port: nc HOST PORT, and type. nc HOST PORT WORDS sends those\n");
     print("          Ctrl+D ends what you send, and Escape everything\n");
     print("          nc --listen PORT, with or without WORDS, waits for others\n");
     print("          nc HOST PORT < FILE sends a file, and > FILE saves what comes\n");
-    print("          Both also work with --listen. nc --hash only counts what comes\n");
+    print("          Both work with --listen. --hash only counts what comes, --tls encrypts\n");
 }
 
 // Has somebody pressed Escape or Ctrl+C?
@@ -181,13 +183,20 @@ play stop_key() -> black rook {
 }
 
 // Sends the words of the command from this one on, as a line. The buffer is new and empty, and has room for them.
-play send_words(queen<Connection> c, white rook from) {
+play send_words(queen<Wire> w, white rook from) {
+    // All at once, so nobody can see from outside how long each word is.
+    black pawn[600] text = [0; 600];
+    black rook at = underpromote &text[0] to black rook;
+    black rook end = at;
     white rook i = from;
     perpetual (i < word_count) {
-        put_bytes(c, underpromote word(i) to black rook, word_lengths[i]);
+        copy(end, underpromote word(i) to black rook, word_lengths[i]);
+        end = end + word_lengths[i];
         i = i + 1;
-        check (i < word_count) { put_bytes(c, underpromote " " to black rook, 1); } else { put_bytes(c, underpromote "\n" to black rook, 1); }
+        check (i < word_count) { set8(end, 32); } else { set8(end, 10); }
+        end = end + 1;
     }
+    put_wire(w, at, end - at);
 }
 
 // The files at the end of the command: `< FILE` is sent, and what comes goes to `> FILE`.
@@ -217,14 +226,23 @@ play find_passed(queen<Passed> files, white rook kept) -> king {
     checkmate true;
 }
 
-// `nc HOST PORT WORDS`: sends the words, and shows what comes back. Without words, whatever is typed. With `--hash` it only says how much came.
+// `nc HOST PORT WORDS`: sends the words, and shows what comes back. Without words, whatever is typed. With `--hash` it only says how much came,
+// and with `--tls` everything is encrypted.
 play talk() {
-    king listens = word_count > 1 && !word_quoted[1] && same(word(1), "--listen");
-    king hash = word_count > 1 && !word_quoted[1] && same(word(1), "--hash");
+    king listens = false;
+    king hash = false;
+    king encrypted = false;
     white rook at = 1;
-    check (hash || listens) { at = 2; }
-    check (listens && word_count < 3) { print("nc --listen PORT, or nc --listen PORT WORDS\n"); checkmate; }
-    check (!listens && word_count < at + 2) { print("nc HOST PORT WORDS, or nc --hash HOST PORT WORDS\n"); checkmate; }
+    perpetual (at < word_count && !word_quoted[at]) {
+        check (same(word(at), "--listen")) { listens = true; }
+        else check (same(word(at), "--hash")) { hash = true; }
+        else check (same(word(at), "--tls")) { encrypted = true; }
+        else { draw; }
+        at = at + 1;
+    }
+    check (listens && encrypted) { print("PwnSlopSy has no certificate of its own, so --tls only works when you call\n"); checkmate; }
+    check (listens && word_count < at + 1) { print("nc --listen PORT, or nc --listen PORT WORDS\n"); checkmate; }
+    check (!listens && word_count < at + 2) { print("nc HOST PORT WORDS, with --hash or --tls in front of it\n"); checkmate; }
     white rook port_at = at;
     check (!listens) { port_at = at + 1; }
     black rook port = read_port(word(port_at));
@@ -240,20 +258,24 @@ play talk() {
     king with_files = files.sends || files.saves;
     typed_length = 0;
     check (listens && !with_files) { answer_callers(port, first, memory); give_memory(memory); checkmate; }
-    black rook number = 0;
-    check (listens) { number = wait_for_caller(port); } else { number = connect_to(word(at), port); }
-    check (number != 0) {
-        queen<Connection> c = connection_named(number);
-        send_words(c, first);
+    Wire w = NO_WIRE;
+    king good = false;
+    check (listens) {
+        black rook number = wait_for_caller(port);
+        good = number != 0;
+        check (good) { w.c = connection_named(number); }
+    } else { good = open_wire(&w, word(at), port, encrypted); }
+    check (good) {
+        send_words(&w, first);
         king types = word_count == first && !files.sends && !hash;
         check (types) { print("connected. Ctrl+D ends what you send, and Escape everything\n"); }
-        pass_through(c, &files, hash, types, memory);
+        pass_through(&w, &files, hash, types, memory);
     }
     give_memory(memory);
 }
 
 // Sends and receives until the other side has said everything and has all of our file.
-play pass_through(queen<Connection> c, queen<Passed> files, king hash, king types, black rook memory) {
+play pass_through(queen<Wire> w, queen<Passed> files, king hash, king types, black rook memory) {
     Writer writer = Writer { node: 0, place: 0, era: 0, size: 0, waiting: 0, buffer: [0; 4096] };
     king good = true;
     check (files.saves && !start_writing(&writer)) { say_why(&files.to[0]); good = false; }
@@ -270,7 +292,7 @@ play pass_through(queen<Connection> c, queen<Passed> files, king hash, king type
     black rook part_bytes = 0;
     king file_ended = !files.sends;
     king file_there = !files.sends;              // the other side has said so
-    perpetual (good && !(nothing_more(c) && (file_there || c.state == BROKEN))) {
+    perpetual (good && !(wire_over(w) && (file_there || wire_broken(w)))) {
         king busy = false;
         check (types && !line_waits) { key = take_typing(); } else { key = stop_key(); }
         check (key == STOPPED || key == GIVEN_UP) { draw; }
@@ -281,30 +303,30 @@ play pass_through(queen<Connection> c, queen<Passed> files, king hash, king type
             print("nothing more is sent\n");
         }
         check (line_waits) {
-            line_sent = line_sent + underpromote put_bytes(c, underpromote &typed[line_sent] to black rook, underpromote typed_length - line_sent to black rook) to white rook;
-            check (line_sent == typed_length) { line_waits = false; typed_length = 0; check (!types) { end_sending(c); } }
+            line_sent = line_sent + underpromote put_wire(w, underpromote &typed[line_sent] to black rook, underpromote typed_length - line_sent to black rook) to white rook;
+            check (line_sent == typed_length) { line_waits = false; typed_length = 0; check (!types) { end_wire(w); } }
         }
         check (!file_ended && part_bytes == 0) {
             part = memory + AT_ONCE;
             part_bytes = read_file(files.from.node, files.from.birth, file_read, part, AT_ONCE);
             check (part_bytes == NOT_READ) { say_why("the file can't be read"); good = false; draw; }
             file_read = file_read + part_bytes;
-            check (part_bytes == 0) { file_ended = true; end_sending(c); }
+            check (part_bytes == 0) { file_ended = true; end_wire(w); }
         }
         check (part_bytes > 0) {
-            black rook put = put_bytes(c, part, part_bytes);
+            black rook put = put_wire(w, part, part_bytes);
             part = part + put;
             part_bytes = part_bytes - put;
             busy = put > 0;
         }
-        check (file_ended && !file_there && c.out_used == 0) {
+        check (file_ended && !file_there && unsent(w) == 0) {
             file_there = true;
             check (last != '\n') { print("\n"); last = '\n'; }
             print("sent ");
             print_count(file_read);
             print(" bytes\n");
         }
-        black rook got = take_bytes(c, memory, AT_ONCE);
+        black rook got = take_wire(w, memory, AT_ONCE);
         check (got > 0) {
             busy = true;
             total = total + got;
@@ -321,12 +343,12 @@ play pass_through(queen<Connection> c, queen<Passed> files, king hash, king type
     }
     check (key != STOPPED && key != GIVEN_UP && (last != '\n' || typed_length > 0)) { print("\n"); }
     typed_length = 0;
-    check (c.state == BROKEN) { print(c.broken); print("\n"); check (!c.in_ended) { good = false; } }
+    check (wire_broken(w)) { print_broken(w); check (wire_cut_off(w)) { good = false; } }
     check (key == GIVEN_UP) { good = false; }
     // Escape is also for servers that never end it, so what has come by then counts. But nothing doesn't replace a file.
     king keeps = good && !(key == STOPPED && total == 0);
     check (!file_ended) { print("not all of the file was sent\n"); }
-    check (good && file_ended) { leave_connection(c); } else { give_up_connection(c); }
+    leave_wire(w, good && file_ended);
     check (hash) { show_hash(&sha, ticks - start); }
     check (!files.saves) { checkmate; }
     check (!keeps) {
@@ -384,7 +406,9 @@ play answer_callers(black rook port, white rook first, black rook memory) {
             print_caller(c);
             print(" calls\n");
             show_typed();
-            send_words(c, first);
+            Wire w = NO_WIRE;
+            w.c = c;
+            send_words(&w, first);
             check (!types) { end_sending(c); }
         }
         i = 0;
@@ -455,6 +479,7 @@ play do_network_command(queen<black pawn> text) -> king {
     check (is_command(text, "arp")) { check (split_words(text)) { arp_command(); } checkmate true; }
     check (is_command(text, "route")) { check (split_words(text)) { route_command(); } checkmate true; }
     check (is_command(text, "authorities")) { check (split_words(text)) { authorities_command(); } checkmate true; }
+    check (is_command(text, "tls")) { check (split_words(text)) { tls_command(); } checkmate true; }
     check (is_command(text, "connections")) { check (split_words(text)) { connections_command(); } checkmate true; }
     check (is_command(text, "speed")) { check (split_words(text)) { speed_command(); } checkmate true; }
     check (is_command(text, "get")) { check (split_words(text)) { get_command(); } checkmate true; }
