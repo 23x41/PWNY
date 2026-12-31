@@ -1,0 +1,755 @@
+// TLS 1.3, from the side that calls. Both sides agree on a secret, the server shows its certificate and signs everything that was
+// said so far, and from then on all of it is encrypted. Only version 1.3 exists here, so nobody can talk us into an older one.
+//
+// This knows nothing about connections. `tls_input` gets the bytes that came, in pieces of any size, and what has to be sent
+// waits at `tls_waiting`. So it runs in the system, in a program and on Linux, and nothing in here ever waits.
+import "certificates.pwny";
+import "x25519.pwny";
+import "seal.pwny";
+import "hmac.pwny";
+
+// ---- What a connection needs ----
+
+book white rook TLS_HELLO = 0;                   // we have said hello, and wait for the answer
+book white rook TLS_EXTRAS = 1;                  // from here on, everything is encrypted
+book white rook TLS_CERTIFICATE = 2;
+book white rook TLS_SIGNATURE = 3;
+book white rook TLS_FINISHED = 4;
+book white rook TLS_OPEN = 5;                    // the server is who it says, and data can go both ways
+book white rook TLS_ENDED = 6;                   // the server said that nothing more comes
+book white rook TLS_FAILED = 7;                  // `problem` says why
+
+// The memory for one connection: the piece itself, a record, a message in parts, and what waits to be sent
+book black rook TLS_MEMORY = 131072;
+book black rook TLS_RECORD_AT = 8192;
+book black rook TLS_MESSAGE_AT = 28672;
+book black rook TLS_OUT_AT = 90112;
+book black rook TLS_MOST_MESSAGE = 61440;
+book black rook TLS_MOST_OUT = 40960;
+book black rook TLS_MOST_DATA = 16384;           // in one record
+
+// The kinds of records
+book black rook CHANGE_RECORD = 20;              // means nothing any more, but old boxes on the way expect it
+book black rook ALERT_RECORD = 21;
+book black rook HANDSHAKE_RECORD = 22;
+book black rook DATA_RECORD = 23;
+
+// For one direction
+piece TlsKeys {
+    king on;
+    Seal seal;
+    black rook count;                            // records with this key. It makes a new nonce for each
+    black pawn[12] iv;
+    black pawn[32] secret;                       // where the next key comes from
+}
+
+piece Tls {
+    white rook state;
+    queen<black pawn> problem;
+    black rook cipher;                           // 0x1303 is ChaCha20-Poly1305, 0x1301 AES-128-GCM, and 0 not known yet
+    TlsKeys reads;
+    TlsKeys writes;
+    Hash said;                                   // of all messages so far
+    black pawn[32] secret;                       // the shared one, and later those made of it
+    black pawn[32] data_reads;                   // for the data, while the greeting is still encrypted with others
+    black pawn[32] data_writes;
+    black pawn[96] chance;                       // the random numbers of this connection
+    PublicKey key;                               // of the server, and its bytes. Its certificate is gone after that message
+    black pawn[1088] key_bytes;
+    black pawn[256] host;
+    black rook host_bytes;
+    black rook now;
+    black rook record_bytes;                     // of the record that is coming in
+    black rook message_bytes;                    // of the messages that are coming in
+    black rook plain;                            // decrypted data that nobody has taken yet
+    black rook plain_bytes;
+    black rook out_from;
+    black rook out_end;
+    black rook renew_after;                      // so many records with one key
+    king asked_again;                            // the server wanted a second hello
+    king wants_ours;                             // it asked for a certificate of ours, and we have none
+    king owes_update;                            // it wants us to change our key
+    king said_end;
+}
+
+// ---- Reading and writing numbers and lists ----
+
+// Takes a number of so many bytes. False if there aren't enough.
+play tls_number(queen<Der> from, black rook bytes, queen<black rook> to) -> king {
+    check (der_length(from) < bytes) { checkmate false; }
+    black rook value = 0;
+    perpetual (bytes > 0) { value = value << 8 | get8(from.at); from.at = from.at + 1; bytes = bytes - 1; }
+    *to = value;
+    checkmate true;
+}
+
+// Takes a list that has its length in front of it, in so many bytes.
+play tls_part(queen<Der> from, black rook bytes, queen<Der> inside) -> king {
+    black rook length = 0;
+    check (!tls_number(from, bytes, &length) || length > der_length(from)) { checkmate false; }
+    inside.at = from.at;
+    inside.end = from.at + length;
+    from.at = inside.end;
+    checkmate true;
+}
+
+play tls_text(black rook at, queen<black pawn> text) -> black rook {
+    white rook i = 0;
+    perpetual (text[i] != 0) { set8(at, promote text[i] to black rook); at = at + 1; i = i + 1; }
+    checkmate at;
+}
+
+// Bytes that are written as hexadecimal digits
+play tls_hex(black rook at, queen<black pawn> text) -> black rook {
+    white rook i = 0;
+    perpetual (text[i] != 0) {
+        black rook value = 0;
+        white rook k = 0;
+        perpetual (k < 2) {
+            black rook digit = promote text[i + k] to black rook - 48;
+            check (text[i + k] >= 'a') { digit = digit - 39; }
+            value = value << 4 | digit;
+            k = k + 1;
+        }
+        set8(at, value);
+        at = at + 1;
+        i = i + 2;
+    }
+    checkmate at;
+}
+
+// ---- Secrets and keys ----
+
+// HKDF, with the words that TLS puts around what a key is for
+play expand_label(black rook secret, queen<black pawn> label, black rook about, black rook about_bytes, black rook to, black rook bytes) {
+    black pawn[96] use = [0; 96];
+    black rook start = underpromote &use[0] to black rook;
+    black rook at = tls_text(tls_text(start + 3, "tls13 "), label);
+    set16b(start, bytes);
+    set8(start + 2, at - start - 3);
+    set8(at, about_bytes);
+    copy(at + 1, about, about_bytes);
+    hkdf_expand(32, secret, start, at + 1 + about_bytes - start, to, bytes);
+}
+
+// The hash of everything that was said up to now
+play tls_said(queen<Tls> t, black rook to) {
+    Hash now = t.said;
+    end_hash(&now, to);
+}
+
+// Goes from one secret to the next one, and mixes in 32 new bytes.
+play next_secret(queen<Tls> t, black rook new) {
+    black pawn[32] empty = [0; 32];
+    black pawn[32] salt = [0; 32];
+    black rook empty_at = underpromote &empty[0] to black rook;
+    black rook salt_at = underpromote &salt[0] to black rook;
+    Hash nothing = NEW_HASH;
+    begin_hash(&nothing, 32);
+    end_hash(&nothing, empty_at);
+    expand_label(underpromote &t.secret[0] to black rook, "derived", empty_at, 32, salt_at, 32);
+    hkdf_extract(32, salt_at, 32, new, 32, underpromote &t.secret[0] to black rook);
+}
+
+// Starts to use the key that belongs to a secret.
+play use_secret(queen<Tls> t, queen<TlsKeys> keys, black rook secret) {
+    black rook place = underpromote &keys.secret[0] to black rook;
+    black pawn[32] key = [0; 32];
+    black rook key_at = underpromote &key[0] to black rook;
+    copy(place, secret, 32);
+    black rook kind = CHACHA20_POLY1305;
+    black rook bytes = 32;
+    check (t.cipher == 0x1301) { kind = AES128_GCM; bytes = 16; }
+    expand_label(place, "key", 0, 0, key_at, bytes);
+    expand_label(place, "iv", 0, 0, underpromote &keys.iv[0] to black rook, 12);
+    seal_start(&keys.seal, kind, key_at);
+    fill(key_at, 32, 0);
+    keys.count = 0;
+    keys.on = true;
+}
+
+// Changes to the next key. Nobody can get from it back to the last one.
+play renew_key(queen<Tls> t, queen<TlsKeys> keys) {
+    black pawn[32] next = [0; 32];
+    black rook at = underpromote &next[0] to black rook;
+    expand_label(underpromote &keys.secret[0] to black rook, "traffic upd", 0, 0, at, 32);
+    use_secret(t, keys, at);
+}
+
+// The nonce: the fixed part, changed by the number of the record
+play tls_nonce(queen<TlsKeys> keys, black rook to) {
+    copy(to, underpromote &keys.iv[0] to black rook, 12);
+    set64b(to + 4, get64b(to + 4) ^ keys.count);
+    keys.count = keys.count + 1;
+}
+
+// ---- Sending ----
+
+play tls_out(queen<Tls> t) -> black rook { checkmate underpromote t to black rook + TLS_OUT_AT; }
+
+// How many bytes wait to be sent. They begin at `tls_waiting_at`.
+play tls_waiting(queen<Tls> t) -> black rook { checkmate t.out_end - t.out_from; }
+play tls_waiting_at(queen<Tls> t) -> black rook { checkmate tls_out(t) + t.out_from; }
+
+play tls_sent(queen<Tls> t, black rook bytes) {
+    t.out_from = t.out_from + bytes;
+    check (t.out_from == t.out_end) { t.out_from = 0; t.out_end = 0; }
+}
+
+// Puts a record into the line, encrypted if we have a key already. There has to be room.
+play add_record(queen<Tls> t, black rook kind, black rook from, black rook bytes) {
+    black rook at = tls_out(t) + t.out_end;
+    check (t.out_end + bytes + 22 > TLS_MOST_OUT) { resign "no room for a record"; }
+    set8(at, kind);
+    set16b(at + 1, 0x0303);
+    copy(at + 5, from, bytes);
+    check (!t.writes.on || kind == CHANGE_RECORD) {
+        set16b(at + 3, bytes);
+        t.out_end = t.out_end + 5 + bytes;
+        checkmate;
+    }
+    // What it really is comes last and is encrypted as well. From outside, everything looks like data.
+    black pawn[12] nonce = [0; 12];
+    black rook nonce_at = underpromote &nonce[0] to black rook;
+    set8(at, DATA_RECORD);
+    set8(at + 5 + bytes, kind);
+    set16b(at + 3, bytes + 17);
+    tls_nonce(&t.writes, nonce_at);
+    close_seal(&t.writes.seal, nonce_at, at, 5, at + 5, bytes + 1);
+    t.out_end = t.out_end + 5 + bytes + 17;
+}
+
+// Ends it because of a problem, and tells the other side the number for that.
+play tls_fail(queen<Tls> t, black rook alert, queen<black pawn> problem) -> king {
+    check (t.state != TLS_FAILED) {
+        black pawn[2] about = [2, underpromote alert to black pawn];
+        t.state = TLS_FAILED;
+        t.problem = problem;
+        t.plain_bytes = 0;
+        check (!t.said_end) { add_record(t, ALERT_RECORD, underpromote &about[0] to black rook, 2); }
+        t.said_end = true;
+    }
+    checkmate false;
+}
+
+book black rook UNEXPECTED = 10;
+book black rook BAD_RECORD = 20;
+book black rook TOO_LONG = 22;
+book black rook BAD_CERTIFICATE = 42;
+book black rook ILLEGAL = 47;
+book black rook UNREADABLE = 50;
+book black rook BAD_PROOF = 51;
+book black rook WRONG_VERSION = 70;
+book black rook NOBODY_ASKED = 110;
+
+play unreadable(queen<Tls> t) -> king { checkmate tls_fail(t, UNREADABLE, "the server sent something that can't be read"); }
+play not_now(queen<Tls> t) -> king { checkmate tls_fail(t, UNEXPECTED, "the server sent something at the wrong time"); }
+
+// Sends a message and adds it to what was said.
+play say_message(queen<Tls> t, black rook at, black rook bytes) {
+    add_to_hash(&t.said, at, bytes);
+    add_record(t, HANDSHAKE_RECORD, at, bytes);
+}
+
+// The first message: what we can do, and our half of the secret. If the server wanted a second one, `again` has what it has to
+// contain, and everything else stays the same.
+play say_hello(queen<Tls> t, queen<Der> again) {
+    black pawn[5120] room = [0; 5120];
+    black rook start = underpromote &room[0] to black rook;
+    black rook chance = underpromote &t.chance[0] to black rook;
+    black rook at = tls_hex(start, "010000000303");
+    copy(at, chance, 32);
+    set8(at + 32, 32);
+    copy(at + 33, chance + 32, 32);
+    // ChaCha20-Poly1305 is first, because it's faster here. And nothing is packed.
+    at = tls_hex(at + 65, "0004130313010100");
+    black rook extras = at;
+    at = at + 2;
+    // Which name we want. An address isn't one.
+    black rook host = underpromote &t.host[0] to black rook;
+    Der name = Der { at: host, end: host + t.host_bytes };
+    black pawn[4] unused = [0; 4];
+    check (!read_host_address(&name, underpromote &unused[0] to black rook)) {
+        set16b(at, 0);
+        set16b(at + 2, t.host_bytes + 5);
+        set16b(at + 4, t.host_bytes + 3);
+        set8(at + 6, 0);
+        set16b(at + 7, t.host_bytes);
+        copy(at + 9, host, t.host_bytes);
+        at = at + 9 + t.host_bytes;
+    }
+    // Version 1.3 and no other, X25519, and the signatures we can check. The last three only count in certificates.
+    at = tls_hex(at, "002b0003020304");
+    at = tls_hex(at, "000a00040002001d");
+    at = tls_hex(at, "000d00140012040305030807080408050806040105010601");
+    at = tls_hex(at, "003300260024001d0020");
+    x25519_point(at, chance + 64);
+    at = at + 32;
+    check (again.at != again.end) {
+        set16b(at, 44);
+        set16b(at + 2, der_length(again) + 2);
+        set16b(at + 4, der_length(again));
+        copy(at + 6, again.at, der_length(again));
+        at = at + 6 + der_length(again);
+    }
+    set16b(extras, at - extras - 2);
+    set16b(start + 2, at - start - 4);
+    say_message(t, start, at - start);
+}
+
+// Makes a new connection in `memory`, which has TLS_MEMORY bytes, and says hello. `chance` is the address of 96 random bytes.
+play tls_start(black rook memory, black rook host, black rook host_bytes, black rook now, black rook chance) -> queen<Tls> {
+    queen<Tls> t = underpromote memory to queen<Tls>;
+    check (underpromote &t[1] to black rook > memory + TLS_RECORD_AT) { resign "a connection needs more room"; }
+    fill(memory, TLS_RECORD_AT, 0);
+    t.problem = "";
+    t.renew_after = 1 << 20;
+    t.now = now;
+    copy(underpromote &t.chance[0] to black rook, chance, 96);
+    // A dot at the end of a name isn't sent.
+    check (host_bytes > 1 && host_letter(host + host_bytes - 1) == '.') { host_bytes = host_bytes - 1; }
+    check (host_bytes == 0 || host_bytes > 253) {
+        t.state = TLS_FAILED;
+        t.problem = "the name of the server is too long or empty";
+        t.said_end = true;
+        checkmate t;
+    }
+    copy(underpromote &t.host[0] to black rook, host, host_bytes);
+    t.host_bytes = host_bytes;
+    begin_hash(&t.said, 32);
+    Der nothing = NO_DER;
+    say_hello(t, &nothing);
+    checkmate t;
+}
+
+// Encrypts data, as much as there is room for, and gives back how much that was.
+play tls_write(queen<Tls> t, black rook at, black rook bytes) -> black rook {
+    check (t.state != TLS_OPEN && t.state != TLS_ENDED || t.said_end) { checkmate 0; }
+    black rook done = 0;
+    // Some room always stays free for changing keys and saying goodbye.
+    perpetual (done < bytes && t.out_end + 1100 < TLS_MOST_OUT) {
+        check (t.owes_update || t.writes.count >= t.renew_after) {
+            black pawn[5] update = [24, 0, 0, 1, 0];
+            add_record(t, HANDSHAKE_RECORD, underpromote &update[0] to black rook, 5);
+            renew_key(t, &t.writes);
+            t.owes_update = false;
+        }
+        black rook part = TLS_MOST_OUT - 1024 - t.out_end;
+        check (part > TLS_MOST_DATA) { part = TLS_MOST_DATA; }
+        check (part > bytes - done) { part = bytes - done; }
+        add_record(t, DATA_RECORD, at + done, part);
+        done = done + part;
+    }
+    checkmate done;
+}
+
+// Says that nothing more comes from us. The server can still send.
+play tls_close(queen<Tls> t) {
+    check (t.said_end) { checkmate; }
+    black pawn[2] about = [1, 0];
+    add_record(t, ALERT_RECORD, underpromote &about[0] to black rook, 2);
+    t.said_end = true;
+}
+
+// Forgets all keys. Afterwards, the memory can be used for something else.
+play tls_forget(queen<Tls> t) { fill(underpromote t to black rook, TLS_MEMORY, 0); }
+
+// ---- What the server says ----
+
+// Goes through extra parts. Gives back false if one of them wasn't asked for, or is there twice. The numbers of those that are
+// allowed are in `known`, and `found` gets what is inside them.
+play read_tls_extras(queen<Tls> t, queen<Der> list, queen<black rook> known, queen<Der> found, white rook amount) -> king {
+    perpetual (list.at < list.end) {
+        black rook kind = 0;
+        Der inside = NO_DER;
+        check (!tls_number(list, 2, &kind) || !tls_part(list, 2, &inside)) { checkmate unreadable(t); }
+        white rook i = 0;
+        perpetual (i < amount && known[i] != kind) { i = i + 1; }
+        check (i == amount) { checkmate tls_fail(t, NOBODY_ASKED, "the server sent something that nobody asked for"); }
+        check (found[i].at != 0) { checkmate tls_fail(t, ILLEGAL, "the server sent something twice"); }
+        found[i] = inside;
+    }
+    checkmate true;
+}
+
+// The answer to our hello: the server's half of the secret. Or it wants another hello, with some bytes that it chose.
+play hear_hello(queen<Tls> t, queen<Der> body, black rook message, black rook bytes, king last) -> king {
+    black rook version = 0;
+    black rook cipher = 0;
+    black rook packing = 0;
+    Der session = NO_DER;
+    Der list = NO_DER;
+    check (!tls_number(body, 2, &version) || der_length(body) < 32) { checkmate unreadable(t); }
+    Der chance = Der { at: body.at, end: body.at + 32 };
+    body.at = chance.end;
+    check (!tls_part(body, 1, &session) || !tls_number(body, 2, &cipher) || !tls_number(body, 1, &packing)) { checkmate unreadable(t); }
+    // Older versions can leave out the rest.
+    check (body.at < body.end && (!tls_part(body, 2, &list) || body.at != body.end)) { checkmate unreadable(t); }
+    king again = is_hex(&chance, "cf21ad74e59a6111be1d8c021e65b891c2a211167abb8c5e079e09e2c8a8339c");
+
+    // The version stands in an extra part, because old boxes on the way were afraid of a new number at the usual place.
+    black rook[3] known = [43, 51, 44];
+    Der[3] found = [NO_DER; 3];
+    Der look = list;
+    king right = false;
+    perpetual (look.at < look.end) {
+        black rook kind = 0;
+        Der inside = NO_DER;
+        check (!tls_number(&look, 2, &kind) || !tls_part(&look, 2, &inside)) { checkmate unreadable(t); }
+        check (kind == 43 && is_hex(&inside, "0304")) { right = true; }
+    }
+    check (version != 0x0303 || !right) {
+        checkmate tls_fail(t, WRONG_VERSION, "the server only knows older versions of TLS, and those aren't safe enough");
+    }
+    check (!last) { checkmate not_now(t); }
+    white rook amount = 2;
+    check (again) { amount = 3; }
+    check (!read_tls_extras(t, &list, &known[0], &found[0], amount)) { checkmate false; }
+    Der ours = Der { at: underpromote &t.chance[32] to black rook, end: underpromote &t.chance[32] to black rook + 32 };
+    check (!same_der(&session, &ours) || packing != 0 || cipher != 0x1301 && cipher != 0x1303) {
+        checkmate tls_fail(t, ILLEGAL, "the server chose something that we didn't offer");
+    }
+    check (t.cipher != 0 && t.cipher != cipher) { checkmate tls_fail(t, ILLEGAL, "the server changed its mind"); }
+    t.cipher = cipher;
+
+    check (again) {
+        check (t.asked_again) { checkmate not_now(t); }
+        t.asked_again = true;
+        // It could want another kind of shared secret, but we only have the one that it got already.
+        check (found[1].at != 0) { checkmate tls_fail(t, ILLEGAL, "the server wants a kind of shared secret that isn't known here"); }
+        Der cookie = NO_DER;
+        check (found[2].at == 0) { checkmate tls_fail(t, ILLEGAL, "the server asks again for the same"); }
+        check (!tls_part(&found[2], 2, &cookie) || found[2].at != found[2].end || cookie.at == cookie.end) { checkmate unreadable(t); }
+        check (der_length(&cookie) > 4096) { checkmate tls_fail(t, ILLEGAL, "the server sent too much"); }
+        // From now on, the first hello only counts as its hash.
+        black pawn[36] short = [0; 36];
+        black rook at = underpromote &short[0] to black rook;
+        tls_said(t, at + 4);
+        set8(at, 254);
+        set8(at + 3, 32);
+        begin_hash(&t.said, 32);
+        add_to_hash(&t.said, at, 36);
+        add_to_hash(&t.said, message, bytes);
+        black pawn[1] one = [1];
+        add_record(t, CHANGE_RECORD, underpromote &one[0] to black rook, 1);
+        say_hello(t, &cookie);
+        checkmate true;
+    }
+
+    black rook group = 0;
+    Der point = NO_DER;
+    check (found[1].at == 0) { checkmate tls_fail(t, 109, "the server left out its half of the secret"); }
+    check (!tls_number(&found[1], 2, &group) || !tls_part(&found[1], 2, &point) || found[1].at != found[1].end) { checkmate unreadable(t); }
+    black pawn[32] shared = [0; 32];
+    black rook shared_at = underpromote &shared[0] to black rook;
+    check (group != 0x1d || der_length(&point) != 32 || !x25519(shared_at, underpromote &t.chance[64] to black rook, point.at)) {
+        checkmate tls_fail(t, ILLEGAL, "the server's half of the secret is no good");
+    }
+    add_to_hash(&t.said, message, bytes);
+
+    // Now both sides know a secret, and everybody who listened doesn't.
+    black pawn[32] zeros = [0; 32];
+    black rook zeros_at = underpromote &zeros[0] to black rook;
+    black pawn[32] hash = [0; 32];
+    black rook hash_at = underpromote &hash[0] to black rook;
+    black rook secret = underpromote &t.secret[0] to black rook;
+    hkdf_extract(32, 0, 0, zeros_at, 32, secret);
+    next_secret(t, shared_at);
+    fill(shared_at, 32, 0);
+    fill(underpromote &t.chance[64] to black rook, 32, 0);
+    tls_said(t, hash_at);
+    black pawn[32] theirs = [0; 32];
+    black pawn[32] mine = [0; 32];
+    expand_label(secret, "s hs traffic", hash_at, 32, underpromote &theirs[0] to black rook, 32);
+    expand_label(secret, "c hs traffic", hash_at, 32, underpromote &mine[0] to black rook, 32);
+    use_secret(t, &t.reads, underpromote &theirs[0] to black rook);
+    use_secret(t, &t.writes, underpromote &mine[0] to black rook);
+    next_secret(t, zeros_at);
+    t.state = TLS_EXTRAS;
+    checkmate true;
+}
+
+play hear_certificates(queen<Tls> t, queen<Der> body) -> king {
+    Der about = NO_DER;
+    Der list = NO_DER;
+    Der[11] some = [NO_DER; 11];
+    white rook count = 0;
+    check (!tls_part(body, 1, &about) || !tls_part(body, 3, &list) || body.at != body.end || about.at != about.end) { checkmate unreadable(t); }
+    perpetual (list.at < list.end) {
+        Der one = NO_DER;
+        Der extras = NO_DER;
+        check (!tls_part(&list, 3, &one) || !tls_part(&list, 2, &extras) || one.at == one.end) { checkmate unreadable(t); }
+        check (extras.at != extras.end) { checkmate tls_fail(t, NOBODY_ASKED, "the server sent something that nobody asked for"); }
+        check (count < 11) { some[count] = one; count = count + 1; }
+    }
+    king good = check_certificates(&some[0], underpromote count to black rook, underpromote &t.host[0] to black rook, t.host_bytes, t.now);
+    check (!good) { checkmate tls_fail(t, BAD_CERTIFICATE, mistrust); }
+    // Later messages take its place, so we keep a copy of the key.
+    queen<PublicKey> key = &sent(0).key;
+    black rook place = underpromote &t.key_bytes[0] to black rook;
+    black rook first = der_length(&key.key);
+    black rook second = der_length(&key.power);
+    check (first + second > 1088) { checkmate tls_fail(t, BAD_CERTIFICATE, "its key is too long"); }
+    copy(place, key.key.at, first);
+    copy(place + first, key.power.at, second);
+    t.key.kind = key.kind;
+    t.key.key.at = place;
+    t.key.key.end = place + first;
+    t.key.power.at = place + first;
+    t.key.power.end = place + first + second;
+    t.state = TLS_SIGNATURE;
+    checkmate true;
+}
+
+// The server signs everything that was said. So it has the key of its certificate, and it's talking to us right now.
+play hear_signature(queen<Tls> t, queen<Der> body) -> king {
+    black rook scheme = 0;
+    Der signature = NO_DER;
+    check (!tls_number(body, 2, &scheme) || !tls_part(body, 2, &signature) || body.at != body.end) { checkmate unreadable(t); }
+    Way way = Way { kind: UNKNOWN_WAY, hash: 32 };
+    white rook needs = RSA_KEY;
+    check (scheme == 0x0804) { way.kind = WITH_PSS; }
+    check (scheme == 0x0805) { way.kind = WITH_PSS; way.hash = 48; }
+    check (scheme == 0x0806) { way.kind = WITH_PSS; way.hash = 64; }
+    check (scheme == 0x0403) { way.kind = WITH_ECDSA; needs = P256_KEY; }
+    check (scheme == 0x0503) { way.kind = WITH_ECDSA; way.hash = 48; needs = P384_KEY; }
+    check (scheme == 0x0807) { way.kind = WITH_ED25519; needs = ED25519_KEY; }
+    check (way.kind == UNKNOWN_WAY || needs != t.key.kind) { checkmate tls_fail(t, ILLEGAL, "the server signed in a way that we didn't offer"); }
+    black pawn[130] signed = [' '; 130];
+    black rook start = underpromote &signed[0] to black rook;
+    black rook at = tls_text(start + 64, "TLS 1.3, server CertificateVerify");
+    set8(at, 0);
+    tls_said(t, at + 1);
+    check (!is_signed(&t.key, &way, start, at + 33 - start, &signature)) {
+        checkmate tls_fail(t, BAD_PROOF, "the server doesn't have the key of its certificate");
+    }
+    t.state = TLS_FINISHED;
+    checkmate true;
+}
+
+// The proof that both sides have heard the same: an HMAC of everything that was said
+play finished_proof(queen<Tls> t, queen<TlsKeys> keys, black rook to) {
+    black pawn[32] key = [0; 32];
+    black pawn[32] hash = [0; 32];
+    black rook key_at = underpromote &key[0] to black rook;
+    black rook hash_at = underpromote &hash[0] to black rook;
+    expand_label(underpromote &keys.secret[0] to black rook, "finished", 0, 0, key_at, 32);
+    tls_said(t, hash_at);
+    Hmac mac = NEW_HMAC;
+    hmac_start(&mac, 32, key_at, 32);
+    hmac_add(&mac, hash_at, 32);
+    hmac_end(&mac, to);
+}
+
+play hear_finished(queen<Tls> t, queen<Der> body, black rook message, black rook bytes) -> king {
+    black rook[5] proof = [0; 5];
+    black rook place = underpromote &proof[0] to black rook;
+    finished_proof(t, &t.reads, place);
+    check (der_length(body) != 32) { checkmate unreadable(t); }
+    black rook wrong = 0;
+    white rook i = 0;
+    perpetual (i < 4) { wrong = wrong | (proof[i] ^ get64(body.at + underpromote i to black rook * 8)); i = i + 1; }
+    check (wrong != 0) { checkmate tls_fail(t, BAD_PROOF, "somebody has changed what was said"); }
+    add_to_hash(&t.said, message, bytes);
+    black pawn[32] hash = [0; 32];
+    black rook hash_at = underpromote &hash[0] to black rook;
+    black rook secret = underpromote &t.secret[0] to black rook;
+    tls_said(t, hash_at);
+    black pawn[32] theirs = [0; 32];
+    black pawn[32] mine = [0; 32];
+    expand_label(secret, "s ap traffic", hash_at, 32, underpromote &theirs[0] to black rook, 32);
+    expand_label(secret, "c ap traffic", hash_at, 32, underpromote &mine[0] to black rook, 32);
+
+    // Our own end of the greeting, still with the old key
+    black pawn[1] one = [1];
+    check (!t.asked_again) { add_record(t, CHANGE_RECORD, underpromote &one[0] to black rook, 1); }
+    check (t.wants_ours) {
+        black pawn[8] none = [11, 0, 0, 4, 0, 0, 0, 0];
+        say_message(t, underpromote &none[0] to black rook, 8);
+    }
+    black pawn[36] end = [0; 36];
+    black rook end_at = underpromote &end[0] to black rook;
+    set32b(end_at, 20 << 24 | 32);
+    finished_proof(t, &t.writes, end_at + 4);
+    say_message(t, end_at, 36);
+    use_secret(t, &t.reads, underpromote &theirs[0] to black rook);
+    use_secret(t, &t.writes, underpromote &mine[0] to black rook);
+    fill(secret, 32, 0);
+    t.state = TLS_OPEN;
+    checkmate true;
+}
+
+// One whole message. `last` says that nothing came after it in its record.
+play hear_message(queen<Tls> t, black rook message, black rook bytes, king last) -> king {
+    black rook kind = get8(message);
+    Der body = Der { at: message + 4, end: message + bytes };
+    Der one = NO_DER;
+    Der list = NO_DER;
+    // Where the key changes, a record has to end. Otherwise somebody could put something of their own behind it.
+    // (`hear_hello` looks at this itself, since older versions don't do so.)
+    check ((kind == 20 || kind == 24) && !last) { checkmate not_now(t); }
+    check (t.state == TLS_HELLO) {
+        check (kind != 2) { checkmate not_now(t); }
+        checkmate hear_hello(t, &body, message, bytes, last);
+    }
+    check (t.state == TLS_EXTRAS) {
+        // Which name it took, and which shared secrets it likes. Both don't matter.
+        check (kind != 8) { checkmate not_now(t); }
+        black rook[2] known = [0, 10];
+        Der[2] found = [NO_DER; 2];
+        check (!tls_part(&body, 2, &list) || body.at != body.end) { checkmate unreadable(t); }
+        check (!read_tls_extras(t, &list, &known[0], &found[0], 2)) { checkmate false; }
+        t.state = TLS_CERTIFICATE;
+    } else check (t.state == TLS_CERTIFICATE && kind == 13 && !t.wants_ours) {
+        // It wants to know who we are.
+        check (!tls_part(&body, 1, &one) || !tls_part(&body, 2, &list) || body.at != body.end || one.at != one.end) { checkmate unreadable(t); }
+        t.wants_ours = true;
+    } else check (t.state == TLS_CERTIFICATE) {
+        check (kind != 11) { checkmate not_now(t); }
+        check (!hear_certificates(t, &body)) { checkmate false; }
+    } else check (t.state == TLS_SIGNATURE) {
+        check (kind != 15) { checkmate not_now(t); }
+        check (!hear_signature(t, &body)) { checkmate false; }
+    } else check (t.state == TLS_FINISHED) {
+        check (kind != 20) { checkmate not_now(t); }
+        checkmate hear_finished(t, &body, message, bytes);
+    } else {
+        // Tickets make the next connection faster. We don't use them.
+        check (kind == 4) { checkmate true; }
+        check (kind != 24) { checkmate not_now(t); }
+        black rook wanted = 0;
+        check (!tls_number(&body, 1, &wanted) || body.at != body.end) { checkmate unreadable(t); }
+        check (wanted > 1) { checkmate tls_fail(t, ILLEGAL, "the server chose something that we didn't offer"); }
+        renew_key(t, &t.reads);
+        check (wanted == 1) { t.owes_update = true; }
+        checkmate true;
+    }
+    add_to_hash(&t.said, message, bytes);
+    checkmate true;
+}
+
+play alert_text(black rook number) -> queen<black pawn> {
+    check (number == 40) { checkmate "the server finds nothing that both sides know. Maybe it only has older versions of TLS"; }
+    check (number == 70) { checkmate "the server only knows other versions of TLS"; }
+    check (number == 112) { checkmate "the server doesn't know this name"; }
+    check (number == 116) { checkmate "the server wants a certificate from us"; }
+    check (number == 20 || number == 51) { checkmate "the server says that something was changed on the way"; }
+    check (number == 80) { checkmate "the server has a problem of its own"; }
+    checkmate "the server has ended the connection because of a problem";
+}
+
+// What came in a record, decrypted
+play hear_record(queen<Tls> t, black rook kind, black rook at, black rook bytes) -> king {
+    black rook messages = underpromote t to black rook + TLS_MESSAGE_AT;
+    // Nothing else may come in the middle of a message.
+    check (kind != HANDSHAKE_RECORD && t.message_bytes != 0) { checkmate not_now(t); }
+    check (kind == ALERT_RECORD) {
+        check (bytes != 2) { checkmate unreadable(t); }
+        black rook number = get8(at + 1);
+        check (number == 0) {
+            check (t.state != TLS_OPEN) { checkmate tls_fail(t, 0, "the server has ended the connection"); }
+            t.state = TLS_ENDED;
+            checkmate true;
+        }
+        check (number == 90) { checkmate true; }
+        // After that, there is nobody left who would listen.
+        t.said_end = true;
+        checkmate tls_fail(t, 0, alert_text(number));
+    }
+    check (kind == DATA_RECORD) {
+        check (t.state != TLS_OPEN) { checkmate not_now(t); }
+        t.plain = at;
+        t.plain_bytes = bytes;
+        checkmate true;
+    }
+    check (kind != HANDSHAKE_RECORD || bytes == 0) { checkmate not_now(t); }
+
+    // Messages can be longer than records, and records can have several.
+    check (t.message_bytes + bytes > TLS_MOST_MESSAGE) { checkmate tls_fail(t, ILLEGAL, "the server sent too much"); }
+    copy(messages + t.message_bytes, at, bytes);
+    t.message_bytes = t.message_bytes + bytes;
+    black rook from = 0;
+    perpetual (t.message_bytes - from >= 4) {
+        black rook length = 4 + (get32b(messages + from) & 0xffffff);
+        check (length > TLS_MOST_MESSAGE) { checkmate tls_fail(t, ILLEGAL, "the server sent too much"); }
+        check (t.message_bytes - from < length) { draw; }
+        check (!hear_message(t, messages + from, length, from + length == t.message_bytes)) { checkmate false; }
+        from = from + length;
+    }
+    t.message_bytes = t.message_bytes - from;
+    check (from != 0) { copy(messages, messages + from, t.message_bytes); }
+    checkmate true;
+}
+
+// A whole record, as it came
+play open_record(queen<Tls> t, black rook at, black rook bytes) -> king {
+    black rook kind = get8(at);
+    check (kind == CHANGE_RECORD && t.state < TLS_OPEN) {
+        check (bytes != 1 || get8(at + 5) != 1 || t.message_bytes != 0) { checkmate not_now(t); }
+        checkmate true;
+    }
+    check (!t.reads.on) {
+        check (bytes > TLS_MOST_DATA) { checkmate tls_fail(t, TOO_LONG, "the server sent too much"); }
+        checkmate hear_record(t, kind, at + 5, bytes);
+    }
+    check (kind != DATA_RECORD || bytes < 17) { checkmate not_now(t); }
+    black pawn[12] nonce = [0; 12];
+    black rook nonce_at = underpromote &nonce[0] to black rook;
+    tls_nonce(&t.reads, nonce_at);
+    bytes = bytes - 16;
+    check (!open_seal(&t.reads.seal, nonce_at, at, 5, at + 5, bytes)) {
+        checkmate tls_fail(t, BAD_RECORD, "something was changed on the way");
+    }
+    // The real kind is the last byte that isn't 0. The zeros hide how long it is.
+    perpetual (bytes > 0 && get8(at + 4 + bytes) == 0) { bytes = bytes - 1; }
+    check (bytes == 0) { checkmate not_now(t); }
+    check (bytes - 1 > TLS_MOST_DATA) { checkmate tls_fail(t, TOO_LONG, "the server sent too much"); }
+    checkmate hear_record(t, get8(at + 4 + bytes), at + 5, bytes - 1);
+}
+
+// Takes bytes from the server, and gives back how many. It stops as soon as there is data: take it from `plain`, call
+// `tls_taken`, and go on with the rest.
+play tls_input(queen<Tls> t, black rook at, black rook bytes) -> black rook {
+    black rook record = underpromote t to black rook + TLS_RECORD_AT;
+    black rook done = 0;
+    perpetual (done < bytes && t.plain_bytes == 0) {
+        // What comes after the end doesn't count.
+        check (t.state >= TLS_ENDED) { checkmate bytes; }
+        black rook want = 5;
+        check (t.record_bytes >= 5) { want = 5 + get16b(record + 3); }
+        black rook part = want - t.record_bytes;
+        check (part > bytes - done) { part = bytes - done; }
+        copy(record + t.record_bytes, at + done, part);
+        t.record_bytes = t.record_bytes + part;
+        done = done + part;
+        check (t.record_bytes == 5) {
+            black rook kind = get8(record);
+            // Something that isn't TLS at all, such as a page
+            check (kind < 20 || kind > 23 || get8(record + 1) != 3) { tls_fail(t, UNREADABLE, "the server doesn't speak TLS there"); }
+            else check (get16b(record + 3) > TLS_MOST_DATA + 256) { tls_fail(t, TOO_LONG, "the server sent too much"); }
+        }
+        check (t.record_bytes >= 5 && t.record_bytes == 5 + get16b(record + 3) && t.state != TLS_FAILED) {
+            open_record(t, record, t.record_bytes - 5);
+            t.record_bytes = 0;
+        }
+    }
+    // A new key for our side, if it was asked for. If there is no room, it comes with the next data.
+    check (t.owes_update && t.state == TLS_OPEN && !t.said_end && t.out_end + 1024 < TLS_MOST_OUT) {
+        black pawn[5] update = [24, 0, 0, 1, 0];
+        add_record(t, HANDSHAKE_RECORD, underpromote &update[0] to black rook, 5);
+        renew_key(t, &t.writes);
+        t.owes_update = false;
+    }
+    checkmate done;
+}
+
+play tls_taken(queen<Tls> t) { t.plain_bytes = 0; }
+
+// The connection below has ended. If the server didn't say so before, somebody may have cut it off.
+play tls_cut(queen<Tls> t) {
+    check (t.state >= TLS_ENDED) { checkmate; }
+    check (t.state == TLS_OPEN) { t.problem = "the connection was cut off, so something may be missing"; }
+    else { t.problem = "the server hung up during the greeting"; }
+    t.state = TLS_FAILED;
+    t.said_end = true;
+}

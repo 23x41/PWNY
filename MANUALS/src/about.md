@@ -80,6 +80,7 @@ Please report it at `https://github.com/23x41/PWNY/issues`. The page number and 
 | 56 | December 2026 | X25519 makes a secret that two sides share ({ref:pwnslopsy}) |
 | 57 | December 2026 | Checking signatures with RSA, ECDSA and Ed25519 ({ref:pwnslopsy}) |
 | 58 | December 2026 | Certificates, and the command `authorities` ({ref:pwnslopsy}) |
+| 59 | December 2026 | TLS 1.3, still without a command ({ref:pwnslopsy}) |
 
 ## Type and tools
 

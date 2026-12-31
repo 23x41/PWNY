@@ -119,6 +119,7 @@ unchanged and online: CATG64 and InvisOS at the same time, with their desktops, 
   - [x] X25519, with which two sides agree on a secret while others listen. A test shows that its time doesn't depend on the key
   - [x] Checking signatures: ECDSA with P-256 and P-384, RSA with PKCS#1 and PSS, and Ed25519. No command uses this yet
   - [x] Certificates: who signed them, for which names, until when and what for. Mozilla's list of authorities is part of the system, and `authorities` shows it
+  - [x] The TLS 1.3 connection itself: the greeting, encrypted data, new keys and a proper end. Older versions are refused with a clear message. No command uses it yet, so `get` still only knows `http://`
 
 ## Quick start
 

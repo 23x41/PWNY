@@ -693,7 +693,28 @@ The last one is for authorities that may only sign certain names, such as those 
 
 If anything is wrong, PwnSlopSy says what, for example `it has run out` or `it's for another name`. It doesn't find out whether a certificate was taken back early because somebody stole the key.
 
-All parts of TLS are there now, but no command puts them together yet.
+### TLS 1.3
+
+{ix:TLS}{ix:handshake}*TLS* puts all of this together. It's what the `s` in `https` stands for, and it starts with a greeting:
+
+1. PwnSlopSy says hello, with the name of the server and its half of a shared secret.
+2. The server sends its half. From here on, everything is encrypted.
+3. The server shows its certificate, and signs everything that was said so far. So it must have the key, and nobody can play back an old greeting.
+4. Both prove with an HMAC that they heard the same words.
+
+After that, data goes back and forth in *records* of up to 16384 bytes. Each one is sealed with a nonce that is never used twice, made from its number:
+
+```pwny file=os/crypto/tls.pwny take=tls_nonce
+```
+
+So a record that is missing, repeated or in the wrong place doesn't open. After many records, both sides move on to a new key. It's made from the old one, but there is no way back:
+
+```pwny file=os/crypto/tls.pwny take=renew_key
+```
+
+At the end, each side says that it's done. If the connection just stops, somebody may have cut it off, and PwnSlopSy says so.
+
+PwnSlopSy only knows version 1.3, from 2018. Older ones have too many traps, so a server that has nothing newer is refused. No command uses TLS yet.
 
 !!! blunder "Not for real secrets"
     Nobody with experience has checked this code. It's there to be read, not to protect your bank account.

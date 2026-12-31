@@ -198,7 +198,7 @@ fn signatures() {
 #[test]
 fn certificates() {
     let real = concat!("REAL = '''", include_str!("crypto/real_chains.txt"), "'''\n");
-    let cases = python(&[include_str!("crypto/openssl.py"), real, include_str!("crypto/certificates.py")].concat());
+    let cases = python(&[include_str!("crypto/openssl.py"), include_str!("crypto/authority.py"), real, include_str!("crypto/certificates.py")].concat());
     let cases: Vec<Vec<&str>> = cases.lines().map(|line| line.splitn(3, ' ').collect()).collect();
     let input = cases.iter().flat_map(|case| bytes(case[1])).collect();
     let got = run_with("certificates", input);
@@ -208,4 +208,13 @@ fn certificates() {
         .collect();
     assert!(wrong.is_empty(), "{} of {}: {wrong:#?}", wrong.len(), cases.len());
     assert_eq!(got.lines().count(), cases.len());
+}
+
+/// The greeting of TLS 1.3 and everything after it, with OpenSSL, and with a server that does things wrong on purpose
+#[test]
+fn tls() {
+    let program = format!("PROGRAM = {:?}\n", build("tls"));
+    let parts = [include_str!("crypto/openssl.py"), include_str!("crypto/authority.py"), &program, include_str!("crypto/tls.py")];
+    let got = python(&parts.concat());
+    assert_eq!(got, "493 cases\n");
 }

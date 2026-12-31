@@ -1,0 +1,97 @@
+// One TLS connection through pipes, for tests/crypto/tls.py. It reads what the server says from its input, and writes what it has
+// to say to its output. How it went stands in the error output.
+//
+// First come the time (8 bytes), 96 random bytes, how many bytes to take at once (2), how many bytes of data to send (4), after how
+// many records to change the key (2), and then the name of the server and an own authority, each with its length in 2 bytes.
+import "../../os/crypto/tls.pwny";
+
+play linux(black rook number, black rook a, black rook b, black rook c) -> black rook {
+    checkmate asm("push r10" "mov r10, 0x22" "mov r8, -1" "xor r9, r9" "syscall" "pop r10", rax: number, rdi: a, rsi: b, rdx: c) to black rook;
+}
+
+play say(queen<black pawn> text) {
+    white rook i = 0;
+    perpetual (text[i] != 0) { i = i + 1; }
+    linux(1, 2, underpromote text to black rook, underpromote i to black rook);
+}
+
+play say_number(black rook value) {
+    check (value > 9) { say_number(value / 10); }
+    black pawn[2] digit = [underpromote (value % 10 + 48) to black pawn, 0];
+    say(&digit[0]);
+}
+
+play read(black rook at, black rook bytes) {
+    perpetual (bytes > 0) {
+        black rook got = linux(0, 0, at, bytes);
+        check (got == 0 || got > bytes) { resign "the start is missing"; }
+        at = at + got;
+        bytes = bytes - got;
+    }
+}
+
+play send_waiting(queen<Tls> t) {
+    perpetual (tls_waiting(t) > 0) {
+        black rook sent = linux(1, 1, tls_waiting_at(t), tls_waiting(t));
+        // Nobody is there any more. What the server said before still counts.
+        check (sent > tls_waiting(t)) { tls_sent(t, tls_waiting(t)); checkmate; }
+        tls_sent(t, sent);
+    }
+}
+
+opening {
+    // Whatever goes over the edge of the connection's memory is noticed.
+    black rook memory = linux(9, 0, TLS_MEMORY + 4096, 3);
+    linux(10, memory + TLS_MEMORY, 4096, 0);
+    black rook room = linux(9, 0, 131072, 3);
+    read(room, 114);
+    black rook step = get16b(room + 104);
+    black rook left = get32b(room + 106);
+    black rook host = room + 256;
+    read(host, get16b(room + 112));
+    black rook root = room + 4096;
+    read(room + 4000, 2);
+    black rook root_bytes = get16b(room + 4000);
+    read(root, root_bytes);
+    check (!trust_also(root, root_bytes)) { resign "the authority is no good"; }
+    queen<Tls> t = tls_start(memory, host, get16b(room + 112), get64b(room), room + 8);
+    t.renew_after = get16b(room + 110);
+    send_waiting(t);
+
+    black rook buffer = room + 16384;
+    black rook data = room + 65536;
+    black rook got = 0;
+    black rook sum = 0;
+    black rook sent = 0;
+    king opened = false;
+    perpetual (t.state < TLS_ENDED) {
+        black rook some = linux(0, 0, buffer, step);
+        check (some == 0 || some > step) { tls_cut(t); draw; }
+        black rook at = buffer;
+        black rook end = buffer + some;
+        perpetual (at < end) {
+            at = at + tls_input(t, at, end - at);
+            black rook i = 0;
+            perpetual (i < t.plain_bytes) { sum = (sum * 31 + get8(t.plain + i)) % 1000000007; i = i + 1; }
+            got = got + t.plain_bytes;
+            tls_taken(t);
+        }
+        check (t.state == TLS_OPEN && !opened) { opened = true; say("open, "); }
+        send_waiting(t);
+        // Everything of ours at once, in parts of an odd size
+        perpetual (t.state == TLS_OPEN && left > 0) {
+            black rook part = 30011;
+            check (part > left) { part = left; }
+            black rook i = 0;
+            perpetual (i < part) { set8(data + i, (sent + i) * 7 / 5); i = i + 1; }
+            part = tls_write(t, data, part);
+            sent = sent + part;
+            left = left - part;
+            send_waiting(t);
+        }
+    }
+    tls_close(t);
+    send_waiting(t);
+    say("got "); say_number(got); say(" with "); say_number(sum);
+    check (t.state == TLS_ENDED) { say(", ended"); } else { say(", failed: "); say(t.problem); }
+}

@@ -19,7 +19,7 @@ You can type in the window or in the terminal. Everything it prints appears in b
 | `bytes.pwny` | reading and writing memory by its address |
 | `date.pwny`, `calendar.pwny` | the PC's clock, and turning seconds into dates |
 | `random.pwny` | random numbers |
-| `crypto/` | hashes (`sha256.pwny`, `sha384.pwny`), keys made with them (`hmac.pwny`), ciphers (`chacha.pwny`, `aes.pwny`, and `seal.pwny` for both), shared secrets (`x25519.pwny`), and signatures (`ecdsa.pwny`, `rsa.pwny`, `ed25519.pwny`, with `numbers.pwny` and `der.pwny`), and certificates (`certificates.pwny`) |
+| `crypto/` | hashes (`sha256.pwny`, `sha384.pwny`), keys made with them (`hmac.pwny`), ciphers (`chacha.pwny`, `aes.pwny`, and `seal.pwny` for both), shared secrets (`x25519.pwny`), and signatures (`ecdsa.pwny`, `rsa.pwny`, `ed25519.pwny`, with `numbers.pwny` and `der.pwny`), certificates (`certificates.pwny`), and TLS 1.3 itself (`tls.pwny`) |
 | `authorities.pwny` | whom Mozilla trusts to sign certificates, written by `authorities.py` |
 | `trust.pwny` | the command `authorities` |
 | `tasks.pwny` | tasks: turns, sleeping, starting and ending, what they print, and their system calls |
@@ -228,7 +228,23 @@ same. That says nothing about the cache, but no place in memory depends on a key
 
 `tests/crypto.rs` compares everything with Python's and OpenSSL's, for many lengths, and with published values: RFC 4231, RFC 5869, RFC 7748, RFC 8439 and an example from the authors of GCM.
 For the ciphers it also changes single bits, and each time `open_seal` has to refuse.
-`certificates.py` makes more than 900 chains with exactly one thing wrong, and says which answer has to come. `real_chains.txt` has those of six real web servers.
+`tls.pwny` is one TLS 1.3 connection, from the side that calls. It never waits, and knows nothing about TCP. Somebody else carries the bytes:
+
+- `tls_start(memory, host, host_bytes, now, chance)` makes a connection in `TLS_MEMORY` bytes (128 KB) and says hello. `chance` is the address of 96 random bytes. They have to come from
+  `fill_random`, and if that gives back false, there must be no connection.
+- `tls_waiting` and `tls_waiting_at` say what has to be sent, and `tls_sent` how much of it is gone.
+- `tls_input` takes what came in, in pieces of any size, and gives back how many bytes it took. It stops when there is data at `plain`. `tls_taken` makes room for more.
+- `tls_write` encrypts data, once `state` is `TLS_OPEN`. It gives back how much of it had room.
+- `tls_close` says goodbye. `tls_cut` is for when the connection below ends. Without a goodbye from the server, that's an error, because something may be missing.
+- `tls_forget` wipes all keys.
+- In `TLS_FAILED`, `problem` says why, and the server gets the matching number, unless it was the one who gave up.
+
+We offer ChaCha20-Poly1305 and AES-128-GCM, X25519, and all signatures that can be checked. If the server asks for another hello, that works too. If it asks for a certificate of ours, it
+gets an empty answer. After about a million records, our key changes. Tickets for faster connections later are ignored, and data in the first message doesn't exist. Checking certificates
+uses global variables, so only one task at a time may call `tls_input`.
+
+`tls.py` is the other side for `tls.pwny`, through pipes: OpenSSL, and a server of our own with nearly 500 cases. That one can replace any part of what it says, and then the reason and the number have to be right.
+`authority.py` makes certificates for both scripts. `certificates.py` makes more than 900 chains with exactly one thing wrong, and says which answer has to come. `real_chains.txt` has those of six real web servers.
 `signatures.py` makes more than 1200 signatures with new keys each time. Most of them are forged: single bits, every wrong way to write or pack them, keys that aren't on the curve, and numbers
 that lead to rare cases.
 

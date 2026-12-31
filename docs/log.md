@@ -882,3 +882,17 @@ This decides whether the other side is who it says it is. Without it, everything
 - One authority has a key with the curve P-521. Hardly anybody uses it, so it stays unknown for now.
 - Mozilla allows one Turkish authority only for certain names, but that is written in Firefox itself and not in the list. So it isn't here.
 - Next to the tests, 37 real servers were tried once, and OpenSSL agreed about every one, also about the 8 that have something wrong.
+
+## Online, step 31: TLS 1.3
+
+All parts from steps 26 to 30 come together here, but no command uses them before step 32.
+
+- `tls.pwny` never waits, and doesn't know where its bytes come from. So the same code runs in the system, in a program, and in a test on Linux that is much faster than a virtual PC.
+- What is wrong with a server is said in words, and each case has a test for these words and for the number that the server gets.
+- There is no list of old versions that still work, so nobody can talk us into one.
+- X25519 is the only shared secret on offer. All 28 servers with TLS 1.3 that I tried took it. ChaCha20 stands first because it's faster here, but one of them chose AES.
+- The key of the server is copied out of its certificate. The bytes of the certificate are overwritten by the next message, and the first version still pointed there.
+- Where a key changes, a record has to end. Otherwise, bytes from before the change could count as if they came after it.
+- Without a goodbye, a connection that ends counts as cut off. Many programs let that pass, but then nobody notices that half a file is missing.
+- OpenSSL is a good partner for a test, but it does nothing wrong. So there is a server in Python as well, which can replace any part of what it says.
+- To test the tests, I put ten mistakes into the code. Two weren't noticed: a missing limit for long messages, and never changing our key. Both have a test now.
