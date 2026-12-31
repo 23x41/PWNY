@@ -5,6 +5,7 @@
 import "frames.pwny";
 import "internet.pwny";
 import "file_commands.pwny";
+import "network_window.pwny";
 
 book black rook MOST_SEEN = 4096;                // frames that can wait: 8 MiB. On small PCs it's a sixteenth of that
 
@@ -16,6 +17,7 @@ black rook last_seen = 0;
 black rook seen_lost = 0;                        // there was no place for so many
 
 play note_frame(black rook frame, black rook bytes) {
+    watch_frame(frame, bytes);
     check (!sniffs || bytes < 14 || bytes > LONGEST_FRAME) { checkmate; }
     check (!is_wanted(frame, bytes)) { checkmate; }
     black rook next = (last_seen + 1) % seen_places;

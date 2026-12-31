@@ -150,6 +150,7 @@ play close_window(white rook number) {
     check (!windows[number].open) { checkmate; }
     window_changed(number);
     windows[number].open = false;
+    check (number == NETWORK) { watch_again(); }
     take_from_order(number);
     check (open_count > 0) { window_changed(order[open_count - 1]); }
     bar_changed();

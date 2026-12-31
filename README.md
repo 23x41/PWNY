@@ -113,6 +113,7 @@ unchanged and online: CATG64 and InvisOS at the same time, with their desktops, 
   - [x] `scan` shows which computers are in your network, and which of their ports are open
   - [x] `connections`, `arp` and `route` show what PwnSlopSy knows about the network, and `speed` measures a line
   - [x] `serve FOLDER` is a small web server that shows a folder to every browser in the network
+  - [x] The Network window shows connections and every frame that passes by, and has buttons for the tools
 
 ## Quick start
 
@@ -211,6 +212,11 @@ The buttons at the bottom of the desktop open windows: the terminal, the tasks a
 the memory, the network, the files and a page of help. Click into QEMU's window to use the mouse there, and
 press Ctrl+Alt+G to get it back. `text` leads to a plain text screen and `desktop` back. With a graphics card
 that PwnSlopSy doesn't know, or with less than about 32 MiB, it starts with text.
+
+`Network` has four views: an overview with a graph, all connections, the traffic with every frame that passes by, and the output of the tools. Write a name or an address into `Host`,
+or click on a line in a list to take the address from there. The buttons below type commands such as `ping`, `trace` or `scan` for that host, and Enter means `Ping`. `Computers` finds
+everybody in your network, and `Cards` shows which of them we know. `Stop` ends a command, as Escape does. In the traffic, `Hold` makes the list stand still, so you can read it. If too much passes by, only
+some frames are shown and the others are counted.
 
 To play chess against the computer, open `Chess` and click on `Two players`. Then you are White, and after another click
 Black. The button next to it sets how well it plays: Easy, Medium or Hard, which thinks for up to 5 seconds. Add `-enable-kvm -cpu host`

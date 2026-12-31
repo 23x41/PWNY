@@ -325,14 +325,81 @@ fn starts_and_captures_tasks() {
     assert!(!pc.got.contains("no command named `hel"));
 }
 
+/// The Network window: its views, its field, and buttons that type commands.
 #[test]
 fn shows_the_network() {
     let (mut pc, letters) = desktop("desktop_network");
     let (x, y) = button(&mut pc, &letters, "Network");
     pc.click(x, y);
+    // Below the word, since the pointer would cover it.
+    let click = |pc: &mut Pc, name: &str| {
+        let (x, y) = pc.wait_text(&letters, name);
+        pc.click(x + 4, y + 18);
+    };
     pc.wait_text(&letters, "10.0.2.15");
-    pc.click_text(&letters, "Ping gateway");
+    pc.wait_text(&letters, "10 frames a second");
+    // A tool, and what it says
+    click(&mut pc, "Ping");
     pc.wait("ping gateway\n10.0.2.2 answers after");
+    pc.wait("4 sent, 4 answered");
+    pc.wait_text(&letters, "4 sent, 4 answered, 0 lost.");
+
+    // Who is connected. A click on somebody puts the address into the field.
+    let server = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let there = format!("10.0.2.2 {}", server.local_addr().unwrap().port());
+    pc.send("start web 80\r");
+    pc.wait("a page is at port 80\n");
+    pc.send(&format!("nc {there}\r"));
+    let _line = server.accept().unwrap();
+    pc.wait("connected. ");
+    click(&mut pc, "Connections");
+    pc.wait_text(&letters, "port 80 listens for web a1");
+    pc.wait_text(&letters, "the system");
+    pc.click_text(&letters, &there.replace(' ', ":"));
+    // `Stop` ends the command that is running, and does nothing if there is none.
+    click(&mut pc, "Stop");
+    pc.wait("stopped\npwny> ");
+    click(&mut pc, "Stop");
+    click(&mut pc, "Route");
+    pc.wait("route 10.0.2.2\n10.0.2.2 is in our network");
+    pc.wait_text(&letters, "10.0.2.2 is in our network");
+
+    // Every frame, while a command runs, until the list stands still.
+    click(&mut pc, "Traffic");
+    pc.wait_text(&letters, "Nothing has passed by yet.");
+    click(&mut pc, "Ping");
+    pc.wait_text(&letters, "10.0.2.15 > 10.0.2.2  ICMP  ping 1, 56 bytes");
+    pc.wait_text(&letters, "10.0.2.2 > 10.0.2.15  ICMP  answer to ping 4, 56 bytes");
+    pc.wait("4 sent, 4 answered");
+    click(&mut pc, "Hold");
+    pc.wait_text(&letters, "Go on");
+    click(&mut pc, "Computers");
+    pc.wait("scan\n");
+    pc.wait("pwny> ");
+    pc.wait_text(&letters, "answer to ping 4");
+    click(&mut pc, "Go on");
+    pc.wait_text(&letters, "Hold");
+    // Many more frames than anybody can read
+    pc.send("start fetch 10.0.2.15 80 /bytes/90000000\r");
+    pc.wait_text(&letters, " frames more");
+    pc.send("capture fetch\r");
+    pc.wait("capture fetch\n");
+    pc.wait("pwny> ");
+
+    // Keys go into the field, and Enter pings.
+    pc.press(&"backspace ".repeat(12));
+    pc.wait_text(&letters, "a name or an address");
+    pc.press("ret");
+    pc.type_line("10.0.2.3");
+    pc.wait("ping 10.0.2.3\n");
+    pc.press("esc");
+    pc.wait("stopped\n");
+    pc.wait("pwny> ");
+    // Nothing is left of all that when the window closes.
+    pc.click(341 + 676 - 12, 280 + 13);
+    pc.wait_no_text(&letters, "Computers");
+    pc.send("test\r");
+    pc.wait("taken and given back");
 }
 
 fn files_tool(arguments: &[&str]) -> String {

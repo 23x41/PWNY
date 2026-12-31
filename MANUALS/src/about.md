@@ -74,6 +74,7 @@ Please report it at `https://github.com/23x41/PWNY/issues`. The page number and 
 | 50 | December 2026 | `scan` finds computers and open ports ({ref:pwnslopsy}) |
 | 51 | December 2026 | `connections`, `arp` and `route` show the network, and `speed` measures a line ({ref:pwnslopsy}) |
 | 52 | December 2026 | `serve` shows a folder to web browsers ({ref:pwnslopsy}) |
+| 53 | December 2026 | The Network window shows connections and live traffic, and has buttons for the tools ({ref:pwnslopsy}) |
 
 ## Type and tools
 

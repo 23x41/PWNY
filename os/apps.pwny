@@ -5,6 +5,7 @@ import "shell.pwny";
 import "chess.pwny";
 import "guest_window.pwny";
 import "files_window.pwny";
+import "network_window.pwny";
 import "editor.pwny";
 
 book white rook TERMINAL = 0;
@@ -45,16 +46,17 @@ play app_width(white rook number) -> white rook {
     check (number == TERMINAL) { checkmate 652; }          // 80 letters, and 6 dots on each side
     check (number == TASKS || number == CHESS || number == FILES) { checkmate 624; }
     check (number == EDITOR) { checkmate 662; }          // 80 letters, too, and a scroll bar
-    check (number == MEMORY || number == NETWORK || number == GUESTS) { checkmate 416; }
+    check (number == NETWORK) { checkmate 676; }         // the same
+    check (number == MEMORY || number == GUESTS) { checkmate 416; }
     checkmate 440;
 }
 
 play app_height(white rook number) -> white rook {
     check (is_guest(number)) { checkmate GUEST_HEIGHT; }
     check (number == TERMINAL) { checkmate 412; }          // 25 lines
-    check (number == TASKS || number == CHESS || number == FILES) { checkmate 418; }
+    check (number == TASKS || number == CHESS || number == FILES || number == NETWORK) { checkmate 418; }
     check (number == EDITOR) { checkmate 426; }
-    check (number == MEMORY || number == NETWORK || number == GUESTS) { checkmate 300; }
+    check (number == MEMORY || number == GUESTS) { checkmate 300; }
     checkmate 216;
 }
 
@@ -63,7 +65,7 @@ play app_x(white rook number) -> white rook {
     check (number == GUEST_1) { checkmate 20; }
     check (number == GUEST_2) { checkmate 300; }
     check (number == TERMINAL) { checkmate 40; }
-    check (number == TASKS) { checkmate 340; }
+    check (number == TASKS || number == NETWORK) { checkmate 340; }
     check (number == CHESS) { checkmate 200; }
     check (number == MEMORY) { checkmate 580; }
     check (number == FILES) { checkmate 80; }
@@ -81,7 +83,7 @@ play app_y(white rook number) -> white rook {
     check (number == MEMORY) { checkmate 90; }
     check (number == FILES) { checkmate 70; }
     check (number == EDITOR) { checkmate 160; }
-    check (number == NETWORK) { checkmate 380; }
+    check (number == NETWORK) { checkmate 280; }
     checkmate 470;
 }
 
@@ -92,7 +94,7 @@ play open_app(white rook number) {
     check (number == HELP) { draw_help(picture); }
     check (number == TERMINAL) { forget_cells(0); }
     check (is_guest(number)) { forget_cells(number - GUEST_1 + 1); }
-    check (number == NETWORK) { frames_seen = frames_received + frames_sent; }
+    check (number == NETWORK) { open_network_window(); }
     check (number == CHESS) {
         check (played_count == 0) { new_game(); }
         draw_chess(picture);
@@ -116,6 +118,7 @@ play update_app(white rook number) {
         checkmate;
     }
     check (number == FILES) { update_files_window(&window.picture); checkmate; }
+    check (number == NETWORK) { update_network_window(&window.picture); checkmate; }
     check (number == EDITOR) {
         window.next = ticks + 100;
         check (text_dirty) { draw_editor(&window.picture); window_changed(EDITOR); }
@@ -125,7 +128,6 @@ play update_app(white rook number) {
     check (number == MEMORY) { draw_memory(&window.picture); }
     else check (number == TASKS) { draw_tasks(&window.picture); }
     else check (number == GUESTS) { draw_guest_list(&window.picture); }
-    else check (number == NETWORK) { window.next = ticks + 1000; draw_network(&window.picture); }
     else { checkmate; }
     window_changed(number);
 }
@@ -138,13 +140,14 @@ play click_app(white rook number, white rook x, white rook y) {
     check (number == EDITOR) { click_editor(x, y); }
     check (number == GUESTS) { click_guest_list(x, y); windows[GUESTS].next = 0; }
     check (number == TASKS) { click_tasks(x, y); windows[TASKS].next = 0; }
-    check (number == NETWORK && gateway != 0 && hits(x, y, 16, 260, 136)) { order_command("ping ", "gateway"); }
+    check (number == NETWORK) { click_network(x, y); windows[NETWORK].next = 0; }
 }
 
 // A key was pressed while the window was in front. The shell takes the terminal's keys itself.
 play key_app(white rook number, black pawn letter) {
     check (number == FILES) { key_files(letter); files_drawn(); }
     check (number == EDITOR) { key_editor(letter); }
+    check (number == NETWORK) { key_network(letter); windows[NETWORK].next = 0; }
     check (number == CHESS) { key_chess(letter); draw_chess(&windows[CHESS].picture); window_changed(CHESS); }
 }
 
@@ -152,6 +155,7 @@ play key_app(white rook number, black pawn letter) {
 play wheel_app(white rook number, white rook lines) {
     check (number == FILES && files_on) { scroll_files(lines); files_drawn(); }
     check (number == EDITOR) { scroll_editor(lines); }
+    check (number == NETWORK) { wheel_network(lines); windows[NETWORK].next = 0; }
 }
 
 // ---- Buttons ----
@@ -318,55 +322,6 @@ play click_tasks(white rook x, white rook y) {
         check (hits(x, y, SIDE + i % 2 * 96, 150 + i / 2 * 34, 88)) { order_command("start ", program_name(i)); }
         i = i + 1;
     }
-}
-
-// ---- Network ----
-
-black rook[64] frames_before = [0; 64];          // in each of the last seconds
-black rook seconds_seen = 0;
-black rook frames_seen = 0;
-
-play draw_address(queen<Picture> to, white rook y, queen<black pawn> name, black rook address) {
-    draw_text(to, 16, y, name, GRAY_INK);
-    white rook x = 128;
-    black rook i = 4;
-    perpetual (i > 0) {
-        i = i - 1;
-        x = draw_number(to, x, y, address >> i * 8 & 0xff, INK);
-        check (i > 0) { draw_text(to, x, y, ".", INK); x = x + LETTER_WIDTH; }
-    }
-}
-
-play draw_network(queen<Picture> to) {
-    fill_box(to, 0, 0, to.width, to.height, PAPER);
-    check (net == 0) { draw_text(to, 16, 14, "There is no network card that I know.", INK); checkmate; }
-    check (own_address == 0) { draw_text(to, 16, 14, "No address yet.", INK); }
-    else {
-        draw_address(to, 14, "Our address", own_address);
-        draw_address(to, 32, "Gateway", gateway);
-        draw_address(to, 50, "Names from", name_servers[0]);
-        draw_button(to, 16, 260, 136, "Ping gateway");
-    }
-    draw_text(to, 16, 76, "Received", GRAY_INK);
-    draw_number(to, 128, 76, frames_received, INK);
-    draw_text(to, 216, 76, "Sent", GRAY_INK);
-    draw_number(to, 264, 76, frames_sent, INK);
-    // Frames in each second, the newest on the right.
-    frames_before[seconds_seen % 64] = frames_received + frames_sent - frames_seen;
-    frames_seen = frames_received + frames_sent;
-    seconds_seen = seconds_seen + 1;
-    black rook most = 10;
-    black rook i = 0;
-    perpetual (i < 64) { check (frames_before[i] > most) { most = frames_before[i]; } i = i + 1; }
-    fill_box(to, 16, 104, 384, 140, 0xebe7d5);
-    i = 0;
-    perpetual (i < 64) {
-        white rook height = underpromote frames_before[(seconds_seen + i) % 64] * 116 / most to white rook;
-        fill_box(to, 16 + underpromote i * 6 to white rook, 244 - height, 5, height, MOVE_PAINT);
-        i = i + 1;
-    }
-    white rook x = draw_number(to, 22, 108, most, GRAY_INK);
-    draw_text(to, x + 8, 108, "frames a second", GRAY_INK);
 }
 
 // ---- Memory ----

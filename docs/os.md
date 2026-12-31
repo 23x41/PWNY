@@ -38,6 +38,7 @@ You can type in the window or in the terminal. Everything it prints appears in b
 | `apps.pwny` | what is inside each window |
 | `files_window.pwny` | the Files window |
 | `editor.pwny` | the text editor |
+| `network_window.pwny` | the Network window |
 | `field.pwny` | a field to type in, a scroll bar, and text with strange letters |
 | `guest_window.pwny` | virtual PCs in windows, and the list of them |
 | `chess.pwny` | the chess game, and drawing pieces and boards |
@@ -429,6 +430,12 @@ command `desktop` starts it too.
   one place, after the command that is running now, and clicking teaches the commands.
 - The Files window's buttons type commands like the others. `say_why` keeps the last problem in `shell_problem`, so the window can show why a command
   didn't work. `files_state` is another number after every change on the disk, and then the window lists its folder again.
+- The Network window shows the same text as commands do. Between `catch_text` and `release_text`, everything that is printed goes into `caught_text` and nowhere else. `add_caught_lines`
+  makes lines of it. Nothing may wait in between, and a crash ends it.
+- For the traffic, `note_frame` hands every frame to `watch_frame`, but only while somebody looks. It keeps 64 of them until the next look, four times a second, and counts the others. The list has the
+  last 96 lines.
+- `Stop` sets `stop_ordered`, and `typed_letter` makes an Escape of that. So it reaches the command that is running, while everything from `order_command` waits for the prompt.
+- After a click on a tool, the window shows the end of `own_screen`, since the terminal may be covered. Only the traffic stays, because there the tool can be seen at work.
 - The editor has its text in one piece of memory, and moves everything behind the cursor for each letter. That is fast enough for 256 KiB. It keeps bytes that
   aren't letters, and shows them as `?`. Its text stays when the window closes. `text_mode` is what the line at the bottom is for right now: buttons, a new
   name, or the question about changes.

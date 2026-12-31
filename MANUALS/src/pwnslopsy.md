@@ -535,7 +535,7 @@ Anybody could write anything into it. So PwnSlopSy checks every move with the ru
 | Tasks | the tasks as pieces, with buttons to start and capture them |
 | Chess | the game |
 | Memory | which parts are free |
-| Network | the addresses, and how many frames come and go |
+| Network | the addresses, connections and frames, with buttons for the tools |
 | Guests | the virtual PCs, with buttons to start, show and capture them |
 | Files | what is in a folder, with buttons to make, rename, copy and remove |
 | Editor | a text, once you have opened one |
@@ -544,6 +544,18 @@ Anybody could write anything into it. So PwnSlopSy checks every move with the ru
 A button in Tasks, Files or Network types a command in the terminal, so you can see what it does.
 
 Drag a window by its title, close it with the x, and click on another one to bring it to the front. `Text` at the bottom right leads to the text screen, and the command `desktop` back.
+
+{ix:Network window}In Network, write a name or an address into `Host`, and click on a tool:
+
+```pwny file=os/pwnslopsy.pwny hide bare noserial ready="pwny> " keys=@350:751,@595:324,@390:700 until="4 answered" shot=1 caption="Every frame of a ping, live. Dig and Get are only a click away."
+```
+
+`Traffic` shows each frame while it passes by, and `Hold` stops the list so that you can read it. `Connections` shows who is connected. A click on a line takes the address from there. `Stop` ends a command that is running, like Escape.
+
+How does a window get the lines that `sniff` prints? All text goes through one function, `console`. While `catches_text` is on, it keeps the letters instead of showing them, and the window draws them:
+
+```pwny file=os/network_window.pwny take=add_caught_lines
+```
 
 {ix:editor}In Files, click on a name to choose it and once more to open it. A file opens in the editor, which has room for 256 KiB. Ctrl+S saves. Closing the window doesn't lose anything: the text is still there when you open it again.
 

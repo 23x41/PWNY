@@ -1,6 +1,6 @@
 # PwnSlopSy goes online: TCP, TLS 1.3, tools and a web browser
 
-**Status:** steps 1 to 24 are done. `[x]` marks finished steps, and `docs/log.md` says how each was built.
+**Status:** steps 1 to 25 are done. `[x]` marks finished steps, and `docs/log.md` says how each was built.
 
 **Goal:** PwnSlopSy opens `https://` pages in its own browser, checks who the server is, and has a full set of network tools. All of it in Pwny.
 
@@ -44,7 +44,7 @@
 22. [x] (M) `scan`: which computers and ports answer, for your own network. It has a speed limit and asks before leaving the local network.
 23. [x] (S) `connections`, `arp`, `route`, and `speed` for measuring a line.
 24. [x] (M) `serve FOLDER`: a small web server, so the nine systems can load pages from each other.
-25. [ ] (M) The Network window shows connections, live traffic, and buttons for the tools.
+25. [x] (M) The Network window shows connections, live traffic, and buttons for the tools.
 
 ## Phase 5: Cryptography and TLS 1.3
 26. [ ] (M) SHA-256, SHA-384, HMAC and HKDF.

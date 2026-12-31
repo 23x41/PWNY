@@ -798,3 +798,14 @@ Three commands show what PwnSlopSy knows about its network, and `speed` measures
 - Lists are sorted, so a folder is read as a whole first. The names stay in memory until the visitor has them.
 - There is no `Last-Modified`, no part of a file, and no packing. `get` doesn't need them, and browsers only get a little slower.
 - The two PCs with the bad line now have disks, and one saves a file that the other shows.
+
+## Online, step 25: the Network window
+
+The Network window has four views and buttons for the tools. This is the end of phase 4.
+
+- The lists don't have code of their own that turns connections and frames into text. The window lets `show_connections` and `show_frame` print, and catches that. So both always say the same.
+- The buttons type commands, as in the other windows. New is that some commands only end with Escape, and the keyboard belongs to the window in front. `Stop` solves that, and Escape in this window does the same.
+- The terminal needs most of the screen, so a tool's answer would often be covered. That's why the window can show the end of it.
+- While traffic is shown, a click on a tool doesn't change the view. Seeing what `ping` or `get` really sends is what it's for.
+- The traffic keeps 64 frames for each look. Copying all of them would slow a download down, for lines that nobody can read. The rest is counted, so the list doesn't pretend to be complete. `sniff` is there for that.
+- Unlike `sniff`, it has no filter, and no bytes. A click takes over an address, and everything else is for the command.

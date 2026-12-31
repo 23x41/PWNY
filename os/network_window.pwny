@@ -1,0 +1,376 @@
+// The Network window: how much passes by, who is connected, every frame, and buttons for the tools. As everywhere on the desktop, the buttons
+// type commands for the shell. The lists are the same text that `connections` and `sniff` print, but it's caught and drawn here.
+import "apps.pwny";
+import "field.pwny";
+import "ways.pwny";
+import "frames.pwny";
+
+book white rook NET_LIST_TOP = 42;
+book white rook NET_ROW = 18;
+book white rook NET_ROWS = 16;
+book white rook NET_FIELD_TOP = 345;
+book white rook NET_TOOLS = 342;                 // the line with the field, and the one with the tools
+book white rook NET_TOOLS_2 = 380;
+
+// The views
+book white rook OVERVIEW = 0;
+book white rook ALL_CONNECTIONS = 1;
+book white rook TRAFFIC = 2;
+book white rook OUTPUT_VIEW = 3;                 // the end of the terminal, for what the tools say
+white rook net_view = OVERVIEW;
+Field net_field = Field { length: 0, text: [0; 256] };
+king net_changed = false;                        // draw it as soon as possible
+
+// ---- Lines ----
+
+book white rook NET_LINES = 96;
+black pawn[96][81] net_lines = [[0; 81]; 96];
+white rook net_line_count = 0;
+white rook net_first = 0;                        // the first visible one
+
+play add_net_line(queen<black pawn> text, white rook amount) {
+    check (net_line_count == NET_LINES) {
+        // The oldest one goes.
+        copy(underpromote &net_lines[0][0] to black rook, underpromote &net_lines[1][0] to black rook, 95 * 81);
+        net_line_count = NET_LINES - 1;
+    }
+    white rook kept = smaller(amount, 80);
+    copy(underpromote &net_lines[net_line_count][0] to black rook, underpromote text to black rook, underpromote kept to black rook);
+    net_lines[net_line_count][kept] = 0;
+    net_line_count = net_line_count + 1;
+}
+
+// Makes lines of everything that was printed since `catch_text`.
+play add_caught_lines() {
+    release_text();
+    white rook from = 0;
+    white rook i = 0;
+    perpetual (i < caught_length) {
+        check (caught_text[i] == '\n') { add_net_line(&caught_text[from], i - from); from = i + 1; }
+        i = i + 1;
+    }
+    check (from < caught_length) { add_net_line(&caught_text[from], caught_length - from); }
+}
+
+play scroll_net(white rook lines) { net_first = larger(smaller(net_first + lines, net_line_count - NET_ROWS), 0); }
+
+play list_connections() {
+    net_line_count = 0;
+    catch_text();
+    show_connections();
+    add_caught_lines();
+    scroll_net(0);
+}
+
+// ---- Frames ----
+
+book black rook MOST_WATCHED = 64;               // between two looks. Nobody can read more, so the others are only counted
+black rook watched_frames = 0;                   // each place has how many bytes, and the frame
+black rook watched_count = 0;
+black rook watched_more = 0;
+king watches = false;
+king net_held = false;                           // the list stands still, to be read
+
+// Sees every frame on its way through the switch, as `sniff` does.
+play watch_frame(black rook frame, black rook bytes) {
+    check (!watches || bytes < 14 || bytes > LONGEST_FRAME) { checkmate; }
+    check (watched_count == MOST_WATCHED) { watched_more = watched_more + 1; checkmate; }
+    black rook place = watched_frames + watched_count * BUFFER;
+    set64(place, bytes);
+    copy(place + 8, frame, bytes);
+    watched_count = watched_count + 1;
+}
+
+play watch_again() {
+    watched_count = 0;
+    watched_more = 0;
+    watches = false;
+    check (!windows[NETWORK].open || net_view != TRAFFIC || net_held) { checkmate; }
+    check (watched_frames == 0) { watched_frames = take_memory(MOST_WATCHED * BUFFER); }
+    check (watched_frames == 0) { add_net_line("not enough memory", 17); checkmate; }
+    watches = true;
+}
+
+// Turns what has passed by into lines. False if that was nothing.
+play list_watched() -> king {
+    check (watched_count == 0) { checkmate false; }
+    black rook i = 0;
+    perpetual (i < watched_count) {
+        black rook place = watched_frames + i * BUFFER;
+        catch_text();
+        show_frame(place + 8, get64(place));
+        add_caught_lines();
+        i = i + 1;
+    }
+    check (watched_more > 0) {
+        catch_text();
+        print("... and ");
+        print_amount(watched_more, "frame");
+        print(" more");
+        add_caught_lines();
+    }
+    watched_count = 0;
+    watched_more = 0;
+    scroll_net(NET_LINES);
+    checkmate true;
+}
+
+// ---- Frames in each second ----
+
+book black rook SAMPLES = 72;
+black rook[72] frames_before = [0; 72];
+black rook seconds_seen = 0;
+black rook frames_seen = 0;
+black rook sampled_at = 0;
+
+play count_frames() {
+    sampled_at = ticks;
+    frames_before[seconds_seen % SAMPLES] = frames_received + frames_sent - frames_seen;
+    frames_seen = frames_received + frames_sent;
+    seconds_seen = seconds_seen + 1;
+}
+
+// ---- Views ----
+
+play show_net_view(white rook view) {
+    net_view = view;
+    net_held = false;
+    net_line_count = 0;
+    net_first = 0;
+    net_changed = true;
+    check (view == ALL_CONNECTIONS) { list_connections(); }
+    watch_again();
+}
+
+play open_network_window() {
+    // Somebody whom everybody can ask, for the first click.
+    check (seconds_seen == 0) { set_field(&net_field, "gateway"); }
+    frames_seen = frames_received + frames_sent;
+    sampled_at = ticks;
+    show_net_view(net_view);
+}
+
+Cell[1280] net_cells = [Cell { letter: 0, color: 0 }; 1280];
+
+// Copies the last lines of the terminal. True if they are others than before.
+play take_output() -> king {
+    white rook from = larger(row - NET_ROWS + 1, 0) * COLUMNS;
+    king new = false;
+    white rook i = 0;
+    perpetual (i < NET_ROWS * COLUMNS) {
+        Cell cell = own_screen[from + i];
+        check (cell.letter != net_cells[i].letter || cell.color != net_cells[i].color) { net_cells[i] = cell; new = true; }
+        i = i + 1;
+    }
+    checkmate new;
+}
+
+play update_network_window(queen<Picture> to) {
+    windows[NETWORK].next = ticks + 250;
+    king new = net_changed;
+    net_changed = false;
+    // The graph goes on in every view.
+    check (ticks - sampled_at >= 1000) { count_frames(); new = new || net_view == OVERVIEW || net_view == ALL_CONNECTIONS; }
+    check (new && net_view == ALL_CONNECTIONS) { list_connections(); }
+    check (net_view == TRAFFIC && list_watched()) { new = true; }
+    check (net_view == OUTPUT_VIEW) { windows[NETWORK].next = ticks + 100; check (take_output()) { new = true; } }
+    check (new) { draw_network(to); window_changed(NETWORK); }
+}
+
+// ---- Drawing ----
+
+play draw_address(queen<Picture> to, white rook y, queen<black pawn> name, black rook address) {
+    draw_text(to, 16, y, name, GRAY_INK);
+    white rook x = 128;
+    black rook i = 4;
+    perpetual (i > 0) {
+        i = i - 1;
+        x = draw_number(to, x, y, address >> i * 8 & 0xff, INK);
+        check (i > 0) { draw_text(to, x, y, ".", INK); x = x + LETTER_WIDTH; }
+    }
+}
+
+play draw_choice(queen<Picture> to, white rook x, white rook width, queen<black pawn> text, king chosen) {
+    draw_button(to, x, 6, width, text);
+    check (!chosen) { checkmate; }
+    fill_box(to, x, 6, width, BUTTON_HEIGHT, GOLD_PAINT);
+    draw_text(to, x + (width - length_of(text) * LETTER_WIDTH) / 2, 12, text, LIGHT_PAINT);
+}
+
+play draw_overview(queen<Picture> to) {
+    check (own_address == 0) { draw_text(to, 16, 46, "No address yet.", INK); }
+    else {
+        draw_address(to, 46, "Our address", own_address);
+        draw_address(to, 64, "Gateway", gateway);
+        draw_address(to, 82, "Names from", name_servers[0]);
+    }
+    draw_text(to, 368, 46, "Received", GRAY_INK);
+    white rook x = draw_number(to, 456, 46, frames_received, INK);
+    draw_text(to, x + 8, 46, "frames", GRAY_INK);
+    draw_text(to, 368, 64, "Sent", GRAY_INK);
+    x = draw_number(to, 456, 64, frames_sent, INK);
+    draw_text(to, x + 8, 64, "frames", GRAY_INK);
+    draw_text(to, 368, 82, "Connected", GRAY_INK);
+    draw_number(to, 456, 82, promote count(taken_connections) to black rook, INK);
+    // The newest second is on the right.
+    black rook most = 10;
+    black rook i = 0;
+    perpetual (i < SAMPLES) { check (frames_before[i] > most) { most = frames_before[i]; } i = i + 1; }
+    fill_box(to, 10, 110, 651, 220, 0xebe7d5);
+    i = 0;
+    perpetual (i < SAMPLES) {
+        white rook height = underpromote frames_before[(seconds_seen + i) % SAMPLES] * 194 / most to white rook;
+        fill_box(to, 12 + underpromote i * 9 to white rook, 330 - height, 8, height, MOVE_PAINT);
+        i = i + 1;
+    }
+    x = draw_number(to, 16, 114, most, GRAY_INK);
+    draw_text(to, x + 8, 114, "frames a second", GRAY_INK);
+}
+
+play draw_net_lines(queen<Picture> to) {
+    fill_box(to, 6, NET_LIST_TOP - 2, 648, NET_ROWS * NET_ROW + 4, WHITE_PAINT);
+    draw_scroll(to, 656, NET_LIST_TOP - 2, NET_ROWS * NET_ROW + 4, net_first, NET_ROWS, net_line_count);
+    check (net_line_count == 0) { draw_text(to, 10, NET_LIST_TOP + 1, "Nothing has passed by yet.", GRAY_INK); }
+    white rook i = net_first;
+    perpetual (i < net_line_count && i < net_first + NET_ROWS) {
+        draw_plain(to, 10, NET_LIST_TOP + (i - net_first) * NET_ROW + 1, &net_lines[i][0], 80, INK);
+        i = i + 1;
+    }
+}
+
+play draw_output(queen<Picture> to) {
+    fill_box(to, 6, NET_LIST_TOP - 2, 660, NET_ROWS * NET_ROW + 4, COLORS[0]);
+    white rook i = 0;
+    perpetual (i < NET_ROWS * COLUMNS) {
+        Cell cell = net_cells[i];
+        check (cell.letter != ' ' && cell.letter != 0) {
+            draw_letter(to, 10 + i % COLUMNS * LETTER_WIDTH, NET_LIST_TOP + i / COLUMNS * NET_ROW + 1, cell.letter, COLORS[cell.color & 15], 1);
+        }
+        i = i + 1;
+    }
+}
+
+play draw_network(queen<Picture> to) {
+    fill_box(to, 0, 0, to.width, to.height, PAPER);
+    check (net == 0) { draw_text(to, 16, 14, "There is no network card that I know.", INK); checkmate; }
+    draw_choice(to, 10, 84, "Overview", net_view == OVERVIEW);
+    draw_choice(to, 100, 108, "Connections", net_view == ALL_CONNECTIONS);
+    draw_choice(to, 214, 76, "Traffic", net_view == TRAFFIC);
+    draw_choice(to, 296, 68, "Output", net_view == OUTPUT_VIEW);
+    check (net_view == TRAFFIC) {
+        check (net_held) { draw_button(to, 585, 6, 76, "Go on"); } else { draw_button(to, 585, 6, 76, "Hold"); }
+    }
+    check (net_view == OVERVIEW) { draw_overview(to); }
+    else check (net_view == OUTPUT_VIEW) { draw_output(to); }
+    else { draw_net_lines(to); }
+    draw_text(to, 10, NET_FIELD_TOP + 3, "Host", GRAY_INK);
+    draw_field_text(to, 50, NET_FIELD_TOP, 330, &net_field);
+    check (net_field.length == 0) { draw_text(to, 62, NET_FIELD_TOP + 3, "a name or an address", GRAY_INK); }
+    draw_button(to, 390, NET_TOOLS, 92, "Computers");
+    draw_button(to, 490, NET_TOOLS, 60, "Cards");
+    draw_button(to, 590, NET_TOOLS, 71, "Stop");
+    white rook i = 0;
+    perpetual (i < NET_TOOL_COUNT) { draw_button(to, 10 + i * 82, NET_TOOLS_2, 77, net_tool_name(i)); i = i + 1; }
+}
+
+// ---- Tools ----
+
+book white rook NET_TOOL_COUNT = 8;
+
+play net_tool_name(white rook number) -> queen<black pawn> {
+    check (number == 0) { checkmate "Ping"; }
+    check (number == 1) { checkmate "Trace"; }
+    check (number == 2) { checkmate "Dig"; }
+    check (number == 3) { checkmate "Whois"; }
+    check (number == 4) { checkmate "Ports"; }
+    check (number == 5) { checkmate "Route"; }
+    check (number == 6) { checkmate "Get"; }
+    checkmate "Speed";
+}
+
+play net_tool_command(white rook number) -> queen<black pawn> {
+    check (number == 0) { checkmate "ping "; }
+    check (number == 1) { checkmate "trace "; }
+    check (number == 2) { checkmate "dig "; }
+    check (number == 3) { checkmate "whois "; }
+    check (number == 4) { checkmate "scan "; }
+    check (number == 5) { checkmate "route "; }
+    check (number == 6) { checkmate "get "; }
+    checkmate "speed ";
+}
+
+// Whoever watches the traffic wants to see what a tool does there. Everybody else wants to see what it says.
+play order_tool(queen<black pawn> command, queen<black pawn> about) {
+    order_command(command, about);
+    check (net_view != TRAFFIC) { show_net_view(OUTPUT_VIEW); }
+}
+
+play use_tool(white rook number) {
+    // For `scan`, no name means all computers, and that has a button of its own.
+    white rook i = 0;
+    perpetual (net_field.text[i] == ' ') { i = i + 1; }
+    check (net_field.text[i] == 0) { checkmate; }
+    order_tool(net_tool_command(number), &net_field.text[i]);
+}
+
+// Puts the address of somebody else in this line into the field.
+play choose_address(queen<black pawn> text) {
+    white rook i = 0;
+    perpetual (text[i] != 0) {
+        black pawn[17] word_here = [0; 17];
+        white rook letters = 0;
+        perpetual (is_digit(text[i]) || text[i] == '.') {
+            check (letters < 16) { word_here[letters] = text[i]; letters = letters + 1; }
+            i = i + 1;
+        }
+        black rook address = read_address(&word_here[0]);
+        check (address != 0 && address != own_address && address != 0xffffffff) { set_field(&net_field, &word_here[0]); checkmate; }
+        check (letters == 0) { i = i + 1; }
+    }
+}
+
+play hold_net(king held) {
+    net_held = held;
+    watch_again();
+}
+
+play click_network(white rook x, white rook y) {
+    check (net == 0) { checkmate; }
+    net_changed = true;
+    check (hits(x, y, 10, 6, 84)) { show_net_view(OVERVIEW); }
+    check (hits(x, y, 100, 6, 108)) { show_net_view(ALL_CONNECTIONS); }
+    check (hits(x, y, 214, 6, 76)) { show_net_view(TRAFFIC); }
+    check (hits(x, y, 296, 6, 68)) { show_net_view(OUTPUT_VIEW); }
+    check (net_view == TRAFFIC && hits(x, y, 585, 6, 76)) { hold_net(!net_held); }
+    check (hits(x, y, 390, NET_TOOLS, 92)) { order_tool("scan", ""); }
+    check (hits(x, y, 490, NET_TOOLS, 60)) { order_tool("arp", ""); }
+    check (hits(x, y, 590, NET_TOOLS, 71)) { stop_ordered = true; }
+    white rook i = 0;
+    perpetual (i < NET_TOOL_COUNT) { check (hits(x, y, 10 + i * 82, NET_TOOLS_2, 77)) { use_tool(i); } i = i + 1; }
+    check (net_view != ALL_CONNECTIONS && net_view != TRAFFIC || y < NET_LIST_TOP || y >= NET_LIST_TOP + NET_ROWS * NET_ROW) { checkmate; }
+    check (x >= 654) {
+        check (y < NET_LIST_TOP + NET_ROWS * NET_ROW / 2) { wheel_network(1 - NET_ROWS); } else { wheel_network(NET_ROWS - 1); }
+        checkmate;
+    }
+    i = net_first + (y - NET_LIST_TOP) / NET_ROW;
+    check (i < net_line_count) { choose_address(&net_lines[i][0]); }
+}
+
+play wheel_network(white rook lines) {
+    check (net_view != ALL_CONNECTIONS && net_view != TRAFFIC) { checkmate; }
+    // Whoever goes back wants to read, and new lines would push that away.
+    check (net_view == TRAFFIC && lines < 0 && !net_held) { hold_net(true); }
+    scroll_net(lines);
+    net_changed = true;
+}
+
+play key_network(black pawn letter) {
+    net_changed = true;
+    check (letter == '\n') { use_tool(0); }
+    else check (letter == ESCAPE) { stop_ordered = true; }
+    else check (letter == UP) { wheel_network(-1); }
+    else check (letter == DOWN) { wheel_network(1); }
+    else check (letter == PAGE_UP) { wheel_network(1 - NET_ROWS); }
+    else check (letter == PAGE_DOWN) { wheel_network(NET_ROWS - 1); }
+    else { key_field(&net_field, letter); }
+}

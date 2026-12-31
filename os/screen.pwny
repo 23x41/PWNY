@@ -24,6 +24,14 @@ Cell[2000] own_screen = [Cell { letter: 0, color: 0 }; 2000];
 // While this is on, text only goes to the serial port.
 king serial_only = false;
 
+// While this is on, text goes nowhere but into `caught_text`. For windows that show what a command would print.
+king catches_text = false;
+black pawn[8192] caught_text = [0; 8192];
+white rook caught_length = 0;
+
+play catch_text() { caught_length = 0; catches_text = true; }
+play release_text() { catches_text = false; }
+
 play hide_own_screen() {
     check (canvas != SCREEN) { checkmate; }
     canvas = &own_screen[0];
@@ -88,6 +96,10 @@ play serial_waits() -> king {
 
 // `print`, `print_int` and `resign` send every letter here.
 play console(black pawn letter) {
+    check (catches_text) {
+        check (caught_length < 8192) { caught_text[caught_length] = letter; caught_length = caught_length + 1; }
+        checkmate;
+    }
     serial_put(letter);
     check (serial_only) { checkmate; }
     check (letter == '\n') {

@@ -41,6 +41,10 @@ play print_owner(black rook owner) {
 
 play connections_command() {
     check (word_count != 1) { how_to("connections"); checkmate; }
+    show_connections();
+}
+
+play show_connections() {
     black rook i = 0;
     perpetual (i < 16) {
         check (listening[i] != 0) {
