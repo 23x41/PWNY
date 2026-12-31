@@ -26,7 +26,7 @@ jobs:
     name: ${{ matrix.name }}
     steps:
       - uses: actions/checkout@v4
-      - run: apt-get update -q && apt-get install -yq --no-install-recommends binutils cargo nasm python3 qemu-system-x86 seabios
+      - run: apt-get update -q && apt-get install -yq --no-install-recommends binutils cargo nasm openssl python3 qemu-system-x86 seabios
       - run: ${{ matrix.run }}
       - if: failure()
         run: find target/tmp -name '*.ppm' -size +0 | head; qemu-system-x86_64 --version
