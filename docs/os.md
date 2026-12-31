@@ -19,7 +19,9 @@ You can type in the window or in the terminal. Everything it prints appears in b
 | `bytes.pwny` | reading and writing memory by its address |
 | `date.pwny`, `calendar.pwny` | the PC's clock, and turning seconds into dates |
 | `random.pwny` | random numbers |
-| `crypto/` | hashes (`sha256.pwny`, `sha384.pwny`), keys made with them (`hmac.pwny`), ciphers (`chacha.pwny`, `aes.pwny`, and `seal.pwny` for both), shared secrets (`x25519.pwny`), and signatures (`ecdsa.pwny`, `rsa.pwny`, `ed25519.pwny`, with `numbers.pwny` and `der.pwny`) |
+| `crypto/` | hashes (`sha256.pwny`, `sha384.pwny`), keys made with them (`hmac.pwny`), ciphers (`chacha.pwny`, `aes.pwny`, and `seal.pwny` for both), shared secrets (`x25519.pwny`), and signatures (`ecdsa.pwny`, `rsa.pwny`, `ed25519.pwny`, with `numbers.pwny` and `der.pwny`), and certificates (`certificates.pwny`) |
+| `authorities.pwny` | whom Mozilla trusts to sign certificates, written by `authorities.py` |
+| `trust.pwny` | the command `authorities` |
 | `tasks.pwny` | tasks: turns, sleeping, starting and ending, what they print, and their system calls |
 | `protection.pwny` | memory of its own for each task |
 | `calls.pwny`, `system.pwny` | the system calls, and functions for programs that use them |
@@ -162,7 +164,7 @@ time, so they say nothing about earlier ones. What goes in:
 keys. Frames don't count for that, because somebody else may know when they were sent. `random` shows 32 bytes and where they came from.
 
 ## Hashes, keys and ciphers
-`crypto/` has what TLS 1.3 needs, and will grow with it. Its files only import `bytes.pwny`, so programs and Linux can use them too.
+`crypto/` has what TLS 1.3 needs, and will grow with it. Its files only import `bytes.pwny`, `calendar.pwny` and `authorities.pwny`, so programs and Linux can use them too.
 
 - `sha256_start`, `sha256_add` and `sha256_end` hash data that comes in pieces of any length. `sha384.pwny` has the same three for SHA-384. For SHA-512, use
   `sha512_start` and `sha512_end` with `sha384_add`. `hash.pwny` has one `Hash` for all three.
@@ -203,11 +205,30 @@ Checking signatures needs no secret, so this code is allowed to take a different
 - `der.pwny` opens what is written in DER, one thing after the other. It refuses each length and number that isn't written in the shortest way.
 - On a Ryzen 3700X, one check takes 2 ms (RSA with 2048 bits), 7 ms (RSA with 4096 bits, P-256), 20 ms (P-384) or 4 ms (Ed25519).
 
+`certificates.pwny` decides whether a certificate can be believed:
+
+- `check_certificates` gets the certificates that a server sent, its name and the time. It gives back true, and then `sent(0).key` is the key of the server. Or it gives back false, and
+  `mistrust` says why, in words for people.
+- `read_certificate` reads one. It has to be of version 3 and in proper DER, and nothing in it may be there twice. If a part is marked as critical and isn't known, it's refused.
+- `find_way` looks for somebody on Mozilla's list who signed it, or for another certificate that was sent, and then for whoever signed that one. The order doesn't matter, and there
+  may be some that lead nowhere. After 16 signatures it gives up, since a server could send certificates that keep us busy.
+- Everybody on the way has to be an authority, valid at this time, allowed to sign for web servers, and within all limits: how many may come after them (`below`) and for which names
+  (`limits`).
+- Only the list of names in the certificate counts, not the old field with one name. `*` stands for one whole word at the beginning, and needs at least two more behind it. Addresses
+  with four numbers work as well.
+- SHA-1, MD5 and RSA keys under 2048 bits are refused. The curve P-521 isn't known. One of the 113 authorities uses it, so its certificates are refused, too.
+- `trust_also` adds an authority of our own, up to four. Only tests use that so far.
+- **What isn't checked:** whether a certificate was taken back before its end, and whether it's in the public logs that browsers ask for.
+
+`authorities.py` makes `authorities.pwny` out of the list in Firefox. How to get that is written in there. For a new version, run it again. Some authorities have a date, because Mozilla lost its trust in
+them: what they signed before counts until it runs out, and anything newer doesn't. That file is under Mozilla's license, the MPL 2.0.
+
 `time_says_nothing_about_keys` in `tests/bare.rs` runs X25519, both ciphers and HKDF with different keys on a virtual PC whose clock counts instructions (`-icount`). The numbers have to be exactly the
 same. That says nothing about the cache, but no place in memory depends on a key either.
 
 `tests/crypto.rs` compares everything with Python's and OpenSSL's, for many lengths, and with published values: RFC 4231, RFC 5869, RFC 7748, RFC 8439 and an example from the authors of GCM.
 For the ciphers it also changes single bits, and each time `open_seal` has to refuse.
+`certificates.py` makes more than 900 chains with exactly one thing wrong, and says which answer has to come. `real_chains.txt` has those of six real web servers.
 `signatures.py` makes more than 1200 signatures with new keys each time. Most of them are forged: single bits, every wrong way to write or pack them, keys that aren't on the curve, and numbers
 that lead to rare cases.
 

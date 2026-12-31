@@ -469,3 +469,22 @@ fn works_without_a_serial_port() {
     pc.type_line("ping 10.0.2.2");
     pc.wait_screen("10.0.2.2 answers after", 20);
 }
+
+/// Mozilla's list is part of the system, so it needs no disk for files.
+#[test]
+fn knows_whom_to_trust() {
+    let mut pc = Pc::start(&build("os_trust", OS), TEXT_ONLY);
+    pc.wait("pwny> ");
+    let all = include_str!("../os/authorities.pwny").matches("{ checkmate \"").count();
+    let top = "pwny> ";
+    let isrg = format!("ISRG Root X1\nISRG Root X2\n2 authorities of {all}, from Mozilla's list\n");
+    answers(&mut pc, top, "authorities isrg", &isrg);
+    let old = format!("ISRG Root X2\n1 authority of {all}, from Mozilla's list\n");
+    answers(&mut pc, top, "authorities 'root x2'", &old);
+    answers(&mut pc, top, "authorities pwny", &format!("0 authorities of {all}, from Mozilla's list\n"));
+    answers(&mut pc, top, "authorities a b", "it goes like this: authorities, or authorities WORD\n");
+    pc.send("authorities\r");
+    pc.wait(", only for certificates from before 20");
+    pc.wait(&format!("\n{all} authorities, from Mozilla's list\npwny> "));
+    assert_eq!(pc.got.matches("ISRG Root X1\n").count(), 2);
+}

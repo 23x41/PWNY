@@ -118,6 +118,7 @@ unchanged and online: CATG64 and InvisOS at the same time, with their desktops, 
   - [x] ChaCha20-Poly1305 and AES-128-GCM, which encrypt data and show if anybody changed it. No command uses them yet either
   - [x] X25519, with which two sides agree on a secret while others listen. A test shows that its time doesn't depend on the key
   - [x] Checking signatures: ECDSA with P-256 and P-384, RSA with PKCS#1 and PSS, and Ed25519. No command uses this yet
+  - [x] Certificates: who signed them, for which names, until when and what for. Mozilla's list of authorities is part of the system, and `authorities` shows it
 
 ## Quick start
 
@@ -284,6 +285,7 @@ These show what PwnSlopSy knows about the network right now:
 
 | Command | What it shows |
 |---|---|
+| `authorities`, `authorities isrg` | who may sign the certificates of web servers, from Mozilla's list. Nothing uses them yet |
 | `connections` | which ports listen and for whom, and every connection with its state and how many bytes went each way |
 | `arp` | which card belongs to which address nearby, and when it last told us. It says if a card has changed, or has several addresses |
 | `arp 10.0.2.2` | the same for one computer, which is asked again |

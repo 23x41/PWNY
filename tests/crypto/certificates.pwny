@@ -1,0 +1,70 @@
+// Checks the chains of certificates that `certificates.py` made, and says for each what is wrong with it. Every certificate lies
+// right before memory that nobody may touch.
+import "../../os/crypto/certificates.pwny";
+
+play linux(black rook number, black rook a, black rook b, black rook c) -> black rook {
+    checkmate asm("push r10" "mov r10, 0x22" "mov r8, -1" "xor r9, r9" "syscall" "pop r10", rax: number, rdi: a, rsi: b, rdx: c) to black rook;
+}
+
+play read(black rook at, black rook bytes) -> king {
+    perpetual (bytes > 0) {
+        black rook got = linux(0, 0, at, bytes);
+        check (got == 0 || got > bytes) { checkmate false; }
+        at = at + got;
+        bytes = bytes - got;
+    }
+    checkmate true;
+}
+
+book black rook ROOM = 16384;
+black rook[14] room = [0; 14];
+
+// Reads a length and so many bytes, and puts them at the end of a room.
+play read_part(white rook number, queen<Der> to) {
+    black pawn[2] length = [0; 2];
+    check (!read(underpromote &length[0] to black rook, 2)) { resign "the end is missing"; }
+    to.end = room[number] + ROOM;
+    to.at = to.end - get16b(underpromote &length[0] to black rook);
+    check (!read(to.at, to.end - to.at)) { resign "the end is missing"; }
+}
+
+opening {
+    // All keys on the list can be read. Only one is of a kind that isn't known, with the curve P-521.
+    white rook i = 0;
+    white rook unknown = 0;
+    perpetual (i < AUTHORITIES) {
+        black pawn[1024] bytes = [0; 1024];
+        black rook place = underpromote &bytes[0] to black rook;
+        queen<black pawn> text = next_field(next_field(next_field(authority_text(i))));
+        Der der = Der { at: place, end: place + from_base64(place, 1024, text) };
+        PublicKey key = NEW_KEY;
+        check (!read_key(&key, &der) || der.at != der.end) { resign "a broken authority"; }
+        check (key.kind == NO_KEY) { unknown = unknown + 1; }
+        i = i + 1;
+    }
+    check (unknown > 1) { resign "too many unknown keys"; }
+    i = 0;
+    perpetual (i < 14) {
+        room[i] = linux(9, 0, ROOM + 4096, 3);
+        linux(10, room[i] + ROOM, 4096, 0);
+        i = i + 1;
+    }
+    black pawn[9] about = [0; 9];                // the time, and how many certificates
+    black rook at = underpromote &about[0] to black rook;
+    perpetual (read(at, 9)) {
+        Der host = NO_DER;
+        Der root = NO_DER;
+        Der[11] list = [NO_DER; 11];
+        read_part(0, &host);
+        read_part(1, &root);
+        i = 0;
+        perpetual (i < promote about[8] to white rook) { read_part(i + 2, &list[i]); i = i + 1; }
+        own_count = 0;
+        check (root.at != root.end && !trust_also(root.at, der_length(&root))) { print("root: "); print(mistrust); print("\n"); tempo; }
+        check (check_certificates(&list[0], promote about[8] to black rook, host.at, der_length(&host), get64b(at))) {
+            print("right\n");
+        } else {
+            print(mistrust); print("\n");
+        }
+    }
+}

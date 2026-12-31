@@ -865,3 +865,20 @@ A server proves with a signature that it has the key from its certificate, and t
 - Where standards leave room, the strict way was taken: DER in only one form, and points of Ed25519 as well.
 - OpenSSL rounds the size of an RSA key, so the test makes its own with 2049 and 2055 bits. With 2049, PSS doesn't use the first byte.
 - Every piece lies right before locked memory in the test, so reading one byte too many would end it.
+
+## Online, step 30: certificates
+
+This decides whether the other side is who it says it is. Without it, everything before would only keep a secret with a stranger.
+
+- Mozilla's list is part of the system, in the image that it starts from. The plan said "on the disk", and the disk for files was the other choice. But then a PC without one, or with an older one, would trust nobody.
+- Of each authority, only the name and the key are there, not the whole certificate. That's 77 KB for 113 of them, all in readable text. curl's own version of the list has the same names and keys.
+- The dates after which Mozilla doesn't trust an authority any more are used as well. Many programs leave them out.
+- `authorities` is there so that people can see whom they trust.
+- Every refusal has its own words. "Certificate error" helps nobody, and the tests can check that something was refused for the right reason.
+- The list comes first when looking for a way. Servers often send one certificate more than needed for older devices, and that one sometimes leads to an authority that has run out.
+- A way can have wrong turns, so `find_way` goes back if one ends. That could be used to keep it busy, so it checks at most 16 signatures.
+- The field with one name in it is ignored, as browsers do. It never said if it's a name of a web server.
+- Limits for names are checked for all names in a certificate. Limits for owners would need another comparison, so they lead to a refusal.
+- One authority has a key with the curve P-521. Hardly anybody uses it, so it stays unknown for now.
+- Mozilla allows one Turkish authority only for certain names, but that is written in Firefox itself and not in the list. So it isn't here.
+- Next to the tests, 37 real servers were tried once, and OpenSSL agreed about every one, also about the 8 that have something wrong.

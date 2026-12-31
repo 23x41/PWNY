@@ -666,7 +666,34 @@ Each step multiplies two such numbers and divides by a third. Dividing is slow, 
 
 What is signed is always a hash, packed up with something around it. Several well-known programs read that packing carelessly, and forgers put their own data where nobody looked. PwnSlopSy makes the whole packing itself and compares every byte. More than 1000 forged signatures are part of the tests.
 
-So now somebody can prove that a key is theirs. But whose name belongs to that key? Certificates say so, and they come later.
+So now somebody can prove that a key is theirs. But whose name belongs to that key?
+
+### Certificates
+
+{ix:certificate}{ix:authority}A *certificate* says that a key belongs to a name, and somebody has signed that. Why believe them? Because somebody else has signed theirs, and so on, until there is one that we know already. Mozilla keeps a list of those *authorities* for Firefox, and PwnSlopSy has it, too:
+
+```sh norun
+pwny> authorities isrg
+ISRG Root X1
+ISRG Root X2
+2 authorities of 113, from Mozilla's list
+```
+
+That way is easy to get wrong. A real certificate for one server must not sign another one, and one for `pwny.example` says nothing about `www.pwny.example`. So this has to be true for everybody on the way:
+
+```pwny file=os/crypto/certificates.pwny take=may_sign
+```
+
+The last one is for authorities that may only sign certain names, such as those of one company.
+
+{ix:wildcard, in certificates}A server's own certificate also has to be for the right name. `*.pwny.example` stands for one word and the rest, so for `www.pwny.example`, but not for `a.b.pwny.example`:
+
+```pwny file=os/crypto/certificates.pwny take=name_fits
+```
+
+If anything is wrong, PwnSlopSy says what, for example `it has run out` or `it's for another name`. It doesn't find out whether a certificate was taken back early because somebody stole the key.
+
+All parts of TLS are there now, but no command puts them together yet.
 
 !!! blunder "Not for real secrets"
     Nobody with experience has checked this code. It's there to be read, not to protect your bank account.

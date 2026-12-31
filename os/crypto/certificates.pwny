@@ -1,0 +1,642 @@
+// Certificates: somebody says that a key belongs to a name, and signs that. Somebody else says the same about them, until one is
+// reached that we trust anyway. All of it comes from strangers, so everything is checked, and what isn't understood is refused.
+// It doesn't ask whether a certificate was taken back before its end.
+import "der.pwny";
+import "ecdsa.pwny";
+import "rsa.pwny";
+import "ed25519.pwny";
+import "../authorities.pwny";
+import "../calendar.pwny";
+
+// Why a certificate isn't good enough, for people
+queen<black pawn> mistrust = "";
+
+play doubt(queen<black pawn> reason) -> king { mistrust = reason; checkmate false; }
+
+book Der NO_DER = Der { at: 0, end: 0 };
+
+play der_length(queen<Der> der) -> black rook { checkmate der.end - der.at; }
+
+// The kind of the next thing, or 0 at the end
+play next_kind(queen<Der> der) -> black rook {
+    check (der.at >= der.end) { checkmate 0; }
+    checkmate get8(der.at);
+}
+
+play same_der(queen<Der> a, queen<Der> b) -> king {
+    checkmate der_length(a) == der_length(b) && same_memory(a.at, b.at, der_length(a));
+}
+
+// Compares with bytes that are written as hexadecimal digits.
+play is_hex(queen<Der> der, queen<black pawn> text) -> king {
+    black rook at = der.at;
+    white rook i = 0;
+    perpetual (text[i] != 0) {
+        check (at == der.end) { checkmate false; }
+        black pawn value = "0123456789abcdef"[get8(at) >> 4];
+        check (text[i] != value || text[i + 1] != "0123456789abcdef"[get8(at) & 15]) { checkmate false; }
+        at = at + 1;
+        i = i + 2;
+    }
+    checkmate at == der.end;
+}
+
+// ---- Keys and signatures ----
+
+book white rook NO_KEY = 0;
+book white rook RSA_KEY = 1;
+book white rook P256_KEY = 2;
+book white rook P384_KEY = 3;
+book white rook ED25519_KEY = 4;
+
+piece PublicKey {
+    white rook kind;
+    Der key;                                     // the point, or the large number for RSA
+    Der power;                                   // the small number for RSA
+}
+
+book PublicKey NEW_KEY = PublicKey { kind: 0, key: Der { at: 0, end: 0 }, power: Der { at: 0, end: 0 } };
+
+// A row of bits that are whole bytes: a 0 for the number of bits left over, and the bytes
+play open_bits(queen<Der> der, queen<Der> inside) -> king {
+    check (!open_der(der, 0x03, inside) || next_kind(inside) != 0 || inside.at == inside.end) { checkmate false; }
+    inside.at = inside.at + 1;
+    checkmate true;
+}
+
+// Reads a key the way it stands in a certificate. False if it's broken. If the kind isn't known, that's NO_KEY.
+play read_key(queen<PublicKey> to, queen<Der> der) -> king {
+    Der all = NO_DER;
+    Der kind = NO_DER;
+    to.kind = NO_KEY;
+    check (!open_der(der, DER_LIST, &all) || !open_der(&all, DER_LIST, &kind)) { checkmate false; }
+    check (!open_bits(&all, &to.key) || all.at != all.end) { checkmate false; }
+    check (is_hex(&kind, "06092a864886f70d0101010500")) {
+        Der bits = to.key;
+        Der list = NO_DER;
+        check (!open_der(&bits, DER_LIST, &list) || bits.at != bits.end) { checkmate false; }
+        check (!open_der_number(&list, &to.key) || !open_der_number(&list, &to.power) || list.at != list.end) { checkmate false; }
+        to.kind = RSA_KEY;
+    }
+    check (is_hex(&kind, "06072a8648ce3d020106082a8648ce3d030107")) { to.kind = P256_KEY; }
+    check (is_hex(&kind, "06072a8648ce3d020106052b81040022")) { to.kind = P384_KEY; }
+    check (is_hex(&kind, "06032b6570")) {
+        check (der_length(&to.key) != 32) { checkmate false; }
+        to.kind = ED25519_KEY;
+    }
+    checkmate true;
+}
+
+book white rook UNKNOWN_WAY = 0;
+book white rook WITH_RSA = 1;
+book white rook WITH_PSS = 2;
+book white rook WITH_ECDSA = 3;
+book white rook WITH_ED25519 = 4;
+
+// How something was signed
+piece Way {
+    white rook kind;
+    black rook hash;                             // its bytes
+}
+
+play read_way(queen<Way> way, queen<Der> der) {
+    way.kind = UNKNOWN_WAY;
+    way.hash = 32;
+    check (is_hex(der, "06092a864886f70d01010b0500")) { way.kind = WITH_RSA; }
+    check (is_hex(der, "06092a864886f70d01010c0500")) { way.kind = WITH_RSA; way.hash = 48; }
+    check (is_hex(der, "06092a864886f70d01010d0500")) { way.kind = WITH_RSA; way.hash = 64; }
+    check (is_hex(der, "06082a8648ce3d040302")) { way.kind = WITH_ECDSA; }
+    check (is_hex(der, "06082a8648ce3d040303")) { way.kind = WITH_ECDSA; way.hash = 48; }
+    check (is_hex(der, "06082a8648ce3d040304")) { way.kind = WITH_ECDSA; way.hash = 64; }
+    check (is_hex(der, "06032b6570")) { way.kind = WITH_ED25519; }
+    // PSS says three times which hash it is, and how long the salt is.
+    check (is_hex(der, "06092a864886f70d01010a3034a00f300d06096086480165030402010500a11c301a06092a864886f70d010108300d06096086480165030402010500a203020120")) { way.kind = WITH_PSS; }
+    check (is_hex(der, "06092a864886f70d01010a3034a00f300d06096086480165030402020500a11c301a06092a864886f70d010108300d06096086480165030402020500a203020130")) { way.kind = WITH_PSS; way.hash = 48; }
+    check (is_hex(der, "06092a864886f70d01010a3034a00f300d06096086480165030402030500a11c301a06092a864886f70d010108300d06096086480165030402030500a203020140")) { way.kind = WITH_PSS; way.hash = 64; }
+}
+
+// Has the owner of this key signed these bytes?
+play is_signed(queen<PublicKey> by, queen<Way> way, black rook at, black rook bytes, queen<Der> signature) -> king {
+    black rook sign = signature.at;
+    black rook sign_bytes = der_length(signature);
+    check (way.kind == WITH_ED25519) {
+        checkmate by.kind == ED25519_KEY && sign_bytes == 64 && ed25519_check(by.key.at, at, bytes, sign);
+    }
+    check (way.kind == UNKNOWN_WAY) { checkmate false; }
+    black pawn[64] result = [0; 64];
+    black rook hash_at = underpromote &result[0] to black rook;
+    Hash hash = NEW_HASH;
+    begin_hash(&hash, way.hash);
+    add_to_hash(&hash, at, bytes);
+    end_hash(&hash, hash_at);
+    black rook key = by.key.at;
+    black rook key_bytes = der_length(&by.key);
+    check (way.kind == WITH_ECDSA) {
+        check (by.kind == P256_KEY) { checkmate ecdsa_check(P256, key, key_bytes, hash_at, way.hash, sign, sign_bytes); }
+        checkmate by.kind == P384_KEY && ecdsa_check(P384, key, key_bytes, hash_at, way.hash, sign, sign_bytes);
+    }
+    check (by.kind != RSA_KEY) { checkmate false; }
+    black rook power = by.power.at;
+    black rook power_bytes = der_length(&by.power);
+    check (way.kind == WITH_PSS) {
+        checkmate pss_check(key, key_bytes, power, power_bytes, hash_at, way.hash, sign, sign_bytes);
+    }
+    checkmate rsa_check(key, key_bytes, power, power_bytes, hash_at, way.hash, sign, sign_bytes);
+}
+
+// ---- Reading a certificate ----
+
+piece Certificate {
+    Der whole;
+    Der body;                                    // what is signed
+    Der issuer;                                  // who signed it
+    Der subject;                                 // whose it is
+    Der names;                                   // the web servers it is for
+    Der limits;                                  // the only names that it may sign for
+    PublicKey key;
+    Way way;
+    Der signature;
+    black rook from;                             // seconds since 1970
+    black rook until;
+    king is_authority;                           // may sign other certificates
+    white rook below;                            // how many of those may come between, or -1 for any number
+    king for_signing;                            // of what a server says
+    king for_servers;
+}
+
+book Certificate NEW_CERTIFICATE = Certificate {
+    whole: Der { at: 0, end: 0 }, body: Der { at: 0, end: 0 }, issuer: Der { at: 0, end: 0 }, subject: Der { at: 0, end: 0 },
+    names: Der { at: 0, end: 0 }, limits: Der { at: 0, end: 0 },
+    key: PublicKey { kind: 0, key: Der { at: 0, end: 0 }, power: Der { at: 0, end: 0 } },
+    way: Way { kind: 0, hash: 0 }, signature: Der { at: 0, end: 0 }, from: 0, until: 0,
+    is_authority: false, below: -1, for_signing: true, for_servers: true,
+};
+
+// Two digits, or 100 if they aren't
+play two_digits(black rook at) -> black rook {
+    black rook a = get8(at) - 48;
+    black rook b = get8(at + 1) - 48;
+    check (a > 9 || b > 9) { checkmate 100; }
+    checkmate a * 10 + b;
+}
+
+// 261231235959Z, or with four digits for the year from 2050 on
+play read_time(queen<Der> der, queen<black rook> to) -> king {
+    Der text = NO_DER;
+    black rook year = 0;
+    check (next_kind(der) == 0x17) {
+        check (!open_der(der, 0x17, &text) || der_length(&text) != 13) { checkmate false; }
+        year = two_digits(text.at);
+        check (year == 100) { checkmate false; }
+        check (year < 50) { year = year + 100; }
+        year = year + 1900;
+        text.at = text.at + 2;
+    } else {
+        check (!open_der(der, 0x18, &text) || der_length(&text) != 15) { checkmate false; }
+        check (two_digits(text.at) == 100 || two_digits(text.at + 2) == 100) { checkmate false; }
+        year = two_digits(text.at) * 100 + two_digits(text.at + 2);
+        text.at = text.at + 4;
+    }
+    black rook month = two_digits(text.at);
+    black rook day = two_digits(text.at + 2);
+    black rook hour = two_digits(text.at + 4);
+    black rook minute = two_digits(text.at + 6);
+    black rook second = two_digits(text.at + 8);
+    check (year < 1970 || month < 1 || month > 12 || day < 1 || hour > 23 || minute > 59 || second > 59) { checkmate false; }
+    black rook next = seconds_at(year, month + 1, 1);
+    check (month == 12) { next = seconds_at(year + 1, 1, 1); }
+    black rook start = seconds_at(year, month, day);
+    check (day > 31 || start >= next || host_letter(text.at + 10) != 'Z') { checkmate false; }
+    *to = start + hour * 3600 + minute * 60 + second;
+    checkmate true;
+}
+
+// The extra parts. Each has a kind, says whether it matters, and has its contents in one row of bytes.
+play read_extras(queen<Certificate> c, queen<Der> list) -> king {
+    black rook[5] seen = [0; 5];
+    perpetual (list.at < list.end) {
+        Der one = NO_DER;
+        Der kind = NO_DER;
+        Der matters = NO_DER;
+        Der bytes = NO_DER;
+        Der inner = NO_DER;
+        king critical = false;
+        check (!open_der(list, DER_LIST, &one) || !open_der(&one, 0x06, &kind)) { checkmate false; }
+        check (next_kind(&one) == 0x01) {
+            check (!open_der(&one, 0x01, &matters) || der_length(&matters) != 1) { checkmate false; }
+            critical = get8(matters.at) != 0;
+        }
+        check (!open_der(&one, 0x04, &bytes) || one.at != one.end) { checkmate false; }
+        white rook which = -1;
+        check (is_hex(&kind, "551d13")) {
+            which = 0;
+            check (!open_der(&bytes, DER_LIST, &inner)) { checkmate false; }
+            check (next_kind(&inner) == 0x01) {
+                check (!open_der(&inner, 0x01, &matters) || der_length(&matters) != 1) { checkmate false; }
+                c.is_authority = get8(matters.at) != 0;
+            }
+            check (inner.at < inner.end) {
+                Der number = NO_DER;
+                check (!open_der_number(&inner, &number) || der_length(&number) > 1 || inner.at != inner.end) { checkmate false; }
+                c.below = 0;
+                check (der_length(&number) == 1) { c.below = underpromote get8(number.at) to white rook; }
+            }
+        }
+        check (is_hex(&kind, "551d0f")) {
+            which = 1;
+            check (!open_der(&bytes, 0x03, &inner) || der_length(&inner) < 2 || get8(inner.at) > 7) { checkmate false; }
+            black rook uses = get8(inner.at + 1);
+            c.for_signing = uses & 0x80 != 0;
+            // Without this bit, it may not sign certificates, whatever else it says.
+            check (uses & 0x04 == 0) { seen[4] = 1; }
+        }
+        check (is_hex(&kind, "551d25")) {
+            which = 2;
+            c.for_servers = false;
+            check (!open_der(&bytes, DER_LIST, &inner) || inner.at == inner.end) { checkmate false; }
+            perpetual (inner.at < inner.end) {
+                Der use = NO_DER;
+                check (!open_der(&inner, 0x06, &use)) { checkmate false; }
+                check (is_hex(&use, "2b06010505070301") || is_hex(&use, "551d2500")) { c.for_servers = true; }
+            }
+        }
+        check (is_hex(&kind, "551d11")) {
+            which = 3;
+            check (!open_der(&bytes, DER_LIST, &c.names) || c.names.at == c.names.end) { checkmate false; }
+        }
+        check (is_hex(&kind, "551d1e")) {
+            which = 4;
+            check (c.limits.at != 0) { checkmate false; }
+            check (!open_der(&bytes, DER_LIST, &c.limits) || c.limits.at == c.limits.end) { checkmate false; }
+        }
+        check (which >= 0) {
+            check (bytes.at != bytes.end) { checkmate false; }
+            // Twice the same kind, and different programs would believe different ones.
+            check (which < 4) { check (seen[which] != 0) { checkmate false; } seen[which] = 1; }
+        } else check (critical && !is_hex(&kind, "551d20")) {
+            // The rules it was made under (551d20) don't matter to us.
+            checkmate doubt("something in it matters, and isn't known here");
+        }
+    }
+    check (seen[4] != 0) { c.is_authority = false; }
+    checkmate true;
+}
+
+// Reads a certificate, without checking who signed it. If it gives back false, `mistrust` says why.
+play read_certificate(queen<Certificate> c, black rook at, black rook bytes) -> king {
+    *c = NEW_CERTIFICATE;
+    mistrust = "it's broken";
+    c.whole = Der { at: at, end: at + bytes };
+    Der all = c.whole;
+    Der inner = NO_DER;
+    Der one = NO_DER;
+    Der two = NO_DER;
+    check (!open_der(&all, DER_LIST, &inner) || all.at != all.end) { checkmate false; }
+    c.body.at = inner.at;
+    Der body = NO_DER;
+    check (!open_der(&inner, DER_LIST, &body)) { checkmate false; }
+    c.body.end = inner.at;
+    check (!open_der(&inner, DER_LIST, &one) || !open_bits(&inner, &c.signature) || inner.at != inner.end) { checkmate false; }
+
+    // The version is one less than it's called.
+    check (next_kind(&body) != 0xa0) { checkmate doubt("it's of an old kind"); }
+    check (!open_der(&body, 0xa0, &two)) { checkmate false; }
+    check (!is_hex(&two, "020102")) { checkmate doubt("it's of an old kind"); }
+    check (!open_der(&body, DER_NUMBER, &two) || two.at == two.end) { checkmate false; }
+    // How it's signed stands there twice, and only one of them is signed itself.
+    check (!open_der(&body, DER_LIST, &two) || !same_der(&one, &two)) { checkmate false; }
+    read_way(&c.way, &two);
+    c.issuer.at = body.at;
+    check (!open_der(&body, DER_LIST, &two)) { checkmate false; }
+    c.issuer.end = body.at;
+    check (!open_der(&body, DER_LIST, &two)) { checkmate false; }
+    check (!read_time(&two, &c.from) || !read_time(&two, &c.until) || two.at != two.end) { checkmate false; }
+    c.subject.at = body.at;
+    check (!open_der(&body, DER_LIST, &two)) { checkmate false; }
+    c.subject.end = body.at;
+    check (!read_key(&c.key, &body)) { checkmate false; }
+    check (body.at < body.end) {
+        Der list = NO_DER;
+        check (!open_der(&body, 0xa3, &two) || body.at != body.end) { checkmate false; }
+        check (!open_der(&two, DER_LIST, &list) || two.at != two.end) { checkmate false; }
+        check (!read_extras(c, &list)) { checkmate false; }
+    }
+    checkmate true;
+}
+
+// ---- Names ----
+
+book black rook NAME_KIND = 0x82;
+book black rook ADDRESS_KIND = 0x87;
+
+play host_letter(black rook at) -> black pawn { checkmate underpromote get8(at) to black pawn; }
+
+play small_letter(black pawn letter) -> black pawn {
+    check (letter >= 'A' && letter <= 'Z') { checkmate letter + 32; }
+    checkmate letter;
+}
+
+play same_host(black rook a, black rook b, black rook bytes) -> king {
+    black rook i = 0;
+    perpetual (i < bytes) {
+        check (small_letter(host_letter(a + i)) != small_letter(host_letter(b + i))) { checkmate false; }
+        i = i + 1;
+    }
+    checkmate true;
+}
+
+// Is `name` the same as `end`, or does it end with a dot and that?
+play is_below(queen<Der> name, queen<Der> end) -> king {
+    black rook long = der_length(name);
+    black rook short = der_length(end);
+    check (short == 0) { checkmate true; }
+    check (long < short || !same_host(name.end - short, end.at, short)) { checkmate false; }
+    checkmate long == short || host_letter(end.at) == '.' || host_letter(name.end - short - 1) == '.';
+}
+
+// `*.example.com` stands for one word in front, so for www.example.com,
+// but not for example.com or a.b.example.com.
+play name_fits(queen<Der> pattern, queen<Der> host) -> king {
+    black rook bytes = der_length(pattern);
+    check (bytes == der_length(host) && same_host(pattern.at, host.at, bytes)) { checkmate bytes > 0; }
+    check (bytes < 5) { checkmate false; }
+    check (host_letter(pattern.at) != '*' || host_letter(pattern.at + 1) != '.') { checkmate false; }
+    // Nobody can have a whole ending such as *.com.
+    black rook dots = 0;
+    black rook i = 1;
+    perpetual (i < bytes) {
+        check (host_letter(pattern.at + i) == '.') { dots = dots + 1; }
+        check (host_letter(pattern.at + i) == '*') { checkmate false; }
+        i = i + 1;
+    }
+    check (dots < 2) { checkmate false; }
+    black rook word = 0;
+    perpetual (host.at + word < host.end && host_letter(host.at + word) != '.') { word = word + 1; }
+    checkmate word > 0 && der_length(host) - word == bytes - 1
+        && same_host(host.at + word, pattern.at + 1, bytes - 1);
+}
+
+// Is this text an address such as 10.0.2.2? Then its four bytes go to `to`.
+play read_host_address(queen<Der> host, black rook to) -> king {
+    black rook at = host.at;
+    black rook i = 0;
+    perpetual (i < 4) {
+        black rook value = 0;
+        black rook digits = 0;
+        perpetual (at < host.end && host_letter(at) >= '0' && host_letter(at) <= '9' && digits < 4) {
+            value = value * 10 + get8(at) - 48;
+            digits = digits + 1;
+            at = at + 1;
+        }
+        check (digits == 0 || digits > 3 || value > 255) { checkmate false; }
+        set8(to + i, value);
+        i = i + 1;
+        check (i < 4) { check (at == host.end || host_letter(at) != '.') { checkmate false; } at = at + 1; }
+    }
+    checkmate at == host.end;
+}
+
+// Is the certificate for this web server?
+play is_for_host(queen<Certificate> c, black rook text, black rook bytes) -> king {
+    Der host = Der { at: text, end: text + bytes };
+    // A dot at the end changes nothing.
+    check (bytes > 1 && host_letter(host.end - 1) == '.') { host.end = host.end - 1; }
+    black rook[1] address = [0];
+    Der number = Der { at: underpromote &address[0] to black rook, end: underpromote &address[0] to black rook + 4 };
+    king has_number = read_host_address(&host, number.at);
+    Der names = c.names;
+    king found = false;
+    perpetual (names.at < names.end) {
+        Der one = NO_DER;
+        black rook kind = next_kind(&names);
+        check (!open_der(&names, kind, &one)) { checkmate false; }
+        check (kind == NAME_KIND && !has_number && name_fits(&one, &host)) { found = true; }
+        check (kind == ADDRESS_KIND && has_number && same_der(&one, &number)) { found = true; }
+    }
+    checkmate found;
+}
+
+// An address and a mask, in 8 bytes
+play address_fits(queen<Der> address, queen<Der> limit) -> king {
+    checkmate (get32(address.at) ^ get32(limit.at)) & get32(limit.at + 4) == 0;
+}
+
+// Some may only sign for certain names, or for all but certain ones. Every name in the certificate has to keep to that, not only
+// the one we want.
+play within_limits(queen<Certificate> by, queen<Certificate> c) -> king {
+    check (by.limits.at == 0) { checkmate true; }
+    Der names = c.names;
+    perpetual (names.at < names.end) {
+        Der name = NO_DER;
+        black rook kind = next_kind(&names);
+        check (!open_der(&names, kind, &name)) { checkmate false; }
+        check (kind == ADDRESS_KIND && der_length(&name) != 4) { checkmate false; }
+        check (kind != ADDRESS_KIND && kind != NAME_KIND) { tempo; }
+        king star = der_length(&name) > 2 && host_letter(name.at) == '*';
+        check (star) { name.at = name.at + 2; }
+        king only = false;                       // there is a list of allowed names of this kind
+        king allowed = false;
+        Der lists = by.limits;
+        perpetual (lists.at < lists.end) {
+            black rook which = next_kind(&lists);
+            Der list = NO_DER;
+            check (which != 0xa0 && which != 0xa1) { checkmate false; }
+            check (!open_der(&lists, which, &list)) { checkmate false; }
+            perpetual (list.at < list.end) {
+                Der entry = NO_DER;
+                Der limit = NO_DER;
+                check (!open_der(&list, DER_LIST, &entry)) { checkmate false; }
+                black rook limit_kind = next_kind(&entry);
+                check (!open_der(&entry, limit_kind, &limit) || entry.at != entry.end) { checkmate false; }
+                // Limits for whole owners would have to be compared with something else, so better not.
+                check (limit_kind == 0xa4) { checkmate false; }
+                check (limit_kind != NAME_KIND && limit_kind != ADDRESS_KIND) { tempo; }
+                check (limit_kind == ADDRESS_KIND && der_length(&limit) != 8) {
+                    // 32 bytes are for IPv6, which isn't used here.
+                    check (der_length(&limit) != 32) { checkmate false; }
+                    tempo;
+                }
+                check (limit_kind != kind) { tempo; }
+                king fits = false;
+                check (kind == ADDRESS_KIND) { fits = address_fits(&name, &limit); } else { fits = is_below(&name, &limit); }
+                check (which == 0xa0) { only = true; allowed = allowed || fits; }
+                // A star could also stand for a name that is forbidden.
+                else check (fits || star && is_below(&limit, &name)) { checkmate false; }
+            }
+        }
+        check (only && !allowed) { checkmate false; }
+    }
+    checkmate true;
+}
+
+// ---- Whom we trust ----
+
+play base64_value(black pawn letter) -> black rook {
+    check (letter >= 'A' && letter <= 'Z') { checkmate promote letter - 'A' to black rook; }
+    check (letter >= 'a' && letter <= 'z') { checkmate promote letter - 'a' to black rook + 26; }
+    check (letter >= '0' && letter <= '9') { checkmate promote letter - '0' to black rook + 52; }
+    check (letter == '+') { checkmate 62; }
+    check (letter == '/') { checkmate 63; }
+    checkmate 64;
+}
+
+// Writes the bytes of the base64 text to `to`, at most `most`, and gives back how many. It ends at the first other letter.
+play from_base64(black rook to, black rook most, queen<black pawn> text) -> black rook {
+    black rook bits = 0;
+    black rook held = 0;
+    black rook done = 0;
+    white rook i = 0;
+    perpetual (done < most) {
+        black rook value = base64_value(text[i]);
+        check (value == 64) { draw; }
+        bits = bits << 6 | value;
+        held = held + 6;
+        check (held >= 8) { held = held - 8; set8(to + done, bits >> held); done = done + 1; }
+        i = i + 1;
+    }
+    checkmate done;
+}
+
+// Behind the next `|` in the text of an authority
+play next_field(queen<black pawn> text) -> queen<black pawn> {
+    white rook i = 0;
+    perpetual (text[i] != '|') { i = i + 1; }
+    checkmate &text[i + 1];
+}
+
+// The date after which Mozilla doesn't trust new certificates from there, or 0
+play last_date(queen<black pawn> text) -> black rook {
+    queen<black pawn> date = next_field(text);
+    black rook value = 0;
+    white rook i = 0;
+    perpetual (date[i] != '|') { value = value * 10 + (promote date[i] - '0' to black rook); i = i + 1; }
+    checkmate value;
+}
+
+book black rook MOST_SENT = 10;                  // certificates from a server
+book white rook MOST_OWN = 4;
+
+// The same as NEW_CERTIFICATE, which can't be used here. The last four are `own` ones.
+Certificate[14] certificates = [Certificate {
+    whole: Der { at: 0, end: 0 }, body: Der { at: 0, end: 0 }, issuer: Der { at: 0, end: 0 }, subject: Der { at: 0, end: 0 },
+    names: Der { at: 0, end: 0 }, limits: Der { at: 0, end: 0 },
+    key: PublicKey { kind: 0, key: Der { at: 0, end: 0 }, power: Der { at: 0, end: 0 } },
+    way: Way { kind: 0, hash: 0 }, signature: Der { at: 0, end: 0 }, from: 0, until: 0,
+    is_authority: false, below: -1, for_signing: true, for_servers: true,
+}; 14];
+king[10] readable = [false; 10];
+king[10] on_way = [false; 10];                   // those we are looking at already
+black rook sent_count = 0;
+white rook tries_left = 0;                       // Checking signatures takes time, and a stranger could want a lot of it.
+black rook now_seconds = 0;
+black pawn[1024] authority_bytes = [0; 1024];
+queen<black pawn> trusted_name = "";             // who it was in the end, ending with `|`
+
+white rook own_count = 0;
+
+// The certificates from the server, beginning with its own
+play sent(white rook number) -> queen<Certificate> { checkmate &certificates[number]; }
+
+// Others that are trusted, besides Mozilla's. Their bytes have to stay where they are.
+play own(white rook number) -> queen<Certificate> { checkmate &certificates[10 + number]; }
+
+play trust_also(black rook at, black rook bytes) -> king {
+    check (own_count == MOST_OWN) { checkmate doubt("there is no room for more"); }
+    check (!read_certificate(own(own_count), at, bytes)) { checkmate false; }
+    check (!own(own_count).is_authority) { checkmate doubt("it isn't for signing others"); }
+    own_count = own_count + 1;
+    checkmate true;
+}
+
+play in_time(queen<Certificate> c) -> king { checkmate c.from <= now_seconds && now_seconds <= c.until; }
+
+play signed_by(queen<Certificate> c, queen<PublicKey> key) -> king {
+    check (key.kind == NO_KEY) { checkmate doubt("somebody who signed it has an unknown kind of key"); }
+    check (tries_left == 0) { checkmate doubt("it would take too long to check"); }
+    tries_left = tries_left - 1;
+    check (!is_signed(key, &c.way, c.body.at, der_length(&c.body), &c.signature)) { checkmate doubt("a signature is wrong"); }
+    checkmate true;
+}
+
+// May this one sign for the server, with so many others in between?
+play may_sign(queen<Certificate> by, white rook between) -> king {
+    check (!in_time(by)) { checkmate doubt("somebody who signed it was only trusted at another time"); }
+    check (!by.is_authority) { checkmate doubt("somebody who signed it isn't allowed to sign"); }
+    check (by.below >= 0 && between > by.below) { checkmate doubt("there are too many in between"); }
+    check (!by.for_servers) { checkmate doubt("somebody who signed it can't do so for web servers"); }
+    king fits = within_limits(by, sent(0));
+    check (!fits) { checkmate doubt("somebody who signed it can't do so for this name"); }
+    checkmate true;
+}
+
+// Is there a way from this certificate to somebody we trust?
+play find_way(white rook which, white rook between) -> king {
+    queen<Certificate> c = sent(which);
+    check (c.way.kind == UNKNOWN_WAY) { checkmate doubt("it's signed in a way that is unsafe or unknown"); }
+    white rook i = 0;
+    perpetual (i < own_count) {
+        check (same_der(&c.issuer, &own(i).subject) && may_sign(own(i), between) && signed_by(c, &own(i).key)) {
+            trusted_name = "your own authority|";
+            checkmate true;
+        }
+        i = i + 1;
+    }
+    black rook place = underpromote &authority_bytes[0] to black rook;
+    i = 0;
+    perpetual (i < AUTHORITIES) {
+        queen<black pawn> text = authority_text(i);
+        queen<black pawn> name = next_field(next_field(text));
+        i = i + 1;
+        Der subject = Der { at: place, end: place + from_base64(place, 1024, name) };
+        check (!same_der(&c.issuer, &subject)) { tempo; }
+        black rook last = last_date(text);
+        check (last != 0 && sent(0).from > last) { doubt("Mozilla doesn't trust new ones from there any more"); tempo; }
+        Der der = Der { at: place, end: place + from_base64(place, 1024, next_field(name)) };
+        PublicKey key = NEW_KEY;
+        check (read_key(&key, &der) && signed_by(c, &key)) { trusted_name = text; checkmate true; }
+    }
+    // Then one of the others that were sent has to be next.
+    white rook next = 1;
+    perpetual (next < underpromote sent_count to white rook) {
+        check (readable[next] && !on_way[next] && same_der(&c.issuer, &sent(next).subject)) {
+            // One that signed itself again doesn't count as another one in between.
+            white rook more = between + 1;
+            check (same_der(&sent(next).issuer, &sent(next).subject)) { more = between; }
+            on_way[next] = true;
+            check (may_sign(sent(next), between) && signed_by(c, &sent(next).key) && find_way(next, more)) { checkmate true; }
+            on_way[next] = false;
+        }
+        next = next + 1;
+    }
+    checkmate false;
+}
+
+// Does the first of these certificates belong to the web server `host`, right now? The others may help to find out. If it gives
+// back true, `sent(0).key` is the key of the server. If not, `mistrust` says why.
+play check_certificates(queen<Der> list, black rook count, black rook host, black rook host_bytes, black rook now) -> king {
+    sent_count = 0;
+    trusted_name = "";
+    now_seconds = now;
+    tries_left = 16;
+    check (count == 0) { checkmate doubt("there is no certificate"); }
+    check (count > MOST_SENT) { checkmate doubt("there are too many certificates"); }
+    white rook i = 0;
+    perpetual (i < underpromote count to white rook) {
+        on_way[i] = false;
+        readable[i] = read_certificate(sent(i), list[i].at, der_length(&list[i]));
+        // One of the others may be broken, as long as nobody needs it.
+        check (i == 0 && !readable[0]) { checkmate false; }
+        i = i + 1;
+    }
+    sent_count = count;
+    queen<Certificate> c = sent(0);
+    check (!is_for_host(c, host, host_bytes)) { checkmate doubt("it's for another name"); }
+    check (now < c.from) { checkmate doubt("it isn't valid yet"); }
+    check (now > c.until) { checkmate doubt("it has run out"); }
+    check (!c.for_servers) { checkmate doubt("it isn't for web servers"); }
+    check (!c.for_signing) { checkmate doubt("its key isn't for signing"); }
+    check (c.key.kind == NO_KEY) { checkmate doubt("it has an unknown kind of key"); }
+    doubt("nobody we trust has signed it");
+    check (same_der(&c.issuer, &c.subject)) { doubt("it's only signed by itself"); }
+    checkmate find_way(0, 0);
+}

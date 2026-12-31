@@ -11,6 +11,7 @@ import "scan.pwny";
 import "ways.pwny";
 import "speed.pwny";
 import "serve.pwny";
+import "trust.pwny";
 
 black rook[300] word_lengths = [0; 300];
 
@@ -35,6 +36,7 @@ play help_network() {
     print("speed     measure a line: speed URL, or speed HOST and there speed --listen\n");
     print("get       a page from a web server: get URL. To save it: get URL FILE\n");
     print("serve     show a folder to web browsers: serve FOLDER, or serve FOLDER PORT\n");
+    print("authorities   who may sign the certificates of web servers: authorities WORD\n");
     print("nc        talk to a port: nc HOST PORT, and type. nc HOST PORT WORDS sends those\n");
     print("          Ctrl+D ends what you send, and Escape everything\n");
     print("          nc --listen PORT, with or without WORDS, waits for others\n");
@@ -452,6 +454,7 @@ play do_network_command(queen<black pawn> text) -> king {
     check (is_command(text, "scan")) { check (split_words(text)) { scan_command(); } checkmate true; }
     check (is_command(text, "arp")) { check (split_words(text)) { arp_command(); } checkmate true; }
     check (is_command(text, "route")) { check (split_words(text)) { route_command(); } checkmate true; }
+    check (is_command(text, "authorities")) { check (split_words(text)) { authorities_command(); } checkmate true; }
     check (is_command(text, "connections")) { check (split_words(text)) { connections_command(); } checkmate true; }
     check (is_command(text, "speed")) { check (split_words(text)) { speed_command(); } checkmate true; }
     check (is_command(text, "get")) { check (split_words(text)) { get_command(); } checkmate true; }

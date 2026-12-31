@@ -1,0 +1,35 @@
+// The command `authorities`: who may sign the certificates of web servers.
+import "crypto/certificates.pwny";
+import "file_commands.pwny";
+
+// Does the name of an authority, which ends with `|`, have this word in it? Capitals don't matter.
+play has_word(queen<black pawn> name, queen<black pawn> wanted) -> king {
+    white rook i = 0;
+    perpetual (name[i] != '|') {
+        white rook k = 0;
+        perpetual (wanted[k] != 0 && small_letter(name[i + k]) == small_letter(wanted[k])) { k = k + 1; }
+        check (wanted[k] == 0) { checkmate true; }
+        i = i + 1;
+    }
+    checkmate false;
+}
+
+play authorities_command() {
+    check (word_count > 2) { how_to("authorities, or authorities WORD"); checkmate; }
+    white rook found = 0;
+    white rook i = 0;
+    perpetual (i < AUTHORITIES) {
+        queen<black pawn> text = authority_text(i);
+        i = i + 1;
+        check (word_count == 2 && !has_word(text, word(1))) { tempo; }
+        found = found + 1;
+        white rook k = 0;
+        perpetual (text[k] != '|') { console(text[k]); k = k + 1; }
+        check (last_date(text) != 0) { print(", only for certificates from before "); print_date(last_date(text) + 1); }
+        print("\n");
+    }
+    print_int(found);
+    check (found == 1) { print(" authority"); } else { print(" authorities"); }
+    check (word_count == 2) { print(" of "); print_int(AUTHORITIES); }
+    print(", from Mozilla's list\n");
+}
