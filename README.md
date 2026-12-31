@@ -112,6 +112,7 @@ unchanged and online: CATG64 and InvisOS at the same time, with their desktops, 
   - [x] `sniff` shows every frame that passes by, with filters, and saves them for Wireshark
   - [x] `scan` shows which computers are in your network, and which of their ports are open
   - [x] `connections`, `arp` and `route` show what PwnSlopSy knows about the network, and `speed` measures a line
+  - [x] `serve FOLDER` is a small web server that shows a folder to every browser in the network
 
 ## Quick start
 
@@ -298,6 +299,24 @@ get http://example.com/index.html /docs
 
 It follows up to 10 redirects, and a page that doesn't arrive completely is never saved. A file that has the name already is replaced. Pages with `https://` don't work yet,
 because they are encrypted. Escape stops it.
+
+`serve FOLDER` is the other side of that. It shows a folder from the disk for files to web browsers, and to `get` on another PwnSlopSy:
+
+```
+serve /pages
+serve /pages 8000
+```
+
+Its port is 80, or the one that you write behind the folder. If a folder has an `index.html`, that is shown, and otherwise a list of what is in it. 24 visitors can be served at once, and each
+question appears as a line with the address, the status and the path. Everybody who can reach this PC can read everything in that folder, but nothing outside of it, and nobody can change
+anything. What is sent isn't encrypted. The desktop goes on while it runs, and Escape ends it. In QEMU, it needs a door as for `nc --listen` below, and the disk:
+
+```
+qemu-system-x86_64 -cpu max -m 256M -serial stdio -nic user,model=e1000,hostfwd=tcp:127.0.0.1:8080-:80 \
+    -drive format=raw,file=pwnslopsy.img -drive format=raw,index=2,file=files.img
+```
+
+Then `serve /` shows the whole disk at `http://localhost:8080`.
 
 `nc HOST PORT WORDS` connects to a port, sends the words, and shows what comes back. In the words, `\n` starts a new line. This asks for a web page by hand:
 

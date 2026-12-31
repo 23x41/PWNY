@@ -157,6 +157,7 @@ opening {
 | `speed http://example.com/large` | measures how fast a page comes |
 | `speed 10.0.0.7`, `speed --listen` | measures the line between two PwnSlopSys |
 | `get example.com`, `get example.com page` | shows a page from a web server, or saves it as a file |
+| `serve /pages`, `serve /pages 8000` | shows a folder to web browsers |
 | `nc example.com 80 hello` | connects to a port, sends words, and shows the answer |
 | `nc 10.0.2.2 9000` | sends what you type |
 | `nc 10.0.2.2 9000 < note.txt` | sends a file, and with `>` it saves what comes |
@@ -326,6 +327,28 @@ The first one shows the page, the second saves it in the folder `/docs`. {ix:red
 A redirect can lead to another one, and at worst back to the first. So `get` gives up after ten.
 
 {ix:chunk}How does it know that a page is complete? Either its length stands in front of it, or it comes in *chunks*, each with its own length, and one of length 0 at the end. If the connection ends before that, the page isn't saved, and a file that had the name before stays as it was. Addresses with `https://` are encrypted, and `get` can't read those yet.
+
+### Your own pages
+
+{ix:serve, command}{ix:web server}PwnSlopSy can also be the server. This shows a folder to every browser in your network, and to `get` on another PwnSlopSy:
+
+```sh norun
+pwny> mkdir /pages
+pwny> write /pages/index.html <h1>Hello from a chess board</h1>
+pwny> serve /pages
+```
+
+If a folder has a file with the name `index.html`, visitors see that, and otherwise a list of what is in it. Each question appears as a line on your screen. Escape ends it.
+
+Everybody who can reach your PC can read everything in that folder, so think about what is in there. But nobody may get out of it. In a path, `..` means one folder back, and `/../secret` would lead to a file next to the folder. Somebody could even hide the dots and write `%2e%2e`. So PwnSlopSy decodes each name first, and then looks at it:
+
+```pwny file=os/pages.pwny take=read_asked_path
+```
+
+{ix:HTML, names in}The names of files can be dangerous, too. Somebody could call a file `<script>`, and a browser would take that for a part of the page. So these letters are written in another way:
+
+```pwny file=os/pages.pwny take=add_html
+```
 
 ### Watching frames
 

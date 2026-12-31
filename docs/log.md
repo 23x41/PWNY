@@ -784,3 +784,17 @@ Three commands show what PwnSlopSy knows about its network, and `speed` measures
 - `speed` waits for a hello before it sends anything. Otherwise a wrong port would get five seconds of random bytes.
 - `speed --listen` first hung up right after its answer. If the caller had already finished, that was a reset, and the answer got lost. A test found it. Now it waits until the answer has arrived.
 - `get` lost its loop for redirects to `follow_page`, which `speed` uses too.
+
+## Online, step 24: serve
+
+`serve FOLDER` is a small web server for a folder on the disk.
+
+- It is a command and not a task like `web`, because tasks can't read files. It ends with Escape, so nobody shows a folder for longer than they know about.
+- What visitors ask is hostile until it was checked, so that part has a file of its own, without connections and disks. A test on Linux gives it 30000 strange questions with each seed.
+- `..` isn't followed but refused, since browsers do that themselves before they ask. Each name is looked at after decoding it. The other order is a classic mistake: `%2e%2e` looks harmless until it's decoded.
+- Every answer ends the connection. Keeping it open for the next question would save some time, but needs a length for every page, and rules for questions that come too early.
+- A visitor that has everything gets 5 seconds to hang up. `speed` had shown in step 23 that hanging up at once can cost the last bytes.
+- 24 places are more than the 16 connections that one address may have, so one computer alone can't take all of them.
+- Lists are sorted, so a folder is read as a whole first. The names stay in memory until the visitor has them.
+- There is no `Last-Modified`, no part of a file, and no packing. `get` doesn't need them, and browsers only get a little slower.
+- The two PCs with the bad line now have disks, and one saves a file that the other shows.

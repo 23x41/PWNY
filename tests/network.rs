@@ -1922,3 +1922,134 @@ fn measures_a_line() {
     pc.send("test\r");
     pc.wait("taken and given back");
 }
+
+/// `serve`: files, folders and whatever is wrong, for many at once, and never anything outside of the folder.
+#[test]
+fn serves_a_folder() {
+    use std::io::{Read, Write};
+    use std::net::{Shutdown, TcpListener, TcpStream};
+    let image = build("net_serve", OS);
+    let dir = image.parent().unwrap();
+    let from = dir.join("from");
+    let write = |name: &str, bytes: &[u8]| {
+        let path = from.join(name);
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        std::fs::write(path, bytes).unwrap();
+    };
+    let large: Vec<u8> = (0..1_000_001u32).map(|i| (i * 167 ^ i >> 8) as u8).collect();
+    write("secret", b"checkmate");
+    write("pages/large.bin", &large);
+    write("pages/empty.txt", b"");
+    write("pages/a <b> & c/50%.txt", b"half");
+    write("pages/site/index.html", b"<h1>Site</h1>");
+    for i in 0..200 {
+        write(&format!("pages/many/{i:03}.txt"), b"x");
+    }
+    let disk = dir.join("files.img");
+    let disk = disk.to_str().unwrap();
+    files_tool(&["make", disk, "8", from.to_str().unwrap()]);
+    let door = TcpListener::bind("127.0.0.1:0").unwrap().local_addr().unwrap();
+    let nic = format!("user,model=e1000,hostfwd=tcp:{door}-:80");
+    let drive = format!("format=raw,index=2,file={disk}");
+    let mut pc = Pc::start(&image, &[IMITATED, &["-nic", &nic, "-drive", &drive]].concat());
+    pc.wait("pwny> ");
+    for (order, says) in [
+        ("serve", "it goes like this: serve FOLDER"),
+        ("serve nothing", "nothing: there is nothing with this name"),
+        ("serve secret", "secret: this is a file, not a folder"),
+        ("serve pages 0", "0 isn't a port"),
+    ] {
+        pc.send(&format!("{order}\r"));
+        pc.wait(says);
+        pc.wait("pwny> ");
+    }
+    pc.send("cd pages\r");
+    pc.wait("pwny /pages> ");
+    pc.send("serve .\r");
+    pc.wait("everybody who can reach this PC can read /pages at http://10.0.2.15/\n");
+
+    let call = || {
+        let line = TcpStream::connect(door).unwrap();
+        line.set_read_timeout(Some(std::time::Duration::from_secs(40))).unwrap();
+        line
+    };
+    let ask = |question: &str| {
+        let mut line = call();
+        line.write_all(question.as_bytes()).unwrap();
+        let mut answer = Vec::new();
+        line.read_to_end(&mut answer).unwrap();
+        let end = answer.windows(4).position(|w| w == b"\r\n\r\n").unwrap() + 4;
+        (String::from_utf8(answer[..end].to_vec()).unwrap(), answer[end..].to_vec())
+    };
+    let get = |path: &str| ask(&format!("GET {path} HTTP/1.1\r\nHost: chess\r\n\r\n"));
+
+    // Files
+    let (header, page) = get("/large.bin");
+    assert!(header.starts_with("HTTP/1.1 200 OK\r\n") && header.contains("\r\nContent-Length: 1000001\r\n"), "{header}");
+    assert!(page == large, "a wrong byte");
+    pc.wait("10.0.2.2  200  /large.bin  1000001 bytes\n");
+    let (header, page) = get("/empty.txt");
+    assert!(header.contains("Content-Type: text/plain") && header.contains("Content-Length: 0\r\n") && page.is_empty(), "{header}");
+    let (header, page) = ask("HEAD /large.bin HTTP/1.0\r\n\r\n");
+    assert!(header.contains("Content-Length: 1000001\r\n") && page.is_empty(), "{header}");
+    assert_eq!(get("/site/").1, b"<h1>Site</h1>");
+    // Folders
+    let (header, _) = get("/a%20%3Cb%3E%20%26%20c");
+    assert!(header.starts_with("HTTP/1.1 301 ") && header.contains("\r\nLocation: /a%20%3Cb%3E%20%26%20c/\r\n"), "{header}");
+    let page = String::from_utf8(get("/a%20%3Cb%3E%20%26%20c/").1).unwrap();
+    assert!(page.contains("<h1>/a &lt;b&gt; &amp; c</h1>") && page.contains("<a href=\"50%25.txt\">50%.txt</a><td>4<td>20"), "{page}");
+    assert_eq!(get("/a%20%3Cb%3E%20%26%20c/50%25.txt").1, b"half");
+    let page = String::from_utf8(get("/many/").1).unwrap();
+    let places: Vec<_> = (0..200).map(|i| page.find(&format!("<a href=\"{i:03}.txt\">")).unwrap()).collect();
+    assert!(places.is_sorted() && page.ends_with("</table>\r\n"), "{page}");
+    // What isn't there, and what nobody may have
+    for (path, status) in [
+        ("/nothing", 404), ("/large.bin/", 404), ("/large.bin/x", 404), ("/../secret", 404), ("/%2e%2e/secret", 404), ("/..%2Fsecret", 404),
+        ("/site/../../secret", 404), ("/pages/large.bin", 404), ("/%zz", 400), ("secret", 400),
+    ] {
+        let (header, page) = get(path);
+        assert!(header.starts_with(&format!("HTTP/1.1 {status} ")), "{path}: {header}");
+        assert!(!String::from_utf8_lossy(&page).contains("checkmate"), "{path}");
+    }
+    let (header, _) = ask("POST / HTTP/1.1\r\nHost: chess\r\nContent-Length: 5\r\n\r\nhello");
+    assert!(header.starts_with("HTTP/1.1 405 ") && header.contains("Allow: GET, HEAD"), "{header}");
+    assert!(ask("\x16\x03\x01\x02").0.starts_with("HTTP/1.1 400 "));
+
+    // Eight at once, while others say nothing, take nothing, or leave in the middle.
+    let silent = call();
+    let mut lazy = call();
+    lazy.write_all(b"GET /large.bin HTTP/1.0\r\n\r\n").unwrap();
+    let mut gone = call();
+    gone.write_all(b"GET /large.bin HTTP/1.0\r\n\r\n").unwrap();
+    gone.read_exact(&mut [0; 100]).unwrap();
+    drop(gone);
+    std::thread::scope(|scope| {
+        for _ in 0..8 {
+            scope.spawn(|| assert!(get("/large.bin").1 == large, "a wrong byte"));
+        }
+    });
+    // Our end comes after the whole question here, which is fine.
+    let mut line = call();
+    line.write_all(b"GET /site/index.html HTTP/1.0\r\n\r\n").unwrap();
+    line.shutdown(Shutdown::Write).unwrap();
+    let mut answer = String::new();
+    line.read_to_string(&mut answer).unwrap();
+    assert!(answer.ends_with("<h1>Site</h1>"), "{answer}");
+
+    pc.send("\x1b");
+    pc.wait("stopped\npwny /pages> ");
+    // Whoever was still there hears that it's over.
+    let mut rest = Vec::new();
+    let _ = lazy.read_to_end(&mut rest);
+    assert_eq!((&silent).read(&mut [0; 10]).unwrap_or(0), 0);
+    // Nobody listens any more, and what is left belongs to nobody. It only rests, or the other side hasn't hung up yet.
+    let before = pc.got.len();
+    pc.send("connections\r");
+    pc.wait("pwny /pages> ");
+    let shown = &pc.got[before..];
+    assert!(!shown.contains("listens for") && !shown.contains("the system"), "{shown}");
+    assert!(shown.lines().filter(|l| l.contains("10.0.2.2:")).all(|l| l.ends_with("  nobody")), "{shown}");
+    // Nothing is left of all that.
+    pc.send("test\r");
+    pc.wait("taken and given back");
+}

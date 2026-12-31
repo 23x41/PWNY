@@ -7,7 +7,13 @@ use pc::{build, Pc, IMITATED};
 use std::sync::atomic::Ordering::Relaxed;
 use std::time::Duration;
 
-/// 10 MB arrive undamaged, whatever the line does, and 2 MB the other way at the same time.
+fn files_tool(arguments: &[&std::ffi::OsStr]) {
+    let tool = concat!(env!("CARGO_MANIFEST_DIR"), "/os/files.py");
+    let out = std::process::Command::new("python3").arg(tool).args(arguments).output().unwrap();
+    assert!(out.status.success(), "{arguments:?}: {}", String::from_utf8_lossy(&out.stderr));
+}
+
+/// 10 MB arrive undamaged, whatever the line does, and 2 MB the other way at the same time. One also shows a folder to the other.
 #[test]
 fn downloads_through_a_bad_line() {
     let images = [build("line_a", "os/pwnslopsy.pwny"), build("line_b", "os/pwnslopsy.pwny")];
@@ -21,9 +27,19 @@ fn downloads_through_a_bad_line() {
         seed: std::env::var("PWNY_LINE_SEED").ok().map_or(64, |s| s.parse().unwrap()),
     };
     let line = Line::new([&images[0], &images[1]], bad);
+    // Each has a disk for files, and the first one a file that the other wants.
+    let from = images[0].with_file_name("from");
+    std::fs::create_dir_all(&from).unwrap();
+    let page: Vec<u8> = (0..300_000u32).map(|i| (i * 167 ^ i >> 8) as u8).collect();
+    std::fs::write(from.join("page.bin"), &page).unwrap();
+    let disks = [0, 1].map(|which| images[which].with_file_name("files.img"));
+    files_tool(&["make".as_ref(), disks[0].as_os_str(), "8".as_ref(), from.as_os_str()]);
+    files_tool(&["make".as_ref(), disks[1].as_os_str(), "8".as_ref()]);
     let mut pcs = [0, 1].map(|which| {
         let cable = cable(which);
-        let options: Vec<&str> = IMITATED.iter().copied().chain(cable.iter().map(|s| s.as_str())).collect();
+        let drive = format!("format=raw,index=2,file={}", disks[which].display());
+        let cable = cable.iter().map(|s| s.as_str()).chain(["-drive", &drive]);
+        let options: Vec<&str> = IMITATED.iter().copied().chain(cable).collect();
         Pc::start(&images[which], &options)
     });
     for (which, pc) in pcs.iter_mut().enumerate() {
@@ -67,6 +83,17 @@ fn downloads_through_a_bad_line() {
     pcs[0].wait(" sent ");
     pcs[0].send("\x1b");
     pcs[0].wait("stopped\n");
+    // The first one shows its files, and the other saves one of them. Port 80 is taken by `web`.
+    pcs[0].send("serve / 8000\r");
+    pcs[0].wait(&format!("can read / at http://{}:8000/\n", ADDRESSES[0]));
+    pcs[1].send(&format!("get {}:8000\r", ADDRESSES[0]));
+    pcs[1].wait_up_to("<a href=\"page.bin\">page.bin</a><td>300000<td>", 60);
+    pcs[1].wait("pwny> ");
+    pcs[1].send(&format!("get {}:8000/page.bin /\r", ADDRESSES[0]));
+    pcs[1].wait_up_to("/page.bin: 300000 bytes in ", 60);
+    pcs[0].wait("  200  /page.bin  300000 bytes\n");
+    pcs[0].send("\x1b");
+    pcs[0].wait("stopped\n");
     // The line has really done all of it.
     println!("{:?}", line.count);
     let count = &line.count;
@@ -85,4 +112,9 @@ fn downloads_through_a_bad_line() {
         pc.send("test\r");
         pc.wait("20000 times a piece taken or given back");
     }
+    drop(pcs);
+    let got = from.with_file_name("got");
+    let _ = std::fs::remove_file(&got);
+    files_tool(&["get".as_ref(), disks[1].as_os_str(), "/page.bin".as_ref(), got.as_os_str()]);
+    assert!(std::fs::read(got).unwrap() == page, "a wrong byte");
 }

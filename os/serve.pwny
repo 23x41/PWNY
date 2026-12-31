@@ -1,0 +1,237 @@
+// `serve FOLDER`: a small web server. Everybody who can reach this PC can see what is in that folder, and nothing else. Nobody can change it.
+import "pages.pwny";
+import "internet.pwny";
+import "file_commands.pwny";
+
+book black rook WEB_PORT = 80;
+book white rook VISITORS = 24;                   // at once, and at most 16 of them from one address. The others wait
+book black rook TIME_TO_ASK = 15000;             // ticks for a whole question
+book black rook TIME_TO_TAKE = 30000;            // so long a visitor may take nothing
+book black rook TIME_TO_LEAVE = 5000;            // when a visitor has everything and doesn't hang up
+book black rook VISITOR_TEXT = 4096;
+
+book black rook ASKS = 0;
+book black rook GETS = 1;
+book black rook HAS_ALL = 2;
+
+piece Visitor {
+    black rook number;                           // of the connection, or 0
+    black rook state;
+    black rook since;                            // the tick when something last moved
+    black rook arrived;                          // so many bytes have reached the other side
+    WebQuestion question;
+    black pawn[4096] text;                       // goes out first: the header, and lines of a folder
+    black rook text_at;
+    black rook text_end;
+    king has_file;                               // then comes a file
+    Place file;
+    black rook sent;
+    king has_list;                               // or the rest of a folder
+    Listing list;
+    black rook next_line;
+}
+
+Visitor[24] visitors = [Visitor {
+    number: 0, state: 0, since: 0, arrived: 0,
+    question: WebQuestion {
+        status: 0, only_header: false, new_version: false, hosts: 0, bytes: 0, begun: false, line: [0; 1024], line_length: 0, cut_off: false,
+        path: [0; 256], with_slash: false,
+    },
+    text: [0; 4096], text_at: 0, text_end: 0, has_file: false, file: Place { folder: 0, node: 0, kind: 0, size: 0, birth: 0, name: [0; 60] }, sent: 0,
+    has_list: false, list: Listing { address: 0, amount: 0, room: 0 }, next_line: 0,
+}; 24];
+
+play welcome(queen<Visitor> v, black rook number) {
+    v.number = number;
+    v.state = ASKS;
+    v.since = ticks;
+    v.arrived = 0;
+    v.text_at = 0;
+    v.text_end = 0;
+    v.has_file = false;
+    v.sent = 0;
+    v.has_list = false;
+    v.next_line = 0;
+    start_question(&v.question);
+}
+
+// If it was in the middle of something, the other side hears that, and doesn't take half a file for a whole one.
+play say_goodbye(queen<Visitor> v, king good) {
+    queen<Connection> c = connection_named(v.number);
+    check (good) { leave_connection(c); } else { give_up_connection(c); }
+    forget_listing(&v.list);
+    v.number = 0;
+}
+
+// Puts the folder in front of what was asked for, and looks what is there. Gives back a status.
+play find_page(queen<Visitor> v, queen<black pawn> folder) -> black rook {
+    queen<WebQuestion> q = &v.question;
+    black pawn[256] path = [0; 256];
+    white rook length = underpromote length_of_name(folder) to white rook;
+    check (length == 1) { length = 0; }          // `/` itself
+    copy(underpromote &path[0] to black rook, underpromote folder to black rook, underpromote length to black rook);
+    black rook more = length_of_name(&q.path[0]);
+    check (underpromote length to black rook + more > 255) { checkmate 404; }
+    copy(underpromote &path[length] to black rook, underpromote &q.path[0] to black rook, more + 1);
+    king there = find(&path[0], &v.file);
+    // A disk that doesn't work isn't the same as a page that isn't there.
+    check (!there && (damaged || !files_on)) { checkmate 500; }
+    check (!there) { checkmate 404; }
+    check (v.file.kind == A_FILE) {
+        check (q.with_slash) { checkmate 404; }
+        v.has_file = true;
+        checkmate 200;
+    }
+    // Links in a folder start from its last `/`, so it has to be there.
+    check (!q.with_slash) { checkmate 301; }
+    Place index = Place { folder: 0, node: 0, kind: 0, size: 0, birth: 0, name: [0; 60] };
+    check (add_name(&path[0], "index.html")) {
+        check (find(&path[0], &index) && index.kind == A_FILE) { v.file = index; v.has_file = true; checkmate 200; }
+        check (damaged || !files_on) { checkmate 500; }
+        drop_name(&path[0]);
+    }
+    check (!list_folder(&path[0], &v.list)) { checkmate 500; }
+    v.has_list = true;
+    checkmate 200;
+}
+
+// The question is there. Writes the beginning of the answer, and a line for whoever watches.
+play begin_answer(queen<Visitor> v, queen<Connection> c, queen<black pawn> folder) {
+    queen<WebQuestion> q = &v.question;
+    black rook status = q.status;
+    check (status == 200) { status = find_page(v, folder); }
+    queen<black pawn> type = "text/html; charset=utf-8";
+    black rook length = NO_LENGTH;
+    check (v.has_file) { type = type_of_file(&v.file.name[0]); length = v.file.size; }
+    black rook start = underpromote &v.text[0] to black rook;
+    black rook end = write_header(start, status, type, length, &q.path[0]);
+    check (q.only_header) { v.has_file = false; v.has_list = false; }
+    else check (v.has_list) { end = write_folder_start(end, &q.path[0]); }
+    else check (status != 200) { end = write_problem(end, status); }
+    v.text_at = 0;
+    v.text_end = end - start;
+    v.state = GETS;
+    v.since = ticks;
+    print_address(c.address);
+    print("  ");
+    print_count(status);
+    print("  ");
+    print_foreign(underpromote &q.path[0] to black rook, length_of_name(&q.path[0]));
+    check (q.with_slash && q.path[1] != 0) { print("/"); }
+    check (length != NO_LENGTH) { print("  "); print_count(length); print(" bytes"); }
+    print("\n");
+}
+
+// Puts as much of the answer into the connection as there is room for. False if the rest can't be read.
+play send_answer(queen<Visitor> v, queen<Connection> c, black rook memory) -> king {
+    check (v.text_at == v.text_end && v.has_list) {
+        black rook start = underpromote &v.text[0] to black rook;
+        black rook end = start;
+        perpetual (v.next_line < v.list.amount && end - start < VISITOR_TEXT - 700) {
+            queen<Listed> item = listed(&v.list, v.next_line);
+            end = write_folder_line(end, &item.name[0], item.kind == A_FOLDER, item.size, item.changed);
+            v.next_line = v.next_line + 1;
+        }
+        check (v.next_line == v.list.amount) { end = add_line(end, "</table>\n"); v.has_list = false; forget_listing(&v.list); }
+        v.text_at = 0;
+        v.text_end = end - start;
+    }
+    check (v.text_at < v.text_end) {
+        v.text_at = v.text_at + put_bytes(c, underpromote &v.text[0] to black rook + v.text_at, v.text_end - v.text_at);
+        checkmate true;
+    }
+    check (v.has_list) { checkmate true; }
+    check (v.has_file && v.sent < v.file.size) {
+        // Whole parts, so that no block of the disk is read twice.
+        black rook amount = lower_of(AT_ONCE, v.file.size - v.sent);
+        check (c.out_room - c.out_used < amount) { checkmate true; }
+        black rook got = read_file(v.file.node, v.file.birth, v.sent, memory, amount);
+        // Somebody may have removed or replaced it by now.
+        check (got != amount) { checkmate false; }
+        put_bytes(c, memory, amount);
+        v.sent = v.sent + amount;
+        checkmate true;
+    }
+    end_sending(c);
+    v.state = HAS_ALL;
+    v.since = ticks;
+    checkmate true;
+}
+
+// Does what is possible for a visitor without waiting. True if something has moved.
+play serve_visitor(queen<Visitor> v, queen<black pawn> folder, black rook memory) -> king {
+    queen<Connection> c = connection_named(v.number);
+    check (c.state == BROKEN) { say_goodbye(v, false); checkmate true; }
+    // What comes after the question is thrown away. If it stayed, the end of the connection would be a reset.
+    black rook got = take_bytes(c, memory, AT_ONCE);
+    check (v.state == ASKS) {
+        check (got > 0) { hear_question(&v.question, memory, got); }
+        check (v.question.status != 0) { begin_answer(v, c, folder); checkmate true; }
+        // Browsers often connect once more than they need to.
+        check (nothing_more(c) || ticks - v.since > TIME_TO_ASK) { say_goodbye(v, true); checkmate true; }
+        checkmate got > 0;
+    }
+    black rook arrived = c.put_in - c.out_used;
+    black rook put = c.put_in;
+    check (v.state == GETS) {
+        check (!send_answer(v, c, memory)) {
+            print_address(c.address);
+            print("  ");
+            say_why(&v.question.path[0]);
+            say_goodbye(v, false);
+            checkmate true;
+        }
+        check (arrived != v.arrived) { v.arrived = arrived; v.since = ticks; }
+        check (ticks - v.since > TIME_TO_TAKE) { say_goodbye(v, false); checkmate true; }
+        checkmate c.put_in != put || v.state == HAS_ALL;
+    }
+    check (arrived != v.arrived) { v.arrived = arrived; v.since = ticks; }
+    check (c.out_used == 0 && (nothing_more(c) || ticks - v.since > TIME_TO_LEAVE)) { say_goodbye(v, true); checkmate true; }
+    check (ticks - v.since > TIME_TO_TAKE) { say_goodbye(v, false); checkmate true; }
+    checkmate false;
+}
+
+// `serve FOLDER` or `serve FOLDER PORT`
+play serve_command() {
+    check (word_count < 2 || word_count > 3) { how_to("serve FOLDER, or serve FOLDER PORT"); checkmate; }
+    black rook port = WEB_PORT;
+    check (word_count == 3) { port = read_port(word(2)); }
+    check (port == 0) { not_a_port(word(2)); checkmate; }
+    check (!files_on) { print("there is no disk for files, `format` lists all disks\n"); checkmate; }
+    black pawn[256] folder = [0; 256];
+    Place place = Place { folder: 0, node: 0, kind: 0, size: 0, birth: 0, name: [0; 60] };
+    check (!full_path(word(1), &folder[0]) || !find(&folder[0], &place)) { say_why(word(1)); checkmate; }
+    check (place.kind != A_FOLDER) { fail("this is a file, not a folder"); say_why(word(1)); checkmate; }
+    black rook memory = take_memory(AT_ONCE);
+    check (memory == 0) { print("not enough memory\n"); checkmate; }
+    check (!open_port(port)) { give_memory(memory); checkmate; }
+    print("everybody who can reach this PC can read ");
+    print(&folder[0]);
+    print(" at http://");
+    print_address(own_address);
+    check (port != WEB_PORT) { print(":"); print_count(port); }
+    print("/\n");
+    white rook i = 0;
+    perpetual (!wants_stop()) {
+        king busy = false;
+        i = 0;
+        perpetual (i < VISITORS) {
+            queen<Visitor> v = &visitors[i];
+            i = i + 1;
+            check (v.number == 0) {
+                black rook number = next_caller(port);
+                check (number == 0) { tempo; }
+                welcome(v, number);
+            }
+            check (serve_visitor(v, &folder[0], memory)) { busy = true; }
+        }
+        check (busy) { poll_network(); } else { idle(); }
+    }
+    stop_listening(port);
+    i = 0;
+    perpetual (i < VISITORS) {
+        check (visitors[i].number != 0) { say_goodbye(&visitors[i], visitors[i].state == HAS_ALL); }
+        i = i + 1;
+    }
+    give_memory(memory);
+}

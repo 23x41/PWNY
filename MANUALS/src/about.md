@@ -73,6 +73,7 @@ Please report it at `https://github.com/23x41/PWNY/issues`. The page number and 
 | 49 | December 2026 | `sniff` shows the frames that pass by, and saves them for Wireshark ({ref:pwnslopsy}) |
 | 50 | December 2026 | `scan` finds computers and open ports ({ref:pwnslopsy}) |
 | 51 | December 2026 | `connections`, `arp` and `route` show the network, and `speed` measures a line ({ref:pwnslopsy}) |
+| 52 | December 2026 | `serve` shows a folder to web browsers ({ref:pwnslopsy}) |
 
 ## Type and tools
 

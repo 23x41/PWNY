@@ -1,0 +1,279 @@
+// The other side of HTTP: what browsers ask for, and what a web server says to that.
+//
+// As in `http.pwny`, nothing here waits or knows where the bytes come from. Anybody can ask, so every letter is checked, and a path can never
+// lead out of the folder that is shown: names such as `..` don't exist here.
+import "http.pwny";
+import "calendar.pwny";
+
+// ---- Questions ----
+
+book black rook MOST_ASKED = 16384;              // bytes. Cookies can be long
+book white rook LONGEST_ASKED_LINE = 1023;
+
+piece WebQuestion {
+    black rook status;                           // 0 as long as something is missing. 200 if it makes sense, or what is wrong
+    king only_header;                            // HEAD: the same answer, but without the page
+    king new_version;                            // 1.1, where the name of the host has to be there
+    black rook hosts;
+    black rook bytes;
+    king begun;                                  // the first line was there
+    black pawn[1024] line;
+    white rook line_length;
+    king cut_off;                                // the line was longer than that
+    black pawn[256] path;                        // `/notes/a b.txt`, without a `/` at the end
+    king with_slash;                             // there was one, so it has to be a folder
+}
+
+play start_question(queen<WebQuestion> q) {
+    q.status = 0;
+    q.only_header = false;
+    q.new_version = false;
+    q.hosts = 0;
+    q.bytes = 0;
+    q.begun = false;
+    q.line_length = 0;
+    q.cut_off = false;
+    q.path[0] = 0;
+    q.with_slash = false;
+}
+
+// Reads bytes of a question, until `status` isn't 0 any more. What follows then doesn't matter.
+play hear_question(queen<WebQuestion> q, black rook at, black rook bytes) {
+    black rook used = 0;
+    perpetual (used < bytes && q.status == 0) {
+        black pawn letter = underpromote get8(at + used) to black pawn;
+        used = used + 1;
+        q.bytes = q.bytes + 1;
+        check (letter == '\n') {
+            check (q.line_length > 0 && q.line[q.line_length - 1] == 13) { q.line_length = q.line_length - 1; }
+            q.line[q.line_length] = 0;
+            read_question_line(q);
+            q.line_length = 0;
+            q.cut_off = false;
+        }
+        // Whoever wants to speak TLS ends here, and not after a long silence.
+        else check (letter < ' ' && letter != 13 && letter != '\t' || letter == 127) { q.status = 400; }
+        else check (q.line_length < LONGEST_ASKED_LINE) { q.line[q.line_length] = letter; q.line_length = q.line_length + 1; }
+        else { q.cut_off = true; }
+        check (q.status == 0 && q.bytes >= MOST_ASKED) { q.status = 431; }
+    }
+}
+
+play read_question_line(queen<WebQuestion> q) {
+    check (!q.begun) {
+        // Some send an empty line too many before it.
+        check (q.line_length == 0) { checkmate; }
+        q.begun = true;
+        q.status = read_wish(q);
+        checkmate;
+    }
+    check (q.line_length == 0) {
+        q.status = 200;
+        check (q.hosts > 1 || q.hosts == 0 && q.new_version) { q.status = 400; }
+        checkmate;
+    }
+    white rook colon = 0;
+    perpetual (q.line[colon] > ' ' && q.line[colon] != ':') { colon = colon + 1; }
+    check (colon == 0 || q.line[colon] != ':') { q.status = 400; checkmate; }
+    check (colon == 4 && same_letters(&q.line[0], "host", 4)) { q.hosts = q.hosts + 1; }
+}
+
+// `GET /notes/a%20b.txt?x=1 HTTP/1.1`. Gives back what is wrong with it, or 0.
+play read_wish(queen<WebQuestion> q) -> black rook {
+    check (q.cut_off) { checkmate 414; }
+    white rook method = 0;
+    perpetual (is_letter(q.line[method])) { method = method + 1; }
+    check (method == 0 || q.line[method] != ' ') { checkmate 400; }
+    white rook end = method + 1;
+    perpetual (q.line[end] > ' ') { end = end + 1; }
+    check (end == method + 1 || q.line[end] != ' ') { checkmate 400; }
+    queen<black pawn> version = &q.line[end + 1];
+    check (!begins(version, "HTTP/") || !is_digit(version[5]) || version[6] != '.' || !is_digit(version[7]) || version[8] != 0) { checkmate 400; }
+    check (version[5] != '1') { checkmate 505; }
+    q.new_version = version[7] != '0';
+    q.only_header = begins(&q.line[0], "HEAD ");
+    check (!q.only_header && !begins(&q.line[0], "GET ")) { checkmate 405; }
+    q.line[end] = 0;
+    checkmate read_asked_path(q, &q.line[method + 1]);
+}
+
+// The number that a letter stands for, or 16 if it isn't one.
+play hex_value(black pawn letter) -> black pawn {
+    check (is_digit(letter)) { checkmate letter - '0'; }
+    check (letter >= 'a' && letter <= 'f') { checkmate letter - 'a' + 10; }
+    check (letter >= 'A' && letter <= 'F') { checkmate letter - 'A' + 10; }
+    checkmate 16;
+}
+
+// Turns what was asked for into a path. Each name is looked at after `%2e` has become a dot, so
+// nothing can hide in there.
+play read_asked_path(queen<WebQuestion> q, queen<black pawn> text) -> black rook {
+    white rook at = 0;
+    white rook to = 0;
+    // The whole address is allowed, too.
+    check (same_letters(text, "http://", 7)) {
+        at = 7;
+        perpetual (text[at] != 0 && text[at] != '/' && text[at] != '?') { at = at + 1; }
+    } else check (text[0] != '/') { checkmate 400; }
+    q.with_slash = true;
+    perpetual (true) {
+        perpetual (text[at] == '/') { at = at + 1; q.with_slash = true; }
+        check (text[at] == 0 || text[at] == '?') { draw; }
+        q.with_slash = false;
+        white rook start = to;
+        // A 0 stays in front of everything that isn't checked yet.
+        perpetual (text[at] != 0 && text[at] != '/' && text[at] != '?') {
+            black pawn letter = text[at];
+            at = at + 1;
+            check (letter == '%') {
+                black pawn high = hex_value(text[at]);
+                check (high == 16) { q.path[start] = 0; checkmate 400; }
+                black pawn low = hex_value(text[at + 1]);
+                check (low == 16) { q.path[start] = 0; checkmate 400; }
+                letter = high * 16 + low;
+                at = at + 2;
+            }
+            king good = letter >= ' ' && letter != 127 && letter != '/' && to < 254;
+            check (!good) { q.path[start] = 0; checkmate 404; }
+            to = to + 1;
+            q.path[to] = letter;
+        }
+        q.path[start] = '/';
+        to = to + 1;
+        q.path[to] = 0;
+        king moves = same(&q.path[start], "/.") || same(&q.path[start], "/..");
+        check (moves) { q.path[start] = 0; checkmate 404; }
+    }
+    check (to == 0) { q.path[0] = '/'; q.path[1] = 0; }
+    checkmate 0;
+}
+
+// ---- Answers ----
+
+play status_text(black rook status) -> queen<black pawn> {
+    check (status == 200) { checkmate "200 OK"; }
+    check (status == 301) { checkmate "301 Moved Permanently"; }
+    check (status == 400) { checkmate "400 Bad Request"; }
+    check (status == 404) { checkmate "404 Not Found"; }
+    check (status == 405) { checkmate "405 Method Not Allowed"; }
+    check (status == 414) { checkmate "414 URI Too Long"; }
+    check (status == 431) { checkmate "431 Request Header Fields Too Large"; }
+    check (status == 505) { checkmate "505 HTTP Version Not Supported"; }
+    checkmate "500 Internal Server Error";
+}
+
+play has_ending(queen<black pawn> name, queen<black pawn> ending) -> king {
+    white rook dot = -1;
+    white rook i = 0;
+    perpetual (name[i] != 0) { check (name[i] == '.') { dot = i; } i = i + 1; }
+    check (dot < 0) { checkmate false; }
+    white rook length = 0;
+    perpetual (ending[length] != 0) { length = length + 1; }
+    checkmate i - dot - 1 == length && same_letters(&name[dot + 1], ending, length);
+}
+
+// What kind of file it is, so that a browser knows whether to show it. It saves what it doesn't know.
+play type_of_file(queen<black pawn> name) -> queen<black pawn> {
+    check (has_ending(name, "html") || has_ending(name, "htm")) { checkmate "text/html; charset=utf-8"; }
+    check (has_ending(name, "txt") || has_ending(name, "md") || has_ending(name, "log") || has_ending(name, "pwny")) { checkmate "text/plain; charset=utf-8"; }
+    check (has_ending(name, "css")) { checkmate "text/css; charset=utf-8"; }
+    check (has_ending(name, "js")) { checkmate "text/javascript; charset=utf-8"; }
+    check (has_ending(name, "json")) { checkmate "application/json"; }
+    check (has_ending(name, "png")) { checkmate "image/png"; }
+    check (has_ending(name, "jpg") || has_ending(name, "jpeg")) { checkmate "image/jpeg"; }
+    check (has_ending(name, "gif")) { checkmate "image/gif"; }
+    check (has_ending(name, "svg")) { checkmate "image/svg+xml"; }
+    check (has_ending(name, "ico")) { checkmate "image/x-icon"; }
+    check (has_ending(name, "pdf")) { checkmate "application/pdf"; }
+    checkmate "application/octet-stream";
+}
+
+// Text inside a page. Nobody can put their own HTML there with the name of a file.
+play add_html(black rook at, queen<black pawn> text) -> black rook {
+    white rook i = 0;
+    perpetual (text[i] != 0) {
+        check (text[i] == '&') { at = add_line(at, "&amp;"); }
+        else check (text[i] == '<') { at = add_line(at, "&lt;"); }
+        else check (text[i] == '>') { at = add_line(at, "&gt;"); }
+        else check (text[i] == '"') { at = add_line(at, "&quot;"); }
+        else { set8(at, promote text[i] to black rook); at = at + 1; }
+        i = i + 1;
+    }
+    checkmate at;
+}
+
+// A path inside an address. Only what never means anything else stays as it is.
+play add_link(black rook at, queen<black pawn> path) -> black rook {
+    white rook i = 0;
+    perpetual (path[i] != 0) {
+        black pawn letter = path[i];
+        i = i + 1;
+        check (is_letter(letter) || is_digit(letter) || letter == '/' || letter == '-' || letter == '.' || letter == '_' || letter == '~') {
+            set8(at, promote letter to black rook);
+            at = at + 1;
+        } else {
+            set8(at, promote '%' to black rook);
+            set8(at + 1, promote hex_letter(letter / 16) to black rook);
+            set8(at + 2, promote hex_letter(letter % 16) to black rook);
+            at = at + 3;
+        }
+    }
+    checkmate at;
+}
+
+book black rook NO_LENGTH = ~0;                  // then the end of the connection is the end of the page
+
+// Writes everything that stands before the page, which has at most 1100 bytes. With 301, `path` is the folder that needs a `/` behind it.
+play write_header(black rook to, black rook status, queen<black pawn> type, black rook length, queen<black pawn> path) -> black rook {
+    black rook at = add_line(to, "HTTP/1.1 ");
+    at = add_line(at, status_text(status));
+    check (status == 301) { at = add_line(at, "\nLocation: "); at = add_link(at, path); at = add_line(at, "/"); }
+    check (status == 405) { at = add_line(at, "\nAllow: GET, HEAD"); }
+    at = add_line(add_line(at, "\nContent-Type: "), type);
+    check (length != NO_LENGTH) { at = add_number(add_line(at, "\nContent-Length: "), length); }
+    checkmate add_line(at, "\nServer: PwnSlopSy\nX-Content-Type-Options: nosniff\nConnection: close\n\n");
+}
+
+// A small page for everything that isn't 200.
+play write_problem(black rook to, black rook status) -> black rook {
+    black rook at = add_line(to, "<!DOCTYPE html><title>");
+    at = add_line(at, status_text(status));
+    at = add_line(at, "</title><h1>");
+    at = add_line(at, status_text(status));
+    checkmate add_line(at, "</h1>\n");
+}
+
+// The beginning of a page with what is in a folder. A path of 254 quotation marks makes it as long as possible: 3400 bytes.
+play write_folder_start(black rook to, queen<black pawn> path) -> black rook {
+    black rook at = add_line(to, "<!DOCTYPE html><meta charset=utf-8><title>");
+    at = add_html(at, path);
+    at = add_line(at, "</title>\n<style>body{font:16px sans-serif;margin:2em}td{padding:2px 1em 2px 0}td+td{text-align:right}</style>\n<h1>");
+    at = add_html(at, path);
+    at = add_line(at, "</h1>\n<table>\n");
+    check (path[1] != 0) { at = add_line(at, "<tr><td><a href=\"../\">../</a>\n"); }
+    checkmate at;
+}
+
+play add_two(black rook at, black rook number) -> black rook {
+    check (number < 10) { at = add_line(at, "0"); }
+    checkmate add_number(at, number);
+}
+
+// One line of it, with at most 700 bytes. The name has at most 59.
+play write_folder_line(black rook to, queen<black pawn> name, king folder, black rook size, black rook changed) -> black rook {
+    black rook at = add_line(to, "<tr><td><a href=\"");
+    at = add_link(at, name);
+    check (folder) { at = add_line(at, "/"); }
+    at = add_html(add_line(at, "\">"), name);
+    check (folder) { at = add_line(at, "/"); }
+    at = add_line(at, "</a><td>");
+    check (!folder) { at = add_number(at, size); }
+    Date date = Date { year: 0, month: 0, day: 0, hour: 0, minute: 0, second: 0, weekday: 0 };
+    find_date(&date, changed);
+    at = add_number(add_line(at, "<td>"), date.year);
+    at = add_two(add_line(at, "-"), date.month);
+    at = add_two(add_line(at, "-"), date.day);
+    at = add_two(add_line(at, " "), date.hour);
+    at = add_two(add_line(at, ":"), date.minute);
+    checkmate add_line(at, "\n");
+}

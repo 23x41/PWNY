@@ -64,6 +64,8 @@ You can type in the window or in the terminal. Everything it prints appears in b
 | `scan.pwny` | the command `scan`: computers nearby, and open ports |
 | `ways.pwny` | the commands `connections`, `arp` and `route` |
 | `speed.pwny` | the command `speed` |
+| `pages.pwny` | HTTP from the side of a server: understanding questions, and writing answers |
+| `serve.pwny` | the command `serve` |
 | `card.pwny` | its network card, and the switch that connects all of them |
 | `devices.pwny` | its devices |
 | `bios.pwny` | its BIOS |
@@ -251,6 +253,23 @@ our file. `answer_callers` is for many callers at once, without files.
 
 `get.pwny` puts this together with a connection and a file. It follows redirects up to 10 times. While a page arrives, its file has no name yet, so half a page never takes the
 place of a whole file. The name comes from the address that was typed, not from where the server leads. After 30 seconds without a byte, `get` gives up.
+
+### serve
+`pages.pwny` is the side of a server, and like `http.pwny` it never waits and knows nothing about connections or disks.
+
+- `hear_question` gets the question in pieces of any size, until its `status` isn't 0: 200, or what is wrong. A question can have 16 KiB, and its first line 1023 bytes.
+  Only `GET` and `HEAD` are answered. An invisible letter ends it at once, so whoever tries TLS doesn't have to wait.
+- `read_asked_path` turns the address into a path. It divides at every `/` first and reads `%2e` and the like after that. A name that is then `.` or `..`, or contains a `/`, gives 404. So no path leads
+  out of the folder. A redirect is written from this path and not from what was asked, so it can't lead to another server.
+- `add_html` and `add_link` write names into a page, so that a file's name can't bring its own HTML.
+
+`serve.pwny` has 24 places for visitors (`Visitor`), and does for each in turn what is possible without waiting. A visitor first `ASKS`, then `GETS` the answer, and then `HAS_ALL`:
+
+- The header and the lines of a folder go through `text`. A file goes from the disk into the connection in parts of 16 KiB, whenever there is room for a whole one.
+- Every answer ends with the connection. A visitor gets the length of a file, but not of a list.
+- If a file is removed or replaced on the way, or somebody presses Escape, `give_up_connection` sends a reset. So nobody takes half a file for a whole one.
+- After the last byte, it waits for the other side to hang up, for at most 5 seconds. Hanging up at once could turn into a reset, and the end of the page would get lost.
+- A question has to be there after 15 seconds. Whoever takes nothing for 30 seconds has to go.
 
 ### Names
 `names.pwny` asks DNS servers which address a name has. `name_of_host` gives back the place of a name in `known_names`, and never waits. If the name is new, `run_names` asks
@@ -488,10 +507,11 @@ what is left, also with some of the last writes missing, and it tries disks with
 `tests/tcp.rs` has two connections on Linux with a bad line in between (`tests/tcp/line.pwny`). Time is only counted there, so hundreds of transfers on
 lines that lose, double, mix and only take small packets take seconds, and each can be repeated. Some of them forge headers, and on some one side listens, also during a flood of others who call. It also checks how long transfers take.
 `tests/line.rs` starts two PCs with a bad line in between (`tests/pc/line.rs`). The line loses, doubles, damages and mixes up their frames, and also gives them addresses. One
-gets 10 MB from the other, while 2 MB go the other way. `PWNY_LINE_SEED=5` makes the line decide in another way.
+gets 10 MB from the other, while 2 MB go the other way, and then saves a file that the other shows with `serve`. `PWNY_LINE_SEED=5` makes the line decide in another way.
 `tests/records.rs` lets `records.pwny` show every kind of record, and damages each 8000 times (`tests/names/records.pwny`).
 `tests/frames.rs` lets `frames.pwny` show frames of every kind, and damages each 4000 times (`tests/frames/show.pwny`).
 `tests/http.rs` gives `http.pwny` answers of web servers in the same way, and addresses (`tests/http/answers.pwny`). More seeds: `PWNY_HTTP_SEEDS=100 cargo test --test http`.
+It also asks `pages.pwny` right, wrong and damaged questions, and checks that no path leads out of the folder (`tests/http/questions.pwny`).
 `tests/names.rs` gives `names.pwny` right answers, whose result it knows, and damaged ones (`tests/names/answers.pwny`). Each lies right before memory that nobody may read. More
 seeds: `PWNY_NAME_SEEDS=500 cargo test --test names`.
 `tests/network.rs` is the other end of the network cable, with `tests/pc/net.rs`. `Peer` in there is the other side of a TCP connection, and decides about every

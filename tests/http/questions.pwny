@@ -1,0 +1,229 @@
+// Questions to a web server on Linux: right ones, whose path we know, and damaged ones. Every piece lies right before memory that nobody may
+// touch, so reading one byte too many ends the program. Also what the server writes. The input is a seed.
+import "../../os/pages.pwny";
+
+play linux(black rook number, black rook a, black rook b, black rook c) -> black rook {
+    checkmate asm("push r10" "mov r10, 0x22" "mov r8, -1" "xor r9, r9" "syscall" "pop r10", rax: number, rdi: a, rsi: b, rdx: c) to black rook;
+}
+
+black rook luck = 1;
+play random(black rook below) -> black rook {
+    luck = luck * 0x5851f42d4c957f2d + 0x14057b7ef767814f;
+    checkmate (luck >> 33) % below;
+}
+
+WebQuestion q = WebQuestion {
+    status: 0, only_header: false, new_version: false, hosts: 0, bytes: 0, begun: false, line: [0; 1024], line_length: 0, cut_off: false,
+    path: [0; 256], with_slash: false,
+};
+black pawn[40000] asked = [0; 40000];
+black rook end = 0;
+black rook window = 0;                           // 64 KiB, and then the forbidden page
+black pawn[5000] written = [0; 5000];
+
+play here() -> black rook { checkmate underpromote &asked[0] to black rook + end; }
+play say(queen<black pawn> text) {
+    white rook i = 0;
+    perpetual (text[i] != 0) {
+        check (text[i] == '\n' && random(4) > 0) { set8(here(), 13); end = end + 1; }
+        set8(here(), promote text[i] to black rook);
+        end = end + 1;
+        i = i + 1;
+    }
+}
+
+// Whatever was asked, this has to be true for a path: names between single `/`, none of them `.` or `..`, and nothing invisible.
+play look_at_path() {
+    white rook i = 0;
+    white rook start = 0;
+    check (q.path[0] == 0 && q.status == 200) { resign "no path"; }
+    perpetual (q.path[i] != 0) {
+        check (i > 254 || q.path[i] < ' ' || q.path[i] == 127) { resign "a strange letter in a path"; }
+        check (q.path[i] == '/') { start = i; } else check (i == 0) { resign "a path without a start"; }
+        black pawn next = q.path[i + 1];
+        check (next == 0 || next == '/') {
+            check (start == i && i > 0) { resign "a name without letters"; }
+            check (q.path[start + 1] == '.' && (i == start + 1 || i == start + 2 && q.path[i] == '.')) { resign "a way out of the folder"; }
+        }
+        i = i + 1;
+    }
+}
+
+play hear_all() {
+    start_question(&q);
+    black rook done = 0;
+    black rook usual = 1 + random(2) * random(3000);
+    perpetual (done < end && q.status == 0) {
+        black rook bytes = 1 + random(usual);
+        check (bytes > end - done) { bytes = end - done; }
+        black rook at = window + 65536 - bytes;
+        copy(at, underpromote &asked[0] to black rook + done, bytes);
+        hear_question(&q, at, bytes);
+        done = done + bytes;
+    }
+    check (q.status != 0) { look_at_path(); }
+}
+
+play gives(queen<black pawn> text, black rook status, queen<black pawn> path) {
+    end = 0;
+    say(text);
+    hear_all();
+    check (q.status != status || !same(&q.path[0], path)) {
+        print(text); print("gives "); print_int(underpromote q.status to white rook); print(" "); print(&q.path[0]); print("\n");
+        resign "another result";
+    }
+}
+
+play try_questions() {
+    gives("GET / HTTP/1.0\n\n", 200, "/");
+    gives("\n\nGET /a HTTP/1.1\nhOsT: x\n\n", 200, "/a");
+    check (q.only_header || q.with_slash) { resign "a file"; }
+    gives("HEAD //a//b/?x=/../y HTTP/1.0\nCookie: a\n\n", 200, "/a/b");
+    check (!q.only_header || !q.with_slash) { resign "a folder"; }
+    gives("GET http://chess:80/a%20b%2E HTTP/1.1\nHost: x\n\n", 200, "/a b.");
+    gives("GET http://chess HTTP/1.0\n\n", 200, "/");
+    gives("GET /%c3%A9/...%25 HTTP/1.0\n\n", 200, "/é/...%");
+    gives("GET /../a HTTP/1.0\n\n", 404, "");
+    gives("GET /a/%2e./b HTTP/1.0\n\n", 404, "/a");
+    gives("GET /. HTTP/1.0\n\n", 404, "");
+    gives("GET /a%2f..%2fb HTTP/1.0\n\n", 404, "");
+    gives("GET /a%00.txt HTTP/1.0\n\n", 404, "");
+    gives("GET /a%0a HTTP/1.0\n\n", 404, "");
+    gives("GET /a%2 HTTP/1.0\n\n", 400, "");
+    gives("GET /% HTTP/1.0\n\n", 400, "");
+    gives("GET /%xy HTTP/1.0\n\n", 400, "");
+    gives("GET a HTTP/1.0\n\n", 400, "");
+    gives("GET / HTTP/1.1\n\n", 400, "/");
+    gives("GET / HTTP/1.1\nHost: a\nHost: b\n\n", 400, "/");
+    gives("GET / HTTP/1.0\nno colon\n\n", 400, "/");
+    gives("GET / HTTP/1.0\nHost : a\n\n", 400, "/");
+    gives("GET / HTTP/1.0\nA: b\n c\n\n", 400, "/");
+    gives("GET /\n", 400, "");
+    gives("GET / HTTP/1.0 \n", 400, "");
+    gives("GET  / HTTP/1.0\n", 400, "");
+    gives("GET / HTTP/2.0\n", 505, "");
+    gives("POST / HTTP/1.1\n", 405, "");
+    gives("get / HTTP/1.1\n", 405, "");
+    end = 0;
+    set32(here(), 0x01010316);                   // how TLS begins
+    end = 4;
+    hear_all();
+    check (q.status != 400) { resign "TLS"; }
+    gives("GET / HTTP/1.0\nA: b\n", 0, "/");
+    // The longest path, and one more letter
+    white rook more = 0;
+    perpetual (more < 2) {
+        end = 0;
+        say("GET /");
+        fill(here(), 254 + underpromote more to black rook, 'x');
+        end = end + 254 + underpromote more to black rook;
+        say(" HTTP/1.0\n\n");
+        hear_all();
+        check ((q.status == 200) != (more == 0) || more == 1 && q.status != 404) { resign "a long path"; }
+        more = more + 1;
+    }
+    end = 0;
+    say("GET /");
+    fill(here(), 3000, 'x');
+    end = end + 3000;
+    say(" HTTP/1.0\n\n");
+    hear_all();
+    check (q.status != 414) { resign "a long first line"; }
+    end = 0;
+    say("GET / HTTP/1.0\nCookie: ");
+    fill(here(), 9000, 'x');
+    end = end + 9000;
+    say("\n\n");
+    hear_all();
+    check (q.status != 200) { resign "a long cookie"; }
+    end = 0;
+    say("GET / HTTP/1.0\n");
+    perpetual (end < 20000) { say("A: b\n"); }
+    hear_all();
+    check (q.status != 431) { resign "lines without end"; }
+}
+
+// ---- What the server writes ----
+
+play wrote(black rook to, queen<black pawn> wanted) {
+    // Lines end with 13 and 10 there, and only with 10 here.
+    check (get8(to - 2) == 13) { set8(to - 2, 10); to = to - 1; }
+    set8(to, 0);
+    check (!same(&written[0], wanted)) { print(&written[0]); print(", not "); print(wanted); print("\n"); resign "wrote something else"; }
+}
+
+play try_writing() {
+    black rook at = underpromote &written[0] to black rook;
+    wrote(add_html(at, "<a href=\"x\">&'"), "&lt;a href=&quot;x&quot;&gt;&amp;'");
+    wrote(add_link(at, "/a b/javascript:x?#%\"é"), "/a%20b/javascript%3Ax%3F%23%25%22%C3%A9");
+    wrote(write_folder_line(at, "a&b", true, 0, 0), "<tr><td><a href=\"a%26b/\">a&amp;b/</a><td><td>1970-01-01 00:00\n");
+    wrote(write_folder_line(at, "x", false, 1234, 1798761599), "<tr><td><a href=\"x\">x</a><td>1234<td>2026-12-31 23:59\n");
+    check (!same(type_of_file("a.b.HTML"), "text/html; charset=utf-8") || !same(type_of_file("html"), "application/octet-stream")) { resign "a wrong type"; }
+    check (!same(type_of_file("a.html.x"), "application/octet-stream") || !same(type_of_file("a."), "application/octet-stream")) { resign "a wrong type"; }
+    // As long as they can get
+    black pawn[256] path = [0; 256];
+    path[0] = '/';
+    fill(underpromote &path[1] to black rook, 254, '"');
+    black rook header = write_header(at, 200, "text/html; charset=utf-8", NO_LENGTH, &path[0]);
+    check (write_folder_start(header, &path[0]) - at > 4096) { resign "too long a start"; }
+    check (write_problem(write_header(at, 301, "text/html; charset=utf-8", NO_LENGTH, &path[0]), 301) - at > 1300) { resign "too long a header"; }
+    path[59] = 0;
+    check (write_folder_line(at, &path[0], true, ~0, 0) - at > 700) { resign "too long a line"; }
+}
+
+black pawn[32] input = [0; 32];
+
+opening {
+    linux(0, 0, underpromote &input[0] to black rook, 31);
+    white rook i = 0;
+    perpetual (input[i] >= '0' && input[i] <= '9') { luck = luck * 10 + promote input[i] to black rook; i = i + 1; }
+    luck = luck * 977 + 1;
+    window = linux(9, 0, 65536 + 4096, 3);
+    linux(10, window + 65536, 4096, 0);
+    try_questions();
+    try_writing();
+    // Any name has to survive the way through a link and back.
+    black rook round = 0;
+    perpetual (round < 5000) {
+        black pawn[256] name = [0; 256];
+        name[0] = '/';
+        black rook length = 1 + random(59);
+        i = 1;
+        perpetual (i <= underpromote length to white rook) {
+            name[i] = ' ' + underpromote random(224) to black pawn;
+            check (name[i] == 127 || name[i] == '/') { name[i] = '.'; }
+            i = i + 1;
+        }
+        check (same(&name[0], "/.") || same(&name[0], "/..")) { name[1] = 'x'; }
+        end = 0;
+        say("GET ");
+        end = add_link(here(), &name[0]) - underpromote &asked[0] to black rook;
+        say(" HTTP/1.0\n\n");
+        hear_all();
+        check (q.status != 200 || !same(&q.path[0], &name[0])) { resign "a link leads somewhere else"; }
+        round = round + 1;
+    }
+    // Anything at all
+    black rook good = 0;
+    black rook bad = 0;
+    round = 0;
+    perpetual (round < 30000) {
+        end = 0;
+        say("GET /");
+        queen<black pawn> letters = "/./..//?#:%2e%2F\\ aE";
+        black rook left = random(40);
+        perpetual (left > 0) {
+            set8(here(), promote letters[random(20)] to black rook);
+            check (random(30) == 0) { set8(here(), random(256)); }
+            end = end + 1;
+            left = left - 1;
+        }
+        say(" HTTP/1.1\nHost: a\nAccept: */*\n\n");
+        check (random(4) == 0) { asked[random(end)] = underpromote random(256) to black pawn; }
+        hear_all();
+        check (q.status == 200) { good = good + 1; } else { bad = bad + 1; }
+        round = round + 1;
+    }
+    check (good < 100 || bad < 100) { resign "only one kind of question"; }
+    print_int(underpromote good to white rook); print(" good, "); print_int(underpromote bad to white rook); print(" bad\n");
+}
