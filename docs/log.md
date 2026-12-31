@@ -848,3 +848,20 @@ X25519 is how two sides that never met get the secret from which HKDF makes the 
 - Counting instructions doesn't show which places in memory are read. That part can only be read in the code: no place depends on a secret.
 - A result of 0 is refused, as TLS demands. Other strange points are allowed, among them numbers above 2^255 - 19. OpenSSL does the same, and the test compares both.
 - 1000 rounds in a row, each with the result of the last one, are part of the standard's own examples. A rare mistake with a carried bit would hardly get past them.
+
+## Online, step 29: checking signatures
+
+A server proves with a signature that it has the key from its certificate, and the certificate itself is signed as well. Web servers use all kinds, so there are five ways to check one.
+
+- PwnSlopSy only checks and never signs. Everything in a signature is known to everybody, so this code may use `check` on it and stop early. That makes it a lot simpler than X25519.
+- RSA and ECDSA share `numbers.pwny`, for numbers of any size up to 4096 bits. Special code for each curve would be several times faster, but nobody waits for 20 ms.
+- The numbers of the two curves stand there as in the standard, as text, so they can be compared with it. They came from OpenSSL.
+- Ed25519 uses the numbers of X25519. It needs SHA-512, which is SHA-384 with another start.
+- The hashes got a file of their own, since RSA with PSS needs all three. HMAC can use SHA-512 now, too.
+- For PKCS#1, the whole message is made and compared, instead of being read. Reading it is where forgeries got through elsewhere.
+- Adding two points fails in the usual formulas if they are equal or opposite. It hardly ever happens by chance, but a forger can choose the key. So `add_points` looks for that, and the tests have keys like 1, 2 and -1 that lead there.
+- In ECDSA, x can be larger than the order, with P-256 once in about 2^128 signatures. No random test would ever find a mistake there, so the test works backwards from such a point to a key.
+- RSA keys under 2048 bits are refused, and so are powers with more than 4 bytes. They exist only to waste time.
+- Where standards leave room, the strict way was taken: DER in only one form, and points of Ed25519 as well.
+- OpenSSL rounds the size of an RSA key, so the test makes its own with 2049 and 2055 bits. With 2049, PSS doesn't use the first byte.
+- Every piece lies right before locked memory in the test, so reading one byte too many would end it.

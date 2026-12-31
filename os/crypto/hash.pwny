@@ -1,0 +1,35 @@
+// One of three hashes: SHA-256, SHA-384 or SHA-512. `size` is the number of bytes in it, 32, 48 or 64, and says which one it is.
+import "sha256.pwny";
+import "sha384.pwny";
+
+piece Hash {
+    black rook size;
+    Sha256 short;
+    Sha384 long;
+}
+
+// To make one: `Hash hash = NEW_HASH;`
+book Hash NEW_HASH = Hash {
+    size: 0,
+    short: Sha256 { state: [0; 8], block: [0; 64], bytes: 0 },
+    long: Sha384 { state: [0; 8], block: [0; 128], bytes: 0 },
+};
+
+play begin_hash(queen<Hash> hash, black rook size) {
+    check (size != 32 && size != 48 && size != 64) { resign "a hash has 32, 48 or 64 bytes"; }
+    hash.size = size;
+    check (size == 32) { sha256_start(&hash.short); }
+    else check (size == 48) { sha384_start(&hash.long); }
+    else { sha512_start(&hash.long); }
+}
+
+play add_to_hash(queen<Hash> hash, black rook address, black rook bytes) {
+    check (hash.size == 32) { sha256_add(&hash.short, address, bytes); } else { sha384_add(&hash.long, address, bytes); }
+}
+
+// Writes `size` bytes to `to`. After that, `hash` has to start again.
+play end_hash(queen<Hash> hash, black rook to) {
+    check (hash.size == 32) { sha256_end(&hash.short, to); }
+    else check (hash.size == 48) { sha384_end(&hash.long, to); }
+    else { sha512_end(&hash.long, to); }
+}

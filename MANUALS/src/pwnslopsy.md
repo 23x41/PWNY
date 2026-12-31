@@ -625,7 +625,48 @@ The number is worked through bit by bit. An ordinary program would say `check (b
 
 A test makes sure of that. It runs on a virtual PC whose clock counts instructions, and every key has to take exactly as many.
 
-One thing is missing: who is on the other side? Somebody in the middle could agree on one secret with each of them. That is what certificates are for, and they come later.
+One thing is missing: who is on the other side? Somebody in the middle could agree on one secret with each of them. That is what signatures and certificates are for.
+
+### Signatures
+
+{ix:signature}A *signature* turns things around: only one person can make it, but everybody can check it. {ix:RSA}*RSA* does that with a power and a division. Everybody knows two numbers, here 3233 and 17. The signature to the power of 17, divided by 3233, has to leave the message as the rest:
+
+```pwny want="588 shows 65\n589 shows 2838"
+import "crypto/numbers.pwny";
+
+play check_it(black rook signature) {
+    black pawn[2] key = [0x0c, 0xa1];        // 3233, the highest byte first
+    black pawn[1] power = [17];
+    Modulus m = NEW_MODULUS;
+    start_modulus(&m, underpromote &key[0] to black rook, 2);
+    black rook[1] n = [signature];
+    prepare_number(&n[0], &n[0], &m);
+    raise_number(&n[0], &n[0], underpromote &power[0] to black rook, 1, &m);
+    finish_number(&n[0], &n[0], &m);
+    print_int(underpromote signature to white rook);
+    print(" shows ");
+    print_int(underpromote n[0] to white rook);
+    print("\n");
+}
+
+opening {
+    check_it(588);
+    check_it(589);
+}
+```
+
+The message was 65. To find 588 for it, one has to know that 3233 is 61 times 53. That's easy to see here, but a real key has more than 600 digits, and nobody can take it apart.
+
+Each step multiplies two such numbers and divides by a third. Dividing is slow, so this function avoids it:
+
+```pwny file=os/crypto/numbers.pwny take=multiply_numbers
+```
+
+{ix:ECDSA}{ix:Ed25519}*ECDSA* and *Ed25519* do the same with points on a curve, and their keys are much shorter. PwnSlopSy can check all three, but it can't sign.
+
+What is signed is always a hash, packed up with something around it. Several well-known programs read that packing carelessly, and forgers put their own data where nobody looked. PwnSlopSy makes the whole packing itself and compares every byte. More than 1000 forged signatures are part of the tests.
+
+So now somebody can prove that a key is theirs. But whose name belongs to that key? Certificates say so, and they come later.
 
 !!! blunder "Not for real secrets"
     Nobody with experience has checked this code. It's there to be read, not to protect your bank account.

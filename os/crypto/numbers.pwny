@@ -1,0 +1,190 @@
+// Whole numbers with up to 4096 bits, for checking signatures. The time all of this takes depends on the numbers. That's fine
+// for signatures and public keys, which everybody knows, but it must never be used with a secret.
+// A number is a row of parts of 32 bits, lowest first, so the product of two parts fits into 64.
+import "../bytes.pwny";
+
+book white rook MOST_LIMBS = 128;
+book black rook LIMB = 0xffffffff;
+
+// What everything is divided by, so that numbers stay small. It's always odd.
+piece Modulus {
+    white rook limbs;
+    black rook bits;
+    black rook inverse;
+    black rook[128] value;
+    black rook[128] square;                      // for `prepare_number`
+}
+
+// To make one: `Modulus m = NEW_MODULUS;`
+book Modulus NEW_MODULUS = Modulus { limbs: 0, bits: 0, inverse: 0, value: [0; 128], square: [0; 128] };
+
+// Reads a number with the highest byte first. False if it's too large.
+play load_number(queen<black rook> to, white rook limbs, black rook at, black rook bytes) -> king {
+    white rook i = 0;
+    perpetual (i < limbs) { to[i] = 0; i = i + 1; }
+    i = 0;
+    perpetual (bytes > 0) {
+        bytes = bytes - 1;
+        black rook value = get8(at + bytes);
+        check (i / 4 < limbs) { to[i / 4] = to[i / 4] | value << underpromote (i % 4 * 8) to black rook; }
+        else check (value != 0) { checkmate false; }
+        i = i + 1;
+    }
+    checkmate true;
+}
+
+play store_number(black rook at, black rook bytes, queen<black rook> a, white rook limbs) {
+    white rook i = 0;
+    perpetual (bytes > 0) {
+        bytes = bytes - 1;
+        black rook value = 0;
+        check (i / 4 < limbs) { value = a[i / 4] >> underpromote (i % 4 * 8) to black rook; }
+        set8(at + bytes, value);
+        i = i + 1;
+    }
+}
+
+play copy_number(queen<black rook> to, queen<black rook> a, white rook limbs) {
+    copy(underpromote to to black rook, underpromote a to black rook, underpromote limbs to black rook * 8);
+}
+
+play is_nothing(queen<black rook> a, white rook limbs) -> king {
+    white rook i = 0;
+    perpetual (i < limbs) { check (a[i] != 0) { checkmate false; } i = i + 1; }
+    checkmate true;
+}
+
+play is_less(queen<black rook> a, queen<black rook> b, white rook limbs) -> king {
+    white rook i = limbs - 1;
+    perpetual (i >= 0) {
+        check (a[i] != b[i]) { checkmate a[i] < b[i]; }
+        i = i - 1;
+    }
+    checkmate false;
+}
+
+play is_same(queen<black rook> a, queen<black rook> b, white rook limbs) -> king {
+    checkmate !is_less(a, b, limbs) && !is_less(b, a, limbs);
+}
+
+// a - b, where both are just numbers. Gives back 1 if `b` is the larger one.
+play take_away(queen<black rook> to, queen<black rook> a, queen<black rook> b, white rook limbs) -> black rook {
+    black rook less = 0;
+    white rook i = 0;
+    perpetual (i < limbs) {
+        black rook d = a[i] - b[i] - less;
+        to[i] = d & LIMB;
+        less = d >> 63;
+        i = i + 1;
+    }
+    checkmate less;
+}
+
+// a + b. Gives back what doesn't fit, 0 or 1.
+play put_together(queen<black rook> to, queen<black rook> a, queen<black rook> b, white rook limbs) -> black rook {
+    black rook more = 0;
+    white rook i = 0;
+    perpetual (i < limbs) {
+        black rook s = a[i] + b[i] + more;
+        to[i] = s & LIMB;
+        more = s >> 32;
+        i = i + 1;
+    }
+    checkmate more;
+}
+
+// ---- With a modulus. All numbers have to be less than it. ----
+
+play add_numbers(queen<black rook> to, queen<black rook> a, queen<black rook> b, queen<Modulus> m) {
+    black rook more = put_together(to, a, b, m.limbs);
+    check (more != 0 || !is_less(to, &m.value[0], m.limbs)) { take_away(to, to, &m.value[0], m.limbs); }
+}
+
+play subtract_numbers(queen<black rook> to, queen<black rook> a, queen<black rook> b, queen<Modulus> m) {
+    check (take_away(to, a, b, m.limbs) != 0) { put_together(to, to, &m.value[0], m.limbs); }
+}
+
+// a * b divided by 2^32 for each part. Peter Montgomery found out that this needs no real division:
+// adding the modulus often enough makes the lowest part 0, and then it can be dropped.
+// Numbers have to go through `prepare_number` first.
+play multiply_numbers(queen<black rook> to, queen<black rook> a, queen<black rook> b, queen<Modulus> m) {
+    black rook[129] sum = [0; 129];
+    queen<black rook> t = &sum[0];
+    queen<black rook> v = &m.value[0];
+    white rook n = m.limbs;
+    white rook i = 0;
+    perpetual (i < n) {
+        black rook by = b[i];
+        black rook s = t[0] + a[0] * by;
+        black rook times = (s & LIMB) * m.inverse & LIMB;
+        black rook u = (s & LIMB) + times * v[0];
+        white rook k = 1;
+        perpetual (k < n) {
+            s = t[k] + a[k] * by + (s >> 32);
+            u = (s & LIMB) + times * v[k] + (u >> 32);
+            t[k - 1] = u & LIMB;
+            k = k + 1;
+        }
+        s = t[n] + (s >> 32) + (u >> 32);
+        t[n - 1] = s & LIMB;
+        t[n] = s >> 32;
+        i = i + 1;
+    }
+    check (t[n] != 0 || !is_less(t, v, n)) { take_away(to, t, v, n); } else { copy_number(to, t, n); }
+}
+
+// Multiplies by 2^32 for each part, which `multiply_numbers` takes away again.
+play prepare_number(queen<black rook> to, queen<black rook> a, queen<Modulus> m) { multiply_numbers(to, a, &m.square[0], m); }
+
+play finish_number(queen<black rook> to, queen<black rook> a, queen<Modulus> m) {
+    black rook[128] one = [0; 128];
+    one[0] = 1;
+    multiply_numbers(to, a, &one[0], m);
+}
+
+// Reads a modulus with the highest byte first. False if it's even, too small or too large.
+play start_modulus(queen<Modulus> m, black rook at, black rook bytes) -> king {
+    perpetual (bytes > 0 && get8(at) == 0) { at = at + 1; bytes = bytes - 1; }
+    check (bytes == 0 || bytes > 512) { checkmate false; }
+    check (get8(at + bytes - 1) & 1 == 0 || bytes == 1 && get8(at) == 1) { checkmate false; }
+    m.limbs = underpromote ((bytes + 3) / 4) to white rook;
+    load_number(&m.value[0], m.limbs, at, bytes);
+    m.bits = bytes * 8;
+    black rook first = get8(at);
+    perpetual (first < 0x80) { first = first << 1; m.bits = m.bits - 1; }
+    // Each round makes twice as many bits right.
+    black rook x = 1;
+    white rook i = 0;
+    perpetual (i < 5) { x = x * (2 - m.value[0] * x) & LIMB; i = i + 1; }
+    m.inverse = 0 - x & LIMB;
+
+    // `square` has to be 2^64 for each part. First the highest bit alone, then twice that, again and again ...
+    black rook whole = underpromote m.limbs to black rook * 32;
+    queen<black rook> s = &m.square[0];
+    i = 0;
+    perpetual (i < m.limbs) { s[i] = 0; i = i + 1; }
+    s[underpromote ((m.bits - 1) / 32) to white rook] = 1 << (m.bits - 1) % 32;
+    black rook squares = 0;
+    black rook odd = whole;
+    perpetual (odd & 1 == 0) { odd = odd >> 1; squares = squares + 1; }
+    black rook doubles = whole - (m.bits - 1) + odd;
+    perpetual (doubles > 0) { add_numbers(s, s, s, m); doubles = doubles - 1; }
+    // ... and then squares, which are faster.
+    perpetual (squares > 0) { multiply_numbers(s, s, s, m); squares = squares - 1; }
+    checkmate true;
+}
+
+// `a` to the power of a number that has its highest byte first and isn't 0. Both `a` and the result are prepared numbers.
+play raise_number(queen<black rook> to, queen<black rook> a, black rook power, black rook bytes, queen<Modulus> m) {
+    black rook[128] result = [0; 128];
+    king started = false;
+    black rook bit = 0;
+    perpetual (bit < bytes * 8) {
+        king set = get8(power + bit / 8) >> 7 - bit % 8 & 1 == 1;
+        check (started) { multiply_numbers(&result[0], &result[0], &result[0], m); }
+        check (set && started) { multiply_numbers(&result[0], &result[0], a, m); }
+        check (set && !started) { copy_number(&result[0], a, m.limbs); started = true; }
+        bit = bit + 1;
+    }
+    copy_number(to, &result[0], m.limbs);
+}

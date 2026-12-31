@@ -117,6 +117,7 @@ unchanged and online: CATG64 and InvisOS at the same time, with their desktops, 
   - [x] SHA-256, SHA-384, HMAC and HKDF in `os/crypto`, the first part of TLS 1.3. No command uses the last three yet
   - [x] ChaCha20-Poly1305 and AES-128-GCM, which encrypt data and show if anybody changed it. No command uses them yet either
   - [x] X25519, with which two sides agree on a secret while others listen. A test shows that its time doesn't depend on the key
+  - [x] Checking signatures: ECDSA with P-256 and P-384, RSA with PKCS#1 and PSS, and Ed25519. No command uses this yet
 
 ## Quick start
 

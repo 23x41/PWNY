@@ -1,0 +1,240 @@
+// Checks ECDSA signatures with the curves P-256 and P-384. The key is a point on the curve, and only somebody with the secret
+// number behind it can make two numbers r and s that fit to it and to a hash.
+import "numbers.pwny";
+import "der.pwny";
+
+// The numbers of a curve, as they are in the standard. All of its points have y^2 = x^3 - 3x + b.
+piece CurveText {
+    black rook bytes;
+    queen<black pawn> prime;
+    queen<black pawn> order;                     // how many points there are
+    queen<black pawn> b;
+    queen<black pawn> x;                         // the start point
+    queen<black pawn> y;
+}
+
+book white rook P256 = 0;
+book white rook P384 = 1;
+book queen<black pawn> P256_PRIME = "ffffffff00000001000000000000000000000000ffffffffffffffffffffffff";
+book queen<black pawn> P256_ORDER = "ffffffff00000000ffffffffffffffffbce6faada7179e84f3b9cac2fc632551";
+book queen<black pawn> P256_B = "5ac635d8aa3a93e7b3ebbd55769886bc651d06b0cc53b0f63bce3c3e27d2604b";
+book queen<black pawn> P256_X = "6b17d1f2e12c4247f8bce6e563a440f277037d812deb33a0f4a13945d898c296";
+book queen<black pawn> P256_Y = "4fe342e2fe1a7f9b8ee7eb4a7c0f9e162bce33576b315ececbb6406837bf51f5";
+
+book queen<black pawn> P384_PRIME = "fffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffeffffffff0000000000000000ffffffff";
+book queen<black pawn> P384_ORDER = "ffffffffffffffffffffffffffffffffffffffffffffffffc7634d81f4372ddf581a0db248b0a77aecec196accc52973";
+book queen<black pawn> P384_B = "b3312fa7e23ee7e4988e056be3f82d19181d9c6efe8141120314088f5013875ac656398d8a2ed19d2a85c8edd3ec2aef";
+book queen<black pawn> P384_X = "aa87ca22be8b05378eb1c71ef320ad746e1d3b628ba79b9859f741e082542a385502f25dbf55296c3a545e3872760ab7";
+book queen<black pawn> P384_Y = "3617de4a96262c6f5d9e98bf9292dc29f8f41dbd289a147ce9da3113b5f0b8c00a60b1ce1d7e819d7a431d7c90ea0e5f";
+
+// A point is (x / z^2, y / z^3), which saves dividing. If z is 0, it's the one point that isn't on the curve: nothing.
+piece Point {
+    black rook[12] x;
+    black rook[12] y;
+    black rook[12] z;
+}
+
+book Point NO_POINT = Point { x: [0; 12], y: [0; 12], z: [0; 12] };
+
+play load_hex(queen<black rook> to, white rook limbs, queen<black pawn> text) {
+    white rook i = 0;
+    perpetual (i < limbs) { to[i] = 0; i = i + 1; }
+    i = 0;
+    perpetual (i < limbs * 8) {
+        black rook digit = promote text[i] to black rook - 48;   // '0'
+        check (text[i] >= 'a') { digit = promote text[i] to black rook - 87; }   // 'a' is 10
+        white rook part = limbs - 1 - i / 8;
+        to[part] = to[part] << 4 | digit;
+        i = i + 1;
+    }
+}
+
+play start_hex_modulus(queen<Modulus> m, white rook limbs, queen<black pawn> text) {
+    black rook[12] value = [0; 12];
+    black pawn[48] bytes = [0; 48];
+    black rook at = underpromote &bytes[0] to black rook;
+    load_hex(&value[0], limbs, text);
+    store_number(at, underpromote limbs to black rook * 4, &value[0], limbs);
+    start_modulus(m, at, underpromote limbs to black rook * 4);
+}
+
+play double_point(queen<Point> to, queen<Point> p, queen<Modulus> m) {
+    black rook[12] zz = [0; 12]; black rook[12] yy = [0; 12]; black rook[12] beta = [0; 12];
+    black rook[12] alpha = [0; 12]; black rook[12] a = [0; 12]; black rook[12] b = [0; 12];
+    multiply_numbers(&zz[0], &p.z[0], &p.z[0], m);
+    multiply_numbers(&yy[0], &p.y[0], &p.y[0], m);
+    multiply_numbers(&beta[0], &p.x[0], &yy[0], m);
+    // 3 * (x - zz) * (x + zz)
+    subtract_numbers(&a[0], &p.x[0], &zz[0], m);
+    add_numbers(&b[0], &p.x[0], &zz[0], m);
+    multiply_numbers(&a[0], &a[0], &b[0], m);
+    add_numbers(&alpha[0], &a[0], &a[0], m);
+    add_numbers(&alpha[0], &alpha[0], &a[0], m);
+    // z = 2 * y * z
+    multiply_numbers(&a[0], &p.y[0], &p.z[0], m);
+    add_numbers(&to.z[0], &a[0], &a[0], m);
+    // x = alpha^2 - 8 * beta
+    add_numbers(&beta[0], &beta[0], &beta[0], m);
+    add_numbers(&beta[0], &beta[0], &beta[0], m);
+    multiply_numbers(&a[0], &alpha[0], &alpha[0], m);
+    subtract_numbers(&a[0], &a[0], &beta[0], m);
+    subtract_numbers(&to.x[0], &a[0], &beta[0], m);
+    // y = alpha * (4 * beta - x) - 8 * yy^2
+    subtract_numbers(&a[0], &beta[0], &to.x[0], m);
+    multiply_numbers(&a[0], &a[0], &alpha[0], m);
+    add_numbers(&yy[0], &yy[0], &yy[0], m);
+    multiply_numbers(&b[0], &yy[0], &yy[0], m);
+    add_numbers(&b[0], &b[0], &b[0], m);
+    subtract_numbers(&to.y[0], &a[0], &b[0], m);
+}
+
+// `to` can be one of the others. The usual way fails if both are the same point or opposite ones, so those come first.
+play add_points(queen<Point> to, queen<Point> p, queen<Point> q, queen<Modulus> m) {
+    check (is_nothing(&p.z[0], m.limbs)) { *to = *q; checkmate; }
+    check (is_nothing(&q.z[0], m.limbs)) { *to = *p; checkmate; }
+    black rook[12] pz = [0; 12]; black rook[12] qz = [0; 12];
+    black rook[12] u = [0; 12]; black rook[12] h = [0; 12];
+    black rook[12] s = [0; 12]; black rook[12] r = [0; 12];
+    multiply_numbers(&pz[0], &p.z[0], &p.z[0], m);
+    multiply_numbers(&qz[0], &q.z[0], &q.z[0], m);
+    multiply_numbers(&u[0], &p.x[0], &qz[0], m);
+    multiply_numbers(&h[0], &q.x[0], &pz[0], m);
+    multiply_numbers(&s[0], &p.y[0], &qz[0], m);
+    multiply_numbers(&s[0], &s[0], &q.z[0], m);
+    multiply_numbers(&r[0], &q.y[0], &pz[0], m);
+    multiply_numbers(&r[0], &r[0], &p.z[0], m);
+    subtract_numbers(&h[0], &h[0], &u[0], m);
+    subtract_numbers(&r[0], &r[0], &s[0], m);
+    check (is_nothing(&h[0], m.limbs)) {
+        check (is_nothing(&r[0], m.limbs)) { double_point(to, p, m); } else { *to = NO_POINT; }
+        checkmate;
+    }
+    // z = z1 * z2 * h
+    multiply_numbers(&pz[0], &p.z[0], &q.z[0], m);
+    multiply_numbers(&to.z[0], &pz[0], &h[0], m);
+    // x = r^2 - h^3 - 2 * u * h^2
+    multiply_numbers(&pz[0], &h[0], &h[0], m);
+    multiply_numbers(&h[0], &h[0], &pz[0], m);
+    multiply_numbers(&u[0], &u[0], &pz[0], m);
+    multiply_numbers(&qz[0], &r[0], &r[0], m);
+    subtract_numbers(&qz[0], &qz[0], &h[0], m);
+    subtract_numbers(&qz[0], &qz[0], &u[0], m);
+    subtract_numbers(&to.x[0], &qz[0], &u[0], m);
+    // y = r * (u * h^2 - x) - s * h^3
+    subtract_numbers(&u[0], &u[0], &to.x[0], m);
+    multiply_numbers(&u[0], &u[0], &r[0], m);
+    multiply_numbers(&s[0], &s[0], &h[0], m);
+    subtract_numbers(&to.y[0], &u[0], &s[0], m);
+}
+
+play on_curve(queen<Point> p, queen<black rook> b, queen<Modulus> m) -> king {
+    black rook[12] left = [0; 12];
+    black rook[12] right = [0; 12];
+    multiply_numbers(&left[0], &p.y[0], &p.y[0], m);
+    multiply_numbers(&right[0], &p.x[0], &p.x[0], m);
+    multiply_numbers(&right[0], &right[0], &p.x[0], m);
+    white rook i = 0;
+    perpetual (i < 3) { subtract_numbers(&right[0], &right[0], &p.x[0], m); i = i + 1; }
+    add_numbers(&right[0], &right[0], b, m);
+    checkmate is_same(&left[0], &right[0], m.limbs);
+}
+
+// Reads a key: a 4, and then x and y. False if that isn't a point on the curve.
+play load_point(queen<Point> to, queen<Point> start, queen<black rook> b, black rook key, black rook key_bytes,
+                queen<Modulus> m) -> king {
+    black rook bytes = underpromote m.limbs to black rook * 4;
+    check (key_bytes != 1 + 2 * bytes || get8(key) != 4) { checkmate false; }
+    load_number(&to.x[0], m.limbs, key + 1, bytes);
+    load_number(&to.y[0], m.limbs, key + 1 + bytes, bytes);
+    check (!is_less(&to.x[0], &m.value[0], m.limbs) || !is_less(&to.y[0], &m.value[0], m.limbs)) { checkmate false; }
+    prepare_number(&to.x[0], &to.x[0], m);
+    prepare_number(&to.y[0], &to.y[0], m);
+    to.z = start.z;
+    checkmate on_curve(to, b, m);
+}
+
+// Is this the signature of somebody with that key for that hash? `curve` is P256 or P384. The key has 65 or 97 bytes, and the
+// signature is a DER list of r and s.
+play ecdsa_check(white rook curve, black rook key, black rook key_bytes, black rook hash, black rook hash_bytes,
+                 black rook signature, black rook signature_bytes) -> king {
+    check (curve != P256 && curve != P384) { resign "there is no such curve"; }
+    CurveText text = CurveText { bytes: 32, prime: P256_PRIME, order: P256_ORDER, b: P256_B, x: P256_X, y: P256_Y };
+    check (curve == P384) {
+        text = CurveText { bytes: 48, prime: P384_PRIME, order: P384_ORDER, b: P384_B, x: P384_X, y: P384_Y };
+    }
+    white rook limbs = underpromote (text.bytes / 4) to white rook;
+    Der all = Der { at: signature, end: signature + signature_bytes };
+    Der list = Der { at: 0, end: 0 };
+    Der first = Der { at: 0, end: 0 };
+    Der second = Der { at: 0, end: 0 };
+    check (!open_der(&all, DER_LIST, &list) || all.at != all.end) { checkmate false; }
+    check (!open_der_number(&list, &first) || !open_der_number(&list, &second) || list.at != list.end) { checkmate false; }
+
+    // Both have to be at least 1 and less than the order.
+    Modulus order = NEW_MODULUS;
+    start_hex_modulus(&order, limbs, text.order);
+    black rook[12] r = [0; 12];
+    black rook[12] s = [0; 12];
+    check (!load_number(&r[0], limbs, first.at, first.end - first.at)) { checkmate false; }
+    check (!load_number(&s[0], limbs, second.at, second.end - second.at)) { checkmate false; }
+    check (is_nothing(&r[0], limbs) || !is_less(&r[0], &order.value[0], limbs)) { checkmate false; }
+    check (is_nothing(&s[0], limbs) || !is_less(&s[0], &order.value[0], limbs)) { checkmate false; }
+
+    Modulus prime = NEW_MODULUS;
+    start_hex_modulus(&prime, limbs, text.prime);
+    black rook[12] b = [0; 12];
+    load_hex(&b[0], limbs, text.b);
+    prepare_number(&b[0], &b[0], &prime);
+    // The start point, the key, and their sum
+    Point[4] points = [NO_POINT; 4];
+    load_hex(&points[1].x[0], limbs, text.x);
+    load_hex(&points[1].y[0], limbs, text.y);
+    points[1].z[0] = 1;
+    prepare_number(&points[1].x[0], &points[1].x[0], &prime);
+    prepare_number(&points[1].y[0], &points[1].y[0], &prime);
+    prepare_number(&points[1].z[0], &points[1].z[0], &prime);
+    check (!load_point(&points[2], &points[1], &b[0], key, key_bytes, &prime)) { checkmate false; }
+    add_points(&points[3], &points[1], &points[2], &prime);
+
+    // The hash as a number. What is longer than the order is cut off.
+    black rook[12] e = [0; 12];
+    check (hash_bytes > text.bytes) { hash_bytes = text.bytes; }
+    load_number(&e[0], limbs, hash, hash_bytes);
+    check (!is_less(&e[0], &order.value[0], limbs)) { take_away(&e[0], &e[0], &order.value[0], limbs); }
+
+    // One divided by s, as s^(order - 2). `prepare_number` for only one side of a product gives an ordinary number.
+    black rook[12] w = [0; 12];
+    black pawn[48] power = [0; 48];
+    black rook power_at = underpromote &power[0] to black rook;
+    copy_number(&w[0], &order.value[0], limbs);
+    w[0] = w[0] - 2;
+    store_number(power_at, text.bytes, &w[0], limbs);
+    prepare_number(&w[0], &s[0], &order);
+    raise_number(&w[0], &w[0], power_at, text.bytes, &order);
+    multiply_numbers(&e[0], &e[0], &w[0], &order);
+    multiply_numbers(&w[0], &r[0], &w[0], &order);
+
+    // e / s times the start point, plus r / s times the key. Both at once, one bit of each after the other
+    Point sum = NO_POINT;
+    white rook bit = limbs * 32 - 1;
+    perpetual (bit >= 0) {
+        double_point(&sum, &sum, &prime);
+        black rook by = underpromote (bit % 32) to black rook;
+        white rook which = underpromote ((e[bit / 32] >> by & 1) + (w[bit / 32] >> by & 1) * 2) to white rook;
+        check (which != 0) { add_points(&sum, &sum, &points[which], &prime); }
+        bit = bit - 1;
+    }
+    check (is_nothing(&sum.z[0], limbs)) { checkmate false; }
+
+    // Its x has to be r. But r was divided by the order, which is less than the prime. So x can also be r + order.
+    black rook[12] zz = [0; 12];
+    multiply_numbers(&zz[0], &sum.z[0], &sum.z[0], &prime);
+    perpetual (true) {
+        black rook[12] want = [0; 12];
+        prepare_number(&want[0], &r[0], &prime);
+        multiply_numbers(&want[0], &want[0], &zz[0], &prime);
+        check (is_same(&want[0], &sum.x[0], limbs)) { checkmate true; }
+        check (put_together(&r[0], &r[0], &order.value[0], limbs) != 0) { checkmate false; }
+        check (!is_less(&r[0], &prime.value[0], limbs)) { checkmate false; }
+    }
+}

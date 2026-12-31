@@ -1,15 +1,20 @@
 //! The hashes, ciphers and signatures of PwnSlopSy, on Linux, compared with Python's. Needs `python3`.
 
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::process::Command;
 
-/// Runs a program from `tests/crypto`, and gives back what it printed.
-fn run(name: &str) -> String {
+/// Builds a program from `tests/crypto`.
+fn build(name: &str) -> PathBuf {
     let program = Path::new(env!("CARGO_TARGET_TMPDIR")).join(format!("crypto_{name}"));
     let source = Path::new(env!("CARGO_MANIFEST_DIR")).join(format!("tests/crypto/{name}.pwny"));
     let out = Command::new(env!("CARGO_BIN_EXE_pwnyc")).arg(source).arg("-o").arg(&program).output().unwrap();
     assert!(out.status.success() && out.stderr.is_empty(), "{}", String::from_utf8_lossy(&out.stderr));
-    let out = Command::new(&program).output().unwrap();
+    program
+}
+
+/// Runs a program from `tests/crypto`, and gives back what it printed.
+fn run(name: &str) -> String {
+    let out = Command::new(build(name)).output().unwrap();
     let text = String::from_utf8(out.stdout).unwrap();
     assert!(out.status.success(), "{text}{}", String::from_utf8_lossy(&out.stderr));
     text
@@ -33,7 +38,7 @@ fn hashes_and_dates() {
     let want = "
 import hashlib, datetime
 for i in range(301):
-    for kind in 'sha256', 'sha384': print(hashlib.new(kind, bytes(j & 255 for j in range(i))).hexdigest())
+    for kind in 'sha256', 'sha384', 'sha512': print(hashlib.new(kind, bytes(j & 255 for j in range(i))).hexdigest())
 for i in range(1880): print((datetime.datetime(1970, 1, 1) + datetime.timedelta(seconds=i * 97 * 86400 + 43200 + i)).strftime('%Y-%m-%d %H:%M:%S %A'))
 ";
     same(&run("hashes"), &python(want));
@@ -158,4 +163,27 @@ print(shared(bytes([255]) * 32, nine))
 print(shared(bytes([255]) * 32, bytes([0xaa]) * 32))
 ";
     same(&run("secrets"), &python(want));
+}
+
+/// `signatures.py` says for each signature if it is right. Hundreds of them are forged in some way.
+#[test]
+fn signatures() {
+    let cases = python(include_str!("crypto/signatures.py"));
+    let mut input = Vec::new();
+    for line in cases.lines() {
+        let hex = line.rsplit(' ').next().unwrap();
+        input.extend((0..hex.len()).step_by(2).map(|i| u8::from_str_radix(&hex[i..i + 2], 16).unwrap()));
+    }
+    let file = Path::new(env!("CARGO_TARGET_TMPDIR")).join("crypto_signatures_input");
+    std::fs::write(&file, input).unwrap();
+    let out = Command::new(build("signatures")).stdin(std::fs::File::open(&file).unwrap()).output().unwrap();
+    let got = String::from_utf8(out.stdout).unwrap();
+    assert!(out.status.success(), "{}{}", got.lines().count(), String::from_utf8_lossy(&out.stderr));
+    let wrong: Vec<&str> = (cases.lines().zip(got.lines()))
+        .filter(|(case, got)| case.split(' ').next().unwrap() != *got)
+        .map(|(case, _)| case.rsplit_once(' ').unwrap().0)
+        .collect();
+    assert!(wrong.is_empty(), "{} of {}: {wrong:#?}", wrong.len(), cases.lines().count());
+    assert_eq!(got.lines().count(), cases.lines().count());
+    assert!(cases.lines().filter(|case| case.starts_with("right")).count() > 150);
 }

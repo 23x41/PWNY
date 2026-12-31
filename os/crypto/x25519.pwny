@@ -59,15 +59,16 @@ play multiply_parts(queen<black rook> to, queen<black rook> a, queen<black rook>
     carry_parts(to);
 }
 
-// One divided by `a`, as a^(2^255 - 21). In that number, all bits are 1 except the ones for 4 and 16.
-play invert_parts(queen<black rook> to, queen<black rook> a) {
+// `a` to the power of a number whose bits are all 1, from bit `top` down, except for the two that are named.
+// 2^255 - 21 is one of those, without bits 2 and 4. With that, the result is one divided by `a`.
+play raise_parts(queen<black rook> to, queen<black rook> a, white rook top, white rook without, white rook and_without) {
     black rook[10] result = [0; 10];
     white rook i = 0;
     perpetual (i < PARTS) { result[i] = a[i]; i = i + 1; }
-    i = 253;
+    i = top - 1;
     perpetual (i >= 0) {
         multiply_parts(&result[0], &result[0], &result[0]);
-        check (i != 2 && i != 4) { multiply_parts(&result[0], &result[0], a); }
+        check (i != without && i != and_without) { multiply_parts(&result[0], &result[0], a); }
         i = i - 1;
     }
     i = 0;
@@ -189,7 +190,7 @@ play x25519(black rook to, black rook secret, black rook point) -> king {
     }
     swap_parts(&x[0], &next_x[0], swapped);
     swap_parts(&z[0], &next_z[0], swapped);
-    invert_parts(&z[0], &z[0]);
+    raise_parts(&z[0], &z[0], 254, 2, 4);
     multiply_parts(&x[0], &x[0], &z[0]);
     bytes_from_parts(to, &x[0]);
     checkmate (get64(to) | get64(to + 8) | get64(to + 16) | get64(to + 24)) != 0;

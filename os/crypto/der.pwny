@@ -1,0 +1,50 @@
+// DER: how keys, signatures and certificates are written. Everything is a kind, a length, and what's inside, which can be more
+// of the same. There is exactly one right way to write each thing, and all others are refused.
+import "../bytes.pwny";
+
+piece Der {
+    black rook at;
+    black rook end;
+}
+
+book black rook DER_NUMBER = 0x02;
+book black rook DER_LIST = 0x30;
+
+// Takes the next thing out of `der`, if it is of this kind. `inside` is what's in it.
+play open_der(queen<Der> der, black rook kind, queen<Der> inside) -> king {
+    black rook at = der.at;
+    black rook left = der.end - at;
+    check (left < 2 || get8(at) != kind) { checkmate false; }
+    black rook bytes = get8(at + 1);
+    at = at + 2;
+    left = left - 2;
+    check (bytes >= 0x80) {
+        // The length has up to three bytes itself, and no more than it needs.
+        black rook more = bytes - 0x80;
+        check (more == 0 || more > 3 || more > left) { checkmate false; }
+        bytes = 0;
+        black rook i = 0;
+        perpetual (i < more) { bytes = bytes << 8 | get8(at + i); i = i + 1; }
+        check (bytes < 0x80 || bytes >> (more - 1) * 8 == 0) { checkmate false; }
+        at = at + more;
+        left = left - more;
+    }
+    check (bytes > left) { checkmate false; }
+    inside.at = at;
+    inside.end = at + bytes;
+    der.at = at + bytes;
+    checkmate true;
+}
+
+// The same for a number that isn't negative. `inside` begins with its first byte that isn't 0.
+play open_der_number(queen<Der> der, queen<Der> inside) -> king {
+    check (!open_der(der, DER_NUMBER, inside) || inside.at == inside.end) { checkmate false; }
+    black rook first = get8(inside.at);
+    check (first >= 0x80) { checkmate false; }
+    check (first == 0) {
+        inside.at = inside.at + 1;
+        // That 0 is only there if the number would look negative without it, or if it is all there is.
+        check (inside.at < inside.end && get8(inside.at) < 0x80) { checkmate false; }
+    }
+    checkmate true;
+}

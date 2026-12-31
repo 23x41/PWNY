@@ -1,4 +1,4 @@
-// Hashes the numbers 0, 1, 2 ... as bytes, for every length up to 300, in two pieces, with both hashes. And dates.
+// Hashes the numbers 0, 1, 2 ... as bytes, for every length up to 300, in two pieces, with all three hashes. And dates.
 import "../../os/crypto/sha256.pwny";
 import "../../os/crypto/sha384.pwny";
 import "show.pwny";
@@ -7,7 +7,7 @@ import "../../os/calendar.pwny";
 opening {
     black pawn[300] data = [0; 300];
     black rook at = underpromote &data[0] to black rook;
-    black pawn[48] result = [0; 48];
+    black pawn[64] result = [0; 64];
     black rook to = underpromote &result[0] to black rook;
     black rook i = 0;
     perpetual (i < 300) { set8(at + i, i); i = i + 1; }
@@ -25,6 +25,10 @@ opening {
         sha384_add(&long, at + i / 3, i - i / 3);
         sha384_end(&long, to);
         show(to, 48);
+        sha512_start(&long);
+        sha384_add(&long, at, i);
+        sha512_end(&long, to);
+        show(to, 64);
         i = i + 1;
     }
     // Noon on every 97th day for 500 years, there and back

@@ -1,0 +1,116 @@
+// Checks RSA signatures. The key is a large number and a small one. A signature to the power of the small one, divided by the
+// large one, leaves a rest that shows the hash. Making one needs the two prime numbers that the large one consists of.
+// How the hash is packed up matters as much as the numbers. There are two ways: PKCS#1, the old one, and PSS.
+import "numbers.pwny";
+import "hash.pwny";
+
+book black rook LEAST_RSA = 2048;                // bits. Shorter keys can be broken
+
+// Writes what the signature shows, as long as the key. Gives back how many bits the key has, or 0 if something is wrong.
+play open_rsa(black rook to, black rook key, black rook key_bytes, black rook power, black rook power_bytes,
+              black rook signature, black rook signature_bytes) -> black rook {
+    Modulus m = NEW_MODULUS;
+    check (!start_modulus(&m, key, key_bytes) || m.bits < LEAST_RSA) { checkmate 0; }
+    check (signature_bytes != (m.bits + 7) / 8) { checkmate 0; }
+    // The small number is nearly always 65537. It's odd, at least 3, and longer than 4 bytes only to waste our time.
+    perpetual (power_bytes > 0 && get8(power) == 0) { power = power + 1; power_bytes = power_bytes - 1; }
+    check (power_bytes == 0 || power_bytes > 4 || get8(power + power_bytes - 1) & 1 == 0) { checkmate 0; }
+    check (power_bytes == 1 && get8(power) == 1) { checkmate 0; }
+    black rook[128] number = [0; 128];
+    check (!load_number(&number[0], m.limbs, signature, signature_bytes)) { checkmate 0; }
+    check (!is_less(&number[0], &m.value[0], m.limbs)) { checkmate 0; }
+    prepare_number(&number[0], &number[0], &m);
+    raise_number(&number[0], &number[0], power, power_bytes, &m);
+    finish_number(&number[0], &number[0], &m);
+    store_number(to, signature_bytes, &number[0], m.limbs);
+    checkmate m.bits;
+}
+
+play same_memory(black rook a, black rook b, black rook bytes) -> king {
+    black rook i = 0;
+    perpetual (i < bytes) { check (get8(a + i) != get8(b + i)) { checkmate false; } i = i + 1; }
+    checkmate true;
+}
+
+// PKCS#1: 0, 1, many 255, 0, which hash it is, and the hash. We make all of that ourselves and compare. Whoever reads it piece
+// by piece instead can be fooled with something that only looks like it, as happened to several well-known programs.
+play rsa_check(black rook key, black rook key_bytes, black rook power, black rook power_bytes,
+               black rook hash, black rook hash_bytes, black rook signature, black rook signature_bytes) -> king {
+    black pawn[512] shown = [0; 512];
+    black pawn[512] right = [0xff; 512];
+    black rook at = underpromote &shown[0] to black rook;
+    black rook want = underpromote &right[0] to black rook;
+    check (open_rsa(at, key, key_bytes, power, power_bytes, signature, signature_bytes) == 0) { checkmate false; }
+    black pawn[19] name = [
+        0x30, 0x31, 0x30, 0x0d, 0x06, 0x09, 0x60, 0x86, 0x48, 0x01, 0x65, 0x03, 0x04, 0x02, 0x01, 0x05, 0x00, 0x04, 0x20];
+    check (hash_bytes == 48) { name[1] = 0x41; name[14] = 2; name[18] = 48; }
+    else check (hash_bytes == 64) { name[1] = 0x51; name[14] = 3; name[18] = 64; }
+    else check (hash_bytes != 32) { checkmate false; }
+    black rook start = signature_bytes - hash_bytes - 19;
+    right[0] = 0;
+    right[1] = 1;
+    set8(want + start - 1, 0);
+    copy(want + start, underpromote &name[0] to black rook, 19);
+    copy(want + start + 19, hash, hash_bytes);
+    checkmate same_memory(at, want, signature_bytes);
+}
+
+// Changes the bits at `to` with as many bytes as needed, made from `seed` and a counter.
+play mask_with_hash(black rook to, black rook bytes, black rook seed, black rook size) {
+    black pawn[64] part = [0; 64];
+    black pawn[4] number = [0; 4];
+    black rook at = underpromote &part[0] to black rook;
+    black rook counter = 0;
+    black rook done = 0;
+    perpetual (done < bytes) {
+        Hash hash = NEW_HASH;
+        begin_hash(&hash, size);
+        add_to_hash(&hash, seed, size);
+        set32b(underpromote &number[0] to black rook, counter);
+        add_to_hash(&hash, underpromote &number[0] to black rook, 4);
+        end_hash(&hash, at);
+        black rook i = 0;
+        perpetual (i < size && done < bytes) {
+            set8(to + done, get8(to + done) ^ get8(at + i));
+            i = i + 1;
+            done = done + 1;
+        }
+        counter = counter + 1;
+    }
+}
+
+// PSS: the hash is hashed again together with some chance, the salt, and the salt is in there too, but masked. The salt has to
+// be as long as the hash, as TLS wants it.
+play pss_check(black rook key, black rook key_bytes, black rook power, black rook power_bytes,
+               black rook hash, black rook size, black rook signature, black rook signature_bytes) -> king {
+    check (size != 32 && size != 48 && size != 64) { checkmate false; }
+    black pawn[512] shown = [0; 512];
+    black rook at = underpromote &shown[0] to black rook;
+    black rook bits = open_rsa(at, key, key_bytes, power, power_bytes, signature, signature_bytes);
+    check (bits == 0) { checkmate false; }
+    // One bit less than the key, so with some keys the first byte isn't used.
+    black rook bytes = (bits + 6) / 8;
+    check (bytes < signature_bytes) {
+        check (get8(at) != 0) { checkmate false; }
+        at = at + 1;
+    }
+    black rook rest = bytes - size - 1;          // the masked part. The hash and 0xbc come after it.
+    check (get8(at + bytes - 1) != 0xbc) { checkmate false; }
+    black rook used = 0xff >> bytes * 8 - (bits - 1);
+    check (get8(at) & ~used != 0) { checkmate false; }
+    mask_with_hash(at, rest, at + rest, size);
+    set8(at, get8(at) & used);
+    // Zeros, a 1, and the salt
+    black rook i = 0;
+    perpetual (i < rest - size - 1) { check (get8(at + i) != 0) { checkmate false; } i = i + 1; }
+    check (get8(at + i) != 1) { checkmate false; }
+    black rook[1] zeros = [0];
+    black pawn[64] result = [0; 64];
+    Hash again = NEW_HASH;
+    begin_hash(&again, size);
+    add_to_hash(&again, underpromote &zeros[0] to black rook, 8);
+    add_to_hash(&again, hash, size);
+    add_to_hash(&again, at + rest - size, size);
+    end_hash(&again, underpromote &result[0] to black rook);
+    checkmate same_memory(underpromote &result[0] to black rook, at + rest, size);
+}

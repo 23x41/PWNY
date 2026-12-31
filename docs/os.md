@@ -19,7 +19,7 @@ You can type in the window or in the terminal. Everything it prints appears in b
 | `bytes.pwny` | reading and writing memory by its address |
 | `date.pwny`, `calendar.pwny` | the PC's clock, and turning seconds into dates |
 | `random.pwny` | random numbers |
-| `crypto/` | hashes (`sha256.pwny`, `sha384.pwny`), keys made with them (`hmac.pwny`), ciphers (`chacha.pwny`, `aes.pwny`, and `seal.pwny` for both), and shared secrets (`x25519.pwny`) |
+| `crypto/` | hashes (`sha256.pwny`, `sha384.pwny`), keys made with them (`hmac.pwny`), ciphers (`chacha.pwny`, `aes.pwny`, and `seal.pwny` for both), shared secrets (`x25519.pwny`), and signatures (`ecdsa.pwny`, `rsa.pwny`, `ed25519.pwny`, with `numbers.pwny` and `der.pwny`) |
 | `tasks.pwny` | tasks: turns, sleeping, starting and ending, what they print, and their system calls |
 | `protection.pwny` | memory of its own for each task |
 | `calls.pwny`, `system.pwny` | the system calls, and functions for programs that use them |
@@ -164,9 +164,10 @@ keys. Frames don't count for that, because somebody else may know when they were
 ## Hashes, keys and ciphers
 `crypto/` has what TLS 1.3 needs, and will grow with it. Its files only import `bytes.pwny`, so programs and Linux can use them too.
 
-- `sha256_start`, `sha256_add` and `sha256_end` hash data that comes in pieces of any length. `sha384.pwny` has the same three for SHA-384.
+- `sha256_start`, `sha256_add` and `sha256_end` hash data that comes in pieces of any length. `sha384.pwny` has the same three for SHA-384. For SHA-512, use
+  `sha512_start` and `sha512_end` with `sha384_add`. `hash.pwny` has one `Hash` for all three.
 - `hmac.pwny` has HMAC in the same form (`Hmac mac = NEW_HMAC;`, then `hmac_start`, `hmac_add`, `hmac_end`), and HKDF with `hkdf_extract` and `hkdf_expand`.
-  The first number they get is the size of the hash, 32 or 48. It says which one is used. Any other size stops the program.
+  The first number they get is the size of the hash, 32, 48 or 64. It says which one is used. Any other size stops the program.
 - `hkdf_expand` gives back false for more than 255 hashes, and then writes nothing.
 - How long all of this takes depends on the lengths, but not on what is in the keys.
 - The system itself only uses SHA-256 so far: for random numbers, the journal, `nc --hash` and the cookies in `listening.pwny`.
@@ -190,11 +191,25 @@ keys. Frames don't count for that, because somebody else may know when they were
   before, but no longer sums.
 - It takes about 9 million cycles on a Ryzen 3700X, or 2 ms. A connection needs it twice.
 
+Checking signatures needs no secret, so this code is allowed to take a different time for different numbers. **It must never be used for signing.**
+
+- `ecdsa_check` takes a curve (`P256` or `P384`), a key of 65 or 97 bytes, a hash and a signature in DER.
+- `rsa_check` (PKCS#1) and `pss_check` take the two numbers of the key, a hash and a signature. Keys have 2048 to 4096 bits, and the salt of PSS is as long as the hash.
+- `ed25519_check` takes the message itself, not its hash.
+- All of them give back false for anything that isn't exactly right, and never stop the program because of what a stranger sent. The lengths they get have to be true. For Ed25519,
+  32 bytes for the key and 64 for the signature have to be there.
+- `numbers.pwny` calculates with up to 4096 bits. `start_modulus` prepares what everything is divided by. A number goes through `prepare_number` first, then `multiply_numbers` and
+  `raise_number` work with it, and `finish_number` makes an ordinary one again.
+- `der.pwny` opens what is written in DER, one thing after the other. It refuses each length and number that isn't written in the shortest way.
+- On a Ryzen 3700X, one check takes 2 ms (RSA with 2048 bits), 7 ms (RSA with 4096 bits, P-256), 20 ms (P-384) or 4 ms (Ed25519).
+
 `time_says_nothing_about_keys` in `tests/bare.rs` runs X25519, both ciphers and HKDF with different keys on a virtual PC whose clock counts instructions (`-icount`). The numbers have to be exactly the
 same. That says nothing about the cache, but no place in memory depends on a key either.
 
 `tests/crypto.rs` compares everything with Python's and OpenSSL's, for many lengths, and with published values: RFC 4231, RFC 5869, RFC 7748, RFC 8439 and an example from the authors of GCM.
 For the ciphers it also changes single bits, and each time `open_seal` has to refuse.
+`signatures.py` makes more than 1200 signatures with new keys each time. Most of them are forged: single bits, every wrong way to write or pack them, keys that aren't on the curve, and numbers
+that lead to rare cases.
 
 ## Files
 Files are on a disk of their own, up to 4 GiB of it. `start_files` looks at all four places for IDE disks and takes the first one that starts with

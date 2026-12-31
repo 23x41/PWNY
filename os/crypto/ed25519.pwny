@@ -1,0 +1,197 @@
+// Checks Ed25519 signatures. The numbers are the same as in X25519, and the curve is that one in another form: -x^2 + y^2 =
+// 1 + d * x^2 * y^2. Adding two points always works in the same way there, even if they are equal.
+import "x25519.pwny";
+import "sha384.pwny";
+import "numbers.pwny";
+
+book black rook[10] ED_D = [0x35978a3, 0xd37284, 0x3156ebd, 0x6a0a0e, 0x1c029, 0x179e898, 0x3a03cbb, 0x1ce7198, 0x2e2b6ff, 0x1480db3];
+book black rook[10] ED_TWICE_D = [0x2b2f159, 0x1a6e509, 0x22add7a, 0xd4141d, 0x38052, 0xf3d130, 0x3407977, 0x19ce331, 0x1c56dff, 0x901b67];
+// This one squared is -1.
+book black rook[10] ED_ROOT = [0x20ea0b0, 0x186c9d2, 0x8f189d, 0x35697f, 0xbd0c60, 0x1fbd7a7, 0x2804c9e, 0x1e16569, 0x4fc1d, 0xae0c92];
+// The start point
+book black rook[10] ED_START_X = [0x325d51a, 0x18b5823, 0xf6592a, 0x104a92d, 0x1a4b31d, 0x1d6dc5c, 0x27118fe, 0x7fd814, 0x13cd6e5, 0x85a4db];
+book black rook[10] ED_START_Y = [0x2666658, 0x1999999, 0xcccccc, 0x1333333, 0x1999999, 0x666666, 0x3333333, 0xcccccc, 0x2666666, 0x1999999];
+// How many points it leads to: 2^252 and a bit more, with the highest byte first
+book black pawn[32] ED_ORDER = [
+    0x10, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
+    0x14, 0xde, 0xf9, 0xde, 0xa2, 0xf7, 0x9c, 0xd6, 0x58, 0x12, 0x63, 0x1a, 0x5c, 0xf5, 0xd3, 0xed,
+];
+
+// x = x / z, y = y / z, and t = x * y / z
+piece EdPoint {
+    black rook[10] x;
+    black rook[10] y;
+    black rook[10] z;
+    black rook[10] t;
+}
+
+book EdPoint ED_NOTHING = EdPoint {
+    x: [0; 10], y: [1, 0, 0, 0, 0, 0, 0, 0, 0, 0], z: [1, 0, 0, 0, 0, 0, 0, 0, 0, 0], t: [0; 10],
+};
+
+// `to` can be one of the others.
+play add_ed_points(queen<EdPoint> to, queen<EdPoint> p, queen<EdPoint> q) {
+    black rook[10] a = [0; 10]; black rook[10] b = [0; 10]; black rook[10] c = [0; 10]; black rook[10] d = [0; 10];
+    black rook[10] e = [0; 10]; black rook[10] f = [0; 10]; black rook[10] g = [0; 10]; black rook[10] h = [0; 10];
+    black rook[10] twice_d = ED_TWICE_D;
+    subtract_parts(&a[0], &p.y[0], &p.x[0]);
+    subtract_parts(&e[0], &q.y[0], &q.x[0]);
+    multiply_parts(&a[0], &a[0], &e[0]);
+    add_parts(&b[0], &p.y[0], &p.x[0]);
+    add_parts(&e[0], &q.y[0], &q.x[0]);
+    multiply_parts(&b[0], &b[0], &e[0]);
+    multiply_parts(&c[0], &p.t[0], &q.t[0]);
+    multiply_parts(&c[0], &c[0], &twice_d[0]);
+    multiply_parts(&d[0], &p.z[0], &q.z[0]);
+    add_parts(&d[0], &d[0], &d[0]);
+    carry_parts(&d[0]);
+    subtract_parts(&e[0], &b[0], &a[0]);
+    subtract_parts(&f[0], &d[0], &c[0]);
+    add_parts(&g[0], &d[0], &c[0]);
+    add_parts(&h[0], &b[0], &a[0]);
+    multiply_parts(&to.x[0], &e[0], &f[0]);
+    multiply_parts(&to.y[0], &g[0], &h[0]);
+    multiply_parts(&to.t[0], &e[0], &h[0]);
+    multiply_parts(&to.z[0], &f[0], &g[0]);
+}
+
+play same_parts(queen<black rook> a, queen<black rook> b) -> king {
+    black rook[4] one = [0; 4];
+    black rook[4] two = [0; 4];
+    bytes_from_parts(underpromote &one[0] to black rook, a);
+    bytes_from_parts(underpromote &two[0] to black rook, b);
+    checkmate one[0] == two[0] && one[1] == two[1] && one[2] == two[2] && one[3] == two[3];
+}
+
+// Reads a point from 32 bytes: y, and the lowest bit of x at the very top. False if there is no such point.
+play load_ed_point(queen<EdPoint> to, black rook at) -> king {
+    black rook[10] u = [0; 10]; black rook[10] v = [0; 10]; black rook[10] w = [0; 10];
+    black rook[10] one = [1, 0, 0, 0, 0, 0, 0, 0, 0, 0];
+    black rook[10] zero = [0; 10];
+    black rook[10] d = ED_D;
+    black rook[10] root = ED_ROOT;
+    black rook[4] bytes = [0; 4];
+    black rook place = underpromote &bytes[0] to black rook;
+    parts_from_bytes(&to.y[0], at);
+    // Written back, it has to be the same. So y is less than 2^255 - 19.
+    bytes_from_parts(place, &to.y[0]);
+    check (bytes[0] != get64(at) || bytes[1] != get64(at + 8) || bytes[2] != get64(at + 16)) { checkmate false; }
+    check (bytes[3] != get64(at + 24) & 0x7fffffffffffffff) { checkmate false; }
+
+    // x^2 = u / v with u = y^2 - 1 and v = d * y^2 + 1. The root is u * v^3 * (u * v^7)^(2^252 - 3), or that times `root`.
+    multiply_parts(&w[0], &to.y[0], &to.y[0]);
+    multiply_parts(&v[0], &w[0], &d[0]);
+    add_parts(&v[0], &v[0], &one[0]);
+    subtract_parts(&u[0], &w[0], &one[0]);
+    carry_parts(&u[0]);
+    carry_parts(&v[0]);
+    black rook[10] cube = [0; 10];
+    multiply_parts(&cube[0], &v[0], &v[0]);
+    multiply_parts(&cube[0], &cube[0], &v[0]);
+    multiply_parts(&w[0], &cube[0], &cube[0]);
+    multiply_parts(&w[0], &w[0], &v[0]);
+    multiply_parts(&w[0], &w[0], &u[0]);
+    raise_parts(&w[0], &w[0], 251, 1, 1);
+    multiply_parts(&w[0], &w[0], &cube[0]);
+    multiply_parts(&to.x[0], &w[0], &u[0]);
+    multiply_parts(&w[0], &to.x[0], &to.x[0]);
+    multiply_parts(&w[0], &w[0], &v[0]);
+    check (!same_parts(&w[0], &u[0])) {
+        subtract_parts(&u[0], &zero[0], &u[0]);
+        check (!same_parts(&w[0], &u[0])) { checkmate false; }
+        multiply_parts(&to.x[0], &to.x[0], &root[0]);
+    }
+    bytes_from_parts(place, &to.x[0]);
+    black rook high = get64(at + 24) >> 63;
+    check (bytes[0] | bytes[1] | bytes[2] | bytes[3] == 0 && high == 1) { checkmate false; }
+    check (bytes[0] & 1 != high) {
+        subtract_parts(&to.x[0], &zero[0], &to.x[0]);
+        carry_parts(&to.x[0]);
+    }
+    to.z = one;
+    multiply_parts(&to.t[0], &to.x[0], &to.y[0]);
+    checkmate true;
+}
+
+// 64 bytes, lowest first, divided by the modulus: only the rest is kept.
+play load_rest(queen<black rook> to, black rook at, queen<Modulus> m) {
+    white rook i = 0;
+    perpetual (i < m.limbs) { to[i] = 0; i = i + 1; }
+    black rook[8] one = [1, 0, 0, 0, 0, 0, 0, 0];
+    white rook bit = 511;
+    perpetual (bit >= 0) {
+        black rook n = underpromote bit to black rook;
+        add_numbers(to, to, to, m);
+        check (get8(at + n / 8) >> n % 8 & 1 == 1) { add_numbers(to, to, &one[0], m); }
+        bit = bit - 1;
+    }
+}
+
+// Is this the signature of somebody with that key for that message? The key has 32 bytes and the signature 64: a point R and a
+// number s. They fit if s times the start point is R plus h times the key, where h is a hash of R, the key and the message.
+play ed25519_check(black rook key, black rook message, black rook bytes, black rook signature) -> king {
+    black pawn[32] order_bytes = ED_ORDER;
+    black pawn[32] turned_bytes = [0; 32];       // s with the highest byte first
+    white rook i = 0;
+    perpetual (i < 32) {
+        turned_bytes[i] = underpromote get8(signature + 63 - underpromote i to black rook) to black pawn;
+        i = i + 1;
+    }
+    Modulus order = NEW_MODULUS;
+    start_modulus(&order, underpromote &order_bytes[0] to black rook, 32);
+    black rook[8] s = [0; 8];
+    load_number(&s[0], 8, underpromote &turned_bytes[0] to black rook, 32);
+    // Otherwise a second signature could be made out of each one.
+    check (!is_less(&s[0], &order.value[0], 8)) { checkmate false; }
+
+    // The start point, the key times -1, and the sum of both
+    EdPoint[4] points = [ED_NOTHING; 4];
+    points[1].x = ED_START_X;
+    points[1].y = ED_START_Y;
+    multiply_parts(&points[1].t[0], &points[1].x[0], &points[1].y[0]);
+    check (!load_ed_point(&points[2], key)) { checkmate false; }
+    black rook[10] zero = [0; 10];
+    subtract_parts(&points[2].x[0], &zero[0], &points[2].x[0]);
+    carry_parts(&points[2].x[0]);
+    subtract_parts(&points[2].t[0], &zero[0], &points[2].t[0]);
+    carry_parts(&points[2].t[0]);
+    add_ed_points(&points[3], &points[1], &points[2]);
+
+    black rook[8] hash = [0; 8];
+    black rook hash_at = underpromote &hash[0] to black rook;
+    Sha384 sha = Sha384 { state: [0; 8], block: [0; 128], bytes: 0 };
+    sha512_start(&sha);
+    sha384_add(&sha, signature, 32);
+    sha384_add(&sha, key, 32);
+    sha384_add(&sha, message, bytes);
+    sha512_end(&sha, hash_at);
+    black rook[8] h = [0; 8];
+    load_rest(&h[0], hash_at, &order);
+
+    EdPoint sum = ED_NOTHING;
+    white rook bit = 252;
+    perpetual (bit >= 0) {
+        add_ed_points(&sum, &sum, &sum);
+        black rook by = underpromote (bit % 32) to black rook;
+        white rook which = underpromote ((s[bit / 32] >> by & 1) + (h[bit / 32] >> by & 1) * 2) to white rook;
+        check (which != 0) { add_ed_points(&sum, &sum, &points[which]); }
+        bit = bit - 1;
+    }
+
+    // Written down, the sum has to be the same 32 bytes as R.
+    black rook[4] written = [0; 4];
+    black rook place = underpromote &written[0] to black rook;
+    raise_parts(&sum.z[0], &sum.z[0], 254, 2, 4);
+    multiply_parts(&sum.x[0], &sum.x[0], &sum.z[0]);
+    multiply_parts(&sum.y[0], &sum.y[0], &sum.z[0]);
+    bytes_from_parts(place, &sum.x[0]);
+    black rook odd = written[0] & 1;
+    bytes_from_parts(place, &sum.y[0]);
+    written[3] = written[3] | odd << 63;
+    i = 0;
+    perpetual (i < 4) {
+        check (written[i] != get64(signature + underpromote i to black rook * 8)) { checkmate false; }
+        i = i + 1;
+    }
+    checkmate true;
+}
