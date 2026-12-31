@@ -1,0 +1,66 @@
+// Runs on a virtual PC whose clock counts instructions. Whatever a key is, the number of them has to stay the same.
+import "../../os/crypto/x25519.pwny";
+import "../../os/crypto/seal.pwny";
+import "../../os/crypto/hmac.pwny";
+
+black pawn[32] key = [0; 32];
+black pawn[32] other = [0; 32];
+black pawn[12] nonce = [5; 12];
+black pawn[200] data = [0; 200];
+black pawn[200] sealed = [0; 200];
+
+play now() -> black rook { checkmate asm("rdtsc" "shl rdx, 32" "or rax, rdx") to black rook; }
+
+play place(queen<black pawn> of) -> black rook { checkmate underpromote of to black rook; }
+
+// Something whose time does depend on the key, to see that this is noticed
+play careless() { white rook i = 0; perpetual (i < 32 && key[i] == 0) { i = i + 1; } }
+
+play work(white rook what) {
+    black rook to = place(&sealed[0]);
+    check (what == 0) { careless(); }
+    check (what == 1) { x25519(to, place(&key[0]), place(&other[0])); }
+    // The other's point isn't secret, but what comes out of it is.
+    check (what == 2) { x25519(to, place(&nonce[0]), place(&key[0])); }
+    check (what == 3 || what == 4) {
+        Seal seal = NEW_SEAL;
+        seal_start(&seal, underpromote (what - 2) to black rook, place(&key[0]));
+        copy(to, place(&data[0]), 150);
+        close_seal(&seal, place(&nonce[0]), place(&data[0]), 13, to, 150);
+        // A forged tag: the first byte is wrong, or the last one.
+        white rook wrong = 150 + (promote key[0] & 15 to white rook);
+        sealed[wrong] = sealed[wrong] ^ 1;
+        check (open_seal(&seal, place(&nonce[0]), place(&data[0]), 13, to, 150)) { resign "forged"; }
+    }
+    check (what == 5 || what == 6) {
+        hkdf_extract(underpromote (what * 16 - 48) to black rook, place(&data[0]), 20, place(&key[0]), 32, to);
+    }
+}
+
+opening {
+    other[0] = 9;
+    white rook what = 0;
+    perpetual (what <= 6) {
+        black rook least = 0 - 1;
+        black rook most = 0;
+        white rook i = 0;
+        perpetual (i < 6) {
+            // Only zeros, only ones, one bit at the start or at the end, and two mixed ones
+            fill(place(&key[0]), 32, 0);
+            check (i == 1) { fill(place(&key[0]), 32, 0xff); }
+            check (i == 2) { key[0] = 1; }
+            check (i == 3) { key[31] = 0x40; }
+            white rook k = 0;
+            perpetual (k < 32 && i >= 4) { key[k] = underpromote ((k + 3) * (i * 58 + 19) >> 2 & 255) to black pawn; k = k + 1; }
+            black rook start = now();
+            work(what);
+            black rook took = now() - start;
+            check (took < least) { least = took; }
+            check (took > most) { most = took; }
+            i = i + 1;
+        }
+        print_int(what);
+        check (least == most) { print(" always the same\n"); } else { print(" depends on the key\n"); }
+        what = what + 1;
+    }
+}

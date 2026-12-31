@@ -109,3 +109,53 @@ for cipher, size in (lib.EVP_chacha20_poly1305(), 32), (lib.EVP_aes_128_gcm(), 1
 ";
     same(&run("seals"), &python(want));
 }
+
+/// The published values are from RFC 7748, and OpenSSL works out the rest.
+#[test]
+fn secrets() {
+    let want = "
+import ctypes, ctypes.util
+lib = ctypes.CDLL(ctypes.util.find_library('crypto'))
+pointer, text, size = ctypes.c_void_p, ctypes.c_char_p, ctypes.c_size_t
+X25519 = 1034
+for name in 'EVP_PKEY_new_raw_private_key', 'EVP_PKEY_new_raw_public_key':
+    getattr(lib, name).restype, getattr(lib, name).argtypes = pointer, [ctypes.c_int, pointer, text, size]
+lib.EVP_PKEY_get_raw_public_key.argtypes = [pointer, text, ctypes.POINTER(size)]
+lib.EVP_PKEY_CTX_new.restype, lib.EVP_PKEY_CTX_new.argtypes = pointer, [pointer, pointer]
+lib.EVP_PKEY_derive_init.argtypes = [pointer]
+lib.EVP_PKEY_derive_set_peer.argtypes = [pointer, pointer]
+lib.EVP_PKEY_derive.argtypes = [pointer, text, ctypes.POINTER(size)]
+def point(secret):
+    out, n = ctypes.create_string_buffer(32), size(32)
+    assert lib.EVP_PKEY_get_raw_public_key(lib.EVP_PKEY_new_raw_private_key(X25519, None, secret, 32), out, n) == 1
+    return out.raw
+def shared(secret, other):
+    c = lib.EVP_PKEY_CTX_new(lib.EVP_PKEY_new_raw_private_key(X25519, None, secret, 32), None)
+    out, n = ctypes.create_string_buffer(32), size(32)
+    assert lib.EVP_PKEY_derive_init(c) == 1
+    good = lib.EVP_PKEY_derive_set_peer(c, lib.EVP_PKEY_new_raw_public_key(X25519, None, other, 32)) == 1
+    return out.raw.hex() if good and lib.EVP_PKEY_derive(c, out, n) == 1 else 'refused'
+print('c3da55379de9c6908e94ea4df28d084f32eccf03491c71f754b4075577a28552')
+print('95cbde9476e8907d7aade45cb4b873f88b595a68799fa152e6f8f7647aac7957')
+print('422c8e7a6227d7bca1350b3e2bb7279f7897b87bb6854b783c60e80311ae3079')
+print('684cf59ba83309552800ef566f2f4d3c1c3887c49360e3875f2eb94d99532c51')
+data, next = bytearray(), 1
+for i in range(3300):
+    next = next * 167 + 13 & 0xffff
+    data.append(next >> 8)
+data = bytes(data)
+for i in range(0, 3200, 32):
+    secret = data[i:i + 32]
+    print(point(secret).hex())
+    print(shared(secret, point(data[i + 32:i + 64])))
+for high in 0, 1 << 255:
+    for n in [*range(20), *range(2**255 - 20, 2**255)]: print(shared(secret, (n | high).to_bytes(32, 'little')))
+print('refused')
+print('refused')
+nine = (9).to_bytes(32, 'little')
+print(shared(bytes(32), nine))
+print(shared(bytes([255]) * 32, nine))
+print(shared(bytes([255]) * 32, bytes([0xaa]) * 32))
+";
+    same(&run("secrets"), &python(want));
+}

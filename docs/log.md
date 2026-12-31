@@ -836,3 +836,15 @@ TLS 1.3 encrypts everything with a cipher that also makes a tag. AES-128-GCM is 
 - `open_seal` checks the tag before it decrypts, so forged data never gets to anybody, not even for a moment.
 - The test asks OpenSSL through Python, which has it for its own use. So nothing else has to be installed.
 - Not in here: AES-256, which the plan doesn't have and no server insists on.
+
+## Online, step 28: a secret that both know
+
+X25519 is how two sides that never met get the secret from which HKDF makes the keys. TLS 1.3 connections nearly always use it.
+
+- Pwny has no numbers of 128 bits. With parts of 26 and 25 bits, every product and every sum of products fits into 64, so all of it is ordinary Pwny without assembly. It takes about 2 ms, twice for each connection, and nobody will notice that.
+- The functions for these numbers have `parts` in their names, and not the curve. Ed25519 in the next step uses the same numbers.
+- "Its time must not depend on the key" is easy to write into a comment and hard to see. So there is a test: QEMU's clock counts instructions with `-icount`, and six different keys have to take exactly the same number. One of the functions in it is careless on purpose, to show that the test would notice.
+- The ciphers, their tags and HKDF are in that test as well. A forged tag takes the same time whether its first or its last byte is wrong.
+- Counting instructions doesn't show which places in memory are read. That part can only be read in the code: no place depends on a secret.
+- A result of 0 is refused, as TLS demands. Other strange points are allowed, among them numbers above 2^255 - 19. OpenSSL does the same, and the test compares both.
+- 1000 rounds in a row, each with the result of the last one, are part of the standard's own examples. A rare mistake with a carried bit would hardly get past them.

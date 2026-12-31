@@ -536,3 +536,14 @@ fn refuses_what_cannot_boot() {
         assert!(!out.status.success() && err.contains(message), "{err}");
     }
 }
+
+/// Hashes, ciphers and X25519 need the same number of instructions for every key. With `-icount`, that is what the clock shows.
+/// Number 0 is a function that does depend on it, so the test shows that it would notice.
+#[test]
+fn time_says_nothing_about_keys() {
+    let folder = concat!(env!("CARGO_MANIFEST_DIR"), "/os/");
+    let source = include_str!("crypto/steady.pwny").replace("../../os/", folder);
+    let want: String = (1..=6).map(|what| format!("{what} always the same\n")).collect();
+    let options = ["-cpu", "max", "-icount", "shift=0,sleep=off"];
+    boot_on(&options, "steady", &source, &format!("0 depends on the key\n{want}"));
+}

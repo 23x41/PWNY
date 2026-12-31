@@ -583,6 +583,50 @@ AES has the same problem. It replaces each byte by another one, usually with a t
 ```pwny file=os/crypto/aes.pwny take=shift_rows
 ```
 
+### A secret that both know
+
+{ix:X25519}{ix:shared secret}Both sides need the same key, but they have never met, and everybody can read what they send. *X25519* solves that. Each side thinks of a secret number and sends a point on a curve: a start point that everybody knows, times that number. Then both multiply the other's point by their own number. The order doesn't matter, so both get the same:
+
+```pwny
+import "crypto/x25519.pwny";
+
+play show(queen<black pawn> who, queen<black bishop> secret) {
+    print(who);
+    print_int(promote secret[0] to white rook);
+    print("\n");
+}
+
+opening {
+    black pawn[32] white_number = [3; 32];   // real ones have to come from `random`
+    black pawn[32] black_number = [8; 32];
+    black pawn[32] white_point = [0; 32];
+    black pawn[32] black_point = [0; 32];
+    black bishop[8] one = [0; 8];
+    black bishop[8] two = [0; 8];
+    black rook white_side = underpromote &white_number[0] to black rook;
+    black rook black_side = underpromote &black_number[0] to black rook;
+    black rook from_white = underpromote &white_point[0] to black rook;
+    black rook from_black = underpromote &black_point[0] to black rook;
+    x25519_point(from_white, white_side);    // White sends this,
+    x25519_point(from_black, black_side);    // and Black this.
+    x25519(underpromote &one[0] to black rook, white_side, from_black);
+    x25519(underpromote &two[0] to black rook, black_side, from_white);
+    show("White: ", &one[0]);
+    show("Black: ", &two[0]);
+}
+```
+
+Whoever listens has both points. Getting a number back out of one would take longer than the universe is old, as far as anybody knows.
+
+The number is worked through bit by bit. An ordinary program would say `check (bit == 1)`, and then its time would tell how many bits are 1. So this one always does the same work. Where it has to exchange two numbers or not, it uses a mask:
+
+```pwny file=os/crypto/x25519.pwny take=swap_parts
+```
+
+A test makes sure of that. It runs on a virtual PC whose clock counts instructions, and every key has to take exactly as many.
+
+One thing is missing: who is on the other side? Somebody in the middle could agree on one secret with each of them. That is what certificates are for, and they come later.
+
 !!! blunder "Not for real secrets"
     Nobody with experience has checked this code. It's there to be read, not to protect your bank account.
 

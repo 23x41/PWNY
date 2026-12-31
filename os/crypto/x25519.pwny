@@ -1,0 +1,203 @@
+// X25519: two sides agree on a secret, while everybody can read what they send. Each has a secret number and sends a point on a
+// curve, which is the start point times that number. Then both multiply the other's point by their own number, and get the same.
+// Nobody knows a quick way from a point back to the number.
+// All of it takes the same time for every secret: no `check` and no place in memory depends on one.
+import "../bytes.pwny";
+
+// ---- Numbers up to 2^255 - 19 ----
+
+// Each is in ten parts, of 26 and 25 bits in turn, so 32 bits are never too few. A part can be a bit too large: `multiply`
+// can take a sum or a difference of two numbers, but not a sum of sums.
+book white rook PARTS = 10;
+
+play part_bits(white rook i) -> black rook { checkmate 26 - underpromote (i % 2) to black rook; }
+
+// Brings every part back to its size. What is above 2^255 comes back at the bottom, 19 times.
+play carry_parts(queen<black rook> a) {
+    white rook i = 0;
+    perpetual (i < 9) {
+        a[i + 1] = a[i + 1] + (a[i] >> part_bits(i));
+        a[i] = a[i] & (1 << part_bits(i)) - 1;
+        i = i + 1;
+    }
+    a[0] = a[0] + (a[9] >> 25) * 19;
+    a[9] = a[9] & 0x1ffffff;
+    a[1] = a[1] + (a[0] >> 26);
+    a[0] = a[0] & 0x3ffffff;
+}
+
+play add_parts(queen<black rook> to, queen<black rook> a, queen<black rook> b) {
+    white rook i = 0;
+    perpetual (i < PARTS) { to[i] = a[i] + b[i]; i = i + 1; }
+}
+
+// Adds 2 * (2^255 - 19) first, so that nothing falls below 0.
+play subtract_parts(queen<black rook> to, queen<black rook> a, queen<black rook> b) {
+    to[0] = a[0] + 0x7ffffda - b[0];
+    white rook i = 1;
+    perpetual (i < PARTS) { to[i] = a[i] + (2 << part_bits(i)) - 2 - b[i]; i = i + 1; }
+}
+
+// `to` can be one of the other two.
+play multiply_parts(queen<black rook> to, queen<black rook> a, queen<black rook> b) {
+    black rook[20] sum = [0; 20];
+    white rook i = 0;
+    perpetual (i < PARTS) {
+        black rook one = a[i];
+        // Two parts of 25 bits: their places are one bit further up than that of the sum.
+        black rook odd = one << underpromote (i % 2) to black rook;
+        white rook k = 0;
+        perpetual (k < PARTS) {
+            sum[i + k] = sum[i + k] + one * b[k];
+            sum[i + k + 1] = sum[i + k + 1] + odd * b[k + 1];
+            k = k + 2;
+        }
+        i = i + 1;
+    }
+    i = 0;
+    perpetual (i < PARTS) { to[i] = sum[i] + sum[i + PARTS] * 19; i = i + 1; }
+    carry_parts(to);
+}
+
+// One divided by `a`, as a^(2^255 - 21). In that number, all bits are 1 except the ones for 4 and 16.
+play invert_parts(queen<black rook> to, queen<black rook> a) {
+    black rook[10] result = [0; 10];
+    white rook i = 0;
+    perpetual (i < PARTS) { result[i] = a[i]; i = i + 1; }
+    i = 253;
+    perpetual (i >= 0) {
+        multiply_parts(&result[0], &result[0], &result[0]);
+        check (i != 2 && i != 4) { multiply_parts(&result[0], &result[0], a); }
+        i = i - 1;
+    }
+    i = 0;
+    perpetual (i < PARTS) { to[i] = result[i]; i = i + 1; }
+}
+
+// Reads 32 bytes, lowest first. The highest bit doesn't count.
+play parts_from_bytes(queen<black rook> to, black rook at) {
+    black rook[5] bytes = [0; 5];
+    black rook place = underpromote &bytes[0] to black rook;
+    copy(place, at, 32);
+    black rook bit = 0;
+    white rook i = 0;
+    perpetual (i < PARTS) {
+        to[i] = get64(place + bit / 8) >> bit % 8 & (1 << part_bits(i)) - 1;
+        bit = bit + part_bits(i);
+        i = i + 1;
+    }
+}
+
+// Writes 32 bytes. Every number has only one way to be written: below 2^255 - 19.
+play bytes_from_parts(black rook to, queen<black rook> a) {
+    black rook[10] n = [0; 10];
+    white rook i = 0;
+    perpetual (i < PARTS) { n[i] = a[i]; i = i + 1; }
+    carry_parts(&n[0]);
+    carry_parts(&n[0]);
+    // With 19 more, does it reach 2^255? Then `over` is 1, and 2^255 - 19 has to go.
+    black rook over = 19;
+    i = 0;
+    perpetual (i < PARTS) { over = n[i] + over >> part_bits(i); i = i + 1; }
+    n[0] = n[0] + over * 19;
+    i = 0;
+    perpetual (i < 9) {
+        n[i + 1] = n[i + 1] + (n[i] >> part_bits(i));
+        n[i] = n[i] & (1 << part_bits(i)) - 1;
+        i = i + 1;
+    }
+    n[9] = n[9] & 0x1ffffff;
+    black rook[5] bytes = [0; 5];
+    black rook place = underpromote &bytes[0] to black rook;
+    black rook bit = 0;
+    i = 0;
+    perpetual (i < PARTS) {
+        set64(place + bit / 8, get64(place + bit / 8) | n[i] << bit % 8);
+        bit = bit + part_bits(i);
+        i = i + 1;
+    }
+    copy(to, place, 32);
+}
+
+// ---- The curve ----
+
+// Exchanges two numbers if `swap` is 1, and does the same work if it's 0.
+play swap_parts(queen<black rook> a, queen<black rook> b, black rook swap) {
+    black rook all = 0 - swap;
+    white rook i = 0;
+    perpetual (i < PARTS) {
+        black rook change = (a[i] ^ b[i]) & all;
+        a[i] = a[i] ^ change;
+        b[i] = b[i] ^ change;
+        i = i + 1;
+    }
+}
+
+// The point times the secret. All three are addresses of 32 bytes, and `to` can be one of the others. Gives back false if the
+// result is 0. Only a few bad points lead there, whatever the secret is, so then it must not be used.
+play x25519(black rook to, black rook secret, black rook point) -> king {
+    black pawn[32] number = [0; 32];
+    copy(underpromote &number[0] to black rook, secret, 32);
+    // The same three bits are 0 and the same one is 1 in every secret.
+    number[0] = number[0] & 0xf8;
+    number[31] = number[31] & 0x7f | 0x40;
+
+    // Two points, and the second is always one start point ahead. Each is a fraction, x / z.
+    black rook[10] start = [0; 10];
+    black rook[10] x = [0; 10];
+    black rook[10] z = [0; 10];
+    black rook[10] next_x = [0; 10];
+    black rook[10] next_z = [0; 10];
+    parts_from_bytes(&start[0], point);
+    next_x = start;
+    x[0] = 1;
+    next_z[0] = 1;
+
+    black rook[10] a = [0; 10]; black rook[10] b = [0; 10];
+    black rook[10] c = [0; 10]; black rook[10] d = [0; 10];
+    black rook[10] e = [0; 10];
+    black rook[10] small = [121665, 0, 0, 0, 0, 0, 0, 0, 0, 0];
+    black rook swapped = 0;
+    white rook i = 254;
+    perpetual (i >= 0) {
+        black rook bit = promote number[i / 8] to black rook >> underpromote (i % 8) to black rook & 1;
+        swap_parts(&x[0], &next_x[0], swapped ^ bit);
+        swap_parts(&z[0], &next_z[0], swapped ^ bit);
+        swapped = bit;
+
+        add_parts(&a[0], &x[0], &z[0]);
+        subtract_parts(&b[0], &x[0], &z[0]);
+        add_parts(&c[0], &next_x[0], &next_z[0]);
+        subtract_parts(&d[0], &next_x[0], &next_z[0]);
+        multiply_parts(&d[0], &d[0], &a[0]);
+        multiply_parts(&c[0], &c[0], &b[0]);
+        // The next point is the sum of both.
+        add_parts(&next_x[0], &d[0], &c[0]);
+        multiply_parts(&next_x[0], &next_x[0], &next_x[0]);
+        subtract_parts(&next_z[0], &d[0], &c[0]);
+        multiply_parts(&next_z[0], &next_z[0], &next_z[0]);
+        multiply_parts(&next_z[0], &next_z[0], &start[0]);
+        // And this one is doubled.
+        multiply_parts(&a[0], &a[0], &a[0]);
+        multiply_parts(&b[0], &b[0], &b[0]);
+        multiply_parts(&x[0], &a[0], &b[0]);
+        subtract_parts(&e[0], &a[0], &b[0]);
+        multiply_parts(&b[0], &e[0], &small[0]);
+        add_parts(&a[0], &a[0], &b[0]);
+        multiply_parts(&z[0], &e[0], &a[0]);
+        i = i - 1;
+    }
+    swap_parts(&x[0], &next_x[0], swapped);
+    swap_parts(&z[0], &next_z[0], swapped);
+    invert_parts(&z[0], &z[0]);
+    multiply_parts(&x[0], &x[0], &z[0]);
+    bytes_from_parts(to, &x[0]);
+    checkmate (get64(to) | get64(to + 8) | get64(to + 16) | get64(to + 24)) != 0;
+}
+
+// The point to send to the other side
+play x25519_point(black rook to, black rook secret) {
+    black pawn[32] start = [0; 32];
+    start[0] = 9;
+    x25519(to, secret, underpromote &start[0] to black rook);
+}

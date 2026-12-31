@@ -1,6 +1,6 @@
 # PwnSlopSy goes online: TCP, TLS 1.3, tools and a web browser
 
-**Status:** steps 1 to 27 are done. `[x]` marks finished steps, and `docs/log.md` says how each was built.
+**Status:** steps 1 to 28 are done. `[x]` marks finished steps, and `docs/log.md` says how each was built.
 
 **Goal:** PwnSlopSy opens `https://` pages in its own browser, checks who the server is, and has a full set of network tools. All of it in Pwny.
 
@@ -49,7 +49,7 @@
 ## Phase 5: Cryptography and TLS 1.3
 26. [x] (M) SHA-256, SHA-384, HMAC and HKDF.
 27. [x] (M) ChaCha20-Poly1305, and AES-128-GCM, which the standard requires.
-28. [ ] (M) X25519 for the shared secret. Its time must not depend on the key.
+28. [x] (M) X25519 for the shared secret. Its time must not depend on the key.
 29. [ ] (L) Checking signatures: ECDSA with P-256 and P-384, RSA with PSS and PKCS#1, and Ed25519.
 30. [ ] (L) Certificates: read them, follow the chain, check names, dates and what each may be used for. Mozilla's list of authorities is on the disk.
 31. [ ] (L) The TLS 1.3 handshake, records, new keys and a proper end. Only 1.3: older versions are refused with a clear message.

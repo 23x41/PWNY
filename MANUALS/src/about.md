@@ -77,6 +77,7 @@ Please report it at `https://github.com/23x41/PWNY/issues`. The page number and 
 | 53 | December 2026 | The Network window shows connections and live traffic, and has buttons for the tools ({ref:pwnslopsy}) |
 | 54 | December 2026 | SHA-384, HMAC and HKDF, the first pieces of TLS ({ref:pwnslopsy}) |
 | 55 | December 2026 | ChaCha20-Poly1305 and AES-128-GCM encrypt data ({ref:pwnslopsy}) |
+| 56 | December 2026 | X25519 makes a secret that two sides share ({ref:pwnslopsy}) |
 
 ## Type and tools
 

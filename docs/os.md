@@ -19,7 +19,7 @@ You can type in the window or in the terminal. Everything it prints appears in b
 | `bytes.pwny` | reading and writing memory by its address |
 | `date.pwny`, `calendar.pwny` | the PC's clock, and turning seconds into dates |
 | `random.pwny` | random numbers |
-| `crypto/` | hashes (`sha256.pwny`, `sha384.pwny`), keys made with them (`hmac.pwny`), and ciphers (`chacha.pwny`, `aes.pwny`, and `seal.pwny` for both) |
+| `crypto/` | hashes (`sha256.pwny`, `sha384.pwny`), keys made with them (`hmac.pwny`), ciphers (`chacha.pwny`, `aes.pwny`, and `seal.pwny` for both), and shared secrets (`x25519.pwny`) |
 | `tasks.pwny` | tasks: turns, sleeping, starting and ending, what they print, and their system calls |
 | `protection.pwny` | memory of its own for each task |
 | `calls.pwny`, `system.pwny` | the system calls, and functions for programs that use them |
@@ -181,7 +181,19 @@ keys. Frames don't count for that, because somebody else may know when they were
   blocks at once for that, on eight boards: each has one bit of all 64 bytes.
 - On a Ryzen 3700X, ChaCha20-Poly1305 takes about 72 cycles for each byte and AES-128-GCM about 430. That's roughly 50 and 9 MB a second. If we can choose, it should be the first.
 
-`tests/crypto.rs` compares everything with Python's and OpenSSL's, for many lengths, and with published values: RFC 4231, RFC 5869, RFC 8439 and an example from the authors of GCM.
+`x25519.pwny` makes a secret that two sides share:
+
+- The secret number is 32 bytes from `fill_random`. `x25519_point` makes the point that the other side gets, and `x25519` makes the shared secret from the other's point.
+- `x25519` gives back false if the result is 0. Then the other side has sent one of a few bad points, and the connection has to end. Everything else is accepted, as RFC 7748 says.
+- The result isn't an even key. It has to go through `hkdf_extract` first.
+- Numbers are in ten parts of 26 and 25 bits (`multiply_parts` and so on). `multiply_parts` takes what `add_parts` or `subtract_parts` made of two numbers that were multiplied
+  before, but no longer sums.
+- It takes about 9 million cycles on a Ryzen 3700X, or 2 ms. A connection needs it twice.
+
+`time_says_nothing_about_keys` in `tests/bare.rs` runs X25519, both ciphers and HKDF with different keys on a virtual PC whose clock counts instructions (`-icount`). The numbers have to be exactly the
+same. That says nothing about the cache, but no place in memory depends on a key either.
+
+`tests/crypto.rs` compares everything with Python's and OpenSSL's, for many lengths, and with published values: RFC 4231, RFC 5869, RFC 7748, RFC 8439 and an example from the authors of GCM.
 For the ciphers it also changes single bits, and each time `open_seal` has to refuse.
 
 ## Files
