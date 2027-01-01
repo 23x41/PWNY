@@ -1098,6 +1098,11 @@ fn browses() {
         ("/b/second", page("text/html", "<title>Second</title><body style='margin:0'><div style='height:900px;background:#00ff00'></div><div id=x style='height:900px;background:#00ffff'></div>")),
         ("/slow", slow),
         ("/picture", page("image/png", "\u{1}\u{0}\u{2}")),
+        ("/album", page("text/html", "<title>Album</title><link rel=stylesheet href='deep/p.css'><img src='deep/corners.png' width=40 height=40><img src='/deep/corners.png'>\
+          <img src='none.png' alt='Nothing here'><img src='/picture'><div id=d></div>")),
+        ("/deep/p.css", page("text/css", "body{margin:0}img{display:block}#d{height:60px;background:url(stripes.gif)}")),
+        ("/deep/corners.png", vec![[&b"HTTP/1.1 200 OK\r\nContent-Type: image/png\r\n\r\n"[..], include_bytes!("images/corners.png")].concat()]),
+        ("/deep/stripes.gif", vec![[&b"HTTP/1.1 200 OK\r\nContent-Type: image/gif\r\n\r\n"[..], include_bytes!("images/stripes.gif")].concat()]),
         ("/plain", page("text/plain", "<title>no title</title>")),
     ]);
     let mut pc = Pc::start(&build("net_browse", OS), &[IMITATED, &["-nic", "user,model=e1000"]].concat());
@@ -1135,6 +1140,15 @@ fn browses() {
     pc.wait_text(&letters, "Error");
     pc.send(&format!("browse http://10.0.2.2:{port}/plain\r"));
     pc.wait("/plain\n23 bytes\n");
+    // The page is there first, and then each of its pictures, once. An address in a sheet begins where the sheet is.
+    pc.send(&format!("browse 10.0.2.2:{port}/album\r"));
+    pc.wait("Album, ");
+    pc.wait(" and 1 sheet\n");
+    pc.wait("2 pictures, 2 missing\n");
+    wait_page_color(&mut pc, 30, 10, [0, 0xff, 0]);
+    wait_page_color(&mut pc, 5, 45, [0xff, 0, 0]);
+    wait_page_color(&mut pc, 1, 100, [0, 0x80, 0x80]);
+    assert_eq!(questions.lock().unwrap().iter().filter(|q| q.starts_with("GET /deep/corners.png ")).count(), 1);
     pc.send(&format!("browse 10.0.2.2:{port}/nothing\r"));
     pc.wait("8 bytes\n");
     // Without `http://`, it tries the encrypted way, and never the other one by itself.

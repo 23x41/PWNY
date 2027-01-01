@@ -86,8 +86,13 @@ You can type in the window or in the terminal. Everything it prints appears in b
 | `layout_commands.pwny` | the command `layout` |
 | `place_page.pwny` | where each box is on the whole page, and what is in front of what |
 | `draw_page.pwny` | drawing a part of a page, and finding what is at a point of it |
-| `draw_controls.pwny` | fields, check boxes and the like, and places for pictures |
+| `draw_controls.pwny` | fields, check boxes and the like, and places for missing pictures |
+| `draw_photos.pwny` | the pictures of a page, in any size |
+| `photos.pwny` | which address belongs to which picture |
 | `load_page.pwny` | getting a page with its sheets, for the browser |
+| `load_photos.pwny` | getting its pictures |
+| `images.pwny` | reading a picture of any kind |
+| `png.pwny`, `jpeg.pwny`, `gif.pwny` | reading each kind |
 | `browser.pwny` | the command `browse` and its window |
 | `get.pwny` | the command `get` |
 | `ping.pwny` | the commands `ping` and `trace` |
@@ -181,7 +186,7 @@ what somebody else has left there. `test` in the shell takes and gives back 20,0
 | `0x900000` | PwnSlopSy itself, and after it the global variables that start with zeros |
 | after that | free pages |
 
-The image can have up to 4 MiB, so PwnSlopSy needs a PC with at least 14 MiB, and 24 MiB more for the desktop.
+The image has 3.9 MB, and it could have almost 32 MiB. So PwnSlopSy needs a PC with at least 14 MiB, and 24 MiB more for the desktop.
 
 ## Date
 `set_date` reads the PC's clock at the start and once a minute, and `seconds_now` counts on with the ticks in between. The clock is taken as the
@@ -465,11 +470,11 @@ chess 5 MB and 0.3 seconds.
 - `display: grid` counts as a mistake, so that pages use what they have for old browsers.
 - No `color-mix()`, `color()`, `attr()` outside of `content`, `@container`, `@scope`, `@font-face` and `@keyframes`. So nothing moves, and the window says `prefers-reduced-motion`.
 - Text always goes from left to right for names such as `margin-inline-start`.
-- Corners are round in the same way in both directions. Only the first picture of a background counts, and its size is ignored.
+- Corners are round in the same way in both directions. Only the first picture of a background counts.
 - `:hover`, `:focus` and `:active` never fit. `:visited` doesn't either, so no page can find out where you were.
 - There are only letters with equal width and others. Serifs are missing, and `font-family: serif` is known but looks like the others.
 - `text-wrap` only knows `nowrap`. `@property` gives variables their first value, but nothing compares a value with its syntax.
-- `color-scheme` is ignored: pages are always light. `mask-image` is known, but there are no pictures yet, so an icon that is made with it isn't drawn at all. Otherwise it would be a black square.
+- `color-scheme` is ignored: pages are always light. `mask-image` is known, but almost all such icons are SVG, so they aren't drawn at all. Otherwise it would be a black square.
 - The old `display: -webkit-box` is the same as `flex`.
 
 ### Layout
@@ -500,7 +505,7 @@ less than half a second with its tree and its styles.
 **What is missing or simpler:**
 - No grid, no columns and no `transform`. `position: sticky` only works with `top`, and that is done while drawing.
 - Text always goes from left to right, and `counter()` gives nothing.
-- Pictures aren't loaded, so they are as large as the page says, or as their text.
+- The commands don't load pictures, so there they are as large as the page says, or as their text. The browser sets `css.photos`, and then they have their own size.
 - A soft hyphen counts as invisible at the very end of a text. Chromium makes some boxes wide enough for it.
 - In tables where percents contradict each other, some columns have other widths than in Chromium.
 - In old pages, a margin that a page sets to just what is usual doesn't count either.
@@ -520,8 +525,11 @@ A group that can be seen through is drawn into a second picture (`spare`) first.
 
 **Harm.** `p.work` counts down, and at 0 the rest isn't drawn.
 
+**Pictures.** `draw_photo` draws one into any rectangle. Each dot is the mean of what it covers, with at most about 5 by 5 places, and at least one dot wide, which makes larger pictures smooth. Dots that
+cover less count less. `paint_photo` is for `<img>` with `object-fit`, and `paint_behind` for backgrounds with their size, place and repetition. Both cut at round corners.
+
 **What is missing or simpler:**
-- No pictures and no shadows. A gradient is only its first color.
+- No shadows. A gradient is only its first color.
 - `overflow: hidden` cuts at straight edges, even if the corners are round.
 - Where two colors meet in a round corner, and where different borders meet in a table with `border-collapse`, some dots aren't the same as in Chromium.
 - Wavy lines below words are straight.
@@ -538,10 +546,28 @@ A group that can be seen through is drawn into a second picture (`spare`) first.
 - For addresses on the disk, `host` is empty. Files can link to the web, but pages from the web can't link to files or load them, and encrypted ones load no sheets without encryption.
 - `read_typed` is for what people type. Without `https://` it guesses that, and never changes to `http://` by itself: somebody in the middle only has to block a connection to make that happen. The
   page about the mistake has a link for it.
-- Only text is shown. `kind_of_text` asks what the server says, and looks at the text if it says nothing. Plain text becomes a page that begins with `<plaintext>`, where nothing is a tag any more.
+- A picture that somebody opens by itself becomes the only thing on a page (`show_picture_alone`). `kind_of_text` asks what the server says, and looks at the text if it says nothing. Plain text becomes a page that begins with `<plaintext>`, where nothing is a tag any more.
 - `visits` has the last 40 addresses and how far each was scrolled. Going back asks the server again.
 - The search goes through the texts of a block as if they were one, so it finds words that are half bold. It marks up to 2000 parts.
-- The picture of a page is always 970 dots wide, and nothing is laid out again.
+- The picture of a page is always 970 dots wide.
+- The styles get up to an eighth of the memory. GitHub's sheets need more than 5.5 MB, for a page of 0.4 MB.
+
+### Pictures
+`images.pwny` knows what kind a file is from its first bytes, and never from its name. `measure_image` finds the size and how much memory the work needs, `start_image` begins, and each
+`read_image_part` does a bit. So the system goes on while a large one is read. They need nothing of the system, and never ask for memory. A picture of 3 million dots takes about 0.3 seconds.
+
+- `png.pwny` reads every kind, also those that come in seven rounds, with 16 bits, or with one color that can't be seen. Its packed data goes through `deflate.pwny`.
+- `jpeg.pwny` reads those with 8 bits, in one round or several (*progressive*), with 1, 3 or 4 planes. Its sums are those of libjpeg, so all dots are the same. Pictures with 12 bits or arithmetic codes are refused.
+- `gif.pwny` reads the first picture.
+
+`load_photos.pwny` goes through the boxes of a page that is already shown and gets every picture once. `photos.pwny` finds it again by where the text of its address is, which costs nothing while drawing.
+
+- An address in a sheet begins where the sheet is. So 8 bytes in front of its text say where in which sheet it was (`css_kept_address`).
+- If a picture changes where things are, the page is laid out again, at most once a second. What was at the top of the window stays there (`lay_out_again`).
+- Pages from the web can't load pictures from the disk. Encrypted pages ask for all pictures with encryption, even if the address begins with `http://`.
+- What came before a picture was broken can be seen. If that is nothing, its words stand there.
+- **Harm.** One picture can have 64 million dots, and all of a page together half of the memory. A JPEG can come in 200 rounds. What needs more is missing. A page can have 600 pictures.
+- **Missing:** SVG, WebP and AVIF, moving pictures, `srcset`, colors that aren't sRGB, and the note in a photo that says which side is up.
 
 ### serve
 `pages.pwny` is the side of a server, and like `http.pwny` it never waits and knows nothing about connections or disks.
@@ -838,7 +864,10 @@ have to be refused exactly when zlib refuses them. The pieces and the memory for
 the trees. `trouble.py` sends damaged, endless and very deep pages, and gives too little memory for others. More seeds: `PWNY_HTML_SEEDS=20 cargo test --test html`. With Chromium,
 `python3 tests/html/chromium.py PROGRAM SEED 4000` compares new random pages. `PROGRAM` is made from `tests/html/tree.pwny`. The few differences are cases where
 Chromium doesn't follow the standard, mostly about the character 0.
-`tests/css.rs` compares 91 of the 92 properties of each element with Chromium 150, for 747 pages: every element and kind of input, single rules, and 300 random pages (`tests/css/own.txt` and
+`tests/images.rs` reads 300 PNG and GIF pictures of every kind, made by `tests/images/cases.py`, which knows their dots, and 240 JPEG pictures with what libjpeg makes of them (`jpegs.dat`). Then it
+reads 6000 damaged ones, with memory around them that nobody may touch. More seeds: `PWNY_IMAGE_SEEDS=50 cargo test --test images`. With Pillow and `cjpeg`, `python3 tests/images/jpegs.py PROGRAM 7` compares
+new JPEG pictures, and with a file behind that it writes `jpegs.dat` again. `PROGRAM` is made from `tests/images/image.pwny`.
+`tests/css.rs` compares all properties but one of each element with Chromium 150, for 780 pages: every element and kind of input, single rules, and 300 random pages (`tests/css/own.txt` and
 `random.txt`). `trouble.py` sends damaged and endless sheets, some that take very long, and too little memory. More seeds: `PWNY_CSS_SEEDS=20 cargo test --test css`. With Chromium,
 `python3 tests/css/chromium.py PROGRAM SEED 700` compares new random pages, `PROGRAM pages FILES` saved ones, and `PROGRAM own` writes `own.txt` again from `tests/css/pages.py`. It makes
 a page that differs as short as it can. `PROGRAM` is made from `tests/css/show.pwny`. After changes in `standard.css` or `css_names.py`, run `python3 os/css_names.py`.
@@ -850,7 +879,7 @@ It also compares how 289 random pages without text are drawn (`painted.txt`): ev
 own pictures of 15 more pages, with letters, controls, marks and boxes that scroll. They only show that something has changed: after a change that is meant, `python3 tests/layout/drawn.py PROGRAM FOLDER`
 makes them again, and the pictures to look at. `paint_trouble.py` draws the pages of `trouble.py`, and checks that a page looks the same when it's scrolled. `python3 tests/layout/paint_chromium.py PROGRAM 7 400`
 compares new random pages with Chromium. `PROGRAM` is made from `tests/layout/paint.pwny`. About 17 of 20 are the same, and without tables almost all.
-The browser itself is in `tests/desktop.rs` (`browses_files`) and `tests/network.rs` (`browses`, `browses_with_a_lock`), with pages of plain colors, so that the tests can see what is where.
+The browser itself is in `tests/desktop.rs` (`browses_files`, `shows_pictures`) and `tests/network.rs` (`browses`, `browses_with_a_lock`), with pages of plain colors, so that the tests can see what is where.
 `tests/letters.rs` compares `fonts.pwny` with pictures made by FreeType (`tests/letters/freetype.txt`), and its UTF-8 with Rust's. It also draws every sign, with a place behind the memory
 that has to stay as it is. `python3 tests/letters/freetype.py PROGRAM` compares all signs with FreeType, if that and the DejaVu fonts are installed. `PROGRAM` is made from `tests/letters/draw.pwny`.
 `tests/names.rs` gives `names.pwny` right answers, whose result it knows, and damaged ones (`tests/names/answers.pwny`). Each lies right before memory that nobody may read. More

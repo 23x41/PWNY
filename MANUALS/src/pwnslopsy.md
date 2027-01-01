@@ -449,7 +449,7 @@ All numbers are in dots. Four numbers in a row are for the top, the right, the b
 
 {ix:table, in a page}{ix:flexbox}Not everything is a block. Something can *float* at the side, and then lines make room for it. In a table, all cells in a column are as wide as the one that needs the most. And in a *flexbox*, the parts share the room that is left, as the page wants it. `layout` says what kind an element is.
 
-An element that is hidden has no box at all. Pictures aren't loaded yet, so they are only as large as the page says. `display: grid` and `transform` are ignored.
+An element that is hidden has no box at all. `layout` doesn't load pictures, so they are only as large as the page says. In the browser, they have their real size. `display: grid` and `transform` are ignored.
 
 ### Your own pages
 
@@ -998,7 +998,20 @@ A page is drawn from the back to the front, and only what you can see. A click o
 ```pwny file=os/draw_page.pwny take=link_around
 ```
 
-Pictures are missing so far, so you see a gray box with a few words instead. Forms and cookies are missing, too.
+Forms and cookies are missing so far.
+
+### Pictures
+
+{ix:pictures, in the browser}{ix:PNG}{ix:JPEG}{ix:GIF}The browser shows PNG, JPEG and GIF pictures. The page is there first, and its pictures come one after the other while you already read. If one is missing or broken, you see the words that the page has for it. You can also open a picture by itself, such as `browse /docs/photo.jpg`.
+
+Each kind gets small in its own way. A JPEG is made of waves, and leaves out those that nobody would miss. A GIF remembers which rows of dots were there before. And a PNG only says how each dot differs from what one would expect there. This is how it guesses from three neighbors that are already known:
+
+```pwny file=os/png.pwny take=png_guess
+```
+
+{ix:harm, from pictures}A picture comes from strangers, and it can lie about everything: its size, its codes, where it ends. So each number is checked before it's used. The tests give the three readers thousands of damaged pictures, with memory right behind them that nobody may touch. Nothing has got there so far.
+
+Of a GIF that moves, you see the first picture. SVG and WebP are missing.
 
 ## What comes next
 
@@ -1049,7 +1062,7 @@ This uses {ix:AMD-V}AMD-V, also called SVM. Intel's processors do the same with 
 
 - **BIOS:** both use it to start. Each of its calls is a `vmmcall`, which stops the guest, and Pwny does the work.
 - **Devices that write to memory:** a real network card given to a virtual PC could write anywhere, unless the IOMMU stops it. So the card is always imitated.
-- **Size:** a bare Pwny program can be 4 MiB at most, and use one processor core.
+- **Size:** a bare Pwny program can have almost 32 MiB, and use one processor core.
 - **Real PCs** need drivers for their own disk, network and USB. Until then this runs in QEMU, and without virtual PCs of its own also in VirtualBox.
 
 ### The steps
@@ -1205,7 +1218,7 @@ The timer stops every guest 1000 times a second, even one that has turned interr
 ## What it doesn't have
 
 - Sound.
-- Pictures, forms, cookies and scripts in the browser. Pages that are made by scripts stay empty.
+- SVG and WebP pictures, forms, cookies and scripts in the browser. Pages that are made by scripts stay empty.
 - Text from right to left, and Chinese, Japanese or Korean letters.
 - More than one processor core.
 - Starting through UEFI, the newer replacement for BIOS.

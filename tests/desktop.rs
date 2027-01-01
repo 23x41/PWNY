@@ -422,7 +422,7 @@ impl Files {
     }
 
     /// The same with more files in `docs`.
-    fn start_with(test: &str, more: &[(&str, &str)]) -> Files {
+    fn start_with(test: &str, more: &[(&str, &[u8])]) -> Files {
         let image = build(test, OS);
         let dir = image.parent().unwrap();
         let from = dir.join("from");
@@ -710,7 +710,7 @@ fn browses_files() {
     const TOP_TWO: [u8; 3] = [0x88, 0, 0x88];
     const FAR: [u8; 3] = [0, 0xff, 0xff];
     const LINK: [u8; 3] = [0, 0, 0xff];
-    let mut f = Files::start_with("desktop_web", &[("one.html", PAGE_ONE), ("two.html", PAGE_TWO), ("50% off?.html", "<body style='background:#123456'>")]);
+    let mut f = Files::start_with("desktop_web", &[("one.html", PAGE_ONE.as_bytes()), ("two.html", PAGE_TWO.as_bytes()), ("50% off?.html", b"<body style='background:#123456'>")]);
     let (x, y) = button(&mut f.pc, &f.letters, "Files");
     f.pc.send("browse\r");
     f.says("Ctrl+L: address");
@@ -769,8 +769,9 @@ fn browses_files() {
     f.pc.send("browse \"./docs/50% off?.html\"\r");
     wait_page_color(&mut f.pc, 500, 300, [0x12, 0x34, 0x56]);
     f.says("/docs/50%25%20off%3F.html");
+    // Without a slash or a dot in front, it's a web server, even if there is such a file. Why that one can't be reached depends on the network here.
     f.pc.send("browse docs/note.txt\r");
-    f.pc.wait("there is no address for this name");
+    f.pc.wait("the page can't be shown\n");
     f.pc.send("browse /docs/note.txt\r");
     f.pc.wait("23 bytes\n");
     f.pc.send("browse /docs\r");
@@ -782,6 +783,45 @@ fn browses_files() {
     f.says("many");
     f.pc.send("text\rbrowse\r");
     f.pc.wait("the browser needs the desktop");
+}
+
+/// PNG, JPEG and GIF, in their own size and in others, and behind a box. What is broken does no harm.
+#[test]
+fn shows_pictures() {
+    let (png, jpeg, gif) = (include_bytes!("images/corners.png"), include_bytes!("images/brown.jpg"), include_bytes!("images/stripes.gif"));
+    let page = "<title>Pictures</title><style>body{margin:0;background:#ffff00}img{display:block}</style><img src=corners.png width=100 height=100><img src=brown.jpg>\
+        <div style='height:50px;background:#fff url(stripes.gif) 4px 0'></div><img src=broken.png alt='Only words'><img src='data:image/gif;base64,AAAA'>\
+        <img src=corners.png style='width:200px;height:50px;object-fit:contain;border-radius:25px;background:#000'><div style='height:900px;background:#ff00ff'></div>";
+    let broken = &png[..png.len() - 40];
+    let mut f = Files::start_with("desktop_pictures", &[("pictures.html", page.as_bytes()), ("corners.png", png), ("brown.jpg", jpeg), ("stripes.gif", gif), ("broken.png", &broken[..45])]);
+    f.pc.send("browse /docs/pictures.html\r");
+    f.pc.wait("Pictures, ");
+    f.pc.wait("3 pictures, 2 missing\n");
+    let colors: [(usize, usize, [u8; 3]); 9] = [
+        (25, 25, [0xff, 0, 0]),
+        (75, 25, [0, 0xff, 0]),
+        (25, 75, [0, 0, 0xff]),
+        // Here the picture is empty.
+        (75, 75, [0xff, 0xff, 0]),
+        (63, 147, [200, 100, 50]),
+        (64, 147, [0xff, 0xff, 0]),
+        (1, 150, [0xff, 0xff, 0xff]),
+        (5, 150, [0, 0x80, 0x80]),
+        (500, 400, [0xff, 0, 0xff]),
+    ];
+    for (x, y, color) in colors {
+        wait_page_color(&mut f.pc, x, y, color);
+    }
+    // A picture by itself is a page, too.
+    f.pc.send("browse /docs/brown.jpg\r");
+    f.pc.wait("brown.jpg, ");
+    f.pc.wait("1 picture\n");
+    wait_page_color(&mut f.pc, 30, 30, [200, 100, 50]);
+    wait_page_color(&mut f.pc, 300, 300, [0x20, 0x20, 0x20]);
+    f.pc.send("browse /docs/broken.png\r");
+    f.pc.wait("0 pictures, 1 missing\n");
+    f.pc.send("test\r");
+    f.pc.wait("taken and given back");
 }
 
 #[test]

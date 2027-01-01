@@ -1,0 +1,85 @@
+// Pictures of all kinds that we can read: PNG, JPEG, and the first picture of a GIF. What is in the file says which kind it is, and not its name.
+//
+// `measure_image` finds the size, and then `read_image_part` makes the dots, a bit at a time. Each dot has 32 bits: how much it covers, red, green, blue.
+import "png.pwny";
+import "jpeg.pwny";
+import "gif.pwny";
+
+piece ImageReader {
+    black rook kind;
+    black rook at;
+    black rook bytes;
+    black rook width;
+    black rook height;
+    black rook work;                             // so much memory is needed in addition to the dots
+    black rook memory;
+    black rook dots;
+    queen<black pawn> broken;                    // what is wrong, or vacant. What was read until then is there nevertheless
+}
+book black rook NO_IMAGE = 0;
+book black rook PNG_IMAGE = 1;
+book black rook JPEG_IMAGE = 2;
+book black rook GIF_IMAGE = 3;
+book black rook MOST_DOTS = 67108864;            // in one picture: 256 MiB
+
+play is_image(black rook at, black rook bytes) -> king { checkmate is_png(at, bytes) || is_jpeg(at, bytes) || is_gif(at, bytes); }
+
+// Finds the size of a picture. `memory` is for 64 KiB, which are free again afterwards. What is wrong, or vacant.
+play measure_image(queen<ImageReader> r, black rook at, black rook bytes, black rook memory) -> queen<black pawn> {
+    queen<black pawn> wrong = vacant;
+    *r = ImageReader { kind: NO_IMAGE, at: at, bytes: bytes, width: 0, height: 0, work: 0, memory: 0, dots: 0, broken: vacant };
+    check (is_png(at, bytes)) {
+        r.kind = PNG_IMAGE;
+        r.width = get32b(at + 16);
+        r.height = get32b(at + 20);
+        check (r.width < 1 << 31) { r.work = png_memory(r.width); }
+    }
+    else check (is_jpeg(at, bytes)) {
+        r.kind = JPEG_IMAGE;
+        wrong = start_jpeg(memory, at, bytes, &r.width, &r.height, &r.work);
+        r.work = r.work + JPEG_MEMORY;
+    }
+    else check (is_gif(at, bytes)) { r.kind = GIF_IMAGE; wrong = start_gif(memory, at, bytes, &r.width, &r.height); r.work = GIF_MEMORY; }
+    else { checkmate "this is no picture that can be read here"; }
+    check (wrong != vacant) { checkmate wrong; }
+    check (r.width == 0 || r.height == 0) { checkmate "the picture is damaged"; }
+    check (r.width >= 1 << 31 || r.height >= 1 << 31 || r.width * r.height > MOST_DOTS) { checkmate "the picture is too large"; }
+    checkmate vacant;
+}
+
+// Begins with the dots. There have to be 4 bytes for each of them, and `work` bytes for everything else.
+play start_image(queen<ImageReader> r, black rook dots, black rook memory) -> king {
+    r.dots = dots;
+    r.memory = memory;
+    fill(dots, r.width * r.height * 4, 0);
+    black rook width = 0;
+    black rook height = 0;
+    black rook work = 0;
+    check (r.kind == PNG_IMAGE) { r.broken = start_png(memory, r.at, r.bytes); }
+    check (r.kind == JPEG_IMAGE) {
+        r.broken = start_jpeg(memory, r.at, r.bytes, &width, &height, &work);
+        check (r.broken == vacant) { begin_jpeg(underpromote memory to queen<Jpeg>, memory + JPEG_MEMORY); }
+    }
+    check (r.kind == GIF_IMAGE) { r.broken = start_gif(memory, r.at, r.bytes, &width, &height); }
+    checkmate r.broken == vacant;
+}
+
+// False if it's over, and then `broken` says if something is missing.
+play read_image_part(queen<ImageReader> r) -> king {
+    check (r.kind == PNG_IMAGE) {
+        queen<Png> png = underpromote r.memory to queen<Png>;
+        check (read_png_row(png, r.dots, r.width, r.height)) { checkmate true; }
+        r.broken = png.broken;
+        checkmate false;
+    }
+    check (r.kind == JPEG_IMAGE) {
+        queen<Jpeg> jpeg = underpromote r.memory to queen<Jpeg>;
+        check (read_jpeg_part(jpeg, r.dots)) { checkmate true; }
+        r.broken = jpeg.broken;
+        checkmate false;
+    }
+    queen<Gif> gif = underpromote r.memory to queen<Gif>;
+    check (read_gif_part(gif, r.dots, r.width)) { checkmate true; }
+    r.broken = gif.broken;
+    checkmate false;
+}

@@ -105,108 +105,114 @@ book white rook CSS_ROW_GAP = 88;
 book white rook CSS_COLUMN_GAP = 89;
 book white rook CSS_APPEARANCE = 90;
 book white rook CSS_MASK_IMAGE = 91;
+book white rook CSS_OBJECT_FIT = 92;
+book white rook CSS_PWNY_BACKGROUND_WIDTH = 93;
+book white rook CSS_PWNY_BACKGROUND_HEIGHT = 94;
 
-book white rook PROPERTIES = 92;
+book white rook PROPERTIES = 95;
 // And those that set several
-book white rook CSS_MARGIN = 92;
-book white rook CSS_PADDING = 93;
-book white rook CSS_INSET = 94;
-book white rook CSS_BORDER_WIDTH = 95;
-book white rook CSS_BORDER_STYLE = 96;
-book white rook CSS_BORDER_COLOR = 97;
-book white rook CSS_MARGIN_INLINE = 98;
-book white rook CSS_MARGIN_BLOCK = 99;
-book white rook CSS_PADDING_INLINE = 100;
-book white rook CSS_PADDING_BLOCK = 101;
-book white rook CSS_INSET_INLINE = 102;
-book white rook CSS_INSET_BLOCK = 103;
-book white rook CSS_BORDER_INLINE_WIDTH = 104;
-book white rook CSS_BORDER_BLOCK_WIDTH = 105;
-book white rook CSS_BORDER_INLINE_STYLE = 106;
-book white rook CSS_BORDER_BLOCK_STYLE = 107;
-book white rook CSS_BORDER_INLINE_COLOR = 108;
-book white rook CSS_BORDER_BLOCK_COLOR = 109;
-book white rook CSS_OVERFLOW = 110;
-book white rook CSS_GAP = 111;
-book white rook CSS_BORDER_SPACING = 112;
-book white rook CSS_PLACE_CONTENT = 113;
-book white rook CSS_BORDER = 114;
-book white rook CSS_BORDER_TOP = 115;
-book white rook CSS_BORDER_RIGHT = 116;
-book white rook CSS_BORDER_BOTTOM = 117;
-book white rook CSS_BORDER_LEFT = 118;
-book white rook CSS_BORDER_INLINE = 119;
-book white rook CSS_BORDER_BLOCK = 120;
-book white rook CSS_BORDER_RADIUS = 121;
-book white rook CSS_BACKGROUND = 122;
-book white rook CSS_BACKGROUND_POSITION = 123;
-book white rook CSS_FONT = 124;
-book white rook CSS_LIST_STYLE = 125;
-book white rook CSS_TEXT_DECORATION = 126;
-book white rook CSS_FLEX = 127;
-book white rook CSS_FLEX_FLOW = 128;
-book white rook CSS_TEXT_WRAP = 129;
-book white rook CSS_ALL = 130;
+book white rook CSS_MARGIN = 95;
+book white rook CSS_PADDING = 96;
+book white rook CSS_INSET = 97;
+book white rook CSS_BORDER_WIDTH = 98;
+book white rook CSS_BORDER_STYLE = 99;
+book white rook CSS_BORDER_COLOR = 100;
+book white rook CSS_MARGIN_INLINE = 101;
+book white rook CSS_MARGIN_BLOCK = 102;
+book white rook CSS_PADDING_INLINE = 103;
+book white rook CSS_PADDING_BLOCK = 104;
+book white rook CSS_INSET_INLINE = 105;
+book white rook CSS_INSET_BLOCK = 106;
+book white rook CSS_BORDER_INLINE_WIDTH = 107;
+book white rook CSS_BORDER_BLOCK_WIDTH = 108;
+book white rook CSS_BORDER_INLINE_STYLE = 109;
+book white rook CSS_BORDER_BLOCK_STYLE = 110;
+book white rook CSS_BORDER_INLINE_COLOR = 111;
+book white rook CSS_BORDER_BLOCK_COLOR = 112;
+book white rook CSS_OVERFLOW = 113;
+book white rook CSS_GAP = 114;
+book white rook CSS_BORDER_SPACING = 115;
+book white rook CSS_PLACE_CONTENT = 116;
+book white rook CSS_BORDER = 117;
+book white rook CSS_BORDER_TOP = 118;
+book white rook CSS_BORDER_RIGHT = 119;
+book white rook CSS_BORDER_BOTTOM = 120;
+book white rook CSS_BORDER_LEFT = 121;
+book white rook CSS_BORDER_INLINE = 122;
+book white rook CSS_BORDER_BLOCK = 123;
+book white rook CSS_BORDER_RADIUS = 124;
+book white rook CSS_BACKGROUND = 125;
+book white rook CSS_BACKGROUND_SIZE = 126;
+book white rook CSS_BACKGROUND_POSITION = 127;
+book white rook CSS_FONT = 128;
+book white rook CSS_LIST_STYLE = 129;
+book white rook CSS_TEXT_DECORATION = 130;
+book white rook CSS_FLEX = 131;
+book white rook CSS_FLEX_FLOW = 132;
+book white rook CSS_TEXT_WRAP = 133;
+book white rook CSS_ALL = 134;
 
-book white rook PROPERTY_NAMES_COUNT = 199;
+book white rook PROPERTY_NAMES_COUNT = 204;
 // In the order of the alphabet, each with a 0 behind it
-book queen<black pawn> PROPERTY_NAMES = "-webkit-align-content\0-webkit-align-items\0-webkit-align-self\0-webkit-appearance\0-webkit-border-bottom-left-radius\0-webkit-border-bottom-right-radius\0-webkit-border-horizontal-spacing\0-webkit-border-radius\0-webkit-border-top-left-radius\0-webkit-border-top-right-radius\0-webkit-border-vertical-spacing\0-webkit-box-sizing\0-webkit-flex\0-webkit-flex-basis\0-webkit-flex-direction\0-webkit-flex-flow\0-webkit-flex-grow\0-webkit-flex-shrink\0-webkit-flex-wrap\0-webkit-justify-content\0-webkit-margin-end\0-webkit-margin-start\0-webkit-mask\0-webkit-mask-image\0-webkit-order\0-webkit-padding-end\0-webkit-padding-start\0align-content\0align-items\0align-self\0all\0appearance\0background\0background-color\0background-image\0background-position\0background-position-x\0background-position-y\0background-repeat\0block-size\0border\0border-block\0border-block-color\0border-block-end\0border-block-end-color\0border-block-end-style\0border-block-end-width\0border-block-start\0border-block-start-color\0border-block-start-style\0border-block-start-width\0border-block-style\0border-block-width\0border-bottom\0border-bottom-color\0border-bottom-left-radius\0border-bottom-right-radius\0border-bottom-style\0border-bottom-width\0border-collapse\0border-color\0border-end-end-radius\0border-end-start-radius\0border-inline\0border-inline-color\0border-inline-end\0border-inline-end-color\0border-inline-end-style\0border-inline-end-width\0border-inline-start\0border-inline-start-color\0border-inline-start-style\0border-inline-start-width\0border-inline-style\0border-inline-width\0border-left\0border-left-color\0border-left-style\0border-left-width\0border-radius\0border-right\0border-right-color\0border-right-style\0border-right-width\0border-spacing\0border-start-end-radius\0border-start-start-radius\0border-style\0border-top\0border-top-color\0border-top-left-radius\0border-top-right-radius\0border-top-style\0border-top-width\0border-width\0bottom\0box-sizing\0caption-side\0clear\0color\0column-gap\0content\0direction\0display\0flex\0flex-basis\0flex-direction\0flex-flow\0flex-grow\0flex-shrink\0flex-wrap\0float\0font\0font-family\0font-size\0font-style\0font-weight\0gap\0grid-column-gap\0grid-gap\0grid-row-gap\0height\0inline-size\0inset\0inset-block\0inset-block-end\0inset-block-start\0inset-inline\0inset-inline-end\0inset-inline-start\0justify-content\0left\0letter-spacing\0line-height\0list-style\0list-style-position\0list-style-type\0margin\0margin-block\0margin-block-end\0margin-block-start\0margin-bottom\0margin-inline\0margin-inline-end\0margin-inline-start\0margin-left\0margin-right\0margin-top\0mask\0mask-image\0max-block-size\0max-height\0max-inline-size\0max-width\0min-block-size\0min-height\0min-inline-size\0min-width\0opacity\0order\0overflow\0overflow-wrap\0overflow-x\0overflow-y\0padding\0padding-block\0padding-block-end\0padding-block-start\0padding-bottom\0padding-inline\0padding-inline-end\0padding-inline-start\0padding-left\0padding-right\0padding-top\0place-content\0position\0right\0row-gap\0tab-size\0table-layout\0text-align\0text-decoration\0text-decoration-color\0text-decoration-line\0text-decoration-style\0text-indent\0text-overflow\0text-transform\0text-wrap\0top\0vertical-align\0visibility\0white-space\0width\0word-break\0word-spacing\0word-wrap\0z-index\0";
-book black knight[200] PROPERTY_NAMES_AT = [
-    0, 22, 42, 61, 80, 114, 149, 183, 205, 236, 268, 300, 319, 332, 351, 374, 392, 410, 430, 448, 472, 491, 512, 525, 544, 558, 578, 600, 614, 626,
-    637, 641, 652, 663, 680, 697, 717, 739, 761, 779, 790, 797, 810, 829, 846, 869, 892, 915, 934, 959, 984, 1009, 1028, 1047, 1061, 1081, 1107,
-    1134, 1154, 1174, 1190, 1203, 1225, 1249, 1263, 1283, 1301, 1325, 1349, 1373, 1393, 1419, 1445, 1471, 1491, 1511, 1523, 1541, 1559, 1577, 1591,
-    1604, 1623, 1642, 1661, 1676, 1700, 1726, 1739, 1750, 1767, 1790, 1814, 1831, 1848, 1861, 1868, 1879, 1892, 1898, 1904, 1915, 1923, 1933, 1941,
-    1946, 1957, 1972, 1982, 1992, 2004, 2014, 2020, 2025, 2037, 2047, 2058, 2070, 2074, 2090, 2099, 2112, 2119, 2131, 2137, 2149, 2165, 2183, 2196,
-    2213, 2232, 2248, 2253, 2268, 2280, 2291, 2311, 2327, 2334, 2347, 2364, 2383, 2397, 2411, 2429, 2449, 2461, 2474, 2485, 2490, 2501, 2516, 2527,
-    2543, 2553, 2568, 2579, 2595, 2605, 2613, 2619, 2628, 2642, 2653, 2664, 2672, 2686, 2704, 2724, 2739, 2754, 2773, 2794, 2807, 2821, 2833, 2847,
-    2856, 2862, 2870, 2879, 2892, 2903, 2919, 2941, 2962, 2984, 2996, 3010, 3025, 3035, 3039, 3054, 3065, 3077, 3083, 3094, 3107, 3117, 3125,
+book queen<black pawn> PROPERTY_NAMES = "-pwny-background-height\0-pwny-background-width\0-webkit-align-content\0-webkit-align-items\0-webkit-align-self\0-webkit-appearance\0-webkit-background-size\0-webkit-border-bottom-left-radius\0-webkit-border-bottom-right-radius\0-webkit-border-horizontal-spacing\0-webkit-border-radius\0-webkit-border-top-left-radius\0-webkit-border-top-right-radius\0-webkit-border-vertical-spacing\0-webkit-box-sizing\0-webkit-flex\0-webkit-flex-basis\0-webkit-flex-direction\0-webkit-flex-flow\0-webkit-flex-grow\0-webkit-flex-shrink\0-webkit-flex-wrap\0-webkit-justify-content\0-webkit-margin-end\0-webkit-margin-start\0-webkit-mask\0-webkit-mask-image\0-webkit-order\0-webkit-padding-end\0-webkit-padding-start\0align-content\0align-items\0align-self\0all\0appearance\0background\0background-color\0background-image\0background-position\0background-position-x\0background-position-y\0background-repeat\0background-size\0block-size\0border\0border-block\0border-block-color\0border-block-end\0border-block-end-color\0border-block-end-style\0border-block-end-width\0border-block-start\0border-block-start-color\0border-block-start-style\0border-block-start-width\0border-block-style\0border-block-width\0border-bottom\0border-bottom-color\0border-bottom-left-radius\0border-bottom-right-radius\0border-bottom-style\0border-bottom-width\0border-collapse\0border-color\0border-end-end-radius\0border-end-start-radius\0border-inline\0border-inline-color\0border-inline-end\0border-inline-end-color\0border-inline-end-style\0border-inline-end-width\0border-inline-start\0border-inline-start-color\0border-inline-start-style\0border-inline-start-width\0border-inline-style\0border-inline-width\0border-left\0border-left-color\0border-left-style\0border-left-width\0border-radius\0border-right\0border-right-color\0border-right-style\0border-right-width\0border-spacing\0border-start-end-radius\0border-start-start-radius\0border-style\0border-top\0border-top-color\0border-top-left-radius\0border-top-right-radius\0border-top-style\0border-top-width\0border-width\0bottom\0box-sizing\0caption-side\0clear\0color\0column-gap\0content\0direction\0display\0flex\0flex-basis\0flex-direction\0flex-flow\0flex-grow\0flex-shrink\0flex-wrap\0float\0font\0font-family\0font-size\0font-style\0font-weight\0gap\0grid-column-gap\0grid-gap\0grid-row-gap\0height\0inline-size\0inset\0inset-block\0inset-block-end\0inset-block-start\0inset-inline\0inset-inline-end\0inset-inline-start\0justify-content\0left\0letter-spacing\0line-height\0list-style\0list-style-position\0list-style-type\0margin\0margin-block\0margin-block-end\0margin-block-start\0margin-bottom\0margin-inline\0margin-inline-end\0margin-inline-start\0margin-left\0margin-right\0margin-top\0mask\0mask-image\0max-block-size\0max-height\0max-inline-size\0max-width\0min-block-size\0min-height\0min-inline-size\0min-width\0object-fit\0opacity\0order\0overflow\0overflow-wrap\0overflow-x\0overflow-y\0padding\0padding-block\0padding-block-end\0padding-block-start\0padding-bottom\0padding-inline\0padding-inline-end\0padding-inline-start\0padding-left\0padding-right\0padding-top\0place-content\0position\0right\0row-gap\0tab-size\0table-layout\0text-align\0text-decoration\0text-decoration-color\0text-decoration-line\0text-decoration-style\0text-indent\0text-overflow\0text-transform\0text-wrap\0top\0vertical-align\0visibility\0white-space\0width\0word-break\0word-spacing\0word-wrap\0z-index\0";
+book black knight[205] PROPERTY_NAMES_AT = [
+    0, 24, 47, 69, 89, 108, 127, 151, 185, 220, 254, 276, 307, 339, 371, 390, 403, 422, 445, 463, 481, 501, 519, 543, 562, 583, 596, 615, 629, 649,
+    671, 685, 697, 708, 712, 723, 734, 751, 768, 788, 810, 832, 850, 866, 877, 884, 897, 916, 933, 956, 979, 1002, 1021, 1046, 1071, 1096, 1115,
+    1134, 1148, 1168, 1194, 1221, 1241, 1261, 1277, 1290, 1312, 1336, 1350, 1370, 1388, 1412, 1436, 1460, 1480, 1506, 1532, 1558, 1578, 1598, 1610,
+    1628, 1646, 1664, 1678, 1691, 1710, 1729, 1748, 1763, 1787, 1813, 1826, 1837, 1854, 1877, 1901, 1918, 1935, 1948, 1955, 1966, 1979, 1985, 1991,
+    2002, 2010, 2020, 2028, 2033, 2044, 2059, 2069, 2079, 2091, 2101, 2107, 2112, 2124, 2134, 2145, 2157, 2161, 2177, 2186, 2199, 2206, 2218, 2224,
+    2236, 2252, 2270, 2283, 2300, 2319, 2335, 2340, 2355, 2367, 2378, 2398, 2414, 2421, 2434, 2451, 2470, 2484, 2498, 2516, 2536, 2548, 2561, 2572,
+    2577, 2588, 2603, 2614, 2630, 2640, 2655, 2666, 2682, 2692, 2703, 2711, 2717, 2726, 2740, 2751, 2762, 2770, 2784, 2802, 2822, 2837, 2852, 2871,
+    2892, 2905, 2919, 2931, 2945, 2954, 2960, 2968, 2977, 2990, 3001, 3017, 3039, 3060, 3082, 3094, 3108, 3123, 3133, 3137, 3152, 3163, 3175, 3181,
+    3192, 3205, 3215, 3223,
 ];
-book black pawn[199] PROPERTY_NUMBERS = [
-    85, 86, 87, 90, 61, 60, 20, 121, 58, 59, 21, 27, 127, 82, 78, 128, 80, 81, 79, 84, 39, 41, 91, 91, 83, 43, 45, 85, 86, 87, 130, 90, 122, 62, 63,
-    123, 65, 66, 64, 29, 114, 120, 109, 117, 56, 48, 52, 115, 54, 46, 50, 107, 105, 117, 56, 61, 60, 48, 52, 19, 97, 60, 61, 119, 108, 116, 55, 47,
-    51, 118, 57, 49, 53, 106, 104, 118, 57, 49, 53, 121, 116, 55, 47, 51, 112, 59, 58, 96, 115, 54, 58, 59, 46, 50, 95, 36, 27, 22, 26, 5, 89, 77, 6,
-    23, 127, 82, 78, 128, 80, 81, 79, 25, 124, 0, 1, 3, 2, 111, 89, 111, 88, 29, 28, 94, 103, 36, 34, 102, 35, 37, 84, 37, 11, 4, 125, 17, 16, 92,
-    99, 40, 38, 40, 98, 39, 41, 41, 39, 38, 91, 91, 33, 33, 32, 32, 31, 31, 30, 30, 74, 83, 110, 13, 72, 73, 93, 101, 44, 42, 44, 100, 43, 45, 45,
-    43, 42, 113, 24, 35, 88, 15, 76, 7, 126, 70, 68, 69, 8, 71, 9, 129, 34, 67, 18, 10, 28, 14, 12, 13, 75,
+book black pawn[204] PROPERTY_NUMBERS = [
+    94, 93, 85, 86, 87, 90, 126, 61, 60, 20, 124, 58, 59, 21, 27, 131, 82, 78, 132, 80, 81, 79, 84, 39, 41, 91, 91, 83, 43, 45, 85, 86, 87, 134, 90,
+    125, 62, 63, 127, 65, 66, 64, 126, 29, 117, 123, 112, 120, 56, 48, 52, 118, 54, 46, 50, 110, 108, 120, 56, 61, 60, 48, 52, 19, 100, 60, 61, 122,
+    111, 119, 55, 47, 51, 121, 57, 49, 53, 109, 107, 121, 57, 49, 53, 124, 119, 55, 47, 51, 115, 59, 58, 99, 118, 54, 58, 59, 46, 50, 98, 36, 27, 22,
+    26, 5, 89, 77, 6, 23, 131, 82, 78, 132, 80, 81, 79, 25, 128, 0, 1, 3, 2, 114, 89, 114, 88, 29, 28, 97, 106, 36, 34, 105, 35, 37, 84, 37, 11, 4,
+    129, 17, 16, 95, 102, 40, 38, 40, 101, 39, 41, 41, 39, 38, 91, 91, 33, 33, 32, 32, 31, 31, 30, 30, 92, 74, 83, 113, 13, 72, 73, 96, 104, 44, 42,
+    44, 103, 43, 45, 45, 43, 42, 116, 24, 35, 88, 15, 76, 7, 130, 70, 68, 69, 8, 71, 9, 133, 34, 67, 18, 10, 28, 14, 12, 13, 75,
 ];
 // The name of each, by its number
-book black pawn[92] PROPERTY_PLACES = [
-    113, 114, 116, 115, 133, 99, 102, 181, 186, 188, 193, 132, 196, 161, 195, 179, 136, 135, 192, 59, 6, 10, 97, 103, 176, 111, 98, 96, 194, 121,
-    157, 155, 153, 151, 190, 177, 95, 131, 147, 146, 141, 145, 174, 173, 168, 172, 92, 82, 57, 77, 93, 83, 58, 78, 89, 81, 54, 76, 90, 91, 56, 55,
-    33, 34, 38, 36, 37, 191, 184, 185, 183, 187, 162, 163, 158, 198, 180, 101, 106, 110, 108, 109, 105, 159, 130, 27, 28, 29, 178, 100, 31, 149,
+book black pawn[95] PROPERTY_PLACES = [
+    117, 118, 120, 119, 137, 103, 106, 186, 191, 193, 198, 136, 201, 166, 200, 184, 140, 139, 197, 63, 9, 13, 101, 107, 181, 115, 102, 100, 199, 125,
+    161, 159, 157, 155, 195, 182, 99, 135, 151, 150, 145, 149, 179, 178, 173, 177, 96, 86, 61, 81, 97, 87, 62, 82, 93, 85, 58, 80, 94, 95, 60, 59,
+    36, 37, 41, 39, 40, 196, 189, 190, 188, 192, 167, 168, 163, 203, 185, 105, 110, 114, 112, 113, 109, 164, 134, 30, 31, 32, 183, 104, 34, 153, 162,
+    1, 0,
 ];
-book black bishop[92] PROPERTY_KINDS = [
+book black bishop[95] PROPERTY_KINDS = [
     513, 199, 513, 513, 79, 289, 1, 1, 135, 1, 1, 135, 135, 1, 1, 75, 513, 1, 1, 1, 195, 195, 1, 512, 0, 0, 0, 0, 710, 710, 710, 710, 710, 710, 134,
     134, 134, 134, 134, 134, 134, 134, 198, 198, 198, 198, 0, 0, 0, 0, 194, 194, 194, 194, 288, 288, 288, 288, 582, 582, 582, 582, 288, 512, 512,
-    518, 518, 134, 512, 0, 32, 0, 0, 0, 12, 16, 0, 512, 0, 0, 72, 72, 582, 16, 512, 512, 512, 512, 70, 70, 0, 512,
+    518, 518, 134, 512, 0, 32, 0, 0, 0, 12, 16, 0, 512, 0, 0, 72, 72, 582, 16, 512, 512, 512, 512, 70, 70, 0, 512, 0, 582, 582,
 ];
 // What a property is that nobody has set
-book black rook[92] FIRST_VALUES = [
-    216172782113783808, 72057594037928010, 144115188475855872, 72057594037928018, 72057594037928018, 432345564227567871, 72057594037928007,
-    72057594037928051, 288230376151711744, 72057594037928017, 72057594037928018, 288230376151711744, 288230376151711744, 72057594037928018,
-    72057594037928018, 144115188083855872, 72057594037927969, 72057594037928022, 72057594037928077, 72057594037928042, 288230376151711744,
-    288230376151711744, 72057594037928072, 72057594037927984, 72057594037928052, 72057594037928017, 72057594037928017, 72057594037927964,
-    72057594037927943, 72057594037927943, 72057594037927943, 72057594037927943, 72057594037928017, 72057594037928017, 72057594037927943,
+book black rook[95] FIRST_VALUES = [
+    216172782113783808, 72057594037928013, 144115188475855872, 72057594037928021, 72057594037928021, 432345564227567871, 72057594037928010,
+    72057594037928055, 288230376151711744, 72057594037928020, 72057594037928021, 288230376151711744, 288230376151711744, 72057594037928021,
+    72057594037928021, 144115188083855872, 72057594037927971, 72057594037928025, 72057594037928081, 72057594037928046, 288230376151711744,
+    288230376151711744, 72057594037928076, 72057594037927987, 72057594037928056, 72057594037928020, 72057594037928020, 72057594037927965,
+    72057594037927943, 72057594037927943, 72057594037927943, 72057594037927943, 72057594037928020, 72057594037928020, 72057594037927943,
     72057594037927943, 72057594037927943, 72057594037927943, 288230376151711744, 288230376151711744, 288230376151711744, 288230376151711744,
-    288230376151711744, 288230376151711744, 288230376151711744, 288230376151711744, 72057594037928017, 72057594037928017, 72057594037928017,
-    72057594037928017, 72057594037928010, 72057594037928010, 72057594037928010, 72057594037928010, 432627039204278272, 432627039204278272,
+    288230376151711744, 288230376151711744, 288230376151711744, 288230376151711744, 72057594037928020, 72057594037928020, 72057594037928020,
+    72057594037928020, 72057594037928013, 72057594037928013, 72057594037928013, 72057594037928013, 432627039204278272, 432627039204278272,
     432627039204278272, 432627039204278272, 288230376151711744, 288230376151711744, 288230376151711744, 288230376151711744, 432345564227567616,
-    72057594037928017, 72057594037928029, 360287970189639680, 360287970189639680, 72057594037927944, 216172782113783808, 72057594037928045,
-    432627039204278272, 72057594037927959, 72057594037928077, 72057594037928077, 144115188076855872, 72057594037927943, 72057594037927943,
-    72057594037928018, 72057594037928035, 72057594037928019, 144115188075855872, 144115188076855872, 72057594037927943, 216172782113783808,
-    72057594037928018, 72057594037928018, 72057594037928018, 72057594037927943, 72057594037928018, 72057594037928018, 72057594037928017,
-    72057594037928017,
+    72057594037928020, 72057594037928032, 360287970189639680, 360287970189639680, 72057594037927944, 216172782113783808, 72057594037928049,
+    432627039204278272, 72057594037927959, 72057594037928081, 72057594037928081, 144115188076855872, 72057594037927943, 72057594037927943,
+    72057594037928021, 72057594037928038, 72057594037928022, 144115188075855872, 144115188076855872, 72057594037927943, 216172782113783808,
+    72057594037928021, 72057594037928021, 72057594037928021, 72057594037927943, 72057594037928021, 72057594037928021, 72057594037928020,
+    72057594037928020, 72057594037927978, 72057594037927943, 72057594037927943,
 ];
 // Which ones a property for several sets
-book black pawn[119] SHORT_PARTS = [
+book black pawn[123] SHORT_PARTS = [
     38, 39, 40, 41, 42, 43, 44, 45, 34, 35, 36, 37, 50, 51, 52, 53, 46, 47, 48, 49, 54, 55, 56, 57, 41, 39, 38, 40, 45, 43, 42, 44, 37, 35, 34, 36,
     53, 51, 50, 52, 49, 47, 46, 48, 57, 55, 54, 56, 72, 73, 88, 89, 20, 21, 85, 84, 50, 51, 52, 53, 46, 47, 48, 49, 54, 55, 56, 57, 50, 46, 54, 51,
-    47, 55, 52, 48, 56, 53, 49, 57, 53, 51, 49, 47, 57, 55, 50, 52, 46, 48, 54, 56, 58, 59, 60, 61, 62, 63, 64, 65, 66, 65, 66, 0, 1, 2, 3, 4, 16,
-    17, 68, 69, 70, 80, 81, 82, 78, 79, 10,
+    47, 55, 52, 48, 56, 53, 49, 57, 53, 51, 49, 47, 57, 55, 50, 52, 46, 48, 54, 56, 58, 59, 60, 61, 62, 63, 64, 65, 66, 93, 94, 93, 94, 65, 66, 0, 1,
+    2, 3, 4, 16, 17, 68, 69, 70, 80, 81, 82, 78, 79, 10,
 ];
-book black knight[39] SHORT_PARTS_AT = [
-    0, 4, 8, 12, 16, 20, 24, 26, 28, 30, 32, 34, 36, 38, 40, 42, 44, 46, 48, 50, 52, 54, 56, 68, 71, 74, 77, 80, 86, 92, 96, 101, 103, 108, 110, 113,
-    116, 118, 119,
+book black knight[40] SHORT_PARTS_AT = [
+    0, 4, 8, 12, 16, 20, 24, 26, 28, 30, 32, 34, 36, 38, 40, 42, 44, 46, 48, 50, 52, 54, 56, 68, 71, 74, 77, 80, 86, 92, 96, 103, 105, 107, 112, 114,
+    117, 120, 122, 123,
 ];
 
 // 0 is any other word.
@@ -236,158 +242,162 @@ book black rook WORD_CLIP = 23;
 book black rook WORD_COLLAPSE = 24;
 book black rook WORD_COLUMN = 25;
 book black rook WORD_COLUMN_REVERSE = 26;
-book black rook WORD_CONTENT = 27;
-book black rook WORD_CONTENT_BOX = 28;
-book black rook WORD_CONTENTS = 29;
-book black rook WORD_DASHED = 30;
-book black rook WORD_DECIMAL = 31;
-book black rook WORD_DECIMAL_LEADING_ZERO = 32;
-book black rook WORD_DISC = 33;
-book black rook WORD_DISCLOSURE_CLOSED = 34;
-book black rook WORD_DISCLOSURE_OPEN = 35;
-book black rook WORD_DOTTED = 36;
-book black rook WORD_DOUBLE = 37;
-book black rook WORD_ELLIPSIS = 38;
-book black rook WORD_END = 39;
-book black rook WORD_FIT_CONTENT = 40;
-book black rook WORD_FIXED = 41;
-book black rook WORD_FLEX = 42;
-book black rook WORD_FLEX_END = 43;
-book black rook WORD_FLEX_START = 44;
-book black rook WORD_FLOW_ROOT = 45;
-book black rook WORD_GROOVE = 46;
-book black rook WORD_HIDDEN = 47;
-book black rook WORD_INLINE = 48;
-book black rook WORD_INLINE_BLOCK = 49;
-book black rook WORD_INLINE_END = 50;
-book black rook WORD_INLINE_FLEX = 51;
-book black rook WORD_INLINE_START = 52;
-book black rook WORD_INLINE_TABLE = 53;
-book black rook WORD_INSET = 54;
-book black rook WORD_INSIDE = 55;
-book black rook WORD_ITALIC = 56;
-book black rook WORD_JUSTIFY = 57;
-book black rook WORD_KEEP_ALL = 58;
-book black rook WORD_LARGE = 59;
-book black rook WORD_LARGER = 60;
-book black rook WORD_LAST_BASELINE = 61;
-book black rook WORD_LEFT = 62;
-book black rook WORD_LIGHTER = 63;
-book black rook WORD_LIST_ITEM = 64;
-book black rook WORD_LISTBOX = 65;
-book black rook WORD_LOWER_ALPHA = 66;
-book black rook WORD_LOWER_GREEK = 67;
-book black rook WORD_LOWER_LATIN = 68;
-book black rook WORD_LOWER_ROMAN = 69;
-book black rook WORD_LOWERCASE = 70;
-book black rook WORD_LTR = 71;
-book black rook WORD_MATCH_PARENT = 72;
-book black rook WORD_MAX_CONTENT = 73;
-book black rook WORD_MEDIUM = 74;
-book black rook WORD_MENULIST = 75;
-book black rook WORD_MENULIST_BUTTON = 76;
-book black rook WORD_METER = 77;
-book black rook WORD_MIDDLE = 78;
-book black rook WORD_MIN_CONTENT = 79;
-book black rook WORD_NO_REPEAT = 80;
-book black rook WORD_NONE = 81;
-book black rook WORD_NORMAL = 82;
-book black rook WORD_NOWRAP = 83;
-book black rook WORD_OBLIQUE = 84;
-book black rook WORD_OUTSET = 85;
-book black rook WORD_OUTSIDE = 86;
-book black rook WORD_PRE = 87;
-book black rook WORD_PRE_LINE = 88;
-book black rook WORD_PRE_WRAP = 89;
-book black rook WORD_PROGRESS_BAR = 90;
-book black rook WORD_RADIO = 91;
-book black rook WORD_RELATIVE = 92;
-book black rook WORD_REPEAT = 93;
-book black rook WORD_REPEAT_X = 94;
-book black rook WORD_REPEAT_Y = 95;
-book black rook WORD_RIDGE = 96;
-book black rook WORD_RIGHT = 97;
-book black rook WORD_ROUND = 98;
-book black rook WORD_ROW = 99;
-book black rook WORD_ROW_REVERSE = 100;
-book black rook WORD_RTL = 101;
-book black rook WORD_SCROLL = 102;
-book black rook WORD_SEARCHFIELD = 103;
-book black rook WORD_SELF_END = 104;
-book black rook WORD_SELF_START = 105;
-book black rook WORD_SEPARATE = 106;
-book black rook WORD_SMALL = 107;
-book black rook WORD_SMALLER = 108;
-book black rook WORD_SOLID = 109;
-book black rook WORD_SPACE = 110;
-book black rook WORD_SPACE_AROUND = 111;
-book black rook WORD_SPACE_BETWEEN = 112;
-book black rook WORD_SPACE_EVENLY = 113;
-book black rook WORD_SQUARE = 114;
-book black rook WORD_START = 115;
-book black rook WORD_STATIC = 116;
-book black rook WORD_STICKY = 117;
-book black rook WORD_STRETCH = 118;
-book black rook WORD_SUB = 119;
-book black rook WORD_SUPER = 120;
-book black rook WORD_TABLE = 121;
-book black rook WORD_TABLE_CAPTION = 122;
-book black rook WORD_TABLE_CELL = 123;
-book black rook WORD_TABLE_COLUMN = 124;
-book black rook WORD_TABLE_COLUMN_GROUP = 125;
-book black rook WORD_TABLE_FOOTER_GROUP = 126;
-book black rook WORD_TABLE_HEADER_GROUP = 127;
-book black rook WORD_TABLE_ROW = 128;
-book black rook WORD_TABLE_ROW_GROUP = 129;
-book black rook WORD_TEXT_BOTTOM = 130;
-book black rook WORD_TEXT_TOP = 131;
-book black rook WORD_TEXTAREA = 132;
-book black rook WORD_TEXTFIELD = 133;
-book black rook WORD_THICK = 134;
-book black rook WORD_THIN = 135;
-book black rook WORD_TOP = 136;
-book black rook WORD_UPPER_ALPHA = 137;
-book black rook WORD_UPPER_LATIN = 138;
-book black rook WORD_UPPER_ROMAN = 139;
-book black rook WORD_UPPERCASE = 140;
-book black rook WORD_VISIBLE = 141;
-book black rook WORD_WAVY = 142;
-book black rook WORD_WRAP = 143;
-book black rook WORD_WRAP_REVERSE = 144;
-book black rook WORD_X_LARGE = 145;
-book black rook WORD_X_SMALL = 146;
-book black rook WORD_XX_LARGE = 147;
-book black rook WORD_XX_SMALL = 148;
-book black rook WORD_XXX_LARGE = 149;
-book white rook CSS_WORDS = 149;
+book black rook WORD_CONTAIN = 27;
+book black rook WORD_CONTENT = 28;
+book black rook WORD_CONTENT_BOX = 29;
+book black rook WORD_CONTENTS = 30;
+book black rook WORD_COVER = 31;
+book black rook WORD_DASHED = 32;
+book black rook WORD_DECIMAL = 33;
+book black rook WORD_DECIMAL_LEADING_ZERO = 34;
+book black rook WORD_DISC = 35;
+book black rook WORD_DISCLOSURE_CLOSED = 36;
+book black rook WORD_DISCLOSURE_OPEN = 37;
+book black rook WORD_DOTTED = 38;
+book black rook WORD_DOUBLE = 39;
+book black rook WORD_ELLIPSIS = 40;
+book black rook WORD_END = 41;
+book black rook WORD_FILL = 42;
+book black rook WORD_FIT_CONTENT = 43;
+book black rook WORD_FIXED = 44;
+book black rook WORD_FLEX = 45;
+book black rook WORD_FLEX_END = 46;
+book black rook WORD_FLEX_START = 47;
+book black rook WORD_FLOW_ROOT = 48;
+book black rook WORD_GROOVE = 49;
+book black rook WORD_HIDDEN = 50;
+book black rook WORD_INLINE = 51;
+book black rook WORD_INLINE_BLOCK = 52;
+book black rook WORD_INLINE_END = 53;
+book black rook WORD_INLINE_FLEX = 54;
+book black rook WORD_INLINE_START = 55;
+book black rook WORD_INLINE_TABLE = 56;
+book black rook WORD_INSET = 57;
+book black rook WORD_INSIDE = 58;
+book black rook WORD_ITALIC = 59;
+book black rook WORD_JUSTIFY = 60;
+book black rook WORD_KEEP_ALL = 61;
+book black rook WORD_LARGE = 62;
+book black rook WORD_LARGER = 63;
+book black rook WORD_LAST_BASELINE = 64;
+book black rook WORD_LEFT = 65;
+book black rook WORD_LIGHTER = 66;
+book black rook WORD_LIST_ITEM = 67;
+book black rook WORD_LISTBOX = 68;
+book black rook WORD_LOWER_ALPHA = 69;
+book black rook WORD_LOWER_GREEK = 70;
+book black rook WORD_LOWER_LATIN = 71;
+book black rook WORD_LOWER_ROMAN = 72;
+book black rook WORD_LOWERCASE = 73;
+book black rook WORD_LTR = 74;
+book black rook WORD_MATCH_PARENT = 75;
+book black rook WORD_MAX_CONTENT = 76;
+book black rook WORD_MEDIUM = 77;
+book black rook WORD_MENULIST = 78;
+book black rook WORD_MENULIST_BUTTON = 79;
+book black rook WORD_METER = 80;
+book black rook WORD_MIDDLE = 81;
+book black rook WORD_MIN_CONTENT = 82;
+book black rook WORD_NO_REPEAT = 83;
+book black rook WORD_NONE = 84;
+book black rook WORD_NORMAL = 85;
+book black rook WORD_NOWRAP = 86;
+book black rook WORD_OBLIQUE = 87;
+book black rook WORD_OUTSET = 88;
+book black rook WORD_OUTSIDE = 89;
+book black rook WORD_PRE = 90;
+book black rook WORD_PRE_LINE = 91;
+book black rook WORD_PRE_WRAP = 92;
+book black rook WORD_PROGRESS_BAR = 93;
+book black rook WORD_RADIO = 94;
+book black rook WORD_RELATIVE = 95;
+book black rook WORD_REPEAT = 96;
+book black rook WORD_REPEAT_X = 97;
+book black rook WORD_REPEAT_Y = 98;
+book black rook WORD_RIDGE = 99;
+book black rook WORD_RIGHT = 100;
+book black rook WORD_ROUND = 101;
+book black rook WORD_ROW = 102;
+book black rook WORD_ROW_REVERSE = 103;
+book black rook WORD_RTL = 104;
+book black rook WORD_SCALE_DOWN = 105;
+book black rook WORD_SCROLL = 106;
+book black rook WORD_SEARCHFIELD = 107;
+book black rook WORD_SELF_END = 108;
+book black rook WORD_SELF_START = 109;
+book black rook WORD_SEPARATE = 110;
+book black rook WORD_SMALL = 111;
+book black rook WORD_SMALLER = 112;
+book black rook WORD_SOLID = 113;
+book black rook WORD_SPACE = 114;
+book black rook WORD_SPACE_AROUND = 115;
+book black rook WORD_SPACE_BETWEEN = 116;
+book black rook WORD_SPACE_EVENLY = 117;
+book black rook WORD_SQUARE = 118;
+book black rook WORD_START = 119;
+book black rook WORD_STATIC = 120;
+book black rook WORD_STICKY = 121;
+book black rook WORD_STRETCH = 122;
+book black rook WORD_SUB = 123;
+book black rook WORD_SUPER = 124;
+book black rook WORD_TABLE = 125;
+book black rook WORD_TABLE_CAPTION = 126;
+book black rook WORD_TABLE_CELL = 127;
+book black rook WORD_TABLE_COLUMN = 128;
+book black rook WORD_TABLE_COLUMN_GROUP = 129;
+book black rook WORD_TABLE_FOOTER_GROUP = 130;
+book black rook WORD_TABLE_HEADER_GROUP = 131;
+book black rook WORD_TABLE_ROW = 132;
+book black rook WORD_TABLE_ROW_GROUP = 133;
+book black rook WORD_TEXT_BOTTOM = 134;
+book black rook WORD_TEXT_TOP = 135;
+book black rook WORD_TEXTAREA = 136;
+book black rook WORD_TEXTFIELD = 137;
+book black rook WORD_THICK = 138;
+book black rook WORD_THIN = 139;
+book black rook WORD_TOP = 140;
+book black rook WORD_UPPER_ALPHA = 141;
+book black rook WORD_UPPER_LATIN = 142;
+book black rook WORD_UPPER_ROMAN = 143;
+book black rook WORD_UPPERCASE = 144;
+book black rook WORD_VISIBLE = 145;
+book black rook WORD_WAVY = 146;
+book black rook WORD_WRAP = 147;
+book black rook WORD_WRAP_REVERSE = 148;
+book black rook WORD_X_LARGE = 149;
+book black rook WORD_X_SMALL = 150;
+book black rook WORD_XX_LARGE = 151;
+book black rook WORD_XX_SMALL = 152;
+book black rook WORD_XXX_LARGE = 153;
+book white rook CSS_WORDS = 153;
 // In the order of the alphabet
-book queen<black pawn> CSS_WORD_NAMES = "-webkit-baseline-middle\0-webkit-center\0-webkit-left\0-webkit-right\0absolute\0anywhere\0auto\0baseline\0block\0bold\0bolder\0border-box\0both\0bottom\0break-all\0break-spaces\0break-word\0button\0capitalize\0center\0checkbox\0circle\0clip\0collapse\0column\0column-reverse\0content\0content-box\0contents\0dashed\0decimal\0decimal-leading-zero\0disc\0disclosure-closed\0disclosure-open\0dotted\0double\0ellipsis\0end\0fit-content\0fixed\0flex\0flex-end\0flex-start\0flow-root\0groove\0hidden\0inline\0inline-block\0inline-end\0inline-flex\0inline-start\0inline-table\0inset\0inside\0italic\0justify\0keep-all\0large\0larger\0last-baseline\0left\0lighter\0list-item\0listbox\0lower-alpha\0lower-greek\0lower-latin\0lower-roman\0lowercase\0ltr\0match-parent\0max-content\0medium\0menulist\0menulist-button\0meter\0middle\0min-content\0no-repeat\0none\0normal\0nowrap\0oblique\0outset\0outside\0pre\0pre-line\0pre-wrap\0progress-bar\0radio\0relative\0repeat\0repeat-x\0repeat-y\0ridge\0right\0round\0row\0row-reverse\0rtl\0scroll\0searchfield\0self-end\0self-start\0separate\0small\0smaller\0solid\0space\0space-around\0space-between\0space-evenly\0square\0start\0static\0sticky\0stretch\0sub\0super\0table\0table-caption\0table-cell\0table-column\0table-column-group\0table-footer-group\0table-header-group\0table-row\0table-row-group\0text-bottom\0text-top\0textarea\0textfield\0thick\0thin\0top\0upper-alpha\0upper-latin\0upper-roman\0uppercase\0visible\0wavy\0wrap\0wrap-reverse\0x-large\0x-small\0xx-large\0xx-small\0xxx-large\0";
-book black knight[150] CSS_WORD_NAMES_AT = [
-    0, 24, 39, 52, 66, 75, 84, 89, 98, 104, 109, 116, 127, 132, 139, 149, 162, 173, 180, 191, 198, 207, 214, 219, 228, 235, 250, 258, 270, 279, 286,
-    294, 315, 320, 338, 354, 361, 368, 377, 381, 393, 399, 404, 413, 424, 434, 441, 448, 455, 468, 479, 491, 504, 517, 523, 530, 537, 545, 554, 560,
-    567, 581, 586, 594, 604, 612, 624, 636, 648, 660, 670, 674, 687, 699, 706, 715, 731, 737, 744, 756, 766, 771, 778, 785, 793, 800, 808, 812, 821,
-    830, 843, 849, 858, 865, 874, 883, 889, 895, 901, 905, 917, 921, 928, 940, 949, 960, 969, 975, 983, 989, 995, 1008, 1022, 1035, 1042, 1048, 1055,
-    1062, 1070, 1074, 1080, 1086, 1100, 1111, 1124, 1143, 1162, 1181, 1191, 1207, 1219, 1228, 1237, 1247, 1253, 1258, 1262, 1274, 1286, 1298, 1308,
-    1316, 1321, 1326, 1339, 1347, 1355, 1364, 1373, 1383,
+book queen<black pawn> CSS_WORD_NAMES = "-webkit-baseline-middle\0-webkit-center\0-webkit-left\0-webkit-right\0absolute\0anywhere\0auto\0baseline\0block\0bold\0bolder\0border-box\0both\0bottom\0break-all\0break-spaces\0break-word\0button\0capitalize\0center\0checkbox\0circle\0clip\0collapse\0column\0column-reverse\0contain\0content\0content-box\0contents\0cover\0dashed\0decimal\0decimal-leading-zero\0disc\0disclosure-closed\0disclosure-open\0dotted\0double\0ellipsis\0end\0fill\0fit-content\0fixed\0flex\0flex-end\0flex-start\0flow-root\0groove\0hidden\0inline\0inline-block\0inline-end\0inline-flex\0inline-start\0inline-table\0inset\0inside\0italic\0justify\0keep-all\0large\0larger\0last-baseline\0left\0lighter\0list-item\0listbox\0lower-alpha\0lower-greek\0lower-latin\0lower-roman\0lowercase\0ltr\0match-parent\0max-content\0medium\0menulist\0menulist-button\0meter\0middle\0min-content\0no-repeat\0none\0normal\0nowrap\0oblique\0outset\0outside\0pre\0pre-line\0pre-wrap\0progress-bar\0radio\0relative\0repeat\0repeat-x\0repeat-y\0ridge\0right\0round\0row\0row-reverse\0rtl\0scale-down\0scroll\0searchfield\0self-end\0self-start\0separate\0small\0smaller\0solid\0space\0space-around\0space-between\0space-evenly\0square\0start\0static\0sticky\0stretch\0sub\0super\0table\0table-caption\0table-cell\0table-column\0table-column-group\0table-footer-group\0table-header-group\0table-row\0table-row-group\0text-bottom\0text-top\0textarea\0textfield\0thick\0thin\0top\0upper-alpha\0upper-latin\0upper-roman\0uppercase\0visible\0wavy\0wrap\0wrap-reverse\0x-large\0x-small\0xx-large\0xx-small\0xxx-large\0";
+book black knight[154] CSS_WORD_NAMES_AT = [
+    0, 24, 39, 52, 66, 75, 84, 89, 98, 104, 109, 116, 127, 132, 139, 149, 162, 173, 180, 191, 198, 207, 214, 219, 228, 235, 250, 258, 266, 278, 287,
+    293, 300, 308, 329, 334, 352, 368, 375, 382, 391, 395, 400, 412, 418, 423, 432, 443, 453, 460, 467, 474, 487, 498, 510, 523, 536, 542, 549, 556,
+    564, 573, 579, 586, 600, 605, 613, 623, 631, 643, 655, 667, 679, 689, 693, 706, 718, 725, 734, 750, 756, 763, 775, 785, 790, 797, 804, 812, 819,
+    827, 831, 840, 849, 862, 868, 877, 884, 893, 902, 908, 914, 920, 924, 936, 940, 951, 958, 970, 979, 990, 999, 1005, 1013, 1019, 1025, 1038, 1052,
+    1065, 1072, 1078, 1085, 1092, 1100, 1104, 1110, 1116, 1130, 1141, 1154, 1173, 1192, 1211, 1221, 1237, 1249, 1258, 1267, 1277, 1283, 1288, 1292,
+    1304, 1316, 1328, 1338, 1346, 1351, 1356, 1369, 1377, 1385, 1394, 1403, 1413,
 ];
 // The words that each property takes
-book black pawn[320] PROPERTY_WORDS = [
-    148, 146, 107, 74, 59, 145, 147, 149, 60, 108, 82, 10, 11, 63, 82, 56, 84, 82, 71, 101, 115, 39, 62, 97, 20, 57, 72, 2, 3, 4, 81, 19, 140, 70,
-    82, 87, 83, 89, 88, 16, 82, 82, 82, 17, 6, 82, 15, 58, 17, 81, 33, 22, 114, 31, 32, 69, 139, 66, 137, 68, 138, 67, 35, 34, 86, 55, 141, 47, 24,
-    106, 24, 136, 14, 81, 29, 48, 9, 49, 45, 64, 42, 51, 121, 53, 129, 127, 126, 128, 123, 124, 125, 122, 116, 92, 5, 41, 117, 81, 62, 97, 52, 50,
-    81, 62, 97, 13, 52, 50, 28, 12, 7, 79, 73, 40, 118, 7, 79, 73, 40, 118, 7, 79, 73, 40, 118, 7, 79, 73, 40, 118, 81, 79, 73, 40, 118, 81, 79, 73,
-    40, 118, 7, 7, 7, 7, 7, 7, 7, 7, 81, 47, 36, 30, 109, 37, 46, 96, 54, 85, 81, 47, 36, 30, 109, 37, 46, 96, 54, 85, 81, 47, 36, 30, 109, 37, 46,
-    96, 54, 85, 81, 47, 36, 30, 109, 37, 46, 96, 54, 85, 135, 74, 134, 135, 74, 134, 135, 74, 134, 135, 74, 134, 81, 93, 80, 94, 95, 110, 98, 62, 20,
-    97, 136, 20, 14, 8, 119, 120, 136, 131, 78, 14, 130, 1, 109, 37, 36, 30, 142, 23, 38, 141, 47, 23, 102, 7, 141, 47, 23, 102, 7, 7, 7, 41, 82, 81,
-    99, 100, 25, 26, 83, 143, 144, 7, 27, 79, 73, 40, 118, 82, 118, 20, 115, 39, 44, 43, 112, 111, 113, 62, 97, 82, 118, 20, 115, 39, 44, 43, 112,
-    111, 113, 8, 61, 82, 118, 20, 115, 39, 44, 43, 105, 104, 8, 61, 7, 82, 118, 20, 115, 39, 44, 43, 105, 104, 8, 61, 82, 82, 81, 7, 18, 21, 65, 75,
-    76, 77, 90, 91, 103, 132, 133, 81,
+book black pawn[329] PROPERTY_WORDS = [
+    152, 150, 111, 77, 62, 149, 151, 153, 63, 112, 85, 10, 11, 66, 85, 59, 87, 85, 74, 104, 119, 41, 65, 100, 20, 60, 75, 2, 3, 4, 84, 19, 144, 73,
+    85, 90, 86, 92, 91, 16, 85, 85, 85, 17, 6, 85, 15, 61, 17, 84, 35, 22, 118, 33, 34, 72, 143, 69, 141, 71, 142, 70, 37, 36, 89, 58, 145, 50, 24,
+    110, 24, 140, 14, 84, 30, 51, 9, 52, 48, 67, 45, 54, 125, 56, 133, 131, 130, 132, 127, 128, 129, 126, 120, 95, 5, 44, 121, 84, 65, 100, 55, 53,
+    84, 65, 100, 13, 55, 53, 29, 12, 7, 82, 76, 43, 122, 7, 82, 76, 43, 122, 7, 82, 76, 43, 122, 7, 82, 76, 43, 122, 84, 82, 76, 43, 122, 84, 82, 76,
+    43, 122, 7, 7, 7, 7, 7, 7, 7, 7, 84, 50, 38, 32, 113, 39, 49, 99, 57, 88, 84, 50, 38, 32, 113, 39, 49, 99, 57, 88, 84, 50, 38, 32, 113, 39, 49,
+    99, 57, 88, 84, 50, 38, 32, 113, 39, 49, 99, 57, 88, 139, 77, 138, 139, 77, 138, 139, 77, 138, 139, 77, 138, 84, 96, 83, 97, 98, 114, 101, 65,
+    20, 100, 140, 20, 14, 8, 123, 124, 140, 135, 81, 14, 134, 1, 113, 39, 38, 32, 146, 23, 40, 145, 50, 23, 106, 7, 145, 50, 23, 106, 7, 7, 7, 44,
+    85, 84, 102, 103, 25, 26, 86, 147, 148, 7, 28, 82, 76, 43, 122, 85, 122, 20, 119, 41, 47, 46, 116, 115, 117, 65, 100, 85, 122, 20, 119, 41, 47,
+    46, 116, 115, 117, 8, 64, 85, 122, 20, 119, 41, 47, 46, 109, 108, 8, 64, 7, 85, 122, 20, 119, 41, 47, 46, 109, 108, 8, 64, 85, 85, 84, 7, 18, 21,
+    68, 78, 79, 80, 93, 94, 107, 136, 137, 84, 42, 27, 31, 84, 105, 7, 31, 27, 7,
 ];
-book black knight[93] PROPERTY_WORDS_AT = [
+book black knight[96] PROPERTY_WORDS_AT = [
     0, 0, 10, 14, 17, 18, 18, 20, 30, 30, 34, 40, 41, 42, 45, 49, 49, 64, 66, 69, 71, 71, 71, 73, 92, 97, 102, 108, 110, 115, 120, 125, 130, 135,
     140, 141, 142, 143, 144, 145, 146, 147, 148, 148, 148, 148, 148, 158, 168, 178, 188, 191, 194, 197, 200, 200, 200, 200, 200, 200, 200, 200, 200,
     200, 201, 207, 210, 213, 222, 222, 227, 227, 229, 234, 239, 239, 240, 242, 244, 248, 251, 251, 251, 257, 257, 269, 281, 292, 304, 305, 306, 319,
-    320,
+    320, 325, 328, 329,
 ];
 
 book white rook COLOR_NAMES_COUNT = 165;
@@ -448,5 +458,5 @@ book white rook[92] SINES = [
 ];
 
 // How a page looks that says nothing about it: os/standard.css. The second one is for old pages, and comes behind the first.
-book queen<black pawn> STANDARD_SHEET = "base,basefont,datalist,head,link,meta,noembed,noframes,param,rp,script,style,template,title{display: none}[hidden]:not([hidden=until-found i]),dialog:not([open]),input[type=hidden i]{display: none}embed[hidden]{display: inline;height: 0;width: 0}input[type=hidden i]{display: none !important}html,body,address,article,aside,blockquote,center,dialog,dd,details,dir,div,dl,dt,fieldset,figcaption,figure,footer,form,frame,frameset,h1,h2,h3,h4,h5,h6,header,hgroup,hr,legend,listing,main,menu,nav,ol,optgroup,option,p,plaintext,pre,search,section,summary,ul,xmp{display: block}body{margin: 8px}dialog{position: absolute;left: 0;right: 0;width: fit-content;height: fit-content;margin: auto;padding: 1em;border: solid;background-color: canvas;color: canvastext}blockquote,figure{margin: 1em 40px}p,dl,pre,listing,plaintext,xmp,dir,menu,ol,ul{margin-top: 1em;margin-bottom: 1em}dd{margin-left: 40px}dir,menu,ol,ul{padding-left: 40px}:is(dir,menu,ol,ul) :is(dir,menu,ol,ul,dl),dl :is(dir,menu,ol,ul,dl){margin-top: 0;margin-bottom: 0}h1{font-size: 2em;margin: 0.67em 0;font-weight: bold}h2{font-size: 1.5em;margin: 0.83em 0;font-weight: bold}h3{font-size: 1.17em;margin: 1em 0;font-weight: bold}h4{margin: 1.33em 0;font-weight: bold}h5{font-size: 0.83em;margin: 1.67em 0;font-weight: bold}h6{font-size: 0.67em;margin: 2.33em 0;font-weight: bold}address,cite,dfn,em,i,var{font-style: italic}b,strong{font-weight: bolder}code,kbd,samp,tt,pre,listing,plaintext,xmp{font-family: monospace}pre,listing,plaintext,xmp{white-space: pre}big{font-size: larger}small{font-size: smaller}sub,sup{font-size: smaller}sub{vertical-align: sub}sup{vertical-align: super}ins,u{text-decoration: underline}del,s,strike{text-decoration: line-through}abbr[title],acronym[title]{text-decoration: underline dotted}mark{background-color: mark;color: marktext}:any-link{color: -webkit-link;text-decoration: underline}nobr{white-space: nowrap}q::before{content: open-quote}q::after{content: close-quote}center{text-align: -webkit-center}hr{color: gray;border: 1px inset;margin: 0.5em auto;overflow: hidden}dir,menu,ul{list-style-type: disc}ol{list-style-type: decimal}:is(dir,menu,ol,ul) :is(dir,menu,ul){list-style-type: circle}:is(dir,menu,ol,ul) :is(dir,menu,ol,ul) :is(dir,menu,ul){list-style-type: square}li{display: list-item}summary{display: block}details > summary:first-of-type{display: list-item;list-style: inside disclosure-closed}details[open] > summary:first-of-type{list-style-type: disclosure-open}table{display: table;border-collapse: separate;border-spacing: 2px;box-sizing: border-box;text-indent: 0}caption{display: table-caption;text-align: -webkit-center}colgroup{display: table-column-group}col{display: table-column}thead{display: table-header-group;vertical-align: middle;border-color: inherit}tbody{display: table-row-group;vertical-align: middle;border-color: inherit}tfoot{display: table-footer-group;vertical-align: middle}table > tr{vertical-align: middle}tr{display: table-row;vertical-align: inherit;border-color: inherit}td,th{display: table-cell;vertical-align: inherit;padding: 1px}th{font-weight: bold;text-align: center}fieldset{margin: 0 2px;padding: 0.35em 0.75em 0.625em;border: 2px groove buttonface;min-width: min-content}legend{padding: 0 2px}iframe{border: 2px inset}img,video,canvas,embed,object{overflow: clip}iframe,input:not([type=image i],[type=checkbox i],[type=radio i],[type=range i]){overflow: clip !important}audio{width: 300px;height: 54px}audio:not([controls]){display: none}svg{overflow: hidden}meter,progress{display: inline-block;box-sizing: border-box;width: 5em;height: 1em;vertical-align: -0.2em}progress{width: 10em}ruby > rt{display: block;font-size: 50%}input,select,textarea,button{display: inline-block;margin: 0;letter-spacing: normal;word-spacing: normal;line-height: normal;text-transform: none;text-indent: 0;text-align: start;font: 13.333333px sans-serif;color: fieldtext}input:is([type=search i],[type=file i]){box-sizing: border-box}input,textarea{background-color: field;border: 2px inset #767676;padding: 1px 2px}textarea{font-family: monospace;white-space: pre-wrap;overflow-wrap: break-word;overflow: auto;padding: 2px;border: 1px solid #767676}select{background-color: buttonface;border: 1px solid #767676;white-space: pre;align-items: center;box-sizing: border-box}option{white-space: nowrap;min-height: 1.2em;padding: 0 2px 1px}optgroup{font-weight: bold}marquee{display: inline-block;white-space: nowrap;width: stretch;overflow: hidden}slot{display: contents}button,input:is([type=submit i],[type=reset i],[type=button i]){background-color: buttonface;color: buttontext;border: 2px outset buttonborder;padding: 1px 6px;text-align: center;box-sizing: border-box;white-space: pre}button{white-space: inherit}input:is([type=checkbox i],[type=radio i]){margin: 3px 3px 3px 4px;padding: 0;border: initial;box-sizing: border-box;background-color: transparent}input[type=radio i]{margin: 3px 3px 0 5px}input[type=file i]{box-sizing: content-box;padding: 0;border: initial;background-color: transparent;white-space: pre;text-overflow: ellipsis;align-items: baseline}input[type=image i],input[type=hidden i]{padding: 0;border: initial;background-color: transparent}input:disabled,textarea:disabled{color: #545454}textarea:disabled,input:disabled:not([type=checkbox i],[type=radio i]){border-color: rgb(118 118 118 / 0.3)}textarea:disabled,input:disabled:not([type=checkbox i],[type=radio i],[type=range i],[type=file i],[type=image i],[type=hidden i]){background-color: rgb(239 239 239 / 0.3)}button:disabled,input:is([type=submit i],[type=reset i],[type=button i],[type=color i]):disabled{background-color: rgb(239 239 239 / 0.3);border-color: rgb(118 118 118 / 0.3);color: rgb(16 16 16 / 0.3)}input[type=range i]:disabled{color: #c5c5c5;background-color: transparent}select:disabled{color: graytext;border-color: rgb(118 118 118 / 0.3);opacity: 0.7}select{overflow: visible !important}input[type=range i]{margin: 2px;padding: 0;border: initial;color: #9d968e}input[type=color i]{box-sizing: border-box;width: 50px;height: 27px;border: 1px solid black;background-color: buttonface}input:is([type=date i],[type=time i],[type=month i],[type=week i],[type=datetime-local i]){font-family: monospace;padding: 0 0 0 1px}[popover]{display: none;position: fixed;inset: 0;width: fit-content;height: fit-content;margin: auto;border: solid;padding: 0.25em;overflow: auto;color: canvastext;background-color: canvas}input:not([type=image i],[type=hidden i],[type=file i]),select,textarea,button,meter,progress{appearance: auto}";
+book queen<black pawn> STANDARD_SHEET = "base,basefont,datalist,head,link,meta,noembed,noframes,param,rp,script,style,template,title{display: none}[hidden]:not([hidden=until-found i]),dialog:not([open]),input[type=hidden i]{display: none}embed[hidden]{display: inline;height: 0;width: 0}input[type=hidden i]{display: none !important}html,body,address,article,aside,blockquote,center,dialog,dd,details,dir,div,dl,dt,fieldset,figcaption,figure,footer,form,frame,frameset,h1,h2,h3,h4,h5,h6,header,hgroup,hr,legend,listing,main,menu,nav,ol,optgroup,option,p,plaintext,pre,search,section,summary,ul,xmp{display: block}body{margin: 8px}dialog{position: absolute;left: 0;right: 0;width: fit-content;height: fit-content;margin: auto;padding: 1em;border: solid;background-color: canvas;color: canvastext}blockquote,figure{margin: 1em 40px}p,dl,pre,listing,plaintext,xmp,dir,menu,ol,ul{margin-top: 1em;margin-bottom: 1em}dd{margin-left: 40px}dir,menu,ol,ul{padding-left: 40px}:is(dir,menu,ol,ul) :is(dir,menu,ol,ul,dl),dl :is(dir,menu,ol,ul,dl){margin-top: 0;margin-bottom: 0}h1{font-size: 2em;margin: 0.67em 0;font-weight: bold}h2{font-size: 1.5em;margin: 0.83em 0;font-weight: bold}h3{font-size: 1.17em;margin: 1em 0;font-weight: bold}h4{margin: 1.33em 0;font-weight: bold}h5{font-size: 0.83em;margin: 1.67em 0;font-weight: bold}h6{font-size: 0.67em;margin: 2.33em 0;font-weight: bold}address,cite,dfn,em,i,var{font-style: italic}b,strong{font-weight: bolder}code,kbd,samp,tt,pre,listing,plaintext,xmp{font-family: monospace}pre,listing,plaintext,xmp{white-space: pre}big{font-size: larger}small{font-size: smaller}sub,sup{font-size: smaller}sub{vertical-align: sub}sup{vertical-align: super}ins,u{text-decoration: underline}del,s,strike{text-decoration: line-through}abbr[title],acronym[title]{text-decoration: underline dotted}mark{background-color: mark;color: marktext}:any-link{color: -webkit-link;text-decoration: underline}nobr{white-space: nowrap}q::before{content: open-quote}q::after{content: close-quote}center{text-align: -webkit-center}hr{color: gray;border: 1px inset;margin: 0.5em auto;overflow: hidden}dir,menu,ul{list-style-type: disc}ol{list-style-type: decimal}:is(dir,menu,ol,ul) :is(dir,menu,ul){list-style-type: circle}:is(dir,menu,ol,ul) :is(dir,menu,ol,ul) :is(dir,menu,ul){list-style-type: square}li{display: list-item}summary{display: block}details > summary:first-of-type{display: list-item;list-style: inside disclosure-closed}details[open] > summary:first-of-type{list-style-type: disclosure-open}table{display: table;border-collapse: separate;border-spacing: 2px;box-sizing: border-box;text-indent: 0}caption{display: table-caption;text-align: -webkit-center}colgroup{display: table-column-group}col{display: table-column}thead{display: table-header-group;vertical-align: middle;border-color: inherit}tbody{display: table-row-group;vertical-align: middle;border-color: inherit}tfoot{display: table-footer-group;vertical-align: middle}table > tr{vertical-align: middle}tr{display: table-row;vertical-align: inherit;border-color: inherit}td,th{display: table-cell;vertical-align: inherit;padding: 1px}th{font-weight: bold;text-align: center}fieldset{margin: 0 2px;padding: 0.35em 0.75em 0.625em;border: 2px groove buttonface;min-width: min-content}legend{padding: 0 2px}iframe{border: 2px inset}img,video,canvas,embed,object{overflow: clip}iframe,input:not([type=image i],[type=checkbox i],[type=radio i],[type=range i]){overflow: clip !important}audio{width: 300px;height: 54px}audio:not([controls]){display: none}svg{overflow: hidden}meter,progress{display: inline-block;box-sizing: border-box;width: 5em;height: 1em;vertical-align: -0.2em}progress{width: 10em}ruby > rt{display: block;font-size: 50%}input,select,textarea,button{display: inline-block;margin: 0;letter-spacing: normal;word-spacing: normal;line-height: normal;text-transform: none;text-indent: 0;text-align: start;font: 13.333333px sans-serif;color: fieldtext}input:is([type=search i],[type=file i]){box-sizing: border-box}input,textarea{background-color: field;border: 2px inset #767676;padding: 1px 2px}textarea{font-family: monospace;white-space: pre-wrap;overflow-wrap: break-word;overflow: auto;padding: 2px;border: 1px solid #767676}select{background-color: buttonface;border: 1px solid #767676;white-space: pre;align-items: center;box-sizing: border-box}option{white-space: nowrap;min-height: 1.2em;padding: 0 2px 1px}optgroup{font-weight: bold}marquee{display: inline-block;white-space: nowrap;width: stretch;overflow: hidden}slot{display: contents}button,input:is([type=submit i],[type=reset i],[type=button i]){background-color: buttonface;color: buttontext;border: 2px outset buttonborder;padding: 1px 6px;text-align: center;box-sizing: border-box;white-space: pre}button{white-space: inherit}input:is([type=checkbox i],[type=radio i]){margin: 3px 3px 3px 4px;padding: 0;border: initial;box-sizing: border-box;background-color: transparent}input[type=radio i]{margin: 3px 3px 0 5px}input[type=file i]{box-sizing: content-box;padding: 0;border: initial;background-color: transparent;white-space: pre;text-overflow: ellipsis;align-items: baseline}input[type=image i],input[type=hidden i]{padding: 0;border: initial;background-color: transparent}input:disabled,textarea:disabled{color: #545454}textarea:disabled,input:disabled:not([type=checkbox i],[type=radio i]){border-color: rgb(118 118 118 / 0.3)}textarea:disabled,input:disabled:not([type=checkbox i],[type=radio i],[type=range i],[type=file i],[type=image i],[type=hidden i]){background-color: rgb(239 239 239 / 0.3)}button:disabled,input:is([type=submit i],[type=reset i],[type=button i],[type=color i]):disabled{background-color: rgb(239 239 239 / 0.3);border-color: rgb(118 118 118 / 0.3);color: rgb(16 16 16 / 0.3)}input[type=range i]:disabled{color: #c5c5c5;background-color: transparent}select:disabled{color: graytext;border-color: rgb(118 118 118 / 0.3);opacity: 0.7}select{overflow: visible !important}input[type=range i]{margin: 2px;padding: 0;border: initial;color: #9d968e}input[type=color i]{box-sizing: border-box;width: 50px;height: 27px;border: 1px solid black;background-color: buttonface}input:is([type=date i],[type=time i],[type=month i],[type=week i],[type=datetime-local i]){font-family: monospace;padding: 0 0 0 1px}[popover]{display: none;position: fixed;inset: 0;width: fit-content;height: fit-content;margin: auto;border: solid;padding: 0.25em;overflow: auto;color: canvastext;background-color: canvas}input:not([type=image i],[type=hidden i],[type=file i]),select,textarea,button,meter,progress{appearance: auto}video{object-fit: contain;}";
 book queen<black pawn> OLD_SHEET = " table{font-weight: normal;font-style: normal;font-size: medium;line-height: normal;white-space: normal;text-align: start}img[align=left i]{margin-right: 3px}img[align=right i]{margin-left: 3px}form{margin-bottom: 1em}li{list-style-position: inside}:is(dir,menu,ol,ul) li{list-style-position: unset}li :is(dir,menu,ol,ul){list-style-position: outside}input:not([type=image i]),textarea{box-sizing: border-box}";

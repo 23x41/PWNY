@@ -3,6 +3,7 @@
 // A page has sheets of its own in `<style>`, and others at some address. So first `start_css`, then `next_sheet` again and again, which wants the texts
 // of those with an address, and then `finish_css`. https://drafts.csswg.org/css-cascade/ says which rule wins.
 import "css_selectors.pwny";
+import "photos.pwny";
 
 piece CssSheet {
     queen<CssSheet> next;
@@ -45,6 +46,7 @@ piece CssPage {
     black rook style_room;                       // memory for it and what follows
     black rook steps;                            // left for the current element
     queen<HtmlNode> anchor;                      // where a `:has()` begins
+    queen<Photos> photos;                        // what has come of its pictures, or vacant
 }
 
 book white rook MOST_SHEETS = 512;

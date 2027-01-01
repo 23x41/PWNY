@@ -42,6 +42,7 @@ SHORTS = {
     'flex-flow': ['row', 'wrap', 'column wrap', 'wrap-reverse row-reverse', 'row column'],
     'border-radius': ['5px', '1px 2px', '1px 2px 3px', '1px 2px 3px 4px', '10px / 5px', '50%', '1em / 2em 3em', '1px /', '-1px'],
     'overflow': ['hidden', 'auto', 'visible scroll', 'clip', 'clip visible', 'hidden clip', 'scroll hidden', 'auto auto auto'], 'place-content': ['center', 'start end', 'baseline', 'space-between', 'center baseline'],
+    'background-size': ['auto', 'cover', 'contain', '50%', '10px 2em', 'auto 20%', '30% auto', 'cover 10px', '10px cover', '-1px', '1px 2px 3px', '10px, cover', 'contain,', '5', 'bogus', '0'],
     'background-position': ['10px', 'left', 'top', 'right 10px bottom 5px', '10px 20%', 'bottom right', 'center', 'left 10px top', 'top 5px right 3em', 'center 10px', '10px center', 'left 1px 2px', 'top left 5px', '1px left'],
 }
 TAGS = """a abbr b big blockquote br center code dd div dl dt em h1 h2 h3 hr i li ol p pre q s small span strong sub sup table tbody td th thead tr tt u ul input button fieldset font
@@ -73,7 +74,7 @@ def value(c, name):
     return ' '.join(c.choice(kind) for _ in range(c.choice([1, 1, 2, 2, 3, 4, 5])))
 
 
-PROPERTIES = [name for name in LONG if name != 'direction'] * 2 + list(SHORTS) * 4 + SHORT + ALIASES
+PROPERTIES = [name for name in LONG if name != 'direction' and not name.startswith('-pwny-')] * 2 + list(SHORTS) * 4 + SHORT + ALIASES
 
 
 def declaration(c):
@@ -208,3 +209,6 @@ PAGES += ['<!doctype html><div popover>a</div><div popover=manual>b</div><dialog
           '<!doctype html>' + ''.join(f'<input type={one} disabled>' for one in 'checkbox radio range color file image hidden date submit text'.split()) + '<select disabled></select><textarea disabled></textarea>']
 PAGES += ['<!doctype html><style>*{all:unset}</style><input><button>a</button><select></select><textarea></textarea><meter></meter><progress></progress><input type=checkbox>',
           '<!doctype html><input type=checkbox style="border:solid red 5px;padding:3px"><input type=radio style="border:solid red 5px;padding:3px;-webkit-appearance:none"><textarea style="overflow:hidden visible"></textarea>']
+PAGES += [f'<!doctype html><p style="{one}"><b style="background-size:inherit;object-fit:inherit">a</b>' for one in [f'background-size:{way}' for way in SHORTS['background-size']] +
+          [f'background:{way}' for way in ('url(a) 0 0/10px', 'url(a) center/cover no-repeat', 'url(a) 1px 2px/50% auto, red', 'url(a)/10px', '0 0/5px 6px 7px', 'url(a) 0 0/contain 1px', 'url(a) 0/-1px', 'inherit')] +
+          [f'object-fit:{way}' for way in ('cover', 'contain', 'none', 'scale-down', 'fill', 'auto', 'cover cover')] + ['-webkit-background-size:7px 8px', 'background-size:3px;background:red']]

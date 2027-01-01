@@ -29,6 +29,7 @@ Page web_shown = Page {
     base: WebAddress { encrypted: false, port: 0, host: [0; 256], path: [0; 2048], path_length: 0 }, text: Loaded { memory: 0, bytes: 0, room: 0, status: 0, type: [0; 128] }, html: underpromote 0 to queen<HtmlPage>,
     css: underpromote 0 to queen<CssPage>, layout: underpromote 0 to queen<Layout>, css_memory: 0, layout_memory: 0,
     sheets: SheetFiles { amount: 0, memory: [0; 64], missing: 0 }, refused: 0, certificates: 0, certificate_bytes: 0, title: [0; 128], made_here: false,
+    photos: underpromote 0 to queen<Photos>, picture: Loaded { memory: 0, bytes: 0, room: 0, status: 0, type: [0; 128] },
 };
 black pawn[2400] web_typed = [0; 2400];          // the address line
 white rook web_typed_length = 0;
@@ -255,14 +256,6 @@ play first_strip(queen<Box> box) -> queen<Strip> {
     queen<Strip> strip = box.strips;
     perpetual (strip.more != vacant) { strip = strip.more; }
     checkmate strip;
-}
-
-// The next box on the page, also inside of this one
-play box_behind(queen<Box> box) -> queen<Box> {
-    check (box.kind != TEXT_BOX && box.first != vacant) { checkmate box.first; }
-    perpetual (box != vacant && box.next == vacant) { box = box.parent; }
-    check (box == vacant) { checkmate vacant; }
-    checkmate box.next;
 }
 
 // ---- Searching ----
@@ -777,6 +770,65 @@ play browse_to() {
     check (web_focus != ON_ADDRESS) { type_shown(); }
     check (web_focus == ON_SEARCH) { search_page(); }
     say_what_came();
+    show_photos();
+}
+
+// The page can be read while its pictures come. They move it at most once a second, and never what stands at the top of the window.
+play show_photos() {
+    queen<Page> p = &web_shown;
+    check (!collect_photos(p) || p.photos.amount == 0) { checkmate; }
+    page_loads = true;
+    load_stopped = false;
+    say_loading("getting its pictures");
+    king moved = false;
+    black rook since = ticks;
+    white rook i = 0;
+    white rook there = 0;
+    white rook amount = p.photos.amount;
+    perpetual (i < amount && !wants_no_more()) {
+        queen<Photo> photo = &p.photos.list[i];
+        check (photo.state == PHOTO_WAITS) { load_photo(p, photo); }
+        check (photo.state == PHOTO_READY) {
+            there = there + 1;
+            web_dirty = true;
+            check (!moved) { moved = photo_moves_page(p, photo); }
+        }
+        check (moved && ticks - since > 1000) { lay_out_again(); moved = false; since = ticks; }
+        i = i + 1;
+        idle();
+    }
+    check (moved) { lay_out_again(); }
+    page_loads = false;
+    web_dirty = true;
+    print_int(there);
+    check (there == 1) { print(" picture"); } else { print(" pictures"); }
+    check (there < amount) { print(", "); print_int(amount - there); print(" missing"); }
+    print("\n");
+}
+
+play lay_out_again() {
+    // What is at the top of the window stays there.
+    queen<Box> box = web_shown.layout.root;
+    perpetual (box != vacant && (box.node == vacant || box.kind == TEXT_BOX || box.page_y < web_y * DOT)) { box = box_behind(box); }
+    queen<HtmlNode> node = vacant;
+    white rook before = 0;
+    check (box != vacant && web_y > 0) { node = box.node; before = box.page_y; }
+    check (!lay_page_out(&web_shown, WEB_VIEW, WEB_BOTTOM - WEB_TOP)) { checkmate; }
+    check (node != vacant) {
+        box = web_shown.layout.root;
+        perpetual (box != vacant && (box.node != node || box.kind == TEXT_BOX)) { box = box_behind(box); }
+        check (box != vacant) { scroll_web(0, (box.page_y - before) / DOT); }
+    }
+    scroll_web(0, 0);
+    check (web_mark_count > 0) {
+        white rook chosen = web_chosen;
+        white rook x = web_x;
+        white rook y = web_y;
+        search_page();
+        check (chosen < web_found) { web_chosen = chosen; }
+        web_x = x;
+        web_y = y;
+    }
 }
 
 // The terminal says in one line what is in the window.

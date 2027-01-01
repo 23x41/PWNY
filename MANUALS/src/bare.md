@@ -45,7 +45,7 @@ Steps 2 to 5 are the {ix:boot sector}boot sector. `pwnyc` writes it for you. It 
 | the end of `opening` | ends the program | stops the PC; the screen stays on |
 | `asm("syscall", ...)` | asks Linux | crashes: there is nobody to ask |
 | a wrong address | `Segmentation fault` | may work, may destroy something, may restart the PC |
-| the largest program | no limit | 4 MiB |
+| the largest program | no limit | almost 32 MiB |
 
 </div>
 

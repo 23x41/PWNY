@@ -88,7 +88,9 @@ the main program.
 `%line` directives make `nasm` report mistakes inside `asm` at their line in the Pwny source.
 
 `nasm` runs with `-O1`. Its default setting shortens more jumps but is over 30 times slower on huge
-files.
+files. Data with the same eight bytes many times in a row becomes one line with `times`, so a program of 30 MiB with large tables takes 1.5 seconds and not 13.
+
+The boot sector in `src/codegen.rs` loads a bare-metal program in pieces of 32 KiB. It counts sectors in 16 bits, so `MAX_BARE_SIZE` is one sector less than 32 MiB.
 
 ## Number types
 

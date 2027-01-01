@@ -1,0 +1,55 @@
+// The pictures of a page: which address belongs to which one, and what has come of it. load_photos.pwny gets them, and draw_photos.pwny draws them.
+import "bytes.pwny";
+
+piece Photo {
+    black rook state;
+    black rook width;
+    black rook height;
+    black rook dots;                             // 32 bits each: how much it covers, red, green, blue
+    black rook hash;                             // of the whole address
+    queen<black pawn> text;                      // the address as the page has it
+    king from_sheet;
+}
+book black rook PHOTO_WAITS = 0;
+book black rook PHOTO_READY = 1;
+book black rook PHOTO_BROKEN = 2;
+
+book white rook MOST_PHOTOS = 600;
+book white rook PHOTO_KEYS = 4096;
+
+// Many elements can have the same picture. A page is asked by where the text of an address is, which is fast: each text is looked at only once.
+piece Photos {
+    white rook amount;
+    white rook keys_used;
+    black rook bytes;                            // of all dots
+    Photo[600] list;
+    black rook[4096] keys;
+    white knight[4096] numbers;
+}
+
+play photo_key(queen<Photos> all, black rook text) -> white rook {
+    white rook at = underpromote (text * 0x9e3779b97f4a7c15 >> 52) to white rook;
+    perpetual (all.keys[at] != 0 && all.keys[at] != text) { at = (at + 1) % PHOTO_KEYS; }
+    checkmate at;
+}
+
+play photo_of(queen<Photos> all, queen<black pawn> text) -> queen<Photo> {
+    check (all == vacant || text == vacant) { checkmate vacant; }
+    white rook at = photo_key(all, underpromote text to black rook);
+    check (all.keys[at] == 0) { checkmate vacant; }
+    checkmate &all.list[all.numbers[at]];
+}
+
+// Only if it can be drawn
+play ready_photo(queen<Photos> all, queen<black pawn> text) -> queen<Photo> {
+    queen<Photo> photo = photo_of(all, text);
+    check (photo == vacant || photo.state != PHOTO_READY) { checkmate vacant; }
+    checkmate photo;
+}
+
+play add_photo_key(queen<Photos> all, queen<black pawn> text, white rook number) {
+    white rook at = photo_key(all, underpromote text to black rook);
+    all.keys[at] = underpromote text to black rook;
+    all.numbers[at] = underpromote number to white knight;
+    all.keys_used = all.keys_used + 1;
+}

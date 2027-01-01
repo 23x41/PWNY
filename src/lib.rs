@@ -73,7 +73,7 @@ pub enum Target {
 /// Where a task's memory begins. The first 512 GiB belong to the system.
 pub const TASK_START: u64 = 0x80_0000_0000;
 
-/// The largest bare-metal program the boot sector can load, in bytes.
-pub const MAX_BARE_SIZE: u64 = 4 << 20;
+/// The largest bare-metal program the boot sector can load, in bytes. It counts sectors in 16 bits, so one more would be too many.
+pub const MAX_BARE_SIZE: u64 = (32 << 20) - 512;
 
 pub const STACK_SIZE: usize = 256 << 20;

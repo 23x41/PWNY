@@ -30,6 +30,10 @@ function family(text) {
 function value(name, map, style) {
   if (COLORS.includes(name)) return color(style.getPropertyValue(name));
   if (name == 'font-family') return family(style.fontFamily);
+  if (name.startsWith('-pwny-')) {
+    const size = style.backgroundSize.split(', ')[0];
+    return size.includes('(') ? '?' : size.split(' ')[name.endsWith('width') ? 0 : 1] || 'auto';
+  }
   const plain = style.getPropertyValue(name);
   if (!map) return /^(content|display|font-size|font-weight|font-style|position|float|white-space|border-.*-style|visibility|text-.*-line|list-.*)$/.test(name) ? plain : '?';
   const own = map.get(name);

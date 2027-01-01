@@ -24,7 +24,7 @@ fn python(script: &str, program: &Path, arguments: &[String]) -> String {
 fn gives_the_same_styles_as_chromium() {
     let files = ["own.txt", "random.txt"].map(|f| Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/css").join(f).to_str().unwrap().to_string());
     // So that nobody loses half of them without noticing.
-    assert_eq!(python("styles.py", &build("css_styles"), &files), "747 pages, 0 wrong\n");
+    assert_eq!(python("styles.py", &build("css_styles"), &files), "780 pages, 0 wrong\n");
 }
 
 /// Damaged, endless and very deep sheets, and too little memory, do no harm. More seeds: `PWNY_CSS_SEEDS=20`.

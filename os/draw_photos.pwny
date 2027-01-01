@@ -1,0 +1,248 @@
+// Draws the pictures of a page in any size, also behind other things and with round corners.
+import "draw_page.pwny";
+
+// The corners of a box in eighths of a pixel, clockwise from the left one at the top. `area` is the whole box, in 64ths.
+play find_corners(queen<Edging> e, queen<Style> style, queen<Area> area) {
+    white rook i = 0;
+    perpetual (i < 4) {
+        black rook corner = style.values[CSS_BORDER_TOP_LEFT_RADIUS + i];
+        check (value_bits(corner) != 0) {
+            e.round_x[i] = between(part_size(corner, area.right - area.left) / (DOT / 8), 0, ROUNDEST);
+            e.round_y[i] = between(part_size(corner, area.bottom - area.top) / (DOT / 8), 0, ROUNDEST);
+            check (e.round_x[i] == 0 || e.round_y[i] == 0) { e.round_x[i] = 0; e.round_y[i] = 0; }
+        }
+        i = i + 1;
+    }
+}
+
+// How much of a dot is inside of the corners: up to 16 parts of it
+play inside_corners(queen<Edging> e, white rook x, white rook y) -> black rook {
+    white rook i = 0;
+    perpetual (i < 4) {
+        white rook across = (x - e.area.left) * 8;
+        white rook down = (y - e.area.top) * 8;
+        check (i == 1 || i == 2) { across = (e.area.right - 1 - x) * 8; }
+        check (i > 1) { down = (e.area.bottom - 1 - y) * 8; }
+        check (across < e.round_x[i] && down < e.round_y[i]) {
+            black rook parts = 0;
+            white rook part = 0;
+            perpetual (part < 16) {
+                check (is_in_corner(across + part % 4 * 2 + 1, down + part / 4 * 2 + 1, e.round_x[i], e.round_y[i])) { parts = parts + 1; }
+                part = part + 1;
+            }
+            checkmate parts;
+        }
+        i = i + 1;
+    }
+    checkmate 16;
+}
+
+// The part of a picture that one dot shows in one direction, in 65536ths of its dots. It's at least one dot wide, which makes larger ones smooth.
+piece PhotoSpan {
+    white rook from;
+    white rook to;
+    white rook first;
+    white rook last;
+    white rook step;                             // so many are left out if there are too many
+}
+
+play photo_span(queen<PhotoSpan> s, white rook at, white rook size, white rook shown) {
+    white rook step = (size << 16) / shown;
+    white rook middle = at * step + step / 2;
+    white rook half = larger(step, 65536) / 2;
+    s.from = larger(middle - half, 0);
+    s.to = smaller(middle + half, size << 16);
+    s.first = s.from >> 16;
+    s.last = smaller(s.to - 1 >> 16, size - 1);
+    s.step = larger((s.last - s.first) / 4, 1);
+}
+play photo_weight(queen<PhotoSpan> s, white rook at) -> black rook {
+    check (s.step > 1) { checkmate 1; }
+    checkmate underpromote smaller(s.to, at + 1 << 16) - larger(s.from, at << 16) >> 8 to black rook;
+}
+
+// Draws a whole picture into `place`, in pixels, which can reach out of everything. `e` can be vacant.
+play draw_photo(queen<Painter> p, queen<Photo> photo, queen<Area> place, queen<Edging> e) {
+    white rook shown_wide = place.right - place.left;
+    white rook shown_high = place.bottom - place.top;
+    white rook width = underpromote photo.width to white rook;
+    white rook height = underpromote photo.height to white rook;
+    Area area = *place;
+    cut(&area, &p.to.clip);
+    check (e != vacant) { cut(&area, &e.area); }
+    p.work = p.work - 40;
+    check (p.finds || is_empty(&area) || p.work <= 0) { checkmate; }
+    king same_size = shown_wide == width && shown_high == height;
+    queen<black bishop> dots = underpromote photo.dots to queen<black bishop>;
+    king round = false;
+    check (e != vacant) { round = e.round_x[0] + e.round_x[1] + e.round_x[2] + e.round_x[3] > 0; }
+    PhotoSpan down = PhotoSpan { from: 0, to: 0, first: 0, last: 0, step: 1 };
+    PhotoSpan across = down;
+    white rook y = area.top;
+    perpetual (y < area.bottom && p.work > 0) {
+        queen<black bishop> to = &p.to.dots[y * p.to.width];
+        white rook x = area.left;
+        check (!same_size) { photo_span(&down, y - place.top, height, shown_high); }
+        perpetual (x < area.right) {
+            black rook dot = 0;
+            check (same_size) { dot = promote dots[(y - place.top) * width + x - place.left] to black rook; }
+            else {
+                photo_span(&across, x - place.left, width, shown_wide);
+                dot = mixed_dot(dots, width, &across, &down);
+            }
+            black rook shown = dot >> 24;
+            shown = (shown + (shown >> 7)) * p.shown >> 8;
+            check (round && shown > 0) { shown = shown * inside_corners(e, x, y) / 16; }
+            check (shown == 256) { to[x] = underpromote dot & 0xffffff to black bishop; }
+            else check (shown > 0) {
+                black rook old = promote to[x] to black rook;
+                black rook rest = 256 - shown;
+                black rook red_blue = (old & 0xff00ff) * rest + (dot & 0xff00ff) * shown >> 8 & 0xff00ff;
+                to[x] = underpromote red_blue | (old & 0xff00) * rest + (dot & 0xff00) * shown >> 8 & 0xff00 to black bishop;
+            }
+            x = x + 1;
+        }
+        white rook cost = area.right - area.left;
+        check (!same_size) { cost = cost * (1 + (down.last - down.first) / down.step) * (1 + (across.last - across.first) / across.step); }
+        p.work = p.work - cost;
+        y = y + 1;
+    }
+}
+
+// The mean of some dots. What covers less counts less.
+play mixed_dot(queen<black bishop> dots, white rook width, queen<PhotoSpan> across, queen<PhotoSpan> down) -> black rook {
+    black rook all = 0;
+    black rook cover = 0;
+    black rook red = 0;
+    black rook green = 0;
+    black rook blue = 0;
+    white rook y = down.first;
+    perpetual (y <= down.last) {
+        black rook high = photo_weight(down, y);
+        queen<black bishop> row = &dots[y * width];
+        white rook x = across.first;
+        perpetual (x <= across.last) {
+            black rook weight = photo_weight(across, x) * high;
+            black rook dot = promote row[x] to black rook;
+            all = all + weight;
+            weight = weight * (dot >> 24);
+            cover = cover + weight;
+            red = red + (dot >> 16 & 255) * weight;
+            green = green + (dot >> 8 & 255) * weight;
+            blue = blue + (dot & 255) * weight;
+            x = x + across.step;
+        }
+        y = y + down.step;
+    }
+    check (cover == 0 || all == 0) { checkmate 0; }
+    black rook half = cover / 2;
+    checkmate (cover + all / 2) / all << 24 | (red + half) / cover << 16 | (green + half) / cover << 8 | (blue + half) / cover;
+}
+
+// How large a picture is in a room if it keeps its form. `covers`: it fills the room, and something of it may be outside.
+play fit_photo(queen<Photo> photo, white rook room_wide, white rook room_high, king covers, queen<white rook> wide, queen<white rook> high) {
+    white rook width = underpromote photo.width to white rook;
+    white rook height = underpromote photo.height to white rook;
+    king by_width = smaller(room_wide, 1 << 30) * height < smaller(room_high, 1 << 30) * width;
+    check (by_width != covers) { *wide = room_wide; *high = scaled(room_wide, height, width); }
+    else { *high = room_high; *wide = scaled(room_high, width, height); }
+}
+
+// The picture of an `<img>`, in the room that it has.
+play paint_photo(queen<Painter> p, queen<Box> box, queen<Photo> photo, queen<Area> room) {
+    queen<Style> style = box.style;
+    Edging e = NO_EDGING;
+    Area area = Area { left: box.page_x, top: box.page_y, right: box.page_x + box.width, bottom: box.page_y + box.height };
+    seen_area(p, &area, &e.area);
+    find_corners(&e, style, &area);
+    fit_corners(&e, e.area.right - e.area.left, e.area.bottom - e.area.top);
+    e.area = *room;
+    // Border and padding are around the picture, so its own corners are less round.
+    white rook i = 0;
+    perpetual (i < 4) {
+        white rook side = 1;
+        check (i == 0 || i == 3) { side = 3; }
+        e.round_x[i] = larger(e.round_x[i] - promote box.border[side] + box.padding[side] to white rook / (DOT / 8), 0);
+        e.round_y[i] = larger(e.round_y[i] - promote box.border[i / 2 * 2] + box.padding[i / 2 * 2] to white rook / (DOT / 8), 0);
+        check (e.round_x[i] == 0 || e.round_y[i] == 0) { e.round_x[i] = 0; e.round_y[i] = 0; }
+        i = i + 1;
+    }
+    white rook room_wide = room.right - room.left;
+    white rook room_high = room.bottom - room.top;
+    white rook wide = underpromote photo.width to white rook;
+    white rook high = underpromote photo.height to white rook;
+    check (room_wide <= 0 || room_high <= 0) { checkmate; }
+    king fits = says(box, CSS_OBJECT_FIT, WORD_CONTAIN) || says(box, CSS_OBJECT_FIT, WORD_SCALE_DOWN) && (wide > room_wide || high > room_high);
+    check (says(box, CSS_OBJECT_FIT, WORD_FILL)) { wide = room_wide; high = room_high; }
+    else check (fits || says(box, CSS_OBJECT_FIT, WORD_COVER)) { fit_photo(photo, room_wide, room_high, !fits, &wide, &high); }
+    Area place = NOWHERE;
+    place.left = room.left + (room_wide - wide) / 2;
+    place.top = room.top + (room_high - high) / 2;
+    place.right = place.left + larger(wide, 1);
+    place.bottom = place.top + larger(high, 1);
+    draw_photo(p, photo, &place, &e);
+}
+
+play photo_behind(queen<Painter> p, queen<Style> style) -> queen<Photo> {
+    black rook value = style.values[CSS_BACKGROUND_IMAGE];
+    check (value_kind(value) != A_PICTURE) { checkmate vacant; }
+    checkmate ready_photo(p.l.css.photos, underpromote value_bits(value) to queen<black pawn>);
+}
+
+// The picture behind a box, as often as it fits. `area` is the box on the page, and `e` the part of the window that it may be in.
+play paint_behind(queen<Painter> p, queen<Box> box, queen<Area> area, queen<Edging> e) {
+    queen<Style> style = box.style;
+    queen<Photo> photo = photo_behind(p, style);
+    check (photo == vacant || p.finds) { checkmate; }
+    white rook left = area.left + promote box.border[3] to white rook;
+    white rook top = area.top + promote box.border[0] to white rook;
+    white rook room_wide = larger(area.right - promote box.border[1] to white rook - left, 0);
+    white rook room_high = larger(area.bottom - promote box.border[2] to white rook - top, 0);
+    white rook width = underpromote photo.width to white rook;
+    white rook height = underpromote photo.height to white rook;
+    white rook wide = width * DOT;
+    white rook high = height * DOT;
+    black rook wanted = style.values[CSS_PWNY_BACKGROUND_WIDTH];
+    black rook wanted_high = style.values[CSS_PWNY_BACKGROUND_HEIGHT];
+    king covers = is_word_value(wanted, WORD_COVER);
+    check (covers || is_word_value(wanted, WORD_CONTAIN)) { fit_photo(photo, room_wide, room_high, covers, &wide, &high); }
+    else {
+        king own_wide = is_word_value(wanted, WORD_AUTO);
+        king own_high = is_word_value(wanted_high, WORD_AUTO);
+        check (!own_wide) { wide = part_size(wanted, room_wide); }
+        check (!own_high) { high = part_size(wanted_high, room_high); }
+        check (own_high && !own_wide) { high = scaled(wide, height, width); }
+        check (own_wide && !own_high) { wide = scaled(high, width, height); }
+    }
+    check (wide <= 0 || high <= 0) { checkmate; }
+    left = to_pixel(left + part_size(style.values[CSS_BACKGROUND_POSITION_X], room_wide - wide) + p.x);
+    top = to_pixel(top + part_size(style.values[CSS_BACKGROUND_POSITION_Y], room_high - high) + p.y);
+    wide = larger(to_pixel(wide), 1);
+    high = larger(to_pixel(high), 1);
+    Area seen = e.area;
+    cut(&seen, &p.to.clip);
+    check (is_empty(&seen)) { checkmate; }
+    king single = says(box, CSS_BACKGROUND_REPEAT, WORD_NO_REPEAT);
+    king across = !single && !says(box, CSS_BACKGROUND_REPEAT, WORD_REPEAT_Y);
+    king down = !single && !says(box, CSS_BACKGROUND_REPEAT, WORD_REPEAT_X);
+    // The first one that can be seen
+    check (across) { left = first_repeat_at(left, wide, seen.left); }
+    check (down) { top = first_repeat_at(top, high, seen.top); }
+    white rook y = top;
+    perpetual (y < seen.bottom && p.work > 0) {
+        white rook x = left;
+        perpetual (x < seen.right && p.work > 0) {
+            Area place = Area { left: x, top: y, right: x + wide, bottom: y + high };
+            draw_photo(p, photo, &place, e);
+            check (!across) { draw; }
+            x = x + wide;
+        }
+        check (!down) { draw; }
+        y = y + high;
+    }
+}
+play first_repeat_at(white rook at, white rook step, white rook from) -> white rook {
+    white rook over = (from - at) % step;
+    check (over < 0) { over = over + step; }
+    checkmate from - over;
+}

@@ -90,7 +90,7 @@ unchanged and online: CATG64 and InvisOS at the same time, with their desktops, 
   - [x] In one network, in which they ping each other
 - [ ] 15. PwnSlopSy online: files, TCP, network tools, TLS 1.3 and a web browser (all steps in [PLANNET.md](PLANNET.md))
   - [x] GitHub runs the tests on every push
-  - [x] Disk images with programs of up to 4 MiB
+  - [x] Disk images with programs of almost 32 MiB
   - [x] Memory for pieces of any size
   - [x] Every task has memory of its own, and only the system may touch the hardware
   - [x] The date, and random numbers that are good enough for keys
@@ -127,7 +127,8 @@ unchanged and online: CATG64 and InvisOS at the same time, with their desktops, 
   - [x] HTML is read into a tree, with every mistake understood as in other browsers. `html` shows the tree of a saved page
   - [x] CSS says how each element looks, compared with Chromium on thousands of pages. `style` shows that for a saved page
   - [x] Layout: blocks, lines, floats, lists, tables and flexboxes get their places, compared with Chromium. `layout` shows where something is
-  - [x] The browser's window, with an address line, back and forward, links, search, and a lock that shows the certificates. `browse` opens it. Pictures, forms and cookies come next
+  - [x] The browser's window, with an address line, back and forward, links, search, and a lock that shows the certificates. `browse` opens it. Forms and cookies come next
+  - [x] Pictures in the browser: PNG, JPEG and GIF, in any size and behind other things. Damaged ones do no harm
 
 ## Quick start
 
@@ -355,8 +356,8 @@ layout page h1
 layout page "table td"
 ```
 
-The page is as wide as the screen. Blocks, lines, lists, tables, flexboxes and what floats at the side are where other browsers have them. Pictures are only as large as the page says, since
-they aren't loaded yet, and `display: grid` and `transform` are ignored.
+The page is as wide as the screen. Blocks, lines, lists, tables, flexboxes and what floats at the side are where other browsers have them. `layout` doesn't load pictures,
+so they are only as large as the page says, and `display: grid` and `transform` are ignored.
 
 `browse` opens the browser, a window of the desktop:
 
@@ -372,7 +373,10 @@ Page Down, Space and the wheel scroll, and Escape stops a page that is still com
 The lock is closed and green if the page is encrypted and the server has proven who it is. Click on it to see the certificates. A server that can't prove it gets no question, and there is no way
 around that. Sheets without encryption aren't loaded into an encrypted page.
 
-What's missing: pictures, forms, cookies, scripts, and a history that stays when the PC is off. Pages that need scripts show little or nothing. The browser can't change a file, and no page from the
+A page is there before its pictures: PNG, JPEG, and the first picture of a GIF. They come one after the other, and what you read stays where it is. If one is missing or damaged, its words stand there.
+`browse /docs/photo.jpg` shows a picture by itself. Encrypted pages ask for all of them with encryption.
+
+What's missing: SVG and WebP pictures, forms, cookies, scripts, and a history that stays when the PC is off. Pages that need scripts show little or nothing. The browser can't change a file, and no page from the
 web can open one. It needs at least 40 MiB of memory for small pages, and 128 MiB are enough for Wikipedia.
 
 With `https://`, the page is encrypted, and the server has to prove who it is. If it can't, `get` says why and asks for nothing. `tls` shows more about a server:

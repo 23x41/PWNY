@@ -52,7 +52,7 @@ play paint_control(queen<Painter> p, queen<Box> box) {
         check (node.tag == TAG_INPUT && is_type(node, " checkbox radio ")) { check (!plain) { paint_choice(p, node, &room); } }
         else check (node.tag == TAG_INPUT && is_type(node, " range ")) { paint_bar(p, &room, 50, 100, true); }
         else check (node.tag == TAG_INPUT && is_type(node, " color ")) { blend_box(p, room.left + 2, room.top + 2, room.right - 2, room.bottom - 2, 0x000000ff); }
-        else check (node.tag == TAG_INPUT && is_type(node, " image ") || node.tag == TAG_IMG) { paint_picture_place(p, node, style, &room); }
+        else check (node.tag == TAG_INPUT && is_type(node, " image ") || node.tag == TAG_IMG) { paint_picture_place(p, box, node, style, &room); }
         else check (node.tag == TAG_INPUT) { paint_field(p, node, style, &room); }
         else check (node.tag == TAG_TEXTAREA) { paint_area_text(p, node, style, &room); }
         else check (node.tag == TAG_SELECT) { paint_select(p, node, style, &room, plain); }
@@ -65,7 +65,7 @@ play paint_control(queen<Painter> p, queen<Box> box) {
             check (!known) { value = 0; }
             paint_bar(p, &room, value, most, false);
         }
-        else check (node.tag == TAG_VIDEO || node.tag == TAG_AUDIO || node.tag == TAG_IFRAME || node.tag == TAG_EMBED || node.tag == TAG_OBJECT) { paint_picture_place(p, node, style, &room); }
+        else check (node.tag == TAG_VIDEO || node.tag == TAG_AUDIO || node.tag == TAG_IFRAME || node.tag == TAG_EMBED || node.tag == TAG_OBJECT) { paint_picture_place(p, box, node, style, &room); }
     }
     p.to.clip = before;
 }
@@ -215,10 +215,14 @@ play paint_option(queen<Painter> p, queen<HtmlNode> node, queen<Style> style, wh
     paint_words(p, x, base, text.text, promote text.bytes to white rook, style, color_of(style, CSS_COLOR), false);
 }
 
-// A frame with the words that stand for the picture
-play paint_picture_place(queen<Painter> p, queen<HtmlNode> node, queen<Style> style, queen<Area> room) {
+// A picture, or a frame with the words that stand for it
+play paint_picture_place(queen<Painter> p, queen<Box> box, queen<HtmlNode> node, queen<Style> style, queen<Area> room) {
     white rook width = room.right - room.left;
     white rook height = room.bottom - room.top;
+    check (node.tag == TAG_IMG || node.tag == TAG_INPUT) {
+        queen<Photo> photo = ready_photo(p.l.css.photos, attribute_of(node, "src"));
+        check (photo != vacant) { paint_photo(p, box, photo, room); checkmate; }
+    }
     // Tiny ones only count visitors, or hold places.
     check (width < 8 || height < 8) { checkmate; }
     queen<black pawn> text = attribute_of(node, "alt");

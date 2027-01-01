@@ -279,12 +279,21 @@ play css_name_ends(queen<CssReader> r, queen<black pawn> with) -> king {
 }
 
 // The address of `url(...)`, with or without quotes.
+// The address of something. In front of its text stands in 8 bytes where it was in its sheet, since it begins where that sheet came from.
+play css_kept_address(queen<CssReader> r, black rook from) -> black rook {
+    black rook place = css_take_many(r.memory, 8);
+    check (place == 0) { checkmate 0; }
+    set64(place, from);
+    checkmate css_kept_text(r);
+}
+
 play css_read_url(queen<CssReader> r) -> black rook {
-    check (r.kind == CSS_URL) { checkmate css_kept_text(r); }
+    black rook from = r.start;
+    check (r.kind == CSS_URL) { checkmate css_kept_address(r, from); }
     check (r.kind != CSS_FUNCTION || !css_name_is(r, "url")) { checkmate 0; }
     css_next_word(r);
     check (r.kind != CSS_STRING) { checkmate 0; }
-    black rook text = css_kept_text(r);
+    black rook text = css_kept_address(r, from);
     css_next_word(r);
     check (r.kind != A_CLOSING && r.kind != CSS_END) { checkmate 0; }
     checkmate text;
@@ -613,6 +622,8 @@ play css_read_background(queen<CssReader> r, king old, queen<CssSet> set) -> kin
     black rook first_repeat = NO_VALUE;
     black rook x = part_value(0);
     black rook y = part_value(0);
+    black rook width = word_value(WORD_AUTO);
+    black rook height = width;
     white rook layer = 0;
     perpetual (true) {
         black rook image = NO_VALUE;
@@ -643,20 +654,12 @@ play css_read_background(queen<CssReader> r, king old, queen<CssSet> set) -> kin
                     placed = true;
                     check (layer == 0) { x = left; y = top; }
                     css_next_word(r);
-                    // The size isn't kept yet.
                     check (r.kind == A_SLASH) {
                         css_next_word(r);
-                        white rook sizes = 0;
-                        perpetual (sizes < 2) {
-                            CssReader size = *r;
-                            king whole = r.kind == CSS_IDENT && (css_name_is(r, "cover") || css_name_is(r, "contain"));
-                            check (whole && sizes == 0) { sizes = 2; css_next_word(r); draw; }
-                            check (whole || css_read_simple(r, CSS_WIDTH, false) == NO_VALUE || value_kind(css_read_simple(&size, CSS_WIDTH, false)) == A_WORD &&
-                                   !css_name_is(&size, "auto")) { *r = size; draw; }
-                            sizes = sizes + 1;
-                            css_next_word(r);
-                        }
-                        check (sizes == 0) { checkmate false; }
+                        black rook wide = 0;
+                        black rook high = 0;
+                        check (!css_read_background_size(r, &wide, &high)) { checkmate false; }
+                        check (layer == 0) { width = wide; height = high; }
                     }
                     tempo;
                 }
@@ -683,6 +686,23 @@ play css_read_background(queen<CssReader> r, king old, queen<CssSet> set) -> kin
     set_value(set, CSS_BACKGROUND_REPEAT, first_repeat);
     set_value(set, CSS_BACKGROUND_POSITION_X, x);
     set_value(set, CSS_BACKGROUND_POSITION_Y, y);
+    set_value(set, CSS_PWNY_BACKGROUND_WIDTH, width);
+    set_value(set, CSS_PWNY_BACKGROUND_HEIGHT, height);
+    checkmate true;
+}
+
+// One or two values for `background-size`. Ends at what comes behind them.
+play css_read_background_size(queen<CssReader> r, queen<black rook> width, queen<black rook> height) -> king {
+    *width = css_read_simple(r, CSS_PWNY_BACKGROUND_WIDTH, false);
+    *height = word_value(WORD_AUTO);
+    check (*width == NO_VALUE) { checkmate false; }
+    css_next_word(r);
+    check (is_word_value(*width, WORD_COVER) || is_word_value(*width, WORD_CONTAIN)) { checkmate true; }
+    CssReader before = *r;
+    black rook second = css_read_simple(r, CSS_PWNY_BACKGROUND_HEIGHT, false);
+    check (second == NO_VALUE) { *r = before; checkmate true; }
+    *height = second;
+    css_next_word(r);
     checkmate true;
 }
 
@@ -879,6 +899,19 @@ play css_read_property(queen<CssReader> r, white rook property, king old, queen<
     check (property < CSS_BORDER || property == CSS_BORDER_RADIUS) { checkmate css_read_sides(r, property, old, set); }
     check (property <= CSS_BORDER_BLOCK) { checkmate css_read_border(r, property, set); }
     check (property == CSS_BACKGROUND) { checkmate css_read_background(r, old, set); }
+    check (property == CSS_BACKGROUND_SIZE) {
+        black rook width = 0;
+        black rook height = 0;
+        check (!css_read_background_size(r, &width, &height)) { checkmate false; }
+        set_value(set, CSS_PWNY_BACKGROUND_WIDTH, width);
+        set_value(set, CSS_PWNY_BACKGROUND_HEIGHT, height);
+        perpetual (r.kind != CSS_END) {
+            check (r.kind != A_COMMA) { checkmate false; }
+            css_next_word(r);
+            check (!css_read_background_size(r, &width, &height)) { checkmate false; }
+        }
+        checkmate true;
+    }
     check (property == CSS_BACKGROUND_POSITION) {
         black rook x = 0;
         black rook y = 0;

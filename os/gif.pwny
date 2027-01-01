@@ -1,0 +1,185 @@
+// Reads GIF pictures (https://www.w3.org/Graphics/GIF/spec-gif89a.txt). Of one that moves, only the first picture is read. Needs nothing of the system, and
+// never waits: `read_gif_part` makes some dots at a time.
+//
+// The dots are packed with LZW: each code stands for a row of dots that was there before, and every code makes a new one, which is one dot longer.
+import "bytes.pwny";
+
+piece Gif {
+    black rook next;                             // the next byte
+    black rook end;
+    black rook block;                            // so many bytes are left in this block of the data
+    black rook left;                             // where the picture is, and its size
+    black rook top;
+    black rook width;
+    black rook height;
+    king woven;                                  // every eighth row comes first, and then those between
+    black rook hold;
+    black rook held;
+    black rook first_size;                       // bits of a code at the beginning, without the one that is added
+    black rook size;                             // and now
+    black rook codes;                            // so many are known
+    black rook before;                           // the last code, or NO_GIF_CODE
+    black rook x;
+    black rook y;
+    black rook pass;
+    king over;
+    queen<black pawn> broken;
+    black bishop[256] colors;
+    black knight[4096] shorter;                  // the code for all but the last dot
+    black knight[4096] longs;                    // how many dots
+    black pawn[4096] lasts;                      // the last dot
+    black pawn[4097] row;                        // what a code stands for
+}
+book black rook GIF_MEMORY = 32768;
+book black rook NO_GIF_CODE = 0xffff;
+
+book black rook[4] GIF_FROM = [0, 4, 2, 1];
+book black rook[4] GIF_DOWN = [8, 8, 4, 2];
+
+play is_gif(black rook at, black rook bytes) -> king { checkmate bytes >= 14 && get32b(at) == 0x47494638 && (get8(at + 4) == 55 || get8(at + 4) == 57) && get8(at + 5) == 97; }
+
+play gif_colors(queen<Gif> g, black rook at, black rook amount) {
+    black rook i = 0;
+    perpetual (i < amount) { g.colors[i] = underpromote get16b(at + i * 3) << 8 | get8(at + i * 3 + 2) | 0xff000000 to black bishop; i = i + 1; }
+}
+
+play gif_broke(queen<Gif> g, queen<black pawn> reason) -> king {
+    check (g.broken == vacant) { g.broken = reason; }
+    g.over = true;
+    checkmate false;
+}
+
+// Begins with a file for which `is_gif` is true, and finds the size. What is wrong, or vacant.
+play start_gif(black rook memory, black rook at, black rook bytes, queen<black rook> width, queen<black rook> height) -> queen<black pawn> {
+    queen<Gif> g = underpromote memory to queen<Gif>;
+    fill(memory, GIF_MEMORY, 0);
+    g.end = at + bytes;
+    *width = get16(at + 6);
+    *height = get16(at + 8);
+    black rook flags = get8(at + 10);
+    g.next = at + 13;
+    queen<black pawn> cut = "the end of the picture is missing";
+    black rook i = 0;
+    perpetual (i < 256) { g.colors[i] = 0xff000000; i = i + 1; }
+    check (flags & 128 != 0) {
+        black rook amount = 2 << (flags & 7);
+        check (g.next + amount * 3 > g.end) { checkmate cut; }
+        gif_colors(g, g.next, amount);
+        g.next = g.next + amount * 3;
+    }
+    black rook hidden = 256;
+    perpetual (true) {
+        check (g.next + 11 > g.end) { checkmate cut; }
+        black rook kind = get8(g.next);
+        check (kind == 0x2c) { draw; }
+        check (kind == 0x3b) { checkmate "there is no picture in it"; }
+        check (kind != 0x21) { g.next = g.next + 1; tempo; }
+        black rook name = get8(g.next + 1);
+        g.next = g.next + 2;
+        check (name == 0xf9 && get8(g.next) >= 4) { hidden = 256; check (get8(g.next + 1) & 1 == 1) { hidden = get8(g.next + 4); } }
+        perpetual (g.next < g.end && get8(g.next) != 0) { g.next = g.next + get8(g.next) + 1; }
+        g.next = g.next + 1;
+    }
+    g.left = get16(g.next + 1);
+    g.top = get16(g.next + 3);
+    g.width = get16(g.next + 5);
+    g.height = get16(g.next + 7);
+    flags = get8(g.next + 9);
+    g.woven = flags & 64 != 0;
+    g.next = g.next + 10;
+    check (flags & 128 != 0) {
+        black rook amount = 2 << (flags & 7);
+        check (g.next + amount * 3 > g.end) { checkmate cut; }
+        gif_colors(g, g.next, amount);
+        g.next = g.next + amount * 3;
+    }
+    check (hidden < 256) { g.colors[hidden] = 0; }
+    check (g.width == 0 || g.height == 0) { checkmate "there is no picture in it"; }
+    // Some files have a wrong size in front.
+    check (*width < g.left + g.width) { *width = g.left + g.width; }
+    check (*height < g.top + g.height) { *height = g.top + g.height; }
+    check (g.next >= g.end) { checkmate cut; }
+    g.first_size = get8(g.next);
+    g.next = g.next + 1;
+    check (g.first_size < 1 || g.first_size > 8) { checkmate "the picture is damaged"; }
+    forget_gif_codes(g);
+    checkmate vacant;
+}
+
+play forget_gif_codes(queen<Gif> g) {
+    black rook i = 0;
+    perpetual (i < 1 << g.first_size) { g.longs[i] = 1; g.lasts[i] = underpromote i to black pawn; i = i + 1; }
+    g.codes = (1 << g.first_size) + 2;
+    g.size = g.first_size + 1;
+    g.before = NO_GIF_CODE;
+}
+
+// Puts some dots into the picture. False if it's full.
+play put_gif_dots(queen<Gif> g, black rook dots, black rook width, black rook from, black rook amount) -> king {
+    perpetual (amount > 0) {
+        check (g.y >= g.height) { checkmate false; }
+        black rook part = g.width - g.x;
+        check (part > amount) { part = amount; }
+        black rook to = dots + ((g.top + g.y) * width + g.left + g.x) * 4;
+        black rook i = 0;
+        perpetual (i < part) { set32(to + i * 4, promote g.colors[get8(from + i)] to black rook); i = i + 1; }
+        from = from + part;
+        amount = amount - part;
+        g.x = g.x + part;
+        check (g.x < g.width) { tempo; }
+        g.x = 0;
+        check (!g.woven) { g.y = g.y + 1; tempo; }
+        g.y = g.y + GIF_DOWN[g.pass];
+        perpetual (g.y >= g.height && g.pass < 3) { g.pass = g.pass + 1; g.y = GIF_FROM[g.pass]; }
+    }
+    checkmate g.y < g.height;
+}
+
+// Reads some thousand dots. False if that was all, and then `broken` says if something is missing.
+play read_gif_part(queen<Gif> g, black rook dots, black rook width) -> king {
+    check (g.over) { checkmate false; }
+    black rook clear = 1 << g.first_size;
+    black rook row = underpromote &g.row[0] to black rook;
+    black rook made = 0;
+    perpetual (made < 30000) {
+        perpetual (g.held < g.size) {
+            check (g.next >= g.end) { checkmate gif_broke(g, "the end of the picture is missing"); }
+            black rook byte = get8(g.next);
+            g.next = g.next + 1;
+            check (g.block == 0) {
+                check (byte == 0) { checkmate gif_broke(g, "the end of the picture is missing"); }
+                g.block = byte;
+                tempo;
+            }
+            g.block = g.block - 1;
+            g.hold = g.hold | byte << g.held;
+            g.held = g.held + 8;
+        }
+        black rook code = g.hold & (1 << g.size) - 1;
+        g.hold = g.hold >> g.size;
+        g.held = g.held - g.size;
+        made = made + 1;
+        check (code == clear) { forget_gif_codes(g); tempo; }
+        check (code == clear + 1) { checkmate gif_broke(g, "the end of the picture is missing"); }
+        // A code can be the one that it makes itself: the last row of dots, and its first dot again.
+        check (code > g.codes || code == g.codes && (g.before == NO_GIF_CODE || g.codes == 4096)) { checkmate gif_broke(g, "the picture is damaged"); }
+        black rook known = code;
+        check (code == g.codes) { known = g.before; }
+        black rook amount = promote g.longs[known] to black rook;
+        black rook at = known;
+        black rook i = amount;
+        perpetual (i > 0) { i = i - 1; set8(row + i, promote g.lasts[at] to black rook); at = promote g.shorter[at] to black rook; }
+        check (code == g.codes) { set8(row + amount, get8(row)); amount = amount + 1; }
+        check (g.before != NO_GIF_CODE && g.codes < 4096) {
+            g.shorter[g.codes] = underpromote g.before to black knight;
+            g.longs[g.codes] = g.longs[g.before] + 1;
+            g.lasts[g.codes] = underpromote get8(row) to black pawn;
+            g.codes = g.codes + 1;
+            check (g.codes == 1 << g.size && g.size < 12) { g.size = g.size + 1; }
+        }
+        g.before = code;
+        made = made + amount;
+        check (!put_gif_dots(g, dots, width, row, amount)) { g.over = true; checkmate false; }
+    }
+    checkmate true;
+}

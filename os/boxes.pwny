@@ -613,6 +613,10 @@ play natural_sizes(queen<Layout> l, queen<Box> box) {
         black rook high = attribute_size(attribute_of(node, "height"));
         check (value_kind(wide) == A_LENGTH) { width = value_number(wide) / ONE; }
         check (value_kind(high) == A_LENGTH) { height = value_number(high) / ONE; }
+        check (tag == TAG_IMG || tag == TAG_INPUT) {
+            queen<Photo> photo = ready_photo(l.css.photos, attribute_of(node, "src"));
+            check (photo != vacant) { width = underpromote photo.width to white rook; height = underpromote photo.height to white rook; }
+        }
     }
     else check (tag == TAG_INPUT) {
         queen<black pawn> size = attribute_of(node, "size");
@@ -700,9 +704,10 @@ play svg_size(queen<Layout> l, queen<Box> box, queen<white rook> width, queen<wh
     *height = larger(smaller(css_times(300 * DOT * ONE, divided(numbers[3], numbers[2])) / ONE, 1 << 30), 1);
 }
 
-play is_replaced(queen<HtmlNode> node) -> king {
+play is_replaced(queen<Layout> l, queen<HtmlNode> node) -> king {
     black bishop tag = node.tag;
     check (tag == TAG_IMG) {
+        check (ready_photo(l.css.photos, attribute_of(node, "src")) != vacant) { checkmate true; }
         // If nobody knows how large a picture is, its text stands there.
         queen<black pawn> text = attribute_of(node, "alt");
         check (text == vacant || text[0] == 0) { checkmate true; }
@@ -892,7 +897,7 @@ play box_element(queen<Layout> l, queen<Box> parent, queen<HtmlNode> node) {
         checkmate;
     }
     check (node.tag == TAG_WBR) { king before = l.gap; add_words(l, parent, style, "​"); l.gap = before; checkmate; }
-    king replaced = is_replaced(node);
+    king replaced = is_replaced(l, node);
     // The first legend of a fieldset stands in its border.
     king legend = node.tag == TAG_LEGEND && parent.node != vacant && parent.node.tag == TAG_FIELDSET && parent.kind == BLOCK_BOX && node.parent == parent.node;
     queen<Box> box = add_box(l, parent, style, node, replaced);
@@ -980,4 +985,12 @@ play make_boxes(black rook memory, black rook bytes, queen<CssPage> css) -> quee
     queen<Box> table = l.tables;
     perpetual (table != vacant && !l.memory.full) { queen<Box> next = table.hook; table.hook = vacant; start_table(l, table); table = next; }
     checkmate l;
+}
+
+// The next box on the page, also inside of this one
+play box_behind(queen<Box> box) -> queen<Box> {
+    check (box.kind != TEXT_BOX && box.first != vacant) { checkmate box.first; }
+    perpetual (box != vacant && box.next == vacant) { box = box.parent; }
+    check (box == vacant) { checkmate vacant; }
+    checkmate box.next;
 }

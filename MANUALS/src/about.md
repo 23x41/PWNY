@@ -89,6 +89,7 @@ Please report it at `https://github.com/23x41/PWNY/issues`. The page number and 
 | 65 | January 2027 | How pages look: CSS, and the command `style` ({ref:pwnslopsy}) |
 | 66 | January 2027 | Where everything on a page is: the layout, and the command `layout` ({ref:pwnslopsy}) |
 | 67 | January 2027 | The browser, and the command `browse` ({ref:pwnslopsy}) |
+| 68 | January 2027 | The browser shows pictures: PNG, JPEG and GIF ({ref:pwnslopsy}). A program for a bare PC can have almost 32 MiB ({ref:bare}) |
 
 ## Type and tools
 

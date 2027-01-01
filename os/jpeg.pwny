@@ -1,0 +1,732 @@
+// Reads JPEG pictures (https://www.w3.org/Graphics/JPEG/itu-t81.pdf), also those that come blurred first and then get sharper. Needs nothing of the system,
+// and never waits: `read_jpeg_part` does a bit of the work at a time.
+//
+// A picture is stored as brightness and two colors. Each of them is cut into blocks of 8 by 8 dots, and a block is stored as 64 waves that add up to it.
+// Of most waves, nothing is left, which makes the file small. All sums are those of libjpeg, so every dot is as it is elsewhere.
+import "bytes.pwny";
+
+// The codes of one table. `quick` finds those with up to 9 bits at once: 256 times the length, plus what the code stands for.
+piece JpegCodes {
+    king there;
+    black knight[512] quick;
+    white rook[17] ends;                         // for each length the first code that is too large, or 0
+    white rook[17] shift;                        // from a code to its place in `meanings`
+    black pawn[256] meanings;
+}
+
+// Brightness, or one of the colors
+piece JpegPlane {
+    black rook name;
+    black rook across;                           // blocks in each group
+    black rook down;
+    black rook table;                            // which divisors
+    king divided;                                // they are known
+    white rook[64] divisors;
+    black rook width;                            // dots that count
+    black rook height;
+    black rook wide;                             // blocks that count
+    black rook high;
+    black rook row;                              // bytes from one row of dots to the next
+    black rook dots;
+    black rook waves;                            // where the blocks are kept, or 0
+    white rook before;                           // the brightness of the last block
+    black rook light_codes;
+    black rook wave_codes;
+    black rook line;                             // one row in full size
+}
+
+piece Jpeg {
+    black rook start;
+    black rook next;
+    black rook end;
+    black rook state;
+    black rook hold;                             // bits that nobody has used yet. The last one came last
+    black rook held;
+    black rook pads;                             // so many of them aren't from the file
+    black rook width;
+    black rook height;
+    king sharpens;                               // it comes in several rounds
+    black rook planes;
+    black rook most_across;
+    black rook most_down;
+    black rook groups_wide;
+    black rook groups_high;
+    black rook restart;                          // after so many groups, everything begins anew. 0: never
+    black rook until_restart;
+    king adobe;
+    black rook adobe_colors;
+    king jfif;
+    king[4] has_divisors;
+    white rook[256] divisors;                    // four tables
+    JpegPlane[4] plane;
+    JpegCodes[4] light;
+    JpegCodes[4] wave;
+    black rook scans;
+    black rook scan_planes;
+    black rook[4] scan;                          // which planes this round is about
+    black rook from_wave;
+    black rook to_wave;
+    black rook bit_before;
+    white rook bit;
+    black rook empty_blocks;                     // so many more blocks get nothing in this round
+    black rook seen;                             // rows of dots that are worth showing
+    black rook at;                               // the row of blocks, groups or dots that is next
+    white knight[64] block;
+    white rook[64] sums;
+    queen<black pawn> broken;
+}
+book black rook JPEG_MEMORY = 65536;
+book black rook MOST_SCANS = 200;
+
+book black rook JPEG_MARKS = 0;
+book black rook JPEG_SCAN = 1;
+book black rook JPEG_BLOCKS = 2;
+book black rook JPEG_COLORS = 3;
+book black rook JPEG_OVER = 4;
+
+// The waves come from the slowest to the fastest.
+book black pawn[64] WAVE_ORDER = [
+    0, 1, 8, 16, 9, 2, 3, 10, 17, 24, 32, 25, 18, 11, 4, 5, 12, 19, 26, 33, 40, 48, 41, 34, 27, 20, 13, 6, 7, 14, 21, 28,
+    35, 42, 49, 56, 57, 50, 43, 36, 29, 22, 15, 23, 30, 37, 44, 51, 58, 59, 52, 45, 38, 31, 39, 46, 53, 60, 61, 54, 47, 55, 62, 63,
+];
+
+play is_jpeg(black rook at, black rook bytes) -> king { checkmate bytes >= 4 && get16b(at) == 0xffd8 && get8(at + 2) == 0xff; }
+
+play up_to(black rook number, black rook by) -> black rook { checkmate (number + by - 1) / by; }
+
+play jpeg_broke(queen<Jpeg> j, queen<black pawn> reason) { check (j.broken == vacant) { j.broken = reason; } }
+
+// ---- The parts in front ----
+
+// Reads everything up to the size. What is wrong, or vacant. `work` is how much memory `begin_jpeg` needs in addition.
+play start_jpeg(black rook memory, black rook at, black rook bytes, queen<black rook> width, queen<black rook> height, queen<black rook> work) -> queen<black pawn> {
+    queen<Jpeg> j = underpromote memory to queen<Jpeg>;
+    fill(memory, JPEG_MEMORY, 0);
+    j.start = at;
+    j.next = at + 2;
+    j.end = at + bytes;
+    perpetual (j.width == 0) {
+        queen<black pawn> wrong = read_jpeg_mark(j);
+        check (wrong != vacant) { checkmate wrong; }
+        check (j.state != JPEG_MARKS) { checkmate "the picture is damaged"; }
+    }
+    *width = j.width;
+    *height = j.height;
+    black rook room = 0;
+    black rook i = 0;
+    perpetual (i < j.planes) {
+        queen<JpegPlane> p = &j.plane[i];
+        black rook blocks = j.groups_wide * p.across * j.groups_high * p.down;
+        room = room + blocks * 64 + j.width + 64;
+        check (j.sharpens) { room = room + blocks * 128; }
+        i = i + 1;
+    }
+    *work = room;
+    checkmate vacant;
+}
+
+play begin_jpeg(queen<Jpeg> j, black rook memory) {
+    black rook i = 0;
+    perpetual (i < j.planes) {
+        queen<JpegPlane> p = &j.plane[i];
+        black rook blocks = j.groups_wide * p.across * j.groups_high * p.down;
+        check (j.sharpens) { p.waves = memory; fill(memory, blocks * 128, 0); memory = memory + blocks * 128; }
+        p.dots = memory;
+        // What is missing will be gray.
+        fill(memory, blocks * 64, 128);
+        memory = memory + blocks * 64;
+        p.line = memory;
+        memory = memory + j.width + 64;
+        i = i + 1;
+    }
+}
+
+play read_jpeg_mark(queen<Jpeg> j) -> queen<black pawn> {
+    queen<black pawn> cut = "the end of the picture is missing";
+    perpetual (j.next < j.end && get8(j.next) != 0xff) { j.next = j.next + 1; }
+    perpetual (j.next < j.end && get8(j.next) == 0xff) { j.next = j.next + 1; }
+    check (j.next >= j.end) { checkmate cut; }
+    black rook mark = get8(j.next);
+    j.next = j.next + 1;
+    check (mark == 0xd9) { j.state = JPEG_OVER; checkmate vacant; }
+    check (mark < 0xc0 || mark >= 0xd0 && mark <= 0xd8) { checkmate vacant; }
+    check (j.next + 2 > j.end) { checkmate cut; }
+    black rook bytes = get16b(j.next);
+    check (bytes < 2 || bytes > j.end - j.next) { checkmate cut; }
+    black rook at = j.next + 2;
+    bytes = bytes - 2;
+    j.next = at + bytes;
+    check (mark == 0xdb) { checkmate read_divisors(j, at, at + bytes); }
+    check (mark == 0xc4) { checkmate read_jpeg_codes(j, at, at + bytes); }
+    check (mark == 0xdd && bytes >= 2) { j.restart = get16b(at); }
+    check (mark == 0xda) { checkmate start_jpeg_scan(j, at, bytes); }
+    check (mark == 0xe0 && bytes >= 5 && get32b(at) == 0x4a464946) { j.jfif = true; }
+    check (mark == 0xee && bytes >= 12 && get32b(at) == 0x41646f62) { j.adobe = true; j.adobe_colors = get8(at + 11); }
+    check (mark == 0xc0 || mark == 0xc1 || mark == 0xc2) { checkmate read_jpeg_size(j, at, bytes, mark == 0xc2); }
+    check (mark >= 0xc3 && mark <= 0xcf && mark != 0xcc) { checkmate "the picture is of an unknown kind"; }
+    checkmate vacant;
+}
+
+play read_divisors(queen<Jpeg> j, black rook at, black rook end) -> queen<black pawn> {
+    perpetual (at < end) {
+        black rook kind = get8(at);
+        black rook bytes = 1;
+        check (kind >> 4 == 1) { bytes = 2; }
+        check (kind & 15 > 3 || kind >> 4 > 1 || at + 1 + 64 * bytes > end) { checkmate "the picture is damaged"; }
+        at = at + 1;
+        black rook i = 0;
+        perpetual (i < 64) {
+            black rook number = get8(at);
+            check (bytes == 2) { number = get16b(at); }
+            j.divisors[(kind & 15) * 64 + promote WAVE_ORDER[i] to black rook] = underpromote number to white rook;
+            at = at + bytes;
+            i = i + 1;
+        }
+        j.has_divisors[kind & 15] = true;
+    }
+    checkmate vacant;
+}
+
+play read_jpeg_codes(queen<Jpeg> j, black rook at, black rook end) -> queen<black pawn> {
+    queen<black pawn> damaged = "the picture is damaged";
+    perpetual (at < end) {
+        black rook kind = get8(at);
+        check (kind & 15 > 3 || kind >> 4 > 1 || at + 17 > end) { checkmate damaged; }
+        queen<JpegCodes> c = &j.light[kind & 15];
+        check (kind >> 4 == 1) { c = &j.wave[kind & 15]; }
+        c.there = false;
+        fill(underpromote &c.quick[0] to black rook, 1024, 0);
+        fill(underpromote &c.meanings[0] to black rook, 256, 0);
+        black rook lengths = at;
+        at = at + 17;
+        white rook code = 0;
+        white rook place = 0;
+        white rook bits = 1;
+        perpetual (bits <= 16) {
+            white rook amount = underpromote get8(lengths + underpromote bits to black rook) to white rook;
+            check (place + amount > 256 || at + underpromote amount to black rook > end || code + amount > 1 << bits) { checkmate damaged; }
+            c.shift[bits] = place - code;
+            white rook i = 0;
+            perpetual (i < amount) {
+                black rook meaning = get8(at);
+                at = at + 1;
+                c.meanings[place] = underpromote meaning to black pawn;
+                check (bits <= 9) {
+                    white rook from = code << 9 - bits;
+                    white rook until = code + 1 << 9 - bits;
+                    perpetual (from < until) { c.quick[from] = underpromote underpromote bits to black rook << 8 | meaning to black knight; from = from + 1; }
+                }
+                place = place + 1;
+                code = code + 1;
+                i = i + 1;
+            }
+            c.ends[bits] = 0;
+            check (amount > 0) { c.ends[bits] = code; }
+            code = code * 2;
+            bits = bits + 1;
+        }
+        c.there = true;
+    }
+    checkmate vacant;
+}
+
+play read_jpeg_size(queen<Jpeg> j, black rook at, black rook bytes, king sharpens) -> queen<black pawn> {
+    check (j.width != 0 || bytes < 6) { checkmate "the picture is damaged"; }
+    black rook planes = get8(at + 5);
+    check (get8(at) != 8 || planes != 1 && planes != 3 && planes != 4) { checkmate "the picture is of an unknown kind"; }
+    check (bytes < 6 + planes * 3 || get16b(at + 1) == 0 || get16b(at + 3) == 0) { checkmate "the picture is damaged"; }
+    black rook i = 0;
+    perpetual (i < planes) {
+        queen<JpegPlane> p = &j.plane[i];
+        black rook from = at + 6 + i * 3;
+        p.name = get8(from);
+        p.across = get8(from + 1) >> 4;
+        p.down = get8(from + 1) & 15;
+        p.table = get8(from + 2);
+        check (p.across < 1 || p.across > 4 || p.down < 1 || p.down > 4 || p.table > 3) { checkmate "the picture is damaged"; }
+        check (p.across > j.most_across) { j.most_across = p.across; }
+        check (p.down > j.most_down) { j.most_down = p.down; }
+        i = i + 1;
+    }
+    j.sharpens = sharpens;
+    j.planes = planes;
+    j.height = get16b(at + 1);
+    j.seen = j.height;
+    j.width = get16b(at + 3);
+    j.groups_wide = up_to(j.width, 8 * j.most_across);
+    j.groups_high = up_to(j.height, 8 * j.most_down);
+    i = 0;
+    perpetual (i < planes) {
+        queen<JpegPlane> p = &j.plane[i];
+        p.width = up_to(j.width * p.across, j.most_across);
+        p.height = up_to(j.height * p.down, j.most_down);
+        p.wide = up_to(p.width, 8);
+        p.high = up_to(p.height, 8);
+        p.row = j.groups_wide * p.across * 8;
+        i = i + 1;
+    }
+    checkmate vacant;
+}
+
+play start_jpeg_scan(queen<Jpeg> j, black rook at, black rook bytes) -> queen<black pawn> {
+    queen<black pawn> damaged = "the picture is damaged";
+    black rook amount = 0;
+    check (bytes > 0) { amount = get8(at); }
+    check (j.width == 0 || amount < 1 || amount > j.planes || bytes < 4 + amount * 2) { checkmate damaged; }
+    j.scans = j.scans + 1;
+    check (j.scans > MOST_SCANS) { checkmate "the picture comes in too many parts"; }
+    black rook rest = at + 1 + amount * 2;
+    j.from_wave = get8(rest);
+    j.to_wave = get8(rest + 1);
+    j.bit_before = get8(rest + 2) >> 4;
+    j.bit = underpromote get8(rest + 2) & 15 to white rook;
+    check (!j.sharpens) { j.from_wave = 0; j.to_wave = 63; j.bit = 0; j.bit_before = 0; }
+    else check (j.to_wave > 63 || j.from_wave > j.to_wave || j.bit > 13 || j.from_wave == 0 && j.to_wave != 0 || j.from_wave > 0 && amount != 1) { checkmate damaged; }
+    black rook i = 0;
+    perpetual (i < amount) {
+        black rook name = get8(at + 1 + i * 2);
+        black rook codes = get8(at + 2 + i * 2);
+        black rook number = 0;
+        perpetual (number < j.planes && j.plane[number].name != name) { number = number + 1; }
+        black rook other = 0;
+        perpetual (other < i) { check (j.scan[other] == number) { checkmate damaged; } other = other + 1; }
+        check (number == j.planes || codes >> 4 > 3 || codes & 15 > 3) { checkmate damaged; }
+        queen<JpegPlane> p = &j.plane[number];
+        p.light_codes = codes >> 4;
+        p.wave_codes = codes & 15;
+        check (j.from_wave == 0 && j.bit_before == 0 && !j.light[p.light_codes].there) { checkmate damaged; }
+        check (j.to_wave > 0 && !j.wave[p.wave_codes].there) { checkmate damaged; }
+        check (!p.divided) {
+            check (!j.has_divisors[p.table]) { checkmate damaged; }
+            p.divided = true;
+            copy(underpromote &p.divisors[0] to black rook, underpromote &j.divisors[p.table * 64] to black rook, 512);
+        }
+        j.scan[i] = number;
+        i = i + 1;
+    }
+    j.scan_planes = amount;
+    j.at = 0;
+    j.state = JPEG_SCAN;
+    begin_anew(j);
+    checkmate vacant;
+}
+
+play begin_anew(queen<Jpeg> j) {
+    j.hold = 0;
+    j.held = 0;
+    j.pads = 0;
+    j.empty_blocks = 0;
+    j.until_restart = j.restart;
+    black rook i = 0;
+    perpetual (i < 4) { j.plane[i].before = 0; i = i + 1; }
+}
+
+// ---- Bits and codes ----
+
+// Makes sure that there are at least 48 bits. At the end of the data, zeros follow.
+play hold_bits(queen<Jpeg> j) {
+    perpetual (j.held <= 48) {
+        black rook byte = 0;
+        king there = j.next < j.end;
+        check (there) {
+            byte = get8(j.next);
+            check (byte == 0xff) {
+                // A 0 behind it says that it's no mark.
+                there = j.next + 1 < j.end && get8(j.next + 1) == 0;
+                check (there) { j.next = j.next + 1; } else { byte = 0; }
+            }
+        }
+        check (there) { j.next = j.next + 1; } else { j.pads = j.pads + 8; }
+        j.hold = j.hold << 8 | byte;
+        j.held = j.held + 8;
+    }
+}
+
+// Up to 16 bits
+play jpeg_bits(queen<Jpeg> j, black rook bits) -> black rook {
+    check (j.held < bits) { hold_bits(j); }
+    j.held = j.held - bits;
+    checkmate j.hold >> j.held & (1 << bits) - 1;
+}
+
+// A number with so many bits. If the first one is 0, it's negative.
+play jpeg_number(queen<Jpeg> j, black rook bits) -> white rook {
+    check (bits == 0) { checkmate 0; }
+    white rook number = underpromote jpeg_bits(j, bits) to white rook;
+    white rook above = underpromote 1 << bits to white rook;
+    check (number < above / 2) { number = number - above + 1; }
+    checkmate number;
+}
+
+play jpeg_code(queen<Jpeg> j, queen<JpegCodes> c) -> black rook {
+    check (j.held < 16) { hold_bits(j); }
+    black rook quick = promote c.quick[j.hold >> j.held - 9 & 511] to black rook;
+    check (quick != 0) { j.held = j.held - (quick >> 8); checkmate quick & 255; }
+    black rook bits = 10;
+    perpetual (bits <= 16) {
+        white rook code = underpromote j.hold >> j.held - bits & (1 << bits) - 1 to white rook;
+        check (code < c.ends[bits]) { j.held = j.held - bits; checkmate promote c.meanings[code + c.shift[bits] & 255] to black rook; }
+        bits = bits + 1;
+    }
+    jpeg_broke(j, "the picture is damaged");
+    j.held = j.held - 16;
+    checkmate 0;
+}
+
+// ---- Blocks ----
+
+play read_light(queen<Jpeg> j, queen<JpegPlane> p) -> white rook {
+    p.before = p.before + jpeg_number(j, jpeg_code(j, &j.light[p.light_codes]) & 15);
+    checkmate p.before;
+}
+
+// All of a block at once
+play read_whole_block(queen<Jpeg> j, queen<JpegPlane> p) {
+    queen<white knight> block = &j.block[0];
+    fill(underpromote block to black rook, 128, 0);
+    block[0] = underpromote read_light(j, p) to white knight;
+    queen<JpegCodes> codes = &j.wave[p.wave_codes];
+    black rook i = 1;
+    perpetual (i < 64) {
+        black rook code = jpeg_code(j, codes);
+        black rook bits = code & 15;
+        check (bits == 0) { check (code != 0xf0) { checkmate; } i = i + 16; tempo; }
+        i = i + (code >> 4);
+        white rook number = jpeg_number(j, bits);
+        check (i > 63) { jpeg_broke(j, "the picture is damaged"); checkmate; }
+        block[promote WAVE_ORDER[i] to black rook] = underpromote number to white knight;
+        i = i + 1;
+    }
+}
+
+// The first bits of some waves, or one more bit of them
+play read_block_round(queen<Jpeg> j, queen<JpegPlane> p, queen<white knight> block) {
+    check (j.from_wave == 0) {
+        check (j.bit_before == 0) { block[0] = underpromote read_light(j, p) << j.bit to white knight; }
+        else check (jpeg_bits(j, 1) == 1) { block[0] = underpromote promote block[0] to white rook | 1 << j.bit to white knight; }
+        checkmate;
+    }
+    check (j.bit_before != 0) { read_more_bits(j, p, block); checkmate; }
+    check (j.empty_blocks > 0) { j.empty_blocks = j.empty_blocks - 1; checkmate; }
+    queen<JpegCodes> codes = &j.wave[p.wave_codes];
+    black rook i = j.from_wave;
+    perpetual (i <= j.to_wave) {
+        black rook code = jpeg_code(j, codes);
+        black rook bits = code & 15;
+        black rook zeros = code >> 4;
+        check (bits == 0) {
+            check (zeros == 15) { i = i + 16; tempo; }
+            j.empty_blocks = (1 << zeros) + jpeg_bits(j, zeros) - 1;
+            checkmate;
+        }
+        i = i + zeros;
+        white rook number = jpeg_number(j, bits);
+        check (i > j.to_wave) { jpeg_broke(j, "the picture is damaged"); checkmate; }
+        block[promote WAVE_ORDER[i] to black rook] = underpromote number << j.bit to white knight;
+        i = i + 1;
+    }
+}
+
+// Waves that are there already get one more bit, and new ones come in between.
+play read_more_bits(queen<Jpeg> j, queen<JpegPlane> p, queen<white knight> block) {
+    white rook one = 1 << j.bit;
+    black rook i = j.from_wave;
+    check (j.empty_blocks == 0) {
+        perpetual (i <= j.to_wave) {
+            black rook code = jpeg_code(j, &j.wave[p.wave_codes]);
+            black rook zeros = code >> 4;
+            white rook number = 0;
+            check (code & 15 != 0) { number = -one; check (jpeg_bits(j, 1) == 1) { number = one; } }
+            else check (zeros != 15) { j.empty_blocks = (1 << zeros) + jpeg_bits(j, zeros); draw; }
+            i = sharpen(j, block, i, zeros);
+            check (i > j.to_wave) { draw; }
+            check (number != 0) { block[promote WAVE_ORDER[i] to black rook] = underpromote number to white knight; }
+            i = i + 1;
+        }
+    }
+    check (j.empty_blocks > 0) {
+        sharpen(j, block, i, 64);
+        j.empty_blocks = j.empty_blocks - 1;
+    }
+}
+
+// Goes on to the next wave that has nothing yet, after leaving out `zeros` of them.
+play sharpen(queen<Jpeg> j, queen<white knight> block, black rook i, black rook zeros) -> black rook {
+    white rook one = 1 << j.bit;
+    perpetual (i <= j.to_wave) {
+        queen<white knight> wave = &block[promote WAVE_ORDER[i] to black rook];
+        white rook number = promote *wave to white rook;
+        check (number == 0) { check (zeros == 0) { checkmate i; } zeros = zeros - 1; }
+        else check (jpeg_bits(j, 1) == 1 && number & one == 0) {
+            check (number > 0) { number = number + one; } else { number = number - one; }
+            *wave = underpromote number to white knight;
+        }
+        i = i + 1;
+    }
+    checkmate i;
+}
+
+// Adds up eight waves in one direction. `from` and `to` go on by `step`.
+play add_waves(queen<white rook> s, white rook step, white rook half, white rook bits) {
+    white rook w1 = s[step];
+    white rook w3 = s[step * 3];
+    white rook w5 = s[step * 5];
+    white rook w7 = s[step * 7];
+    white rook z = (s[step * 2] + s[step * 6]) * 4433;
+    white rook two = z - s[step * 6] * 15137;
+    white rook three = z + s[step * 2] * 6270;
+    white rook zero = (s[0] + s[step * 4] << 13) + half;
+    white rook one = (s[0] - s[step * 4] << 13) + half;
+    white rook even = zero + three;
+    white rook even_3 = zero - three;
+    white rook even_1 = one + two;
+    white rook even_2 = one - two;
+    white rook all = (w7 + w3 + w5 + w1) * 9633;
+    white rook far = (w7 + w1) * -7373;
+    white rook near = (w5 + w3) * -20995;
+    white rook left = (w7 + w3) * -16069 + all;
+    white rook right = (w5 + w1) * -3196 + all;
+    w7 = w7 * 2446 + far + left;
+    w5 = w5 * 16819 + near + right;
+    w3 = w3 * 25172 + near + left;
+    w1 = w1 * 12299 + far + right;
+    s[0] = even + w1 >> bits;
+    s[step] = even_1 + w3 >> bits;
+    s[step * 2] = even_2 + w5 >> bits;
+    s[step * 3] = even_3 + w7 >> bits;
+    s[step * 4] = even_3 - w7 >> bits;
+    s[step * 5] = even_2 - w5 >> bits;
+    s[step * 6] = even_1 - w3 >> bits;
+    s[step * 7] = even - w1 >> bits;
+}
+
+play as_light(white rook number) -> black pawn {
+    check (number < 0) { checkmate 0; }
+    check (number > 255) { checkmate 255; }
+    checkmate underpromote number to black pawn;
+}
+
+// Makes 64 dots of a block.
+play show_block(queen<Jpeg> j, queen<JpegPlane> p, queen<white knight> block, black rook x, black rook y) {
+    queen<white rook> s = &j.sums[0];
+    queen<black pawn> to = underpromote p.dots + y * 8 * p.row + x * 8 to queen<black pawn>;
+    white rook i = 0;
+    white rook some = 0;
+    perpetual (i < 64) {
+        white rook number = promote block[i] to white rook * p.divisors[i];
+        s[i] = number;
+        check (i > 0) { some = some | number; }
+        i = i + 1;
+    }
+    check (some == 0) {
+        black pawn light = as_light((s[0] * 4 + 16 >> 5) + 128);
+        i = 0;
+        perpetual (i < 8) { fill(underpromote to to black rook, 8, light); to = &to[p.row]; i = i + 1; }
+        checkmate;
+    }
+    i = 0;
+    perpetual (i < 8) { add_waves(&s[i], 8, 1024, 11); i = i + 1; }
+    i = 0;
+    perpetual (i < 8) {
+        queen<white rook> row = &s[i * 8];
+        add_waves(row, 1, 131072, 18);
+        white rook k = 0;
+        perpetual (k < 8) { to[k] = as_light(row[k] + 128); k = k + 1; }
+        to = &to[p.row];
+        i = i + 1;
+    }
+}
+
+play read_jpeg_block(queen<Jpeg> j, queen<JpegPlane> p, black rook x, black rook y) {
+    check (j.sharpens) { read_block_round(j, p, underpromote p.waves + (y * (p.row / 8) + x) * 128 to queen<white knight>); checkmate; }
+    read_whole_block(j, p);
+    show_block(j, p, &j.block[0], x, y);
+}
+
+// After some groups, everything begins anew, so that an error doesn't reach further. False if the data is over.
+play find_restart(queen<Jpeg> j) -> king {
+    perpetual (j.next + 1 < j.end) {
+        black rook mark = get8(j.next + 1);
+        check (get8(j.next) == 0xff && mark != 0 && mark != 0xff) {
+            check (mark < 0xd0 || mark > 0xd7) { checkmate false; }
+            j.next = j.next + 2;
+            begin_anew(j);
+            checkmate true;
+        }
+        j.next = j.next + 1;
+    }
+    checkmate false;
+}
+
+// The data of a round is over too soon. If there is only one round, the rest of the picture stays empty.
+play end_early(queen<Jpeg> j, king single) {
+    j.state = JPEG_MARKS;
+    check (j.sharpens || j.scan_planes != j.planes) { checkmate; }
+    black rook rows = j.at * 8;
+    check (!single) { rows = rows * j.most_down; }
+    check (rows < j.height) { j.seen = rows; }
+}
+
+// One row of blocks or groups
+play read_scan_row(queen<Jpeg> j) {
+    king single = j.scan_planes == 1;
+    queen<JpegPlane> p = &j.plane[j.scan[0]];
+    black rook wide = j.groups_wide;
+    black rook high = j.groups_high;
+    check (single) { wide = p.wide; high = p.high; }
+    black rook x = 0;
+    perpetual (x < wide) {
+        check (j.restart > 0) {
+            check (j.until_restart == 0) { check (!find_restart(j)) { jpeg_broke(j, "the end of the picture is missing"); end_early(j, single); checkmate; } }
+            j.until_restart = j.until_restart - 1;
+        }
+        check (single) { read_jpeg_block(j, p, x, j.at); }
+        else {
+            black rook i = 0;
+            perpetual (i < j.scan_planes) {
+                p = &j.plane[j.scan[i]];
+                black rook down = 0;
+                perpetual (down < p.down) {
+                    black rook across = 0;
+                    perpetual (across < p.across) { read_jpeg_block(j, p, x * p.across + across, j.at * p.down + down); across = across + 1; }
+                    down = down + 1;
+                }
+                i = i + 1;
+            }
+        }
+        check (j.held < j.pads) {
+            jpeg_broke(j, "the end of the picture is missing");
+            // With the next restart, it may go on.
+            check (j.restart == 0) { end_early(j, single); checkmate; }
+        }
+        x = x + 1;
+    }
+    j.at = j.at + 1;
+    check (j.at == high) { j.state = JPEG_MARKS; }
+}
+
+// ---- Colors ----
+
+// One row of a plane, in the size of the picture. Colors are often stored with half the size, and then each dot is mixed from its neighbors.
+play fill_line(queen<Jpeg> j, queen<JpegPlane> p, black rook y) {
+    black rook right = 1;
+    black rook below = 1;
+    check (j.most_across % p.across == 0) { right = j.most_across / p.across; }
+    check (j.most_down % p.down == 0) { below = j.most_down / p.down; }
+    black rook row = y * p.down / j.most_down;
+    queen<black pawn> from = underpromote p.dots + row * p.row to queen<black pawn>;
+    queen<black pawn> line = underpromote p.line to queen<black pawn>;
+    check (p.across == j.most_across && p.down == j.most_down) { copy(p.line, p.dots + row * p.row, j.width); checkmate; }
+    black rook i = 0;
+    king mixes = right == 1 && p.across == j.most_across && below == 2 || right == 2 && p.width > 2 && (below == 2 || p.down == j.most_down);
+    check (!mixes) { perpetual (i < j.width) { line[i] = from[i * p.across / j.most_across]; i = i + 1; } checkmate; }
+    queen<black pawn> other = from;
+    check (below == 2) {
+        check (y % 2 == 0 && row > 0) { other = underpromote p.dots + (row - 1) * p.row to queen<black pawn>; }
+        check (y % 2 == 1 && row + 1 < p.height) { other = underpromote p.dots + (row + 1) * p.row to queen<black pawn>; }
+    }
+    check (right == 1) {
+        perpetual (i < j.width) { line[i] = underpromote (promote from[i] to black rook * 3 + promote other[i] to black rook + 1 + y % 2) / 4 to black pawn; i = i + 1; }
+        checkmate;
+    }
+    black rook last = p.width - 1;
+    check (below == 1) {
+        perpetual (i <= last) {
+            black rook here = promote from[i] to black rook * 3;
+            black rook before = here / 3;
+            black rook after = before;
+            check (i > 0) { before = promote from[i - 1] to black rook; }
+            check (i < last) { after = promote from[i + 1] to black rook; }
+            line[i * 2] = underpromote (here + before + 1) / 4 to black pawn;
+            line[i * 2 + 1] = underpromote (here + after + 2) / 4 to black pawn;
+            i = i + 1;
+        }
+        checkmate;
+    }
+    black rook here = promote from[0] to black rook * 3 + promote other[0] to black rook;
+    black rook before = here;
+    perpetual (i <= last) {
+        black rook after = here;
+        check (i < last) { after = promote from[i + 1] to black rook * 3 + promote other[i + 1] to black rook; }
+        line[i * 2] = underpromote (here * 3 + before + 8) / 16 to black pawn;
+        line[i * 2 + 1] = underpromote (here * 3 + after + 7) / 16 to black pawn;
+        before = here;
+        here = after;
+        i = i + 1;
+    }
+}
+
+play has_plain_colors(queen<Jpeg> j) -> king {
+    check (j.planes == 4) { checkmate !j.adobe || j.adobe_colors != 2; }
+    check (j.jfif) { checkmate false; }
+    check (j.adobe) { checkmate j.adobe_colors == 0; }
+    checkmate j.plane[0].name == 82 && j.plane[1].name == 71 && j.plane[2].name == 66;                 // R, G, B
+}
+
+play color_row(queen<Jpeg> j, black rook dots, king plain) {
+    black rook i = 0;
+    perpetual (i < j.planes) { fill_line(j, &j.plane[i], j.at); i = i + 1; }
+    queen<black bishop> to = underpromote dots + j.at * j.width * 4 to queen<black bishop>;
+    queen<black pawn> first = underpromote j.plane[0].line to queen<black pawn>;
+    i = 0;
+    check (j.planes == 1) {
+        perpetual (i < j.width) { to[i] = promote first[i] to black bishop * 0x10101 | 0xff000000; i = i + 1; }
+        checkmate;
+    }
+    queen<black pawn> second = underpromote j.plane[1].line to queen<black pawn>;
+    queen<black pawn> third = underpromote j.plane[2].line to queen<black pawn>;
+    queen<black pawn> fourth = underpromote j.plane[3].line to queen<black pawn>;
+    perpetual (i < j.width) {
+        black rook red = promote first[i] to black rook;
+        black rook green = promote second[i] to black rook;
+        black rook blue = promote third[i] to black rook;
+        check (!plain) {
+            white rook light = underpromote red to white rook;
+            white rook for_blue = underpromote green to white rook - 128;
+            white rook for_red = underpromote blue to white rook - 128;
+            red = promote as_light(light + (91881 * for_red + 32768 >> 16)) to black rook;
+            green = promote as_light(light + (32768 - 22554 * for_blue - 46802 * for_red >> 16)) to black rook;
+            blue = promote as_light(light + (116130 * for_blue + 32768 >> 16)) to black rook;
+        }
+        check (j.planes == 4) {
+            // Made for printing. All such files say how much light is left, and not how much ink there is.
+            black rook key = promote fourth[i] to black rook;
+            check (!plain) { red = 255 - red; green = 255 - green; blue = 255 - blue; }
+            red = red * key / 255;
+            green = green * key / 255;
+            blue = blue * key / 255;
+        }
+        to[i] = underpromote red << 16 | green << 8 | blue | 0xff000000 to black bishop;
+        i = i + 1;
+    }
+}
+
+// Does a bit of the work. False if it's over, and then `broken` says if something is missing.
+play read_jpeg_part(queen<Jpeg> j, black rook dots) -> king {
+    check (j.state == JPEG_OVER) { checkmate false; }
+    check (j.state == JPEG_MARKS) {
+        queen<black pawn> wrong = read_jpeg_mark(j);
+        check (wrong != vacant) { jpeg_broke(j, wrong); j.state = JPEG_OVER; }
+        check (j.state == JPEG_OVER) {
+            check (j.scans == 0) { jpeg_broke(j, "the end of the picture is missing"); checkmate false; }
+            j.at = 0;
+            j.state = JPEG_COLORS;
+            check (j.sharpens) { j.state = JPEG_BLOCKS; j.scan_planes = 0; }
+        }
+        checkmate true;
+    }
+    check (j.state == JPEG_SCAN) { read_scan_row(j); checkmate true; }
+    check (j.state == JPEG_BLOCKS) {
+        queen<JpegPlane> p = &j.plane[j.scan_planes];
+        black rook x = 0;
+        perpetual (x < p.wide && p.divided) { show_block(j, p, underpromote p.waves + (j.at * (p.row / 8) + x) * 128 to queen<white knight>, x, j.at); x = x + 1; }
+        j.at = j.at + 1;
+        check (j.at == p.high) { j.at = 0; j.scan_planes = j.scan_planes + 1; }
+        check (j.scan_planes == j.planes) { j.state = JPEG_COLORS; }
+        checkmate true;
+    }
+    check (j.at >= j.seen) { checkmate false; }
+    color_row(j, dots, has_plain_colors(j));
+    j.at = j.at + 1;
+    checkmate true;
+}

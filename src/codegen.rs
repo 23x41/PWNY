@@ -412,8 +412,17 @@ fn write_bytes(asm: &mut String, bytes: &[u8]) {
     // Eight at a time where possible, since nasm needs seconds for a list of a million.
     let eights = bytes.chunks_exact(8);
     let rest = eights.remainder();
-    for chunk in eights {
-        let _ = writeln!(asm, "    dq {:#x}", u64::from_le_bytes(chunk.try_into().unwrap()));
+    // The same number many times is only one line.
+    let mut numbers = eights.map(|chunk| u64::from_le_bytes(chunk.try_into().unwrap())).peekable();
+    while let Some(number) = numbers.next() {
+        let mut times = 1;
+        while numbers.next_if_eq(&number).is_some() {
+            times += 1;
+        }
+        let _ = match times {
+            1 => writeln!(asm, "    dq {number:#x}"),
+            _ => writeln!(asm, "    times {times} dq {number:#x}"),
+        };
     }
     for chunk in rest.chunks(16) {
         let list: Vec<String> = chunk.iter().map(u8::to_string).collect();

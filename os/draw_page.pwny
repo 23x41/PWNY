@@ -5,6 +5,7 @@
 import "place_page.pwny";
 import "fonts.pwny";
 import "draw_controls.pwny";
+import "draw_photos.pwny";
 
 piece Painter {
     queen<Layout> l;
@@ -56,7 +57,16 @@ play paint_page(queen<Painter> p) {
         // The background of `<html>`, or else that of `<body>`, is behind everything.
         queen<Box> one = l.root.first;
         perpetual (one != vacant && one.node != vacant && p.painted == vacant) {
-            check (background_of(p, one.style) & 255 != 0) { p.painted = one; blend_box(p, p.view.left, p.view.top, p.view.right, p.view.bottom, background_of(p, one.style)); }
+            check (background_of(p, one.style) & 255 != 0 || photo_behind(p, one.style) != vacant) {
+                p.painted = one;
+                blend_box(p, p.view.left, p.view.top, p.view.right, p.view.bottom, background_of(p, one.style));
+                Area area = Area { left: one.page_x, top: one.page_y, right: one.page_x + one.width, bottom: one.page_y + one.height };
+                Edging whole = NO_EDGING;
+                whole.area = p.view;
+                p.x = (p.view.left - p.scroll_x) * DOT;
+                p.y = (p.view.top - p.scroll_y) * DOT;
+                paint_behind(p, one, &area, &whole);
+            }
             check (one.node.tag == TAG_BODY) { draw; }
             one = one.first;
             perpetual (one != vacant && (one.node == vacant || one.node.tag != TAG_BODY)) { one = one.next; }
@@ -297,7 +307,7 @@ play blend_box(queen<Painter> p, white rook left, white rook top, white rook rig
     perpetual (at < area.bottom) { blend_dots(&p.to.dots[at * p.to.width + area.left], area.right - area.left, color, shown); at = at + 1; }
 }
 
-// The color behind a box. Pictures aren't there yet, and one that goes from one color to another has the first of them.
+// The color behind a box. A picture that goes from one color to another has the first of them.
 play background_of(queen<Painter> p, queen<Style> style) -> black rook {
     black rook color = color_of(style, CSS_BACKGROUND_COLOR);
     black rook paint = style.values[CSS_BACKGROUND_IMAGE];
@@ -395,18 +405,13 @@ play paint_frame(queen<Painter> p, queen<Box> box, queen<Area> area, king begins
     perpetual (i < 4) {
         king here = i % 2 == 0 || i == 3 && begins || i == 1 && ends;
         check (here && !has(box, IS_SHARING)) { e.wide[i] = smaller(promote box.border[i] to white rook / DOT, larger(width, height)); }
-        // The corners of the side at the left are 0 and 3.
-        check (i == 0 && begins || i == 3 && begins || i == 1 && ends || i == 2 && ends) {
-            black rook corner = style.values[CSS_BORDER_TOP_LEFT_RADIUS + i];
-            check (value_bits(corner) != 0) {
-                e.round_x[i] = between(part_size(corner, area.right - area.left) / (DOT / 8), 0, ROUNDEST);
-                e.round_y[i] = between(part_size(corner, area.bottom - area.top) / (DOT / 8), 0, ROUNDEST);
-                check (e.round_x[i] == 0 || e.round_y[i] == 0) { e.round_x[i] = 0; e.round_y[i] = 0; }
-            }
-        }
         i = i + 1;
     }
-    // Cut to the form of an icon, which isn't there yet
+    find_corners(&e, style, area);
+    // The corners of the side at the left are 0 and 3.
+    check (!begins) { e.round_x[0] = 0; e.round_x[3] = 0; e.round_y[0] = 0; e.round_y[3] = 0; }
+    check (!ends) { e.round_x[1] = 0; e.round_x[2] = 0; e.round_y[1] = 0; e.round_y[2] = 0; }
+    // Cut to the form of an icon. Almost all of those are drawings (SVG), which can't be read here.
     check (value_kind(style.values[CSS_MASK_IMAGE]) == A_PICTURE) { checkmate; }
     fit_corners(&e, width, height);
     check (e.wide[0] == 2 && is_usual_control(box)) {
@@ -419,7 +424,7 @@ play paint_frame(queen<Painter> p, queen<Box> box, queen<Area> area, king begins
         paint_ring(p, &e, &colors[0], &words[0]);
         checkmate;
     }
-    check (box != p.painted) { paint_rounded(p, &e, behind); }
+    check (box != p.painted) { paint_rounded(p, &e, behind); paint_behind(p, box, area, &e); }
     check (e.wide[0] + e.wide[1] + e.wide[2] + e.wide[3] > 0) { paint_borders(p, &e, style); }
 }
 

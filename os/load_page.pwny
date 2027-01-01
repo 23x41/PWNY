@@ -7,6 +7,7 @@ import "pages.pwny";
 import "show_tls.pwny";
 import "style_commands.pwny";
 import "place_page.pwny";
+import "load_photos.pwny";
 
 book black rook MOST_CERTIFICATE_TEXT = 8192;
 book black rook LARGEST_TEXT = 16777216;
@@ -37,6 +38,8 @@ piece Page {
     black rook certificate_bytes;
     black pawn[128] title;
     king made_here;                              // it only says what went wrong
+    queen<Photos> photos;
+    Loaded picture;                              // if somebody opened a picture by itself
 }
 
 book WebAddress NO_ADDRESS = WebAddress { encrypted: false, port: 0, host: [0; 256], path: [0; 2048], path_length: 0 };
@@ -46,12 +49,14 @@ Page no_page = Page {
     base: WebAddress { encrypted: false, port: 0, host: [0; 256], path: [0; 2048], path_length: 0 }, text: Loaded { memory: 0, bytes: 0, room: 0, status: 0, type: [0; 128] }, html: underpromote 0 to queen<HtmlPage>,
     css: underpromote 0 to queen<CssPage>, layout: underpromote 0 to queen<Layout>, css_memory: 0, layout_memory: 0,
     sheets: SheetFiles { amount: 0, memory: [0; 64], missing: 0 }, refused: 0, certificates: 0, certificate_bytes: 0, title: [0; 128], made_here: false,
+    photos: underpromote 0 to queen<Photos>, picture: Loaded { memory: 0, bytes: 0, room: 0, status: 0, type: [0; 128] },
 };
 Page new_page = Page {
     there: false, address: WebAddress { encrypted: false, port: 0, host: [0; 256], path: [0; 2048], path_length: 0 },
     base: WebAddress { encrypted: false, port: 0, host: [0; 256], path: [0; 2048], path_length: 0 }, text: Loaded { memory: 0, bytes: 0, room: 0, status: 0, type: [0; 128] }, html: underpromote 0 to queen<HtmlPage>,
     css: underpromote 0 to queen<CssPage>, layout: underpromote 0 to queen<Layout>, css_memory: 0, layout_memory: 0,
     sheets: SheetFiles { amount: 0, memory: [0; 64], missing: 0 }, refused: 0, certificates: 0, certificate_bytes: 0, title: [0; 128], made_here: false,
+    photos: underpromote 0 to queen<Photos>, picture: Loaded { memory: 0, bytes: 0, room: 0, status: 0, type: [0; 128] },
 };
 
 king page_loads = false;
@@ -73,6 +78,7 @@ play forget_page(queen<Page> p) {
     perpetual (i < p.sheets.amount) { give_memory(p.sheets.memory[i]); i = i + 1; }
     check (p.layout_memory != 0) { give_memory(p.layout_memory); }
     check (p.css_memory != 0) { give_memory(p.css_memory); }
+    forget_photos(p);
     forget_certificates(p);
     forget_loaded(&p.text);
     *p = no_page;
@@ -442,6 +448,7 @@ play load_page(queen<Page> p, white rook width, white rook height, king guessed)
         write_why_not(p, "This page can't be shown", &reason[0], false);
     }
     else {
+        check (is_image(p.text.memory + FRONT_ROOM, p.text.bytes)) { show_picture_alone(p); }
         black rook kind = kind_of_text(&p.text);
         check (kind == IS_OTHER) {
             black pawn[256] reason = [0; 256];
@@ -461,8 +468,22 @@ play load_page(queen<Page> p, white rook width, white rook height, king guessed)
     checkmate make_page(p, FRONT_ROOM, width, height);
 }
 
+// A page with nothing but the picture that came instead of it
+play show_picture_alone(queen<Page> p) {
+    p.picture = p.text;
+    p.text = no_text;
+    p.text.status = p.picture.status;
+    white rook name = 0;
+    white rook i = 0;
+    perpetual (i < p.address.path_length && p.address.path[i] != '?') { check (p.address.path[i] == '/') { name = i + 1; } i = i + 1; }
+    put_html(&p.text, "<!doctype html><title>");
+    put_as_text(&p.text, &p.address.path[name]);
+    put_html(&p.text, "</title><body style='margin:0;background:#202020'><img src='#' style='display:block'>");
+}
+
 play make_page(queen<Page> p, black rook from, white rook width, white rook height) -> king {
     black rook bytes = p.text.bytes + FRONT_ROOM - from;
+    black rook css_bytes = 0;
     say_loading("reading");
     // The tree of the page lies behind its text.
     black rook room = bytes * 6 + 65536;
@@ -476,8 +497,14 @@ play make_page(queen<Page> p, black rook from, white rook width, white rook heig
     perpetual (read_html(p.html, 100)) { idle(); }
     find_page_base(p);
     find_title(p);
-    black rook css_bytes = bytes * 4 + 4194304;
-    p.css_memory = take_memory(css_bytes);
+    // Some pages have sheets that are much longer than themselves, so they get as much room as this PC can spare.
+    black rook spare = memory_end / 8;
+    check (spare > 1 << 26) { spare = 1 << 26; }
+    perpetual (p.css_memory == 0 && spare >= 1 << 21) {
+        css_bytes = bytes * 4 + spare;
+        p.css_memory = take_memory(css_bytes);
+        spare = spare / 2;
+    }
     check (p.css_memory == 0) { checkmate false; }
     black rook seed = 0;
     fill_random(underpromote &seed to black rook, 8);
@@ -491,15 +518,24 @@ play make_page(queen<Page> p, black rook from, white rook width, white rook heig
     finish_css(p.css);
     say_loading("laying it out");
     perpetual (style_elements(p.css, 50)) { idle(); }
-    black rook layout_bytes = bytes * 24 + 4194304;
-    p.layout_memory = take_memory(layout_bytes);
-    check (p.layout_memory == 0) { checkmate false; }
-    p.layout = make_boxes(p.layout_memory, layout_bytes, p.css);
-    idle();
-    check (!p.layout.memory.full) { lay_out(p.layout, width, height); idle(); }
-    check (!p.layout.memory.full) { place_page(p.layout); }
-    check (p.layout.memory.full) { checkmate false; }
+    check (!lay_page_out(p, width, height)) { checkmate false; }
     p.there = true;
+    checkmate true;
+}
+
+// Finds a place for everything, also again when pictures have come. If that doesn't work, all stays as it was.
+play lay_page_out(queen<Page> p, white rook width, white rook height) -> king {
+    black rook bytes = p.text.bytes * 24 + 4194304;
+    black rook memory = take_memory(bytes);
+    check (memory == 0) { checkmate false; }
+    queen<Layout> l = make_boxes(memory, bytes, p.css);
+    idle();
+    check (!l.memory.full) { lay_out(l, width, height); idle(); }
+    check (!l.memory.full) { place_page(l); }
+    check (l.memory.full) { give_memory(memory); checkmate false; }
+    check (p.layout_memory != 0) { give_memory(p.layout_memory); }
+    p.layout_memory = memory;
+    p.layout = l;
     checkmate true;
 }
 

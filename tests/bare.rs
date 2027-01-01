@@ -517,11 +517,20 @@ fn loads_a_large_program() {
     boot("two_megabytes", include_str!("large.pwny"), "first last zeros\n");
 }
 
+/// Nearly as much as the boot sector can load
+#[test]
+fn loads_a_huge_program() {
+    let mut source: String = (1..=31).map(|i| format!("book black rook[131072] A{i} = [{i}; 131072];\n")).collect();
+    let sum: Vec<String> = (1..=31).map(|i| format!("A{i}[0] + A{i}[131071]")).collect();
+    source += &format!("opening {{ check ({} == 992) {{ print(\"all of it\"); }} }}", sum.join(" + "));
+    boot("huge", &source, "all of it");
+}
+
 #[test]
 fn refuses_what_cannot_boot() {
     let dir = Path::new(env!("CARGO_TARGET_TMPDIR")).join("refused");
     fs::create_dir_all(&dir).unwrap();
-    let big: String = (0..5).map(|i| format!("book black rook[131072] A{i} = [1; 131072];\n")).collect();
+    let big: String = (0..32).map(|i| format!("book black rook[131072] A{i} = [1; 131072];\n")).collect();
     let big = big + "opening {}";
     for (source, message) in [
         (big.as_str(), "too big to boot"),

@@ -1,0 +1,250 @@
+// Reads PNG pictures (https://www.w3.org/TR/png-3). Needs nothing of the system, and never waits: `read_png_row` makes one row at a time.
+//
+// The rows are packed with zlib. Before that, each byte was replaced by its difference to the bytes around it, since that is easier to pack.
+import "bytes.pwny";
+import "deflate.pwny";
+
+piece Png {
+    black rook next;                             // the next part of the file
+    black rook end;
+    black rook packed;                           // packed bytes that nobody has read yet, and how many
+    black rook packed_bytes;
+    queen<Unpacker> unpacker;
+    black rook made;                             // unpacked bytes that nobody has used yet
+    black rook made_bytes;
+    black rook depth;                            // bits for each number
+    black rook type;                             // 1: with a palette, 2: in color, 4: with a number for what can be seen through
+    black rook numbers;                          // for each dot
+    black rook step;                             // bytes from one dot to the next, at least 1
+    king woven;                                  // it comes seven times, and every time with more dots
+    black rook pass;
+    black rook row;                              // in this pass
+    black rook line;                             // where this row is, and the one before
+    black rook line_before;
+    king has_hidden;                             // one color can't be seen
+    black rook[3] hidden;
+    king over;
+    queen<black pawn> broken;                    // what is wrong, or vacant
+    black bishop[256] colors;                    // for a palette, or up to 8 bits of gray
+}
+
+// Where the first dot of each pass is, and how far it is to the next one
+book black rook[8] PNG_X = [0, 4, 0, 2, 0, 1, 0, 0];
+book black rook[8] PNG_Y = [0, 0, 4, 0, 2, 0, 1, 0];
+book black rook[8] PNG_RIGHT = [8, 8, 4, 4, 2, 2, 1, 1];
+book black rook[8] PNG_DOWN = [8, 8, 8, 4, 4, 2, 2, 1];
+
+play is_png(black rook at, black rook bytes) -> king { checkmate bytes >= 33 && get64b(at) == 0x89504e470d0a1a0a && get64b(at + 8) == 0x0000000d49484452; }
+
+// Bytes in a row of so many dots, without the one for the filter
+play png_row_bytes(queen<Png> p, black rook width) -> black rook { checkmate (width * p.numbers * p.depth + 7) / 8; }
+
+// So much memory is needed for the work, in addition to the dots.
+play png_memory(black rook width) -> black rook { checkmate 8192 + UNPACK_MEMORY + (width * 8 + 32) * 2; }
+
+play png_broke(queen<Png> p, queen<black pawn> reason) -> king {
+    check (p.broken == vacant) { p.broken = reason; }
+    p.over = true;
+    checkmate false;
+}
+
+// Begins with a file for which `is_png` is true. `memory` is for the `Png` and everything else. What is wrong, or vacant.
+play start_png(black rook memory, black rook at, black rook bytes) -> queen<black pawn> {
+    queen<Png> p = underpromote memory to queen<Png>;
+    fill(memory, 8192, 0);
+    black rook width = get32b(at + 16);
+    p.end = at + bytes;
+    p.depth = get8(at + 24);
+    p.type = get8(at + 25);
+    p.woven = get8(at + 28) == 1;
+    check (get8(at + 26) != 0 || get8(at + 27) != 0 || get8(at + 28) > 1) { checkmate "the picture is of an unknown kind"; }
+    king good = p.type == 0 && (p.depth == 1 || p.depth == 2 || p.depth == 4) || p.type == 3 && (p.depth == 1 || p.depth == 2 || p.depth == 4 || p.depth == 8);
+    check (!good && !((p.type == 0 || p.type == 2 || p.type == 4 || p.type == 6) && (p.depth == 8 || p.depth == 16))) { checkmate "the picture is of an unknown kind"; }
+    p.numbers = 1;
+    check (p.type & 2 != 0) { p.numbers = 3; }
+    check (p.type == 3) { p.numbers = 1; }
+    check (p.type & 4 != 0) { p.numbers = p.numbers + 1; }
+    p.step = (p.numbers * p.depth + 7) / 8;
+    p.unpacker = start_unpacking(memory + 8192, ZLIB);
+    p.line = memory + 8192 + UNPACK_MEMORY;
+    p.line_before = p.line + width * 8 + 32;
+    p.next = at + 8;
+    check (!p.woven) { p.pass = 7; }
+    black rook most = (1 << p.depth) - 1;
+    black rook i = 0;
+    perpetual (i < 256) {
+        p.colors[i] = 0xff000000;
+        check (p.type == 0 && p.depth <= 8 && i <= most) { p.colors[i] = underpromote i * 255 / most * 0x10101 | 0xff000000 to black bishop; }
+        i = i + 1;
+    }
+    checkmate vacant;
+}
+
+// Goes to the next piece of packed data. Everything before it that matters is read. False if there is none.
+play next_png_part(queen<Png> p) -> king {
+    perpetual (true) {
+        check (p.next + 12 > p.end) { checkmate png_broke(p, "the end of the picture is missing"); }
+        black rook bytes = get32b(p.next);
+        black rook name = get32b(p.next + 4);
+        black rook at = p.next + 8;
+        king cut = bytes > p.end - at || p.end - at - bytes < 4;
+        check (cut) { check (name != 0x49444154) { checkmate png_broke(p, "the end of the picture is missing"); } bytes = p.end - at; }
+        else {
+            // Only the parts whose names begin with a big letter are needed.
+            check (name >> 29 & 1 == 0 && ~add_crc(&p.unpacker.sums[0], 0xffffffff, p.next + 4, bytes + 4) & 0xffffffff != get32b(at + bytes)) { checkmate png_broke(p, "the picture is damaged"); }
+        }
+        p.next = at + bytes + 4;
+        check (cut) { p.next = p.end; }
+        check (name == 0x49444154) { p.packed = at; p.packed_bytes = bytes; checkmate true; }            // IDAT
+        check (name == 0x49454e44) { checkmate png_broke(p, "the end of the picture is missing"); }       // IEND
+        check (name == 0x504c5445) {                                                                     // PLTE
+            black rook i = 0;
+            perpetual (p.type == 3 && i < 256 && i * 3 + 3 <= bytes) { p.colors[i] = underpromote get16b(at + i * 3) << 8 | get8(at + i * 3 + 2) | 0xff000000 to black bishop; i = i + 1; }
+        }
+        check (name == 0x74524e53) {                                                                     // tRNS
+            black rook i = 0;
+            check (p.type == 3) { perpetual (i < 256 && i < bytes) { p.colors[i] = p.colors[i] & 0xffffff | underpromote get8(at + i) << 24 to black bishop; i = i + 1; } }
+            check ((p.type == 0 || p.type == 2) && bytes >= p.numbers * 2) {
+                p.has_hidden = true;
+                perpetual (i < p.numbers) { p.hidden[i] = get16b(at + i * 2); i = i + 1; }
+                check (p.type == 0 && p.depth <= 8 && p.hidden[0] < 1 << p.depth) { p.colors[p.hidden[0]] = 0; }
+            }
+        }
+    }
+}
+
+// Unpacks one row. False if there isn't enough.
+play take_png_row(queen<Png> p, black rook bytes) -> king {
+    black rook to = p.line;
+    perpetual (bytes > 0) {
+        check (p.made_bytes == 0) {
+            queen<Unpacker> u = p.unpacker;
+            check (p.packed_bytes == 0 && u.state < UNPACKED) { check (!next_png_part(p)) { checkmate false; } }
+            black rook used = unpack(u, p.packed, p.packed_bytes);
+            p.packed = p.packed + used;
+            p.packed_bytes = p.packed_bytes - used;
+            p.made = u.part;
+            p.made_bytes = u.part_bytes;
+            check (p.made_bytes == 0) {
+                check (u.state == UNPACK_FAILED) { checkmate png_broke(p, u.broken); }
+                check (u.state >= UNPACKED || u.state == UNPACK_MORE) { checkmate png_broke(p, "the end of the picture is missing"); }
+                check (used == 0 && p.packed_bytes > 0) { checkmate png_broke(p, "the picture is damaged"); }
+            }
+            tempo;
+        }
+        black rook part = p.made_bytes;
+        check (part > bytes) { part = bytes; }
+        copy(to, p.made, part);
+        to = to + part;
+        bytes = bytes - part;
+        p.made = p.made + part;
+        p.made_bytes = p.made_bytes - part;
+    }
+    checkmate true;
+}
+
+// The one of three neighbors that is closest to what they say together
+play png_guess(white rook left, white rook above, white rook corner) -> white rook {
+    white rook far_left = above - corner;
+    white rook far_above = left - corner;
+    white rook far_corner = far_left + far_above;
+    check (far_left < 0) { far_left = -far_left; }
+    check (far_above < 0) { far_above = -far_above; }
+    check (far_corner < 0) { far_corner = -far_corner; }
+    check (far_left <= far_above && far_left <= far_corner) { checkmate left; }
+    check (far_above <= far_corner) { checkmate above; }
+    checkmate corner;
+}
+
+// Makes bytes of the differences. The byte in front of a row says how they were made. There are `step` zeros in front of both rows.
+play add_png_neighbors(queen<Png> p, black rook filter, black rook at, black rook above, black rook bytes) -> king {
+    black rook end = at + bytes;
+    black rook step = p.step;
+    check (filter == 0) { checkmate true; }
+    check (filter == 1) { perpetual (at < end) { set8(at, get8(at) + get8(at - step)); at = at + 1; } checkmate true; }
+    check (filter == 2) { perpetual (at < end) { set8(at, get8(at) + get8(above)); at = at + 1; above = above + 1; } checkmate true; }
+    check (filter == 3) { perpetual (at < end) { set8(at, get8(at) + (get8(at - step) + get8(above)) / 2); at = at + 1; above = above + 1; } checkmate true; }
+    check (filter != 4) { checkmate png_broke(p, "the picture is damaged"); }
+    perpetual (at < end) {
+        white rook guess = png_guess(underpromote get8(at - step) to white rook, underpromote get8(above) to white rook, underpromote get8(above - step) to white rook);
+        set8(at, get8(at) + underpromote guess to black rook);
+        at = at + 1;
+        above = above + 1;
+    }
+    checkmate true;
+}
+
+// 16 bits as 8
+play png_high(black rook at) -> black rook { checkmate get16b(at) * 255 + 32895 >> 16; }
+
+// Puts a row into the picture, `right` dots apart.
+play show_png_row(queen<Png> p, black rook from, black rook to, black rook amount, black rook right) {
+    black rook i = 0;
+    black rook far = right * 4;
+    king wide = p.depth == 16;
+    check (p.numbers == 1 && !wide) {
+        black rook most = (1 << p.depth) - 1;
+        queen<black bishop> colors = &p.colors[0];
+        perpetual (i < amount) {
+            black rook bit = i * p.depth;
+            set32(to, promote colors[get8(from + bit / 8) >> 8 - p.depth - bit % 8 & most] to black rook);
+            to = to + far;
+            i = i + 1;
+        }
+        checkmate;
+    }
+    perpetual (i < amount) {
+        black rook red = 0;
+        black rook green = 0;
+        black rook blue = 0;
+        black rook seen = 255;
+        check (wide) {
+            red = png_high(from);
+            green = red;
+            blue = red;
+            check (p.numbers >= 3) { green = png_high(from + 2); blue = png_high(from + 4); }
+            check (p.type & 4 != 0) { seen = png_high(from + p.step - 2); }
+            check (p.has_hidden && get16b(from) == p.hidden[0] && (p.numbers == 1 || get16b(from + 2) == p.hidden[1] && get16b(from + 4) == p.hidden[2])) { seen = 0; }
+        } else {
+            red = get8(from);
+            green = red;
+            blue = red;
+            check (p.numbers >= 3) { green = get8(from + 1); blue = get8(from + 2); }
+            check (p.type & 4 != 0) { seen = get8(from + p.step - 1); }
+            check (p.has_hidden && red == p.hidden[0] && green == p.hidden[1] && blue == p.hidden[2]) { seen = 0; }
+        }
+        set32(to, seen << 24 | red << 16 | green << 8 | blue);
+        from = from + p.step;
+        to = to + far;
+        i = i + 1;
+    }
+}
+
+// Reads one row. False if it was the last one, and then `broken` says if something is missing.
+play read_png_row(queen<Png> p, black rook dots, black rook width, black rook height) -> king {
+    check (p.over) { checkmate false; }
+    black rook pass = p.pass;
+    black rook amount = (width + PNG_RIGHT[pass] - 1 - PNG_X[pass]) / PNG_RIGHT[pass];
+    black rook y = PNG_Y[pass] + p.row * PNG_DOWN[pass];
+    check (amount == 0 || y >= height) {
+        check (pass >= 6) { p.over = true; checkmate false; }
+        p.pass = pass + 1;
+        p.row = 0;
+        checkmate true;
+    }
+    black rook bytes = png_row_bytes(p, amount);
+    check (p.row == 0) { fill(p.line_before, bytes + 16, 0); }
+    fill(p.line, 16, 0);
+    // The byte for the filter lies right before the first dot, until it has been read. Then there are only zeros again.
+    p.line = p.line + 15;
+    king there = take_png_row(p, bytes + 1);
+    p.line = p.line - 15;
+    check (!there) { checkmate false; }
+    black rook filter = get8(p.line + 15);
+    set8(p.line + 15, 0);
+    check (!add_png_neighbors(p, filter, p.line + 16, p.line_before + 16, bytes)) { checkmate false; }
+    show_png_row(p, p.line + 16, dots + (y * width + PNG_X[pass]) * 4, amount, PNG_RIGHT[pass]);
+    castle(p.line, p.line_before);
+    p.row = p.row + 1;
+    checkmate true;
+}

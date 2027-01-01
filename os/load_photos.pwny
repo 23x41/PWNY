@@ -1,0 +1,184 @@
+// Gets the pictures of a page that is already shown, one after the other. Each of them can be missing or broken, and then its words stay there.
+//
+// Only what can be seen somewhere on the page is asked for, and each address only once.
+import "load_page.pwny";
+import "images.pwny";
+
+// Finds the addresses of all pictures. Also those that are new after another layout.
+play collect_photos(queen<Page> p) -> king {
+    check (p.photos == vacant) {
+        queen<Photos> sample = underpromote 4096 to queen<Photos>;
+        black rook bytes = underpromote &sample[1] to black rook - 4096;
+        p.photos = underpromote take_memory(bytes) to queen<Photos>;
+        check (p.photos == vacant) { checkmate false; }
+        fill(underpromote p.photos to black rook, bytes, 0);
+        p.css.photos = p.photos;
+    }
+    queen<Box> box = p.layout.root;
+    white rook seen = 0;
+    perpetual (box != vacant) {
+        seen = seen + 1;
+        check (seen % 2000 == 0) { idle(); }
+        queen<HtmlNode> node = box.node;
+        check (has_photo(node)) { add_photo(p, attribute_of(node, "src"), false); }
+        check (box.style != vacant && value_kind(box.style.values[CSS_BACKGROUND_IMAGE]) == A_PICTURE) {
+            add_photo(p, underpromote value_bits(box.style.values[CSS_BACKGROUND_IMAGE]) to queen<black pawn>, true);
+        }
+        box = box_behind(box);
+    }
+    checkmate true;
+}
+
+play has_photo(queen<HtmlNode> node) -> king { checkmate node != vacant && node.kind == ELEMENT_NODE && (node.tag == TAG_IMG || node.tag == TAG_INPUT && is_type(node, " image ")); }
+
+play add_photo(queen<Page> p, queen<black pawn> text, king from_sheet) {
+    queen<Photos> all = p.photos;
+    check (text == vacant || text[0] == 0 || all.keys_used > PHOTO_KEYS / 2 || photo_of(all, text) != vacant) { checkmate; }
+    black rook hash = 0;
+    check (is_packed_text(text)) { hash = add_hash(0xcbf29ce484222325, text); }
+    else {
+        WebAddress address = NO_ADDRESS;
+        black pawn[2400] whole = [0; 2400];
+        // What makes no sense belongs to the first one that doesn't either.
+        check (photo_address(p, text, from_sheet, &address)) { write_address(&address, &whole[0]); hash = add_hash(0xcbf29ce484222325, &whole[0]); }
+    }
+    white rook i = 0;
+    perpetual (i < all.amount && all.list[i].hash != hash) { i = i + 1; }
+    check (i == all.amount) {
+        check (i == MOST_PHOTOS) { checkmate; }
+        all.list[i].hash = hash;
+        all.list[i].text = text;
+        all.list[i].from_sheet = from_sheet;
+        all.amount = i + 1;
+        check (hash == 0) { all.list[i].state = PHOTO_BROKEN; }
+    }
+    add_photo_key(all, text, i);
+}
+
+play add_hash(black rook hash, queen<black pawn> text) -> black rook {
+    white rook i = 0;
+    perpetual (text[i] != 0) { hash = (hash ^ promote text[i] to black rook) * 0x100000001b3; i = i + 1; }
+    checkmate hash | 1;
+}
+
+// `data:` addresses have everything in themselves.
+play is_packed_text(queen<black pawn> text) -> king { checkmate begins(text, "data:"); }
+
+// The address of a picture, if this page may have it. False if not, or if it makes no sense.
+play photo_address(queen<Page> p, queen<black pawn> text, king from_sheet, queen<WebAddress> to) -> king {
+    WebAddress base = p.base;
+    check (from_sheet) {
+        // The sheet that the address is written in
+        black rook from = get64(underpromote text to black rook - 8);
+        queen<CssSheet> sheet = p.css.sheets;
+        perpetual (sheet != vacant && !(from >= sheet.at && from < sheet.end)) { sheet = sheet.next; }
+        check (sheet != vacant && sheet.address != vacant) { check (!sheet_address(p, sheet, &base)) { checkmate false; } }
+    }
+    check (read_web_address(text, &base, to) != vacant) { checkmate false; }
+    // A page from the web mustn't see what is on the disk.
+    check (is_on_disk(to) && !is_on_disk(&p.address)) { checkmate false; }
+    // One with encryption wants nothing without it, but most servers have both.
+    check (p.address.encrypted && !to.encrypted) { check (to.port != 80) { checkmate false; } to.encrypted = true; to.port = 443; }
+    checkmate true;
+}
+
+// Gets one picture and makes its dots.
+play load_photo(queen<Page> p, queen<Photo> photo) {
+    Loaded t = no_text;
+    king good = false;
+    photo.state = PHOTO_BROKEN;
+    check (p.picture.memory != 0) { t = p.picture; p.picture = no_text; good = true; }
+    else check (is_packed_text(photo.text)) { good = read_packed_text(photo.text, &t); }
+    else {
+        WebAddress address = NO_ADDRESS;
+        good = photo_address(p, photo.text, photo.from_sheet, &address) && load_address(&address, &t, vacant);
+    }
+    check (good && t.bytes > 0) { show_dots(p, photo, t.memory + FRONT_ROOM, t.bytes); }
+    forget_loaded(&t);
+}
+
+// In base64, as almost all of them are
+play read_packed_text(queen<black pawn> text, queen<Loaded> t) -> king {
+    white rook i = 0;
+    perpetual (text[i] != 0 && text[i] != ',') { i = i + 1; }
+    check (text[i] == 0 || i < 7 || !begins(&text[i - 7], ";base64")) { checkmate false; }
+    i = i + 1;
+    black pawn[1024] part = [0; 1024];
+    black rook amount = 0;
+    black rook hold = 0;
+    black rook held = 0;
+    perpetual (text[i] != 0) {
+        black pawn letter = text[i];
+        i = i + 1;
+        check (letter == '%' && hex_value(text[i]) < 16 && hex_value(text[i + 1]) < 16) { letter = hex_value(text[i]) * 16 + hex_value(text[i + 1]); i = i + 2; }
+        black rook bits = 64;
+        check (letter >= 'A' && letter <= 'Z') { bits = promote letter - 'A' to black rook; }
+        check (letter >= 'a' && letter <= 'z') { bits = promote letter - 'a' to black rook + 26; }
+        check (letter >= '0' && letter <= '9') { bits = promote letter - '0' to black rook + 52; }
+        check (letter == '+' || letter == '-') { bits = 62; }
+        check (letter == '/' || letter == '_') { bits = 63; }
+        check (bits == 64) { check (letter == '=' || is_space(promote letter to black rook)) { tempo; } checkmate false; }
+        hold = hold << 6 | bits;
+        held = held + 6;
+        check (held < 8) { tempo; }
+        held = held - 8;
+        part[amount] = underpromote hold >> held & 255 to black pawn;
+        amount = amount + 1;
+        check (amount == 1024) { check (!add_loaded(t, underpromote &part[0] to black rook, amount)) { checkmate false; } amount = 0; }
+    }
+    checkmate add_loaded(t, underpromote &part[0] to black rook, amount);
+}
+
+play show_dots(queen<Page> p, queen<Photo> photo, black rook at, black rook bytes) {
+    ImageReader r = ImageReader { kind: 0, at: 0, bytes: 0, width: 0, height: 0, work: 0, memory: 0, dots: 0, broken: vacant };
+    black rook measure = take_memory(65536);
+    check (measure == 0) { checkmate; }
+    queen<black pawn> wrong = measure_image(&r, at, bytes, measure);
+    give_memory(measure);
+    black rook size = r.width * r.height * 4;
+    // The pictures of one page get half of the memory, so that something is left for everybody else.
+    check (wrong != vacant || p.photos.bytes + size + r.work > memory_end / 2) { checkmate; }
+    black rook work = take_memory(r.work);
+    check (work == 0) { checkmate; }
+    black rook dots = take_memory(size);
+    check (dots == 0) { give_memory(work); checkmate; }
+    check (start_image(&r, dots, work)) {
+        black rook parts = 0;
+        perpetual (read_image_part(&r) && !wants_no_more()) { parts = parts + 1; check (parts % 8 == 0) { idle(); } }
+    }
+    give_memory(work);
+    // What came before something was broken can be seen, as elsewhere. But if that is nothing, its words say more.
+    check (r.broken != vacant && is_all_empty(dots, size)) { give_memory(dots); checkmate; }
+    photo.width = r.width;
+    photo.height = r.height;
+    photo.dots = dots;
+    photo.state = PHOTO_READY;
+    p.photos.bytes = p.photos.bytes + size;
+}
+
+play is_all_empty(black rook at, black rook bytes) -> king {
+    black rook end = at + bytes;
+    perpetual (at < end) { check (get32(at) != 0) { checkmate false; } at = at + 4; }
+    checkmate true;
+}
+
+// Would the page look different now, not only the picture itself? Not if everybody said before how large it is.
+play photo_moves_page(queen<Page> p, queen<Photo> photo) -> king {
+    queen<Box> box = p.layout.root;
+    perpetual (box != vacant) {
+        check (has_photo(box.node) && photo_of(p.photos, attribute_of(box.node, "src")) == photo) {
+            king fixed = box.kind == REPLACED_BOX && !says(box, CSS_WIDTH, WORD_AUTO) && !says(box, CSS_HEIGHT, WORD_AUTO);
+            check (!fixed) { checkmate true; }
+        }
+        box = box_behind(box);
+    }
+    checkmate false;
+}
+
+play forget_photos(queen<Page> p) {
+    forget_loaded(&p.picture);
+    check (p.photos == vacant) { checkmate; }
+    white rook i = 0;
+    perpetual (i < p.photos.amount) { check (p.photos.list[i].dots != 0) { give_memory(p.photos.list[i].dots); } i = i + 1; }
+    give_memory(underpromote p.photos to black rook);
+}

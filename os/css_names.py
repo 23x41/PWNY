@@ -19,7 +19,7 @@ PLACES = "normal stretch center start end flex-start flex-end"
 SPREAD = PLACES + " space-between space-around space-evenly"
 LINES = "none hidden dotted dashed solid double groove ridge inset outset"
 
-# Those that others need come first: an `em` is the size of the letters.
+# Those that others need come first: an `em` is the size of the letters. `-pwny-` is for the two halves of `background-size`, which have no names of their own.
 LONG = """
 font-family          | 0 | inherits own
 font-size            | medium | inherits length percent + bare xx-small x-small small medium large x-large xx-large xxx-large larger smaller
@@ -113,6 +113,9 @@ row-gap              | normal | length percent + normal
 column-gap           | normal | length percent + normal
 appearance           | none | none auto button checkbox listbox menulist menulist-button meter progress-bar radio searchfield textarea textfield
 mask-image           | none | own none
+object-fit           | fill | fill contain cover none scale-down
+-pwny-background-width  | auto | length percent + own auto cover contain
+-pwny-background-height | auto | length percent + own auto
 """
 
 # Several properties in one. Those that take one to four values for the sides come first, and then those with a value for both of two properties.
@@ -135,7 +138,8 @@ SHORT = {
     "border-inline": "border-left-width border-right-width border-left-style border-right-style border-left-color border-right-color",
     "border-block": "border-top-width border-bottom-width border-top-style border-bottom-style border-top-color border-bottom-color",
     "border-radius": "border-top-left-radius border-top-right-radius border-bottom-right-radius border-bottom-left-radius",
-    "background": "background-color background-image background-repeat background-position-x background-position-y",
+    "background": "background-color background-image background-repeat background-position-x background-position-y -pwny-background-width -pwny-background-height",
+    "background-size": "-pwny-background-width -pwny-background-height",
     "background-position": "background-position-x background-position-y",
     "font": "font-family font-size font-weight font-style line-height",
     "list-style": "list-style-type list-style-position",
@@ -144,8 +148,9 @@ SHORT = {
     "text-wrap": "white-space",
 }
 
+# With `-webkit-background-size`, one number is meant for both sides in Chromium, and here only for the width.
 # Other names for the same. Text only goes from left to right, and from top to bottom.
-ALIASES = {"word-wrap": "overflow-wrap", "mask": "mask-image", "-webkit-mask": "mask-image", "-webkit-mask-image": "mask-image", "-webkit-appearance": "appearance", "grid-gap": "gap", "grid-row-gap": "row-gap", "grid-column-gap": "column-gap",
+ALIASES = {"word-wrap": "overflow-wrap", "mask": "mask-image", "-webkit-mask": "mask-image", "-webkit-mask-image": "mask-image", "-webkit-background-size": "background-size", "-webkit-appearance": "appearance", "grid-gap": "gap", "grid-row-gap": "row-gap", "grid-column-gap": "column-gap",
            "inline-size": "width", "block-size": "height", "min-inline-size": "min-width", "min-block-size": "min-height",
            "max-inline-size": "max-width", "max-block-size": "max-height",
            "border-start-start-radius": "border-top-left-radius", "border-start-end-radius": "border-top-right-radius",

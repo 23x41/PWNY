@@ -109,6 +109,8 @@ input:is([type=date i], [type=time i], [type=month i], [type=week i], [type=date
   background-color: canvas }
 input:not([type=image i], [type=hidden i], [type=file i]), select, textarea, button, meter, progress { appearance: auto }
 
+video { object-fit: contain; }
+
 @old;
 table { font-weight: normal; font-style: normal; font-size: medium; line-height: normal; white-space: normal; text-align: start }
 img[align=left i] { margin-right: 3px }

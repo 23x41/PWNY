@@ -153,7 +153,7 @@ and no interrupt handlers: a CPU fault restarts the machine.
 | `0x10000` to `0x18000` | each piece of the program on its way up; free afterwards |
 | `0xb8000` | text screen, 80 by 25 |
 | `0x100000` to `0x900000` | stack, growing down |
-| `0x900000` and up | the program, at most 4 MiB |
+| `0x900000` and up | the program, at most 512 bytes less than 32 MiB |
 | after that | global variables that start as all zeros; the label `zeros_end` in `asm` is their end |
 | after that | free, as far as the PC has memory |
 

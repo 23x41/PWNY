@@ -1027,3 +1027,19 @@ Most servers send pages packed with gzip if they are asked to, and some do it wi
 - The dots of lists were 5 pixels too far left since step 38. Nobody could see it before they were drawn.
 - The page is 970 dots wide, and the window can't be made larger. Most pages are fine with that.
 - The image has 3.7 MB of 4 now. Pictures, in step 40, still fit, but the limit will have to go up soon.
+
+## Online, step 40: pictures
+
+`png.pwny`, `jpeg.pwny` and `gif.pwny` read pictures, `load_photos.pwny` gets those of a page, and `draw_photos.pwny` draws them. A bare program can have almost 32 MiB now, instead of 4.
+
+- The limit is where the boot sector's counter of sectors ends. More would need more code in those 512 bytes, and PwnSlopSy has 3.9 MB. Large tables are also written to `nasm` in one line now. Without that, the test for the new limit would take 13 seconds just to compile.
+- Nothing asks for memory while it reads a picture. Each reader says before how much it needs, so there is only one place where a lie about the size can do something, and that one has limits.
+- JPEG leaves the last steps to whoever reads it, so programs differ by a few shades. I took the sums of libjpeg, which nearly everybody has. Now a test can ask for the same dots, and not for dots that are almost the same. All 1920 random ones that I tried are equal.
+- The maker of the PNG and GIF tests knows all dots before it writes the file. So these tests need no other program that could be wrong.
+- A page is shown before its pictures, and then they come one by one. To wait for all of them would have been easier, but Wikipedia's page about chess has 79, each with a connection of its own, and that takes up to half a minute.
+- To lay out a page again, its boxes are simply made anew. That needs no second way to change boxes that are already there.
+- `background-size` and `object-fit` came along. Without the first one, icons for sharp screens would be twice too large.
+- Real pages found an older mistake: GitHub had no styles at all since step 39. Its sheets need more room than they got, and then every element lost everything, even what hides scripts. The room depends on the memory now.
+- Most pictures that are still missing are SVG. Those are programs for drawing, and not dots, so they aren't part of this step.
+- In step 39, GitHub's computers failed in a test that asked for a name that doesn't exist. Their name server answers that it has a problem. The system was right both times, so the test takes any reason now. The reasons themselves are tested with a name server of our own.
+- Of 36 mistakes that I put into the readers by chance, the tests found 34. The other two change nothing.
