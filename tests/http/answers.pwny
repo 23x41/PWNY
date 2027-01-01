@@ -117,7 +117,7 @@ black pawn[70000] got = [0; 70000];
 black rook got_length = 0;
 black rook window = 0;                           // 64 KiB, and then the forbidden page
 WebAnswer a = WebAnswer {
-    state: 0, status: 0, reason: [0; 64], has_length: false, length: 0, chunked: false, packing: 0, left: 0, moved: false, location: [0; 2048], line: [0; 2049],
+    state: 0, status: 0, reason: [0; 64], has_length: false, length: 0, chunked: false, packing: 0, left: 0, moved: false, location: [0; 2048], type: [0; 128], line: [0; 2049],
     line_length: 0, cut_off: false, mattered: false, header_bytes: 0, part: 0, part_bytes: 0, broken: underpromote 0 to queen<black pawn>,
 };
 

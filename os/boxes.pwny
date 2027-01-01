@@ -85,6 +85,15 @@ piece Box {
     queen<FlexItem> items;
     white rook items_count;
     white rook span;                             // how many columns a cell asked for. `columns` leaves those out where no other cell begins
+    // For place_page.pwny and draw_page.pwny
+    white rook page_x;                           // where it is on the page. For an inline box, where the places of its strips count from
+    white rook page_y;
+    Area reach;                                  // the box and everything inside that isn't a layer of its own
+    queen<Layer> layer;                          // if it is one
+    white rook scrolled_x;                       // how far what is inside was scrolled, and how far that reaches
+    white rook scrolled_y;
+    white rook inside_right;
+    white rook inside_bottom;
 }
 
 piece Strip {
@@ -116,6 +125,22 @@ piece Line {
     white rook y;
     white rook height;
     white rook base;
+}
+
+// Something that is drawn in one go, and not with the text around it: whatever has a `position`, or can be seen through.
+// https://drafts.csswg.org/css2/zindex.html says in which order.
+piece Layer {
+    queen<Box> box;
+    queen<Layer> home;                           // it's drawn together with this one
+    queen<Layer> first;                          // what is drawn together with it, from the back to the front
+    queen<Layer> last;
+    queen<Layer> next;
+    white rook depth;                            // `z-index`
+    king closed;                                 // nothing outside gets between what is inside
+    king fixed;                                  // stays where it is in the window
+    king sticks;                                 // it follows the window when that would leave it above, as far as the box around it goes
+    Area clip;                                   // on the page. All else is hidden
+    white rook shown;                            // how much of it covers what is behind it, from 0 to SHOWN
 }
 
 // What a box is
@@ -158,7 +183,7 @@ book black bishop IS_OUT = 14;                   // floats or is away
 book white rook NO_BASE = -4611686018427387904;
 
 book black rook TEXT_BOX_BYTES = 96;
-book black rook BOX_BYTES = 472;
+book black rook BOX_BYTES = 560;
 
 piece Layout {
     CssMemory memory;
@@ -190,6 +215,8 @@ piece Layout {
     white rook end_soft;
     white rook above_end;                        // the margins above an empty block, without its lower one: there it stands
     king stiff;                                  // the last space was in a text that stays in one line
+    white rook page_width;                       // of everything, for scrolling
+    white rook page_height;
 }
 
 play has(queen<Box> box, black bishop flag) -> king { checkmate box.flags & flag != 0; }
@@ -689,6 +716,14 @@ play is_replaced(queen<HtmlNode> node) -> king {
               tag == TAG_PROGRESS || tag == SVG_SPACE + TAG_SVG;
 }
 
+play is_deep_line(black rook word) -> king { checkmate word == WORD_INSET || word == WORD_OUTSET || word == WORD_GROOVE || word == WORD_RIDGE; }
+
+// These need a light and a dark side, so if the page doesn't say a color, they don't take that of the text.
+play border_color(queen<Style> style, white rook side) -> black rook {
+    check (is_deep_line(value_bits(style.values[CSS_BORDER_TOP_STYLE + side])) && style.values[CSS_BORDER_TOP_COLOR + side] == CURRENT_COLOR) { checkmate 0xeeeeeeff; }
+    checkmate color_of(style, CSS_BORDER_TOP_COLOR + side);
+}
+
 // Only what is at the left or the right makes a line, not what is above or below.
 play has_edges(queen<Style> style) -> king {
     white rook i = 1;
@@ -717,7 +752,9 @@ play add_box(queen<Layout> l, queen<Box> parent, queen<Style> style, queen<HtmlN
     check (display == WORD_TABLE_COLUMN_GROUP) { kind = COLUMNS_BOX; }
     check (display == WORD_TABLE_CELL) { flags = IS_CELL | IS_OWN_FLOW; }
     check (display == WORD_TABLE_CAPTION) { flags = IS_CAPTION | IS_OWN_FLOW; }
-    check (!is_word_value(style.values[CSS_OVERFLOW_X], WORD_VISIBLE) && !is_word_value(style.values[CSS_OVERFLOW_X], WORD_CLIP)) { flags = flags | IS_OWN_FLOW; }
+    // What `<body>` says about it is meant for the window, if `<html>` says nothing.
+    king for_window = node.tag == TAG_BODY && parent.parent == l.root && is_word_value(parent.style.values[CSS_OVERFLOW_X], WORD_VISIBLE);
+    check (!for_window && !is_word_value(style.values[CSS_OVERFLOW_X], WORD_VISIBLE) && !is_word_value(style.values[CSS_OVERFLOW_X], WORD_CLIP)) { flags = flags | IS_OWN_FLOW; }
     check (is_word_value(style.values[CSS_FLOAT], WORD_LEFT) || is_word_value(style.values[CSS_FLOAT], WORD_INLINE_START)) { flags = flags | IS_LEFT | IS_OWN_FLOW; }
     check (is_word_value(style.values[CSS_FLOAT], WORD_RIGHT) || is_word_value(style.values[CSS_FLOAT], WORD_INLINE_END)) { flags = flags | IS_RIGHT | IS_OWN_FLOW; }
     check (is_word_value(style.values[CSS_POSITION], WORD_ABSOLUTE) || is_word_value(style.values[CSS_POSITION], WORD_FIXED)) { flags = flags | IS_AWAY | IS_OWN_FLOW; check (style.was_inline) { flags = flags | IS_INLINE_HOME; } }

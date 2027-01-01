@@ -369,7 +369,11 @@ play room_below(white rook size) -> white rook { checkmate (small_height(right_s
 
 // Draws a sign that stands on the line `y`, and gives back how far it is to the next one.
 play draw_sign(queen<Picture> to, white rook x, white rook y, black rook sign, white rook size, white rook style,
-               black bishop paint) -> white rook {
+               black bishop paint) -> white rook { checkmate draw_faint_sign(to, x, y, sign, size, style, paint, 256); }
+
+// The same, but only `shown` of 256 parts of the color cover what was there.
+play draw_faint_sign(queen<Picture> to, white rook x, white rook y, black rook sign, white rook size, white rook style,
+                     black bishop paint, black rook shown) -> white rook {
     queen<Glyph> glyph = glyph_of(sign, size, style);
     white rook left = x + glyph.left;
     white rook top = y - glyph.top;
@@ -386,7 +390,7 @@ play draw_sign(queen<Picture> to, white rook x, white rook y, black rook sign, w
         perpetual (i < area.right) {
             black rook much = promote cover[i - left] to black rook;
             check (much != 0) {
-                much = much + (much >> 7);       // from 0 to 256
+                much = (much + (much >> 7)) * shown >> 8;          // from 0 to 256
                 black rook old = promote dot[i] to black rook;
                 black rook mixed = (old & 0xff00ff) * (256 - much) + red_blue * much >> 8 & 0xff00ff;
                 mixed = mixed | (old & 0xff00) * (256 - much) + green * much >> 8 & 0xff00;

@@ -1009,3 +1009,21 @@ Most servers send pages packed with gzip if they are asked to, and some do it wi
 - To test the tests, I put mistakes into the code by chance. Most were noticed. For the others I added pages, and one of those showed a real mistake: tables ignored `min-height` if they had a height, and `max-height` always.
 - Nine names were taken by other parts of the system, such as `Place` and `Table`. Ours changed.
 - The image has 3.4 MB of 4 now. PwnSlopSy still starts with 14 MiB, but `style` and `layout` say there isn't enough memory then. 32 are enough for Hacker News.
+
+## Online, step 39: the browser
+
+`place_page.pwny`, `draw_page.pwny` and `draw_controls.pwny` draw a page, `load_page.pwny` gets it with its sheets, and `browser.pwny` is the window: address line, back, forward, reload, links, scrolling, search, and a lock that shows the certificates. `browse` opens it.
+
+- The window types a command for everything that takes time, like all other windows. So the browser needed no task and no second way to wait, and the old page stays there until the new one is complete.
+- Clicks are answered by the code that draws. A second way to find what is at a point would sooner or later disagree with the picture.
+- The lock was wrong at first. An encrypted server could send the browser to a page without encryption, and the lock stayed closed, because the certificates of the first server were still there. A test found it. They are forgotten at every such step now, and the lock also looks at the address itself.
+- There is no button to go on in spite of a bad certificate. Other browsers have one, and people click on it.
+- Without `https://` in the address, it is tried with encryption. If that fails, the browser only offers a link for the other way. Changing by itself would help whoever blocks the encrypted connection.
+- Backgrounds and borders could be compared with Chromium, in random pages without text. That found more than I had seen with my eyes: dark borders with a light side get lighter in Chromium, odd dots of a thick border belong to its outer half, and in round boxes with an odd width, a column in the middle was drawn twice. That can only be seen if the color lets something through.
+- What still differs is in `docs/os.md`. Most of it is where borders of different kinds meet in tables. I didn't look into every one of those.
+- Letters can't be compared that way, since the fonts are others. I looked at 15 pages beside Chromium's, and then kept sums of our pictures. Before that, half of the mistakes that I had put into the code by chance stayed unnoticed. Now it's 8 of 45, and most of those change nothing that can be seen.
+- Damaged pages found a division by 0, in a box that was less than nothing wide.
+- On Wikipedia, icons are black squares if `mask-image` is ignored. So that is a property now, and such a box stays empty until there are pictures.
+- The dots of lists were 5 pixels too far left since step 38. Nobody could see it before they were drawn.
+- The page is 970 dots wide, and the window can't be made larger. Most pages are fine with that.
+- The image has 3.7 MB of 4 now. Pictures, in step 40, still fit, but the limit will have to go up soon.

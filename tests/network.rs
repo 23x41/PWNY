@@ -898,7 +898,9 @@ fn serve_answers(answers: Vec<(&'static str, Vec<Vec<u8>>)>) -> (u16, std::sync:
             heard.lock().unwrap().push(asked);
             let parts = answers.iter().find(|(p, _)| *p == path).map(|(_, parts)| parts.clone());
             for part in parts.unwrap_or(vec![b"HTTP/1.1 404 Not Found\r\nContent-Length: 8\r\n\r\nno page\n".to_vec()]) {
-                let _ = client.write_all(&part);
+                if client.write_all(&part).is_err() {
+                    break;
+                }
                 std::thread::sleep(std::time::Duration::from_millis(30));
             }
         }
@@ -1060,6 +1062,128 @@ fn with_authority(name: &str) -> (std::path::PathBuf, std::process::Child, Vec<u
     assert!(changed.contains("test_root = ") && changed.contains("trust_also("));
     std::fs::write(&file, changed).unwrap();
     (pc::compile(&file, &dir), servers, ports)
+}
+
+/// The desktop, and the letters to read it with
+fn with_desktop(pc: &mut Pc) -> pc::Letters {
+    pc.wait("pwny> ");
+    pc.send("text\r");
+    pc.wait("pwny> ");
+    let letters = pc.learn_letters();
+    pc.send("desktop\r");
+    pc.wait("pwny> ");
+    letters
+}
+
+/// Waits until a dot of the page in the Web window has a color.
+fn wait_page_color(pc: &mut Pc, x: usize, y: usize, color: [u8; 3]) {
+    pc.wait_picture(|(width, height, pixels)| (*width, *height) == (1024, 768) && pixels[((76 + y) * width + 21 + x) * 3..][..3] == color);
+}
+
+/// The browser gets pages with their sheets, follows links and servers that send it elsewhere, can be stopped, and says what is wrong.
+#[test]
+fn browses() {
+    let page = |kind: &str, page: &str| vec![format!("HTTP/1.1 200 OK\r\nContent-Type: {kind}\r\nContent-Length: {}\r\n\r\n{page}", page.len()).into_bytes()];
+    let packed = gzip(b"<!doctype html><title>First  page</title><base href='/a/'><link rel=stylesheet href='b/s.css?x=1'><link rel=stylesheet href='wrong.css'><a href='../moved#x'></a><a href='/slow'></a><a href='/picture'></a>");
+    let mut slow = vec![b"HTTP/1.1 200 OK\r\nContent-Type: text/html\r\n\r\n<body style='background:#ff0000'>".to_vec()];
+    slow.extend(vec![b"<p>slow".to_vec(); 300]);
+    let (port, questions) = serve_answers(vec![
+        ("/", vec![[format!("HTTP/1.1 200 OK\r\nContent-Type: text/html\r\nContent-Encoding: gzip\r\nContent-Length: {}\r\n\r\n", packed.len()).as_bytes(), &packed].concat()]),
+        // The address of a sheet in a sheet begins where that one is.
+        ("/a/b/s.css?x=1", page("text/css", "@import 'deep.css'; body{margin:0} a{display:block;height:40px}")),
+        ("/a/b/deep.css", page("text/css; charset=utf-8", "a{background:#0000ff}")),
+        // This one isn't a sheet, so it changes nothing.
+        ("/a/wrong.css", page("text/html", "a{background:#ff0000 !important}")),
+        ("/moved", vec![b"HTTP/1.1 302 Found\r\nLocation: /b/second\r\nContent-Length: 0\r\n\r\n".to_vec()]),
+        ("/b/second", page("text/html", "<title>Second</title><body style='margin:0'><div style='height:900px;background:#00ff00'></div><div id=x style='height:900px;background:#00ffff'></div>")),
+        ("/slow", slow),
+        ("/picture", page("image/png", "\u{1}\u{0}\u{2}")),
+        ("/plain", page("text/plain", "<title>no title</title>")),
+    ]);
+    let mut pc = Pc::start(&build("net_browse", OS), &[IMITATED, &["-nic", "user,model=e1000"]].concat());
+    let letters = with_desktop(&mut pc);
+    pc.send(&format!("browse 10.0.2.2:{port}\r"));
+    pc.wait("First page, ");
+    pc.wait(" and 2 sheets, 1 missing\n");
+    wait_page_color(&mut pc, 700, 20, [0, 0, 0xff]);
+    pc.wait_text(&letters, "Unsafe");
+    pc.point(521, 90);
+    pc.wait_text(&letters, &format!("http://10.0.2.2:{port}/moved"));
+    pc.click(521, 90);
+    pc.wait("Second, ");
+    wait_page_color(&mut pc, 700, 5, [0, 0xff, 0xff]);
+    pc.wait_text(&letters, &format!("http://10.0.2.2:{port}/b/second"));
+    pc.press("backspace");
+    wait_page_color(&mut pc, 700, 20, [0, 0, 0xff]);
+    // Whoever is stopped leaves the old page there, and only the last of several clicks counts.
+    pc.click(521, 76 + 60);
+    pc.wait_text(&letters, "waiting for the server");
+    pc.press("esc");
+    pc.wait("stopped\n");
+    wait_page_color(&mut pc, 700, 20, [0, 0, 0xff]);
+    pc.wait_text(&letters, "Reload");
+    pc.click(521, 76 + 60);
+    pc.wait_text(&letters, "waiting for the server");
+    pc.click(521, 76 + 60);
+    pc.click(521, 76 + 20);
+    pc.wait("Second, ");
+    wait_page_color(&mut pc, 700, 5, [0, 0xff, 0xff]);
+    pc.press("backspace");
+    wait_page_color(&mut pc, 700, 20, [0, 0, 0xff]);
+    pc.click(521, 76 + 100);
+    pc.wait("the page can't be shown\n");
+    pc.wait_text(&letters, "Error");
+    pc.send(&format!("browse http://10.0.2.2:{port}/plain\r"));
+    pc.wait("/plain\n23 bytes\n");
+    pc.send(&format!("browse 10.0.2.2:{port}/nothing\r"));
+    pc.wait("8 bytes\n");
+    // Without `http://`, it tries the encrypted way, and never the other one by itself.
+    pc.send("browse localhost\r");
+    pc.wait("the other side refuses it\nthe page can't be shown\n");
+    pc.wait_text(&letters, "https://localhost/");
+    pc.send("browse nothing.invalid\r");
+    pc.wait("there is no address for this name\nthe page can't be shown\n");
+    pc.send("browse ftp://localhost\r");
+    pc.wait("pwny> ");
+    pc.send("test\r");
+    pc.wait("taken and given back");
+    let asked: Vec<String> = questions.lock().unwrap().iter().map(|q| q.split(' ').nth(1).unwrap().to_string()).collect();
+    assert_eq!(asked[..6], ["/", "/a/b/s.css?x=1", "/a/b/deep.css", "/a/wrong.css", "/moved", "/b/second"], "{asked:?}");
+}
+
+/// The lock is only closed for who can prove who they are, and nothing comes into such a page without encryption.
+#[test]
+fn browses_with_a_lock() {
+    let (image, mut servers, ports) = with_authority("net_browse_tls");
+    let (plain, web, expired) = (ports[0], ports[1], ports[3]);
+    let mut pc = Pc::start(&image, &[IMITATED, &["-nic", "user,model=e1000"]].concat());
+    let letters = with_desktop(&mut pc);
+    pc.send(&format!("browse https://10.0.2.2:{web}/page\r"));
+    pc.wait("Hidden, ");
+    pc.wait(" and 1 sheet, 1 missing\n");
+    wait_page_color(&mut pc, 500, 300, [0x12, 0x34, 0x56]);
+    pc.wait_text(&letters, "would have come without encryption");
+    pc.click_text(&letters, "Secure");
+    pc.wait_text(&letters, "trusted, because of your own authority");
+    pc.wait_text(&letters, "signed by Middle?of the board, with ECDSA and SHA-256");
+    pc.click(521, 300);
+    wait_page_color(&mut pc, 500, 300, [0x12, 0x34, 0x56]);
+    // A server that sends us to a page without encryption opens the lock.
+    pc.send(&format!("browse https://10.0.2.2:{web}/down\r"));
+    pc.wait_text(&letters, &format!("http://10.0.2.2:{plain}/"));
+    pc.wait_text(&letters, "Unsafe");
+    pc.send(&format!("browse https://10.0.2.2:{expired}/page\r"));
+    pc.wait("the server's certificate is no good: it has run out\nthe page can't be shown\n");
+    pc.wait_text(&letters, "Error");
+    // A page that was cut off could mean something else, so it isn't shown.
+    pc.send(&format!("browse https://10.0.2.2:{web}/cut\r"));
+    pc.wait("the page can't be shown\n");
+    drop(pc);
+    drop(servers.stdin.take());
+    let mut says = String::new();
+    std::io::Read::read_to_string(servers.stdout.as_mut().unwrap(), &mut says).unwrap();
+    servers.wait().unwrap();
+    assert_eq!(says, "0 trusted\n");
 }
 
 /// `get`, `nc`, `speed` and `tls` with OpenSSL on the other side. Servers that can't prove who they are get nothing.

@@ -11,6 +11,7 @@ book white rook FONTS_BUTTONS = 8;
 book black rook MOST_READ = 0x40000;             // bytes of a file: 256 KiB
 
 king fonts_ready = false;
+king fonts_opened = false;                       // so its button is there
 black pawn[256] read_path = [0; 256];            // empty if there is no file, only the examples
 black rook read_at = 0;                          // where its text is
 white rook read_bytes = 0;
@@ -206,16 +207,22 @@ play read_for_fonts(queen<black pawn> path) -> king {
     checkmate true;
 }
 
+// The letters need memory, but only when somebody uses them.
+play prepare_fonts() -> king {
+    check (fonts_ready) { checkmate true; }
+    black rook memory = take_memory(FONT_MEMORY);
+    check (memory == 0) { print("not enough memory for the fonts\n"); checkmate false; }
+    start_fonts(memory, FONT_MEMORY);
+    fonts_ready = true;
+    checkmate true;
+}
+
 play fonts_command() {
     check (!split_words(&line[0])) { checkmate; }
     check (word_count > 2) { how_to("fonts, or fonts FILE"); checkmate; }
     check (!desktop_on) { print("the fonts need the desktop\n"); checkmate; }
-    check (!fonts_ready) {
-        black rook memory = take_memory(FONT_MEMORY);
-        check (memory == 0) { print("not enough memory for the fonts\n"); checkmate; }
-        start_fonts(memory, FONT_MEMORY);
-        fonts_ready = true;
-    }
+    check (!prepare_fonts()) { checkmate; }
+    fonts_opened = true;
     check (word_count == 1) { read_path[0] = 0; }
     else {
         check (!files_on) { print("there is no disk for files, `format` lists all disks\n"); checkmate; }

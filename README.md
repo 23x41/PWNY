@@ -127,6 +127,7 @@ unchanged and online: CATG64 and InvisOS at the same time, with their desktops, 
   - [x] HTML is read into a tree, with every mistake understood as in other browsers. `html` shows the tree of a saved page
   - [x] CSS says how each element looks, compared with Chromium on thousands of pages. `style` shows that for a saved page
   - [x] Layout: blocks, lines, floats, lists, tables and flexboxes get their places, compared with Chromium. `layout` shows where something is
+  - [x] The browser's window, with an address line, back and forward, links, search, and a lock that shows the certificates. `browse` opens it. Pictures, forms and cookies come next
 
 ## Quick start
 
@@ -334,7 +335,7 @@ get example.com page
 html page
 ```
 
-Long lines are cut off, and Escape stops it. Pages can have up to 16 MiB, and have to be in UTF-8. This is the first part of the web browser, which can't draw pages yet.
+Long lines are cut off, and Escape stops it. Pages can have up to 16 MiB, and have to be in UTF-8. The browser sees a page in the same way.
 
 `style` shows how an element of a saved page should look, from everything that its sheets (CSS) say. Behind the page comes a selector, as in a sheet:
 
@@ -355,7 +356,24 @@ layout page "table td"
 ```
 
 The page is as wide as the screen. Blocks, lines, lists, tables, flexboxes and what floats at the side are where other browsers have them. Pictures are only as large as the page says, since
-they aren't loaded yet, and `display: grid` and `transform` are ignored. Nothing is drawn yet.
+they aren't loaded yet, and `display: grid` and `transform` are ignored.
+
+`browse` opens the browser, a window of the desktop:
+
+```
+browse example.com
+browse /docs/page.html
+```
+
+The first one is a page from the web, and the second one a file on the disk. An address that begins with neither `http://` nor `https://` is asked for with encryption. If that isn't possible,
+the browser says so, and a link tries it without. In the window, Ctrl+L is for the address, Ctrl+F for searching in the page, Ctrl+R loads it again, and Backspace leads back. Arrows, Page Up,
+Page Down, Space and the wheel scroll, and Escape stops a page that is still coming. Below the page is where the link at the pointer leads. Until the next page is there, the old one stays.
+
+The lock is closed and green if the page is encrypted and the server has proven who it is. Click on it to see the certificates. A server that can't prove it gets no question, and there is no way
+around that. Sheets without encryption aren't loaded into an encrypted page.
+
+What's missing: pictures, forms, cookies, scripts, and a history that stays when the PC is off. Pages that need scripts show little or nothing. The browser can't change a file, and no page from the
+web can open one. It needs at least 40 MiB of memory for small pages, and 128 MiB are enough for Wikipedia.
 
 With `https://`, the page is encrypted, and the server has to prove who it is. If it can't, `get` says why and asks for nothing. `tls` shows more about a server:
 

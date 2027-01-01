@@ -1,0 +1,792 @@
+// The browser's window: an address, the page, and below it where a link leads, or the field to search in the page.
+//
+// The window itself never waits for a server. Like all buttons, those here type a command: `browse ADDRESS`. It gets the new page (load_page.pwny), while
+// the old one can still be read, and then it takes the place of the old one.
+import "load_page.pwny";
+import "draw_page.pwny";
+import "apps.pwny";
+import "field.pwny";
+import "fonts_window.pwny";
+
+book white rook WEB_WIDTH = 980;
+book white rook WEB_HEIGHT = 690;
+book white rook WEB_TOP = 42;                    // the page, and the line below it
+book white rook WEB_BOTTOM = 658;
+book white rook WEB_VIEW = 970;                  // its width, without the bar to scroll
+book white rook WEB_LOCK_X = 158;
+book white rook WEB_LOCK_WIDE = 100;
+book white rook WEB_FIELD_X = 266;
+book white rook WEB_STEP = 48;                   // pixels for an arrow key or a step of the wheel
+
+// What the keys are for
+book black rook ON_PAGE = 0;
+book black rook ON_ADDRESS = 1;
+book black rook ON_SEARCH = 2;
+black rook web_focus = 1;
+
+Page web_shown = Page {
+    there: false, address: WebAddress { encrypted: false, port: 0, host: [0; 256], path: [0; 2048], path_length: 0 },
+    base: WebAddress { encrypted: false, port: 0, host: [0; 256], path: [0; 2048], path_length: 0 }, text: Loaded { memory: 0, bytes: 0, room: 0, status: 0, type: [0; 128] }, html: underpromote 0 to queen<HtmlPage>,
+    css: underpromote 0 to queen<CssPage>, layout: underpromote 0 to queen<Layout>, css_memory: 0, layout_memory: 0,
+    sheets: SheetFiles { amount: 0, memory: [0; 64], missing: 0 }, refused: 0, certificates: 0, certificate_bytes: 0, title: [0; 128], made_here: false,
+};
+black pawn[2400] web_typed = [0; 2400];          // the address line
+white rook web_typed_length = 0;
+white rook web_x = 0;                            // how far the page is scrolled, in pixels
+white rook web_y = 0;
+king web_dirty = true;
+king web_lock_open = false;                      // shows the certificates instead of the page
+black pawn[200] web_link = [0; 200];             // where the link leads that the pointer is at
+white rook web_pointer_x = -1;
+white rook web_pointer_y = -1;
+king web_pointer_moved = false;
+king web_bar_held = false;
+black rook web_spare = 0;                        // a second picture, for what can be seen through
+queen<black pawn> web_says = "";                 // instead of the link
+
+// ---- Where we have been ----
+
+piece Visit {
+    WebAddress address;
+    white rook x;
+    white rook y;
+}
+book white rook MOST_VISITS = 40;
+book black rook VISIT_BYTES = 2400;              // a bit more than one needs
+black rook visits = 0;                           // the address of MOST_VISITS of them
+white rook visit_count = 0;
+white rook visit_at = 0;                         // the one that is shown
+
+play visit(white rook number) -> queen<Visit> { queen<Visit> first_one = underpromote visits to queen<Visit>; checkmate &first_one[number]; }
+
+play note_place() { check (visit_count > 0) { visit(visit_at).x = web_x; visit(visit_at).y = web_y; } }
+
+// A new page follows the one that is shown now, and what came after that is forgotten.
+play add_visit(queen<WebAddress> address) {
+    note_place();
+    check (visit_count > 0) { visit_at = visit_at + 1; }
+    check (visit_at == MOST_VISITS) {
+        copy(visits, underpromote visit(1) to black rook, underpromote visit(MOST_VISITS) to black rook - underpromote visit(1) to black rook);
+        visit_at = MOST_VISITS - 1;
+    }
+    visit(visit_at).address = *address;
+    visit(visit_at).x = 0;
+    visit(visit_at).y = 0;
+    visit_count = visit_at + 1;
+}
+
+// ---- What a button wants ----
+
+// How the next page is related to those before
+book black rook GO_ON = 0;
+book black rook GO_STEP = 1;
+book black rook GO_AGAIN = 2;
+
+king web_asked = false;
+white rook web_orders = 0;                       // commands from here that the terminal hasn't come to
+WebAddress web_wanted = WebAddress { encrypted: false, port: 0, host: [0; 256], path: [0; 2048], path_length: 0 };
+king web_guessed = false;                        // that it is encrypted
+black rook web_way = 0;
+white rook web_visit = 0;                        // for GO_STEP
+black pawn[256] web_place = [0; 256];            // what stood behind `#`
+
+// Has the shell do it. If it still gets another page, nobody wants that one any more.
+play order_page(queen<WebAddress> address, black rook way, queen<black pawn> place) {
+    web_wanted = *address;
+    web_way = way;
+    web_asked = true;
+    white rook i = 0;
+    perpetual (i < 255 && place[i] != 0) { web_place[i] = place[i]; i = i + 1; }
+    web_place[i] = 0;
+    check (page_loads) { load_stopped = true; stop_ordered = true; }
+    black pawn[2400] text = [0; 2400];
+    write_address(address, &text[0]);
+    type_address(&text[0]);
+    web_focus = ON_PAGE;
+    web_says = "waiting for the terminal";
+    web_dirty = true;
+    // A very long one doesn't fit on the line of the shell.
+    check (length_of(&text[0]) > 500) { text[0] = 0; }
+    white rook before = last_ordered;
+    order_command("browse ", &text[0]);
+    check (last_ordered != before) { web_orders = web_orders + 1; }
+}
+
+play type_address(queen<black pawn> text) {
+    web_typed_length = 0;
+    perpetual (text[web_typed_length] != 0 && web_typed_length < LONGEST_ADDRESS - 1) { web_typed[web_typed_length] = text[web_typed_length]; web_typed_length = web_typed_length + 1; }
+    web_typed[web_typed_length] = 0;
+}
+
+play type_shown() {
+    black pawn[2400] text = [0; 2400];
+    write_address(&web_shown.address, &text[0]);
+    type_address(&text[0]);
+}
+
+play web_again() { check (web_shown.there) { web_guessed = false; order_page(&web_shown.address, GO_AGAIN, ""); } }
+
+play go_steps(white rook steps) {
+    white rook to = visit_at + steps;
+    check (to < 0 || to >= visit_count) { checkmate; }
+    check (web_shown.there && same_page(&web_shown.address, &visit(to).address)) { go_to_visit(to); checkmate; }
+    web_visit = to;
+    web_guessed = false;
+    order_page(&visit(to).address, GO_STEP, "");
+}
+
+play go_to_visit(white rook to) {
+    note_place();
+    visit_at = to;
+    web_x = visit(to).x;
+    web_y = visit(to).y;
+    scroll_web(0, 0);
+}
+
+play go_to_typed() {
+    WebAddress address = NO_ADDRESS;
+    black pawn[256] place = [0; 256];
+    find_place_name(&web_typed[0], &place[0]);
+    queen<black pawn> wrong = read_typed(&web_typed[0], &address, &web_guessed);
+    check (wrong != vacant) { web_says = wrong; web_dirty = true; checkmate; }
+    order_page(&address, GO_ON, &place[0]);
+}
+
+// What stands behind the `#` of an address
+play find_place_name(queen<black pawn> text, queen<black pawn> to) {
+    white rook i = 0;
+    to[0] = 0;
+    perpetual (text[i] != 0 && text[i] != '#') { i = i + 1; }
+    check (text[i] == '#' && !plain_letters(&text[i + 1], to, 256)) { to[0] = 0; }
+}
+
+play follow_link(queen<HtmlNode> link) {
+    queen<black pawn> text = attribute_of(link, "href");
+    check (text == vacant) { checkmate; }
+    perpetual (is_space(promote text[0] to black rook)) { text = &text[1]; }
+    WebAddress address = NO_ADDRESS;
+    black pawn[256] place = [0; 256];
+    find_place_name(text, &place[0]);
+    queen<black pawn> wrong = read_web_address(text, &web_shown.base, &address);
+    check (wrong != vacant) { web_says = wrong; web_dirty = true; checkmate; }
+    // No page from the web may open what is on the disk.
+    check (is_on_disk(&address) && !is_on_disk(&web_shown.address)) { web_says = "this link makes no sense"; web_dirty = true; checkmate; }
+    white rook i = 0;
+    perpetual (text[i] != 0 && text[i] != '#') { i = i + 1; }
+    check (text[i] == '#' && same_page(&address, &web_shown.address)) {
+        add_visit(&address);
+        go_to_place(&place[0]);
+        checkmate;
+    }
+    web_guessed = false;
+    order_page(&address, GO_ON, &place[0]);
+}
+
+// ---- Scrolling ----
+
+play web_rows() -> white rook { checkmate WEB_BOTTOM - WEB_TOP; }
+play web_end() -> white rook { checkmate larger((web_shown.layout.page_height + DOT - 1) / DOT - web_rows(), 0); }
+
+play scroll_web(white rook right, white rook down) {
+    check (!web_shown.there) { checkmate; }
+    web_x = between(web_x + right, 0, larger(web_shown.layout.page_width / DOT - WEB_VIEW, 0));
+    web_y = between(web_y + down, 0, web_end());
+    web_pointer_moved = true;
+    web_dirty = true;
+}
+
+// Brings a part of the page into the window, if it isn't there already. It can also be hidden in a box that scrolls by itself.
+play show_part(queen<Box> box, queen<Area> area) {
+    queen<Layout> l = web_shown.layout;
+    queen<Box> up = box;
+    perpetual (up != vacant) {
+        check (is_real(up) && up != box && scrolls_by_itself(l, up)) {
+            white rook top = up.page_y + promote up.border[0] to white rook;
+            white rook before = up.scrolled_y;
+            check (area.top < top || area.bottom > up.page_y + up.height) { scroll_box(l, up, 0, area.top - top - DOT * 8); }
+            area.top = area.top - (up.scrolled_y - before);
+            area.bottom = area.bottom - (up.scrolled_y - before);
+        }
+        up = up.parent;
+    }
+    white rook y = area.top / DOT;
+    check (y < web_y || area.bottom / DOT > web_y + web_rows()) { web_y = y - web_rows() / 3; }
+    white rook x = area.left / DOT;
+    check (x < web_x || area.right / DOT > web_x + WEB_VIEW) { web_x = x - WEB_VIEW / 3; }
+    scroll_web(0, 0);
+}
+
+// Goes to an element with this name, or with `top` or nothing to the beginning.
+play go_to_place(queen<black pawn> name) {
+    check (name[0] != 0) {
+        queen<HtmlNode> root = web_shown.html.root;
+        queen<HtmlNode> node = root;
+        queen<HtmlNode> found = vacant;
+        perpetual (node != vacant && found == vacant) {
+            check (node.kind == ELEMENT_NODE) {
+                queen<black pawn> own = attribute_of(node, "id");
+                queen<black pawn> old = vacant;
+                check (node.tag == TAG_A) { old = attribute_of(node, "name"); }
+                check (own != vacant && same(own, name) || old != vacant && same(old, name)) { found = node; }
+            }
+            node = next_node(node, root, true);
+        }
+        check (found == vacant && !same(name, "top")) { checkmate; }
+        check (found != vacant) {
+            queen<Box> box = box_of(web_shown.layout.root, found);
+            check (box == vacant) { checkmate; }
+            web_x = 0;
+            web_y = box.page_y / DOT;
+            // An empty element in a text has no place of its own, so the next thing behind it counts.
+            check (!is_real(box)) {
+                perpetual (box != vacant && box.strips == vacant && !is_real(box)) { box = box_behind(box); }
+                check (box != vacant) { check (is_real(box)) { web_y = box.page_y / DOT; } else { queen<Box> block = place_around(box); web_y = (block.page_y + block.shift + first_strip(box).y) / DOT; } }
+            }
+            scroll_web(0, 0);
+            checkmate;
+        }
+    }
+    web_x = 0;
+    web_y = 0;
+    scroll_web(0, 0);
+}
+
+play first_strip(queen<Box> box) -> queen<Strip> {
+    queen<Strip> strip = box.strips;
+    perpetual (strip.more != vacant) { strip = strip.more; }
+    checkmate strip;
+}
+
+// The next box on the page, also inside of this one
+play box_behind(queen<Box> box) -> queen<Box> {
+    check (box.kind != TEXT_BOX && box.first != vacant) { checkmate box.first; }
+    perpetual (box != vacant && box.next == vacant) { box = box.parent; }
+    check (box == vacant) { checkmate vacant; }
+    checkmate box.next;
+}
+
+// ---- Searching ----
+
+book white rook MOST_MARKS = 2000;
+Field web_search = Field { length: 0, text: [0; 256] };
+Mark[2000] web_marks = [Mark { box: underpromote 0 to queen<Box>, from: 0, to: 0, number: 0 }; 2000];
+white rook web_mark_count = 0;                   // parts. One that goes from a text into the next, such as a bold one, has several
+white rook web_found = 0;
+white rook web_chosen = -1;
+
+play forget_marks() { web_mark_count = 0; web_found = 0; web_chosen = -1; }
+
+// The next text on the same line of thought: a block begins something new.
+play text_behind(queen<Box> box) -> queen<Box> {
+    perpetual (true) {
+        perpetual (box.next == vacant) { box = box.parent; check (box == vacant || is_real(box)) { checkmate vacant; } }
+        box = box.next;
+        perpetual (box.kind == INLINE_BOX && box.first != vacant) { box = box.first; }
+        check (box.kind == TEXT_BOX) { checkmate box; }
+        check (box.kind != INLINE_BOX) { checkmate vacant; }
+    }
+}
+
+// Does what we look for begin here? Then its parts are noted. Big and small letters are the same.
+play find_from(queen<Box> box, white rook at) -> king {
+    white rook before = web_mark_count;
+    white rook found = 0;
+    white rook from = at;
+    perpetual (found < web_search.length) {
+        check (at >= box.bytes) {
+            check (at > from) { add_mark(box, from, at); }
+            box = text_behind(box);
+            check (box == vacant) { draw; }
+            at = 0;
+            from = 0;
+            tempo;
+        }
+        black rook letter = promote box.text[at] to black rook;
+        // A soft hyphen, which is hardly ever there, and a space that can't be broken
+        check (letter == 0xc2 && at + 1 < box.bytes && box.text[at + 1] == 0xad) { at = at + 2; tempo; }
+        check (letter == 0xc2 && at + 1 < box.bytes && box.text[at + 1] == 0xa0) { letter = 32; at = at + 1; }
+        check (letter == 10 || letter == 9) { letter = 32; }
+        check (lower_case(letter) != lower_case(promote web_search.text[found] to black rook)) { draw; }
+        found = found + 1;
+        at = at + 1;
+    }
+    check (found < web_search.length) { web_mark_count = before; checkmate false; }
+    add_mark(box, from, at);
+    checkmate true;
+}
+
+play add_mark(queen<Box> box, white rook from, white rook to) {
+    check (web_mark_count == MOST_MARKS) { checkmate; }
+    web_marks[web_mark_count] = Mark { box: box, from: from, to: to, number: web_found };
+    web_mark_count = web_mark_count + 1;
+}
+
+// Finds all places, and goes to the first one that is in the window or below.
+play search_page() {
+    forget_marks();
+    check (!web_shown.there || web_search.length == 0) { web_dirty = true; checkmate; }
+    queen<Box> box = web_shown.layout.root;
+    perpetual (box != vacant && web_mark_count < MOST_MARKS) {
+        check (box.kind == TEXT_BOX && box.strips != vacant && says(box, CSS_VISIBILITY, WORD_VISIBLE)) {
+            white rook at = 0;
+            black rook first_letter = lower_case(promote web_search.text[0] to black rook);
+            perpetual (at < box.bytes && web_mark_count < MOST_MARKS) {
+                black rook letter = lower_case(promote box.text[at] to black rook);
+                check (letter == first_letter || first_letter == 32) { check (find_from(box, at)) { web_found = web_found + 1; at = larger(at, web_marks[web_mark_count - 1].to - 1); check (web_marks[web_mark_count - 1].box != box) { draw; } } }
+                at = at + 1;
+            }
+        }
+        box = box_behind(box);
+    }
+    white rook i = 0;
+    perpetual (i < web_mark_count && web_chosen < 0) {
+        Area area = NOWHERE;
+        check (mark_area(&web_marks[i], &area) && area.bottom / DOT > web_y) { web_chosen = web_marks[i].number; }
+        i = i + 1;
+    }
+    check (web_chosen < 0 && web_found > 0) { web_chosen = 0; }
+    show_chosen();
+}
+
+// Where a mark is on the page. False if it was left out, like a space at the end of a line.
+play mark_area(queen<Mark> mark, queen<Area> area) -> king {
+    queen<Strip> strip = mark.box.strips;
+    perpetual (strip != vacant && (mark.from < strip.from || mark.from >= strip.to)) { strip = strip.more; }
+    check (strip == vacant) { checkmate false; }
+    queen<Box> block = place_around(mark.box);
+    white rook x = block.page_x - block.scrolled_x + strip.x;
+    white rook y = block.page_y - block.scrolled_y + block.shift + strip.y;
+    *area = Area { left: x, top: y, right: x + strip.width, bottom: y + strip.height };
+    checkmate true;
+}
+
+play show_chosen() {
+    web_dirty = true;
+    white rook i = 0;
+    perpetual (i < web_mark_count) {
+        Area area = NOWHERE;
+        check (web_marks[i].number == web_chosen && mark_area(&web_marks[i], &area)) { show_part(web_marks[i].box, &area); checkmate; }
+        i = i + 1;
+    }
+}
+
+play next_found(white rook step) {
+    check (web_found == 0) { checkmate; }
+    web_chosen = (web_chosen + step + web_found) % web_found;
+    show_chosen();
+}
+
+play open_search() { web_focus = ON_SEARCH; web_lock_open = false; search_page(); }
+play close_search() { web_focus = ON_PAGE; forget_marks(); web_dirty = true; }
+
+// ---- Drawing ----
+
+// The lock is only closed if the page itself came with encryption, from somebody who has proven who they are.
+play is_secure(queen<Page> p) -> king { checkmate p.address.encrypted && p.certificates != 0 && !p.made_here; }
+
+play draw_lock(queen<Picture> to, white rook x, white rook y, king closed, black bishop paint) {
+    fill_box(to, x, y + 7, 12, 9, paint);
+    white rook left = x + 2;
+    check (!closed) { left = x + 7; }
+    draw_frame(to, left, y, 8, 9, paint);
+    draw_frame(to, left + 1, y + 1, 6, 8, paint);
+    fill_box(to, left + 2, y + 2, 4, 5, SHADE);
+    check (!closed) { fill_box(to, left + 6, y + 4, 2, 3, SHADE); }
+}
+
+play draw_web_top(queen<Picture> to) {
+    fill_box(to, 0, 0, to.width, WEB_TOP, PAPER);
+    fill_box(to, 0, WEB_TOP - 1, to.width, 1, SHADE);
+    draw_button(to, 6, 7, 30, "<");
+    draw_button(to, 40, 7, 30, ">");
+    check (visit_at == 0) { draw_text(to, 17, 13, "<", 0xbdb594); }
+    check (visit_at + 1 >= visit_count) { draw_text(to, 51, 13, ">", 0xbdb594); }
+    check (page_loads) { draw_button(to, 76, 7, 74, "Stop"); } else { draw_button(to, 76, 7, 74, "Reload"); }
+    fill_box(to, WEB_LOCK_X, 7, WEB_LOCK_WIDE, BUTTON_HEIGHT, SHADE);
+    draw_frame(to, WEB_LOCK_X, 7, WEB_LOCK_WIDE, BUTTON_HEIGHT, 0xbdb594);
+    check (web_shown.there) {
+        check (is_on_disk(&web_shown.address)) { draw_text(to, WEB_LOCK_X + 30, 13, "File", GRAY_INK); }
+        else check (is_secure(&web_shown)) { draw_lock(to, WEB_LOCK_X + 10, 12, true, MOVE_PAINT); draw_text(to, WEB_LOCK_X + 30, 13, "Secure", MOVE_PAINT); }
+        else check (web_shown.made_here) { draw_text(to, WEB_LOCK_X + 30, 13, "Error", RED_PAINT); }
+        else { draw_lock(to, WEB_LOCK_X + 6, 12, false, RED_PAINT); draw_text(to, WEB_LOCK_X + 25, 13, "Unsafe", RED_PAINT); }
+    }
+    white rook wide = to.width - WEB_FIELD_X - 8;
+    black bishop edge = 0xbdb594;
+    check (web_focus == ON_ADDRESS) { edge = GOLD_PAINT; }
+    fill_box(to, WEB_FIELD_X, 7, wide, BUTTON_HEIGHT, WHITE_PAINT);
+    draw_frame(to, WEB_FIELD_X, 7, wide, BUTTON_HEIGHT, edge);
+    // While somebody types, the end is visible, and otherwise the beginning, which says whose page it is.
+    white rook fit = (wide - 18) / LETTER_WIDTH;
+    white rook from = 0;
+    check (web_focus == ON_ADDRESS) {
+        from = larger(web_typed_length - fit, 0);
+        fill_box(to, WEB_FIELD_X + 8 + (web_typed_length - from) * LETTER_WIDTH, 12, 2, 18, GOLD_LINE);
+    }
+    draw_plain(to, WEB_FIELD_X + 8, 13, &web_typed[from], smaller(web_typed_length - from, fit), INK);
+}
+
+play draw_web_bottom(queen<Picture> to) {
+    white rook y = WEB_BOTTOM;
+    fill_box(to, 0, y, to.width, to.height - y, PAPER);
+    fill_box(to, 0, y, to.width, 1, SHADE);
+    check (web_focus == ON_SEARCH) {
+        draw_text(to, 10, y + 9, "Find", INK);
+        draw_field_text(to, 50, y + 6, 300, &web_search);
+        check (web_search.length > 0 && web_found == 0) { draw_text(to, 364, y + 9, "not on this page", RED_PAINT); }
+        check (web_found > 0) {
+            white rook x = draw_number(to, 364, y + 9, underpromote web_chosen + 1 to black rook, INK);
+            draw_text(to, x + 8, y + 9, "of", INK);
+            x = draw_number(to, x + 32, y + 9, underpromote web_found to black rook, INK);
+            check (web_mark_count == MOST_MARKS) { draw_text(to, x, y + 9, "+", INK); }
+        }
+        draw_button(to, 560, y + 3, 60, "Up");
+        draw_button(to, 628, y + 3, 60, "Down");
+        draw_button(to, 696, y + 3, 60, "Close");
+        checkmate;
+    }
+    check (page_loads) {
+        draw_text(to, 10, y + 9, load_state, GOLD_PAINT);
+        check (load_bytes >= 1024) { white rook x = draw_number(to, 26 + length_of(load_state) * LETTER_WIDTH, y + 9, load_bytes / 1024, GOLD_PAINT); draw_text(to, x + 8, y + 9, "KiB", GOLD_PAINT); }
+        checkmate;
+    }
+    check (web_says[0] != 0) { draw_plain(to, 10, y + 9, web_says, 118, GOLD_PAINT); checkmate; }
+    check (web_link[0] != 0) { draw_plain(to, 10, y + 9, &web_link[0], 118, GRAY_INK); checkmate; }
+    check (web_shown.refused > 0) { draw_text(to, 10, y + 9, "Parts of this page would have come without encryption, so they are missing.", GRAY_INK); checkmate; }
+    check (web_shown.there && web_shown.html.full) { draw_text(to, 10, y + 9, "This page is too large, so its end is missing.", GRAY_INK); checkmate; }
+    draw_text(to, 10, y + 9, "Ctrl+L: address   Ctrl+F: find   Ctrl+R: reload   Backspace: back   Space: on", GRAY_INK);
+}
+
+play web_painter(queen<Painter> p, queen<Picture> to) {
+    Area view = Area { left: 0, top: WEB_TOP, right: WEB_VIEW, bottom: WEB_BOTTOM };
+    start_painter(p, web_shown.layout, to, &view, web_x, web_y);
+}
+
+// What `tls HOST` says, in place of the page
+play draw_certificates(queen<Picture> to) {
+    fill_box(to, 0, WEB_TOP, to.width, WEB_BOTTOM - WEB_TOP, WHITE_PAINT);
+    white rook y = WEB_TOP + 20;
+    check (!is_secure(&web_shown)) {
+        king web = !is_on_disk(&web_shown.address);
+        check (web) { draw_lock(to, 24, y, false, RED_PAINT); draw_text(to, 50, y + 2, "This page came without encryption. Everybody on the way could read and change it.", INK); }
+        else { draw_text(to, 24, y + 2, "This page is a file on this computer.", INK); }
+        checkmate;
+    }
+    draw_lock(to, 24, y, true, MOVE_PAINT);
+    draw_text(to, 50, y + 2, "Nobody else can read or change what comes from", INK);
+    draw_plain(to, 50 + 47 * LETTER_WIDTH, y + 2, &web_shown.address.host[0], 60, MOVE_PAINT);
+    queen<black pawn> text = underpromote web_shown.certificates to queen<black pawn>;
+    white rook bytes = underpromote web_shown.certificate_bytes to white rook;
+    white rook i = 0;
+    white rook x = 0;
+    y = y + 36;
+    perpetual (i < bytes && y + LETTER_HEIGHT < WEB_BOTTOM) {
+        check (text[i] == '\n' || x == 114) { y = y + 20; x = 0; check (text[i] == '\n') { i = i + 1; } tempo; }
+        draw_plain(to, 24 + x * LETTER_WIDTH, y, &text[i], 1, INK);
+        x = x + 1;
+        i = i + 1;
+    }
+}
+
+play draw_web_page(queen<Picture> to) {
+    Painter p = Painter {
+        l: vacant, to: vacant, view: NOWHERE, scroll_x: 0, scroll_y: 0, stuck: 0, spare: vacant, marks: vacant, marks_count: 0, chosen: 0, x: 0, y: 0, shown: 0, work: 0, dots_end: 0,
+        painted: vacant, finds: false, found: vacant, scroller: vacant,
+    };
+    web_painter(&p, to);
+    p.marks = &web_marks[0];
+    p.marks_count = web_mark_count;
+    p.chosen = web_chosen;
+    p.spare = underpromote web_spare to queen<black bishop>;
+    paint_page(&p);
+    fill_box(to, WEB_VIEW, WEB_TOP, SCROLL_WIDTH, WEB_BOTTOM - WEB_TOP, SHADE);
+    draw_scroll(to, WEB_VIEW, WEB_TOP, WEB_BOTTOM - WEB_TOP, web_y, web_rows(), web_end() + web_rows());
+}
+
+play draw_browser(queen<Picture> to) {
+    draw_web_top(to);
+    check (web_lock_open && web_shown.there) { draw_certificates(to); }
+    else check (web_shown.there) { draw_web_page(to); }
+    else {
+        fill_box(to, 0, WEB_TOP, to.width, WEB_BOTTOM - WEB_TOP, WHITE_PAINT);
+        draw_signs(to, 60, 190, "Where to?", 9, 40, BOLD_STYLE, GOLD_PAINT);
+        draw_signs(to, 60, 230, "Type an address, such as example.com, or /folder/page.html for a file.", 70, 16, 0, INK);
+    }
+    draw_web_bottom(to);
+}
+
+// The title of the page is also that of the window.
+play draw_web_title(queen<Picture> to, white rook x, white rook y) {
+    check (!web_shown.there || web_shown.title[0] == 0) { checkmate; }
+    Area before = to.clip;
+    to.clip.right = smaller(before.right, x + 800);
+    check (!is_empty(&to.clip)) { draw_signs(to, x, y + 12, &web_shown.title[0], length_of(&web_shown.title[0]), 14, 0, LIGHT_PAINT); }
+    to.clip = before;
+}
+
+// ---- The pointer ----
+
+Picture web_dot = Picture { dots: underpromote 0 to queen<black bishop>, width: 1, height: 1, clip: Area { left: 0, top: 0, right: 0, bottom: 0 } };
+
+// What is at a point of the window, and which box there scrolls by itself. Both can be vacant.
+play web_at(white rook x, white rook y, queen<queen<Box>> scroller) -> queen<Box> {
+    *scroller = vacant;
+    check (!web_shown.there || web_lock_open || x < 0 || x >= WEB_VIEW || y < WEB_TOP || y >= WEB_BOTTOM) { checkmate vacant; }
+    Painter p = Painter {
+        l: vacant, to: vacant, view: NOWHERE, scroll_x: 0, scroll_y: 0, stuck: 0, spare: vacant, marks: vacant, marks_count: 0, chosen: 0, x: 0, y: 0, shown: 0, work: 0, dots_end: 0,
+        painted: vacant, finds: false, found: vacant, scroller: vacant,
+    };
+    web_painter(&p, &web_dot);
+    queen<Box> found = find_at_point(&p, x, y);
+    queen<Box> up = found;
+    perpetual (up != vacant && !(is_real(up) && scrolls_by_itself(web_shown.layout, up))) { up = up.parent; }
+    *scroller = up;
+    check (found == vacant) { *scroller = p.scroller; }
+    checkmate found;
+}
+
+play look_at_link() {
+    web_pointer_moved = false;
+    queen<Box> scroller = vacant;
+    queen<Box> box = web_at(web_pointer_x, web_pointer_y, &scroller);
+    queen<HtmlNode> link = vacant;
+    check (box != vacant) { link = link_around(box); }
+    black pawn[2400] text = [0; 2400];
+    check (link != vacant) {
+        WebAddress address = NO_ADDRESS;
+        queen<black pawn> wanted = attribute_of(link, "href");
+        perpetual (is_space(promote wanted[0] to black rook)) { wanted = &wanted[1]; }
+        check (read_web_address(wanted, &web_shown.base, &address) == vacant) { write_address(&address, &text[0]); }
+        else { white rook i = 0; perpetual (i < 199 && wanted[i] != 0) { text[i] = wanted[i]; i = i + 1; } }
+    }
+    text[199] = 0;
+    check (same(&text[0], &web_link[0])) { checkmate; }
+    copy(underpromote &web_link[0] to black rook, underpromote &text[0] to black rook, 200);
+    draw_web_bottom(&windows[BROWSER].picture);
+    part_changed(BROWSER, 0, WEB_BOTTOM, WEB_WIDTH, WEB_HEIGHT - WEB_BOTTOM);
+}
+
+play move_browser(white rook x, white rook y) {
+    web_pointer_x = x;
+    web_pointer_y = y;
+    web_pointer_moved = true;
+}
+
+// The bar at the side is held.
+play drag_browser(white rook y) {
+    check (!web_bar_held || !web_shown.there) { checkmate; }
+    white rook rows = web_rows();
+    white rook long = larger(rows * rows / (web_end() + rows), 12);
+    web_y = (y - WEB_TOP - long / 2) * web_end() / larger(rows - long, 1);
+    scroll_web(0, 0);
+}
+
+play click_browser(white rook x, white rook y) {
+    web_dirty = true;
+    web_says = "";
+    web_bar_held = false;
+    check (y < WEB_TOP) {
+        check (hits(x, y, 6, 7, 30)) { go_steps(-1); }
+        check (hits(x, y, 40, 7, 30)) { go_steps(1); }
+        check (hits(x, y, 76, 7, 74)) { check (page_loads) { stop_ordered = true; load_stopped = true; } else { web_again(); } }
+        check (hits(x, y, WEB_LOCK_X, 7, WEB_LOCK_WIDE) && web_shown.there) { web_lock_open = !web_lock_open; }
+        check (x >= WEB_FIELD_X) { web_focus = ON_ADDRESS; }
+        checkmate;
+    }
+    check (y >= WEB_BOTTOM) {
+        check (web_focus != ON_SEARCH) { checkmate; }
+        check (hits(x, y, 560, WEB_BOTTOM + 3, 60)) { next_found(-1); }
+        check (hits(x, y, 628, WEB_BOTTOM + 3, 60)) { next_found(1); }
+        check (hits(x, y, 696, WEB_BOTTOM + 3, 60)) { close_search(); }
+        checkmate;
+    }
+    check (web_focus == ON_ADDRESS) { web_focus = ON_PAGE; }
+    check (web_lock_open) { web_lock_open = false; checkmate; }
+    check (x >= WEB_VIEW) { web_bar_held = true; drag_browser(y); checkmate; }
+    queen<Box> scroller = vacant;
+    queen<Box> box = web_at(x, y, &scroller);
+    queen<HtmlNode> link = vacant;
+    check (box != vacant) { link = link_around(box); }
+    check (link != vacant) { follow_link(link); checkmate; }
+    // The bars of a box that scrolls by itself
+    check (scroller != vacant) {
+        white rook inside_x = (x + web_x) * DOT - scroller.page_x;
+        white rook inside_y = (y - WEB_TOP + web_y) * DOT - scroller.page_y;
+        white rook edge = (BAR_WIDE + 3) * DOT;
+        check (inside_y > scroller.height - edge) { scroll_box(web_shown.layout, scroller, inside_x * scroller.inside_right / larger(scroller.width, 1) - scroller.width / 2 - scroller.scrolled_x, 0); }
+        else check (inside_x > scroller.width - edge) { scroll_box(web_shown.layout, scroller, 0, inside_y * scroller.inside_bottom / larger(scroller.height, 1) - scroller.height / 2 - scroller.scrolled_y); }
+    }
+}
+
+play wheel_browser(white rook lines) {
+    queen<Box> scroller = vacant;
+    web_at(web_pointer_x, web_pointer_y, &scroller);
+    web_pointer_moved = true;
+    check (scroller != vacant && scroll_box(web_shown.layout, scroller, 0, lines * WEB_STEP / 2 * DOT)) { web_dirty = true; checkmate; }
+    scroll_web(0, lines * WEB_STEP / 2);
+}
+
+play key_browser(black pawn letter) {
+    web_dirty = true;
+    web_says = "";
+    check (letter == 12) { web_focus = ON_ADDRESS; type_address(""); checkmate; }          // Ctrl+L
+    check (letter == 6) { open_search(); checkmate; }                                     // Ctrl+F
+    check (letter == 18) { web_again(); checkmate; }                                      // Ctrl+R
+    check (letter == ESCAPE) {
+        check (page_loads) { stop_ordered = true; load_stopped = true; }
+        else check (web_focus == ON_SEARCH) { close_search(); }
+        else check (web_lock_open) { web_lock_open = false; }
+        else check (web_focus == ON_ADDRESS && web_shown.there) { type_shown(); web_focus = ON_PAGE; }
+        checkmate;
+    }
+    check (letter == UP) { check (web_focus == ON_SEARCH) { next_found(-1); } else { scroll_web(0, -WEB_STEP); } checkmate; }
+    check (letter == DOWN) { check (web_focus == ON_SEARCH) { next_found(1); } else { scroll_web(0, WEB_STEP); } checkmate; }
+    check (letter == PAGE_UP) { scroll_web(0, 40 - web_rows()); checkmate; }
+    check (letter == PAGE_DOWN) { scroll_web(0, web_rows() - 40); checkmate; }
+    check (web_focus == ON_ADDRESS) {
+        check (letter == '\n') { go_to_typed(); checkmate; }
+        check (letter == BACKSPACE && web_typed_length > 0) { web_typed_length = web_typed_length - 1; }
+        check (letter >= ' ' && letter < 127 && web_typed_length < 2040) { web_typed[web_typed_length] = letter; web_typed_length = web_typed_length + 1; }
+        web_typed[web_typed_length] = 0;
+        checkmate;
+    }
+    check (web_focus == ON_SEARCH) {
+        check (letter == '\n') { next_found(1); checkmate; }
+        key_field(&web_search, letter);
+        search_page();
+        checkmate;
+    }
+    check (letter == HOME) { scroll_web(0, -web_y); }
+    check (letter == END) { scroll_web(0, web_end()); }
+    check (letter == ' ') { scroll_web(0, web_rows() - 40); }
+    check (letter == LEFT) { scroll_web(-WEB_STEP, 0); }
+    check (letter == RIGHT) { scroll_web(WEB_STEP, 0); }
+    check (letter == BACKSPACE) { go_steps(-1); }
+}
+
+black rook web_bytes_shown = 0;
+queen<black pawn> web_state_shown = "";
+
+play update_browser(queen<Picture> to) {
+    windows[BROWSER].next = ticks + 15;
+    check (web_dirty) {
+        web_dirty = false;
+        draw_browser(to);
+        window_changed(BROWSER);
+    }
+    check (web_pointer_moved) { look_at_link(); }
+    // How far it is with the next page
+    check (page_loads && (load_bytes / 16384 != web_bytes_shown || underpromote load_state to black rook != underpromote web_state_shown to black rook)) {
+        web_bytes_shown = load_bytes / 16384;
+        web_state_shown = load_state;
+        draw_web_bottom(to);
+        part_changed(BROWSER, 0, WEB_BOTTOM, WEB_WIDTH, WEB_HEIGHT - WEB_BOTTOM);
+    }
+}
+
+// ---- The command ----
+
+// `browse` opens the window, and `browse ADDRESS` also a page.
+play browse_command() {
+    king asked = web_asked;
+    web_asked = false;
+    check (web_orders > 0) {
+        // Who clicks three links before the first page is there wants only the last one.
+        web_orders = web_orders - 1;
+        check (!asked) { checkmate; }
+    }
+    check (!asked) {
+        check (!split_words(&line[0])) { checkmate; }
+        check (word_count > 2) { how_to("browse, or browse ADDRESS"); checkmate; }
+    }
+    check (!desktop_on) { print("the browser needs the desktop\n"); checkmate; }
+    check (!prepare_fonts()) { checkmate; }
+    check (visits == 0) {
+        visits = take_memory(underpromote MOST_VISITS to black rook * VISIT_BYTES);
+        check (visits == 0) { print("not enough memory\n"); checkmate; }
+    }
+    // Without this one, only what can be seen through looks a bit different.
+    check (web_spare == 0) { web_spare = take_memory(underpromote WEB_WIDTH * WEB_HEIGHT * 4 to black rook); }
+    open_window(BROWSER);
+    check (!windows[BROWSER].open) { checkmate; }
+    check (!asked) {
+        check (word_count == 1) { web_focus = ON_ADDRESS; checkmate; }
+        queen<black pawn> wrong = read_typed(word(1), &web_wanted, &web_guessed);
+        check (wrong != vacant) { print(wrong); print("\n"); checkmate; }
+        find_place_name(word(1), &web_place[0]);
+        web_way = GO_ON;
+        web_focus = ON_PAGE;
+    }
+    stop_ordered = false;                        // that was for the page before
+    browse_to();
+}
+
+// Gets `web_wanted` and shows it. What a click asks for in the meantime is for the next time.
+play browse_to() {
+    black rook way = web_way;
+    white rook step = web_visit;
+    black pawn[256] place = web_place;
+    forget_page(&new_page);
+    new_page.address = web_wanted;
+    page_loads = true;
+    web_says = "";
+    web_dirty = true;
+    WebAddress first_wanted = web_wanted;
+    king guessed = web_guessed;
+    king good = load_page(&new_page, WEB_VIEW, WEB_BOTTOM - WEB_TOP, guessed);
+    check (!good && web_shown.there && !load_stopped) {
+        // Perhaps there is enough room without the old page.
+        forget_marks();
+        forget_page(&web_shown);
+        forget_page(&new_page);
+        new_page.address = first_wanted;
+        good = load_page(&new_page, WEB_VIEW, WEB_BOTTOM - WEB_TOP, guessed);
+    }
+    king too_large = !good && !load_stopped && !web_asked;
+    check (too_large) {
+        forget_page(&new_page);
+        new_page.address = first_wanted;
+        write_why_not(&new_page, "This page can't be shown", "It needs more memory than there is.", false);
+        good = make_page(&new_page, FRONT_ROOM, WEB_VIEW, WEB_BOTTOM - WEB_TOP);
+    }
+    page_loads = false;
+    web_dirty = true;
+    // Somebody already wants another page, so nobody waits for this one.
+    check (web_asked || !good) {
+        forget_page(&new_page);
+        check (!good) { print("the page needs too much memory\n"); web_says = "the page needs too much memory"; }
+        checkmate;
+    }
+    // What is there can still be read if the next page was stopped before it came.
+    check (load_stopped && new_page.made_here && web_shown.there) {
+        forget_page(&new_page);
+        web_says = "stopped";
+        check (web_focus != ON_ADDRESS) { type_shown(); }
+        checkmate;
+    }
+    check (way == GO_ON && !(visit_count > 0 && place[0] == 0 && same_page(&visit(visit_at).address, &new_page.address))) { add_visit(&new_page.address); }
+    check (way == GO_STEP && step < visit_count) { note_place(); visit_at = step; }
+    forget_marks();
+    forget_page(&web_shown);
+    web_shown = new_page;
+    new_page = no_page;
+    web_lock_open = false;
+    web_link[0] = 0;
+    check (way == GO_ON) { web_x = 0; web_y = 0; check (place[0] != 0) { go_to_place(&place[0]); } }
+    check (way == GO_STEP) { web_x = visit(visit_at).x; web_y = visit(visit_at).y; }
+    scroll_web(0, 0);
+    check (web_focus != ON_ADDRESS) { type_shown(); }
+    check (web_focus == ON_SEARCH) { search_page(); }
+    say_what_came();
+}
+
+// The terminal says in one line what is in the window.
+play say_what_came() {
+    check (web_shown.made_here) { print("the page can't be shown\n"); checkmate; }
+    check (web_shown.title[0] != 0) { print_foreign(underpromote &web_shown.title[0] to black rook, length_of_name(&web_shown.title[0])); print(", "); }
+    print_count(web_shown.text.bytes);
+    print(" bytes");
+    check (web_shown.sheets.amount == 1) { print(" and 1 sheet"); }
+    check (web_shown.sheets.amount > 1) { print(" and "); print_int(web_shown.sheets.amount); print(" sheets"); }
+    check (web_shown.sheets.missing > 0) { print(", "); print_int(web_shown.sheets.missing); print(" missing"); }
+    print("\n");
+}

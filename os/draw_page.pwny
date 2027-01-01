@@ -1,0 +1,890 @@
+// Draws a page: backgrounds, borders, text, signs of lists, and controls. The same way through the page also finds what is at a point, so what somebody
+// clicks on is always what they see.
+//
+// Everything is cut off at the `clip` of the picture. A page can want the same place painted a million times, so there is a limit to the work.
+import "place_page.pwny";
+import "fonts.pwny";
+import "draw_controls.pwny";
+
+piece Painter {
+    queen<Layout> l;
+    queen<Picture> to;
+    Area view;                                   // where the page is shown in the picture, in pixels
+    white rook scroll_x;                         // pixels
+    white rook scroll_y;
+    white rook stuck;                            // how much further down than their place those are that follow the window
+    queen<Mark> marks;                           // parts of texts that were found
+    white rook marks_count;
+    white rook chosen;                           // the number of the one that the reader is at
+    // While it draws
+    white rook x;                                // from a place on the page to one in the picture, in 64ths
+    white rook y;
+    black rook shown;                            // how much of everything covers what is behind it, up to 256
+    white rook work;                             // what is left
+    queen<black bishop> spare;                   // a picture of the same size, to keep what is behind something that can be seen through. It can be missing
+    white rook dots_end;                         // where a text has to end, so that there is room for `…`
+    queen<Box> painted;                          // whose background is that of the whole window
+    // To find what is at a point, which is the only one in `clip`, and then nothing is drawn.
+    king finds;
+    queen<Box> found;                            // what somebody sees there
+    queen<Box> scroller;                         // the innermost box that scrolls by itself
+}
+piece Mark { queen<Box> box; white rook from; white rook to; white rook number; }
+
+book white rook MOST_WORK = 200000000;           // dots
+book black rook WHITE_COLOR = 0xffffffff;
+book black rook MARK_COLOR = 0xffe066ff;
+book black rook CHOSEN_COLOR = 0xff9632ff;
+
+play start_painter(queen<Painter> p, queen<Layout> l, queen<Picture> to, queen<Area> view, white rook scroll_x, white rook scroll_y) {
+    *p = Painter {
+        l: l, to: to, view: *view, scroll_x: scroll_x, scroll_y: scroll_y, stuck: 0, spare: vacant, marks: vacant, marks_count: 0, chosen: -1, x: 0, y: 0, shown: SHOWN_ALL, work: MOST_WORK,
+        dots_end: NO_LIMIT, painted: vacant, finds: false, found: vacant, scroller: vacant,
+    };
+}
+book black rook SHOWN_ALL = 256;
+
+// ---- The whole page ----
+
+// Draws the part of the page that is in `view`, or looks at it if the painter only wants to find something.
+play paint_page(queen<Painter> p) {
+    queen<Layout> l = p.l;
+    Area before = p.to.clip;
+    cut(&p.to.clip, &p.view);
+    check (!is_empty(&p.to.clip) && l.root.layer != vacant) {
+        blend_box(p, p.view.left, p.view.top, p.view.right, p.view.bottom, WHITE_COLOR);
+        // The background of `<html>`, or else that of `<body>`, is behind everything.
+        queen<Box> one = l.root.first;
+        perpetual (one != vacant && one.node != vacant && p.painted == vacant) {
+            check (background_of(p, one.style) & 255 != 0) { p.painted = one; blend_box(p, p.view.left, p.view.top, p.view.right, p.view.bottom, background_of(p, one.style)); }
+            check (one.node.tag == TAG_BODY) { draw; }
+            one = one.first;
+            perpetual (one != vacant && (one.node == vacant || one.node.tag != TAG_BODY)) { one = one.next; }
+        }
+        paint_layer(p, l.root.layer);
+    }
+    p.to.clip = before;
+}
+
+// What is at a point of the picture, or vacant if it's only the background. `dot` is a picture that nobody sees.
+play find_at_point(queen<Painter> p, white rook x, white rook y) -> queen<Box> {
+    p.finds = true;
+    p.to.clip = Area { left: x, top: y, right: x + 1, bottom: y + 1 };
+    paint_page(p);
+    checkmate p.found;
+}
+
+// From 64ths to the nearest whole pixel
+play to_pixel(white rook at) -> white rook { at = at + DOT / 2; check (at < 0) { checkmate -((DOT - 1 - at) / DOT); } checkmate at / DOT; }
+
+// A part of the page as pixels of the picture
+play seen_area(queen<Painter> p, queen<Area> from, queen<Area> to) {
+    *to = Area { left: to_pixel(from.left + p.x), top: to_pixel(from.top + p.y), right: to_pixel(from.right + p.x), bottom: to_pixel(from.bottom + p.y) };
+}
+
+// Is nothing of it in the picture? Letters can stand out a bit.
+play is_outside(queen<Painter> p, queen<Area> area) -> king {
+    Area seen = NOWHERE;
+    seen_area(p, area, &seen);
+    checkmate seen.right + 4 < p.to.clip.left || seen.left - 4 > p.to.clip.right || seen.bottom + 4 < p.to.clip.top || seen.top - 4 > p.to.clip.bottom;
+}
+
+play paint_layer(queen<Painter> p, queen<Layer> layer) {
+    check (layer.shown == 0 || p.work <= 0) { checkmate; }
+    check (layer.shown == SHOWN) { paint_whole_layer(p, layer); checkmate; }
+    queen<black bishop> spare = p.spare;
+    check (spare == vacant || p.finds) {
+        // Without a second picture, each part of it can be seen through on its own. That's almost the same.
+        black rook shown = p.shown;
+        p.shown = p.shown * underpromote layer.shown to black rook / SHOWN_ALL;
+        paint_whole_layer(p, layer);
+        p.shown = shown;
+        checkmate;
+    }
+    p.spare = vacant;
+    Area area = p.to.clip;
+    queen<Picture> to = p.to;
+    white rook wide = area.right - area.left;
+    p.work = p.work - 2 * wide * (area.bottom - area.top);
+    white rook y = area.top;
+    perpetual (y < area.bottom) { white rook at = y * to.width + area.left; copy(underpromote &spare[at] to black rook, underpromote &to.dots[at] to black rook, underpromote wide * 4 to black rook); y = y + 1; }
+    paint_whole_layer(p, layer);
+    black rook behind = underpromote SHOWN - layer.shown to black rook;
+    y = area.top;
+    perpetual (y < area.bottom) {
+        white rook at = y * to.width + area.left;
+        white rook end = at + wide;
+        perpetual (at < end) {
+            check (to.dots[at] != spare[at]) { blend_dots(&to.dots[at], 1, promote spare[at] to black rook << 8, behind); }
+            at = at + 1;
+        }
+        y = y + 1;
+    }
+    p.spare = spare;
+}
+
+play paint_whole_layer(queen<Painter> p, queen<Layer> layer) {
+    queen<Box> box = layer.box;
+    Area before = p.to.clip;
+    white rook x = p.x;
+    white rook y = p.y;
+    white rook stuck = p.stuck;
+    check (layer.fixed) { p.stuck = 0; }
+    else check (layer.sticks) { p.stuck = stuck + stuck_by(layer, p.scroll_y * DOT - stuck); }
+    place_layer(p, layer);
+    check (!is_outside(p, &box.reach)) { paint_edges(p, box); }
+    p.to.clip = before;
+    queen<Layer> one = layer.first;
+    perpetual (one != vacant && one.depth < 0) { paint_layer(p, one); one = one.next; }
+    place_layer(p, layer);
+    check (!is_outside(p, &box.reach)) { paint_inside(p, box); }
+    p.to.clip = before;
+    perpetual (one != vacant) { paint_layer(p, one); one = one.next; }
+    p.x = x;
+    p.y = y;
+    p.stuck = stuck;
+}
+
+play place_layer(queen<Painter> p, queen<Layer> layer) {
+    p.x = p.view.left * DOT;
+    p.y = p.view.top * DOT;
+    check (!layer.fixed) { p.x = p.x - p.scroll_x * DOT; p.y = p.y - p.scroll_y * DOT + p.stuck; }
+    Area clip = NOWHERE;
+    seen_area(p, &layer.clip, &clip);
+    cut(&p.to.clip, &clip);
+}
+
+// First all backgrounds, then what floats, and then the text, so a text is never behind the background of a box next to it.
+play paint_inside(queen<Painter> p, queen<Box> box) {
+    Area before = p.to.clip;
+    check (enter_clip(p, box)) { paint_blocks(p, box); paint_floats(p, box); paint_lines(p, box); }
+    p.to.clip = before;
+}
+
+play paint_all(queen<Painter> p, queen<Box> box) {
+    check (is_outside(p, &box.reach)) { checkmate; }
+    paint_edges(p, box);
+    paint_inside(p, box);
+}
+
+// Cuts the picture down to what a box shows of its inside. False if that is nothing.
+play enter_clip(queen<Painter> p, queen<Box> box) -> king {
+    check (!hides_rest(p.l, box)) { checkmate true; }
+    Area area = NO_CLIP;
+    Area seen = NOWHERE;
+    cut_to_box(&area, box);
+    seen_area(p, &area, &seen);
+    cut(&p.to.clip, &seen);
+    check (is_empty(&p.to.clip)) { checkmate false; }
+    check (p.finds && scrolls_by_itself(p.l, box)) { p.scroller = box; }
+    checkmate true;
+}
+
+// What isn't drawn with what is around it
+play is_apart(queen<Box> box) -> king { checkmate box.kind == TEXT_BOX || box.kind == BREAK_BOX || is_real(box) && (box.layer != vacant || has(box, IS_OUT | IS_ATOM)); }
+
+play paint_blocks(queen<Painter> p, queen<Box> box) {
+    queen<Box> one = box.first;
+    perpetual (one != vacant && p.work > 0) {
+        queen<Box> here = one;
+        one = one.next;
+        check (is_apart(here) || is_outside(p, &here.reach)) { tempo; }
+        check (here.kind == INLINE_BOX) { paint_blocks(p, here); tempo; }
+        paint_edges(p, here);
+        check (here.kind == ROW_BOX) { paint_row(p, here); }
+        Area before = p.to.clip;
+        check (enter_clip(p, here)) { paint_blocks(p, here); }
+        p.to.clip = before;
+    }
+    check (box.kind == TABLE_BOX && has(box, IS_SHARING)) { paint_shared_borders(p, box); }
+}
+
+play paint_floats(queen<Painter> p, queen<Box> box) {
+    queen<Box> one = box.first;
+    perpetual (one != vacant && p.work > 0) {
+        queen<Box> here = one;
+        one = one.next;
+        check (here.kind == TEXT_BOX || is_outside(p, &here.reach)) { tempo; }
+        check (!is_apart(here)) {
+            Area before = p.to.clip;
+            check (enter_clip(p, here)) { paint_floats(p, here); }
+            p.to.clip = before;
+        }
+        else check (is_real(here) && here.layer == vacant && has(here, FLOATS)) { paint_all(p, here); }
+    }
+}
+
+play paint_lines(queen<Painter> p, queen<Box> box) {
+    check (is_real(box)) { paint_own_lines(p, box); }
+    queen<Box> one = box.first;
+    perpetual (one != vacant && p.work > 0) {
+        queen<Box> here = one;
+        one = one.next;
+        check (is_apart(here) || is_outside(p, &here.reach)) { tempo; }
+        check (here.kind == INLINE_BOX) { check (has(here, HAS_BLOCKS)) { paint_lines(p, here); } tempo; }
+        Area before = p.to.clip;
+        check (enter_clip(p, here)) { paint_lines(p, here); }
+        p.to.clip = before;
+    }
+    check (is_real(box) && scrolls_by_itself(p.l, box)) { paint_bars(p, box); }
+}
+
+play paint_own_lines(queen<Painter> p, queen<Box> box) {
+    white rook x = box.page_x - box.scrolled_x;
+    white rook y = box.page_y - box.scrolled_y + box.shift;
+    check (box.marker != vacant && box.marker.strips != vacant) { paint_strip(p, box.marker.strips, x, y); }
+    white rook limit = x + box.width - promote box.border[1] + box.padding[1] to white rook;
+    king dots = says(box, CSS_TEXT_OVERFLOW, WORD_ELLIPSIS) && is_hiding(box, CSS_OVERFLOW_X);
+    queen<Line> line = box.lines;
+    perpetual (line != vacant && p.work > 0) {
+        queen<Strip> strip = line.first;
+        check (dots) {
+            white rook right = 0;
+            perpetual (strip != vacant) { right = larger(right, x + strip.x + strip.width); strip = strip.next; }
+            strip = line.first;
+            check (right > limit + 1) { p.dots_end = limit - sign_width(ELLIPSIS_SIGN, letter_size(box.style), letter_style(box.style)) * DOT; }
+        }
+        perpetual (strip != vacant && p.dots_end != NO_LINE_LEFT) { paint_strip(p, strip, x, y); strip = strip.next; }
+        p.dots_end = NO_LIMIT;
+        line = line.next;
+    }
+}
+book black rook ELLIPSIS_SIGN = 0x2026;
+book white rook NO_LINE_LEFT = -1099511627776;   // the `…` is there already
+
+// A part of a line: a text, a box around one, or a box that stands in the line like a letter. `x` and `y` is where its places count from.
+play paint_strip(queen<Painter> p, queen<Strip> strip, white rook x, white rook y) {
+    queen<Box> box = strip.box;
+    check (box.kind == BREAK_BOX) { checkmate; }
+    check (is_real(box)) { check (box.layer == vacant) { check (p.dots_end < x + strip.x) { checkmate; } paint_all(p, box); } checkmate; }
+    Area area = Area { left: x + strip.x, top: y + strip.y, right: x + strip.x + strip.width, bottom: y + strip.y + strip.height };
+    check (is_outside(p, &area) || !says(box, CSS_VISIBILITY, WORD_VISIBLE)) { checkmate; }
+    check (box.kind == INLINE_BOX) { paint_frame(p, box, &area, strip.ends & STRIP_BEGINS != 0, strip.ends & STRIP_ENDS != 0); checkmate; }
+    check (p.finds) { Area seen = NOWHERE; seen_area(p, &area, &seen); check (touches(&seen, &p.to.clip)) { p.found = box; } checkmate; }
+    check (box.node == vacant && has(box, IS_CENTERED)) { paint_sign(p, box, x + strip.x, y + strip.base); checkmate; }
+    paint_text(p, strip, x, y);
+}
+
+// ---- Colors ----
+
+play blend_dots(queen<black bishop> dot, white rook amount, black rook color, black rook shown) {
+    black rook red_blue = color >> 8 & 0xff | (color >> 24 & 0xff) << 16;
+    black rook green = color >> 8 & 0xff00;
+    red_blue = red_blue * shown;
+    green = green * shown;
+    shown = 256 - shown;
+    white rook i = 0;
+    perpetual (i < amount) {
+        black rook old = promote dot[i] to black rook;
+        black rook mixed = (old & 0xff00ff) * shown + red_blue >> 8 & 0xff00ff;
+        dot[i] = underpromote mixed | (old & 0xff00) * shown + green >> 8 & 0xff00 to black bishop;
+        i = i + 1;
+    }
+}
+
+// How much of a color covers what is behind it, up to 256
+play cover_of(queen<Painter> p, black rook color) -> black rook { black rook cover = color & 255; checkmate (cover + (cover >> 7)) * p.shown >> 8; }
+
+// Paints over a part of the picture, whose corners are in pixels.
+play blend_box(queen<Painter> p, white rook left, white rook top, white rook right, white rook bottom, black rook color) {
+    black rook shown = cover_of(p, color);
+    Area area = Area { left: left, top: top, right: right, bottom: bottom };
+    cut(&area, &p.to.clip);
+    check (p.finds || shown == 0 || is_empty(&area)) { checkmate; }
+    p.work = p.work - (area.right - area.left) * (area.bottom - area.top) - 20;
+    check (shown == 256) { fill_box(p.to, area.left, area.top, area.right - area.left, area.bottom - area.top, underpromote color >> 8 to black bishop); checkmate; }
+    white rook at = area.top;
+    perpetual (at < area.bottom) { blend_dots(&p.to.dots[at * p.to.width + area.left], area.right - area.left, color, shown); at = at + 1; }
+}
+
+// The color behind a box. Pictures aren't there yet, and one that goes from one color to another has the first of them.
+play background_of(queen<Painter> p, queen<Style> style) -> black rook {
+    black rook color = color_of(style, CSS_BACKGROUND_COLOR);
+    black rook paint = style.values[CSS_BACKGROUND_IMAGE];
+    check (value_kind(paint) != A_PAINT) { checkmate color; }
+    queen<CssMemory> memory = &p.l.memory;
+    black rook before = memory.at;
+    king full = memory.full;
+    black rook text = value_bits(paint);
+    CssReader r = NEW_READER;
+    start_reader(&r, memory, text, text + css_text_bytes(underpromote text to queen<black pawn>));
+    white rook tries = 0;
+    css_next_word(&r);
+    perpetual (r.kind != CSS_END && tries < 100) {
+        css_next_word(&r);
+        black rook found = NO_VALUE;
+        check (r.kind == CSS_HASH || r.kind == CSS_IDENT || r.kind == CSS_FUNCTION) { found = css_read_color(&r); }
+        check (found == CURRENT_COLOR) { found = style.values[CSS_COLOR]; }
+        check (found != NO_VALUE) { check (found & 255 != 0) { color = value_bits(found); } draw; }
+        tries = tries + 1;
+    }
+    memory.at = before;
+    memory.full = full;
+    checkmate color;
+}
+
+// ---- Backgrounds and borders ----
+
+// The edge of a box in pixels. Sides go from the top clockwise, and corners from the top left.
+piece Edging {
+    Area area;
+    white rook[4] wide;
+    white rook[4] round_x;                       // in eighths of a pixel
+    white rook[4] round_y;
+}
+book Edging NO_EDGING = Edging { area: Area { left: 0, top: 0, right: 0, bottom: 0 }, wide: [0; 4], round_x: [0; 4], round_y: [0; 4] };
+book white rook ROUNDEST = 32768;
+
+play paint_edges(queen<Painter> p, queen<Box> box) {
+    check (!says(box, CSS_VISIBILITY, WORD_VISIBLE) || box.kind == ROW_BOX || box.kind == ROWS_BOX) { checkmate; }
+    Area area = Area { left: box.page_x, top: box.page_y, right: box.page_x + box.width, bottom: box.page_y + box.height };
+    queen<Box> legend = vacant;
+    check (box.node != vacant && box.node.tag == TAG_FIELDSET && box.kind == BLOCK_BOX) {
+        legend = box.first;
+        perpetual (legend != vacant && !has(legend, IS_LEGEND)) { legend = legend.next; }
+    }
+    check (legend == vacant) { paint_frame(p, box, &area, true, true); }
+    else {
+        // The border goes through the middle of the legend, with a gap for it.
+        area.top = area.top + larger(legend.height - promote box.border[0] to white rook, 0) / 2;
+        Area gap = NOWHERE;
+        Area before = p.to.clip;
+        seen_area(p, &legend.reach, &gap);
+        p.to.clip.right = smaller(before.right, gap.left);
+        check (!is_empty(&p.to.clip)) { paint_frame(p, box, &area, true, true); }
+        p.to.clip = before;
+        p.to.clip.left = larger(before.left, gap.right);
+        check (!is_empty(&p.to.clip)) { paint_frame(p, box, &area, true, true); }
+        p.to.clip = before;
+        cut(&p.to.clip, &gap);
+        p.to.clip.bottom = before.bottom;
+        p.to.clip.top = larger(before.top, gap.bottom);
+        check (!is_empty(&p.to.clip)) { paint_frame(p, box, &area, true, true); }
+        p.to.clip = before;
+    }
+    check (box.kind == REPLACED_BOX) { paint_control(p, box); }
+}
+
+play is_link(queen<HtmlNode> node) -> king {
+    checkmate node.kind == ELEMENT_NODE && (node.tag == TAG_A || node.tag == TAG_AREA) && attribute_of(node, "href") != vacant;
+}
+
+// The link that a box is in, or vacant
+play link_around(queen<Box> box) -> queen<HtmlNode> {
+    perpetual (box != vacant && box.node == vacant) { box = box.parent; }
+    check (box == vacant) { checkmate vacant; }
+    queen<HtmlNode> node = box.node;
+    perpetual (node != vacant && !is_link(node)) { node = node.parent; }
+    checkmate node;
+}
+
+// Background and border of a box, or of the part of it that is in one line: that one may have no left or right end.
+play paint_frame(queen<Painter> p, queen<Box> box, queen<Area> area, king begins, king ends) {
+    queen<Style> style = box.style;
+    Edging e = NO_EDGING;
+    seen_area(p, area, &e.area);
+    white rook width = e.area.right - e.area.left;
+    white rook height = e.area.bottom - e.area.top;
+    black rook behind = background_of(p, style);
+    check (p.finds) {
+        // What can't be seen hides nothing, except for an empty box that is a link.
+        check (touches(&e.area, &p.to.clip) && (behind & 255 != 0 || box.kind == REPLACED_BOX || link_around(box) != vacant)) { p.found = box; }
+        checkmate;
+    }
+    white rook i = 0;
+    perpetual (i < 4) {
+        king here = i % 2 == 0 || i == 3 && begins || i == 1 && ends;
+        check (here && !has(box, IS_SHARING)) { e.wide[i] = smaller(promote box.border[i] to white rook / DOT, larger(width, height)); }
+        // The corners of the side at the left are 0 and 3.
+        check (i == 0 && begins || i == 3 && begins || i == 1 && ends || i == 2 && ends) {
+            black rook corner = style.values[CSS_BORDER_TOP_LEFT_RADIUS + i];
+            check (value_bits(corner) != 0) {
+                e.round_x[i] = between(part_size(corner, area.right - area.left) / (DOT / 8), 0, ROUNDEST);
+                e.round_y[i] = between(part_size(corner, area.bottom - area.top) / (DOT / 8), 0, ROUNDEST);
+                check (e.round_x[i] == 0 || e.round_y[i] == 0) { e.round_x[i] = 0; e.round_y[i] = 0; }
+            }
+        }
+        i = i + 1;
+    }
+    // Cut to the form of an icon, which isn't there yet
+    check (value_kind(style.values[CSS_MASK_IMAGE]) == A_PICTURE) { checkmate; }
+    fit_corners(&e, width, height);
+    check (e.wide[0] == 2 && is_usual_control(box)) {
+        i = 0;
+        perpetual (i < 4) { e.wide[i] = 1; e.round_x[i] = 16; e.round_y[i] = 16; i = i + 1; }
+        black rook[4] colors = [CONTROL_GRAY; 4];
+        black rook[4] words = [WORD_SOLID; 4];
+        fit_corners(&e, width, height);
+        paint_rounded(p, &e, behind);
+        paint_ring(p, &e, &colors[0], &words[0]);
+        checkmate;
+    }
+    check (box != p.painted) { paint_rounded(p, &e, behind); }
+    check (e.wide[0] + e.wide[1] + e.wide[2] + e.wide[3] > 0) { paint_borders(p, &e, style); }
+}
+
+// Two corners together can't be larger than their side.
+play fit_corners(queen<Edging> e, white rook width, white rook height) {
+    white rook most = ONE;
+    most = smaller(most, share_of(width * 8, e.round_x[0] + e.round_x[1]));
+    most = smaller(most, share_of(width * 8, e.round_x[3] + e.round_x[2]));
+    most = smaller(most, share_of(height * 8, e.round_y[0] + e.round_y[3]));
+    most = smaller(most, share_of(height * 8, e.round_y[1] + e.round_y[2]));
+    white rook i = 0;
+    perpetual (i < 4 && most < ONE) { e.round_x[i] = e.round_x[i] * most / ONE; e.round_y[i] = e.round_y[i] * most / ONE; i = i + 1; }
+}
+play share_of(white rook room, white rook wanted) -> white rook { check (wanted <= larger(room, 0)) { checkmate ONE; } checkmate larger(room, 0) * ONE / wanted; }
+
+// Is a place inside of a round corner? It is `across` and `down` away from the corner's two sides. All in eighths of a pixel.
+play is_in_corner(white rook across, white rook down, white rook round_x, white rook round_y) -> king {
+    check (across >= round_x || down >= round_y) { checkmate true; }
+    white rook x = (round_x - across) * round_y;
+    white rook y = (round_y - down) * round_x;
+    white rook most = round_x * round_y;
+    checkmate x * x + y * y <= most * most;
+}
+
+play paint_rounded(queen<Painter> p, queen<Edging> e, black rook color) {
+    check (color & 255 == 0) { checkmate; }
+    queen<Area> a = &e.area;
+    white rook top = (larger(e.round_y[0], e.round_y[1]) + 7) / 8;
+    white rook bottom = (larger(e.round_y[2], e.round_y[3]) + 7) / 8;
+    white rook upper = smaller(a.top + top, a.bottom);
+    white rook lower = larger(a.bottom - bottom, upper);
+    blend_box(p, a.left, upper, a.right, lower, color);
+    white rook at = larger(a.top, p.to.clip.top);
+    perpetual (at < smaller(a.bottom, p.to.clip.bottom)) {
+        check (at == upper && lower > at) { at = lower; tempo; }
+        white rook left = a.left;
+        white rook right = a.right;
+        check ((at - a.top) * 8 < e.round_y[0]) { left = a.left + (e.round_x[0] + 7) / 8; } else check ((a.bottom - at) * 8 - 8 < e.round_y[3]) { left = a.left + (e.round_x[3] + 7) / 8; }
+        check ((at - a.top) * 8 < e.round_y[1]) { right = a.right - (e.round_x[1] + 7) / 8; } else check ((a.bottom - at) * 8 - 8 < e.round_y[2]) { right = a.right - (e.round_x[2] + 7) / 8; }
+        check (at < upper || at >= lower) { blend_box(p, left, at, right, at + 1, color); }
+        at = at + 1;
+    }
+    black rook[4] colors = [color; 4];
+    white rook i = 0;
+    perpetual (i < 4) { check (e.round_x[i] > 0) { paint_corner(p, e, i, &colors[0], true); } i = i + 1; }
+}
+
+// A corner of a background, or of a border, where two colors can meet. Each dot is looked at in 16 places.
+play paint_corner(queen<Painter> p, queen<Edging> e, white rook corner, queen<black rook> colors, king solid) {
+    king left = corner == 0 || corner == 3;
+    king top = corner < 2;
+    white rook side = 1;
+    white rook level = 2;
+    check (left) { side = 3; }
+    check (top) { level = 0; }
+    white rook wide = e.wide[side] * 8;
+    white rook high = e.wide[level] * 8;
+    white rook round_x = e.round_x[corner];
+    white rook round_y = e.round_y[corner];
+    white rook width = (larger(round_x, wide) + 7) / 8;
+    white rook height = (larger(round_y, high) + 7) / 8;
+    check (solid) { width = (round_x + 7) / 8; height = (round_y + 7) / 8; }
+    Area area = Area { left: e.area.left, top: e.area.top, right: e.area.right, bottom: e.area.bottom };
+    check (left) { area.right = area.left + width; } else { area.left = area.right - width; }
+    check (top) { area.bottom = area.top + height; } else { area.top = area.bottom - height; }
+    // In the middle of a box, two corners can meet in the same dots. They belong to the left one, and to the upper one.
+    white rook beside_it = larger(e.round_x[1 - corner & 3], e.wide[4 - side] * 8);
+    white rook above_it = larger(e.round_y[3 - corner], e.wide[2 - level] * 8);
+    check (solid) { beside_it = e.round_x[1 - corner & 3]; above_it = e.round_y[3 - corner]; }
+    check (!left) { area.left = larger(area.left, e.area.left + (beside_it + 7) / 8); }
+    check (!top) { area.top = larger(area.top, e.area.top + (above_it + 7) / 8); }
+    cut(&area, &p.to.clip);
+    check (is_empty(&area) || p.finds) { checkmate; }
+    p.work = p.work - (area.right - area.left) * (area.bottom - area.top) * 16;
+    white rook y = area.top;
+    perpetual (y < area.bottom) {
+        white rook down = y - e.area.top;
+        check (!top) { down = e.area.bottom - 1 - y; }
+        white rook x = area.left;
+        perpetual (x < area.right) {
+            white rook across = x - e.area.left;
+            check (!left) { across = e.area.right - 1 - x; }
+            black rook beside = 0;
+            black rook above = 0;
+            white rook place = 0;
+            perpetual (place < 16) {
+                white rook far = across * 8 + 1 + place % 4 * 2;
+                white rook deep = down * 8 + 1 + place / 4 * 2;
+                place = place + 1;
+                check (!is_in_corner(far, deep, round_x, round_y)) { tempo; }
+                check (solid) { above = above + 1; tempo; }
+                check (far > wide && deep > high && (round_x <= wide || round_y <= high || is_in_corner(far - wide, deep - high, round_x - wide, round_y - high))) { tempo; }
+                check (far * high < deep * wide) { beside = beside + 1; } else { above = above + 1; }
+            }
+            black rook all = above + beside;
+            check (all > 0) {
+                black rook color = mixed_color(colors[level], above, colors[side], beside);
+                blend_dots(&p.to.dots[y * p.to.width + x], 1, color, cover_of(p, color) * all >> 4);
+            }
+            x = x + 1;
+        }
+        y = y + 1;
+    }
+}
+
+play mixed_color(black rook a, black rook parts, black rook b, black rook others) -> black rook {
+    check (others == 0 || a == b) { check (parts == 0) { checkmate b; } checkmate a; }
+    check (parts == 0) { checkmate b; }
+    black rook color = 0;
+    black rook shift = 0;
+    perpetual (shift < 32) {
+        color = color | ((a >> shift & 255) * parts + (b >> shift & 255) * others) / (parts + others) << shift;
+        shift = shift + 8;
+    }
+    checkmate color;
+}
+
+// How much light a part of a color gives, in millionths. Twice the number is more than twice the light.
+play light_of(black rook part) -> black rook { black rook x = part * 1000000 / 255; checkmate x * (x * (x * 305306 / 1000000 + 682171) / 1000000 + 12523) / 1000000; }
+
+// The side of a border in the shadow, or the one in the light. If the color is almost black, the light one gets lighter. The numbers are those of Chromium.
+play shaded(black rook color, king dark) -> black rook {
+    black rook red = color >> 24 & 255;
+    black rook green = color >> 16 & 255;
+    black rook blue = color >> 8 & 255;
+    black rook light = (light_of(red) * 2126 + light_of(green) * 7152 + light_of(blue) * 722) / 10000;
+    check (!dark && light > 50000) { checkmate color; }
+    black rook most = red;
+    check (green > most) { most = green; }
+    check (blue > most) { most = blue; }
+    check (most == 0) { check (dark) { checkmate color; } checkmate color & 255 | 0x54545400; }
+    black rook wanted = most + 84;
+    check (wanted > 255) { wanted = 255; }
+    check (dark) { wanted = 0; check (most > 84) { wanted = most - 84; } }
+    checkmate (red * wanted / most) << 24 | (green * wanted / most) << 16 | (blue * wanted / most) << 8 | color & 255;
+}
+
+// Some borders are made of two: one inside of the other.
+play paint_borders(queen<Painter> p, queen<Edging> e, queen<Style> style) {
+    Edging outer = *e;
+    Edging inner = *e;
+    black rook[4] colors = [0; 4];
+    black rook[4] others = [0; 4];
+    black rook[4] words = [0; 4];
+    king two = false;
+    white rook i = 0;
+    perpetual (i < 4) {
+        black rook word = value_bits(style.values[CSS_BORDER_TOP_STYLE + i]);
+        black rook color = border_color(style, i);
+        white rook wide = e.wide[i];
+        king lit = i == 0 || i == 3;             // the sun is at the top left
+        words[i] = word;
+        colors[i] = color;
+        others[i] = color;
+        inner.wide[i] = 0;
+        check (word == WORD_INSET) { colors[i] = shaded(color, lit); }
+        check (word == WORD_OUTSET) { colors[i] = shaded(color, !lit); }
+        check (wide > 1 && (word == WORD_GROOVE || word == WORD_RIDGE)) {
+            king sunk = word == WORD_GROOVE;
+            colors[i] = shaded(color, lit == sunk);
+            others[i] = shaded(color, lit != sunk);
+            outer.wide[i] = (wide + 1) / 2;
+            check (!lit) { outer.wide[i] = wide / 2; }
+            inner.wide[i] = wide - outer.wide[i];
+        }
+        check (word == WORD_DOUBLE && wide > 2) { outer.wide[i] = (wide + 1) / 3; inner.wide[i] = outer.wide[i]; }
+        check (inner.wide[i] > 0) { two = true; }
+        i = i + 1;
+    }
+    paint_ring(p, &outer, &colors[0], &words[0]);
+    check (!two) { checkmate; }
+    white rook[4] away = [0; 4];
+    i = 0;
+    perpetual (i < 4) { away[i] = e.wide[i] - inner.wide[i]; i = i + 1; }
+    inner.area = Area { left: e.area.left + away[3], top: e.area.top + away[0], right: e.area.right - away[1], bottom: e.area.bottom - away[2] };
+    i = 0;
+    perpetual (i < 4) {
+        white rook side = 1;
+        check (i == 0 || i == 3) { side = 3; }
+        inner.round_x[i] = larger(e.round_x[i] - away[side] * 8, 0);
+        inner.round_y[i] = larger(e.round_y[i] - away[i / 2 * 2] * 8, 0);
+        check (inner.round_x[i] == 0 || inner.round_y[i] == 0) { inner.round_x[i] = 0; inner.round_y[i] = 0; }
+        i = i + 1;
+    }
+    paint_ring(p, &inner, &others[0], &words[0]);
+}
+
+play is_broken_line(black rook word) -> king { checkmate word == WORD_DASHED || word == WORD_DOTTED; }
+
+// One line around a box. Its sides can have different widths and colors.
+play paint_ring(queen<Painter> p, queen<Edging> e, queen<black rook> colors, queen<black rook> words) {
+    queen<Area> a = &e.area;
+    white rook[4] across = [0; 4];
+    white rook[4] down = [0; 4];
+    white rook i = 0;
+    perpetual (i < 4) {
+        white rook side = 1;
+        check (i == 0 || i == 3) { side = 3; }
+        white rook level = i / 2 * 2;
+        // Lines with gaps go on through the corner.
+        check (e.round_x[i] > 0 || !is_broken_line(words[side]) || !is_broken_line(words[level])) {
+            across[i] = larger((e.round_x[i] + 7) / 8, e.wide[side]);
+            down[i] = larger((e.round_y[i] + 7) / 8, e.wide[level]);
+            check (across[i] > 0 && down[i] > 0) { paint_corner(p, e, i, colors, false); }
+        }
+        i = i + 1;
+    }
+    paint_side(p, a.left + across[0], a.top, a.right - across[1], a.top + e.wide[0], true, colors[0], words[0]);
+    paint_side(p, a.left + across[3], a.bottom - e.wide[2], a.right - across[2], a.bottom, true, colors[2], words[2]);
+    paint_side(p, a.left, a.top + down[0], a.left + e.wide[3], a.bottom - down[3], false, colors[3], words[3]);
+    paint_side(p, a.right - e.wide[1], a.top + down[1], a.right, a.bottom - down[2], false, colors[1], words[1]);
+}
+
+play paint_side(queen<Painter> p, white rook left, white rook top, white rook right, white rook bottom, king level, black rook color, black rook word) {
+    check (left >= right || top >= bottom) { checkmate; }
+    check (!is_broken_line(word)) { blend_box(p, left, top, right, bottom, color); checkmate; }
+    white rook wide = right - left;
+    white rook long = bottom - top;
+    check (level) { wide = bottom - top; long = right - left; }
+    white rook dash = wide;
+    white rook gap = wide;
+    check (word == WORD_DASHED) { dash = wide * 2; check (wide < 3) { dash = wide * 3; gap = wide * 2; } }
+    // As many as fit best, and then the gaps are a bit wider or narrower.
+    white rook amount = (long + gap + (dash + gap) / 2) / (dash + gap);
+    check (amount < 2) { blend_box(p, left, top, right, bottom, color); checkmate; }
+    // Only those that can be seen: a line can be very long.
+    white rook from = p.to.clip.top - top;
+    white rook end = p.to.clip.bottom - top;
+    check (level) { from = p.to.clip.left - left; end = p.to.clip.right - left; }
+    white rook i = larger(larger(from, 0) * (amount - 1) / larger(long - dash, 1) - 2, 0);
+    perpetual (i < amount) {
+        // The first and the last one are at the ends.
+        white rook at = i * (long - dash) / (amount - 1);
+        check (at > end) { draw; }
+        Edging dot = NO_EDGING;
+        dot.area = Area { left: left, top: top + at, right: right, bottom: top + at + dash };
+        check (level) { dot.area = Area { left: left + at, top: top, right: left + at + dash, bottom: bottom }; }
+        check (word == WORD_DOTTED && wide > 2) { white rook k = 0; perpetual (k < 4) { dot.round_x[k] = wide * 4; dot.round_y[k] = wide * 4; k = k + 1; } fit_corners(&dot, wide, wide); }
+        paint_rounded(p, &dot, color);
+        i = i + 1;
+    }
+}
+
+// ---- Tables ----
+
+// The backgrounds of a row and of its group are only behind the cells.
+play paint_row(queen<Painter> p, queen<Box> row) {
+    black rook[2] colors = [0; 2];
+    check (row.parent != vacant && row.parent.kind == ROWS_BOX) { colors[0] = background_of(p, row.parent.style); }
+    colors[1] = background_of(p, row.style);
+    check (colors[0] & 255 == 0 && colors[1] & 255 == 0) { checkmate; }
+    queen<Box> cell = row.first;
+    perpetual (cell != vacant) {
+        check (has(cell, IS_CELL) && !has(cell, IS_OUT)) {
+            Area area = Area { left: cell.page_x, top: cell.page_y, right: cell.page_x + cell.width, bottom: cell.page_y + cell.height };
+            Area seen = NOWHERE;
+            seen_area(p, &area, &seen);
+            blend_box(p, seen.left, seen.top, seen.right, seen.bottom, colors[0]);
+            blend_box(p, seen.left, seen.top, seen.right, seen.bottom, colors[1]);
+        }
+        cell = cell.next;
+    }
+}
+
+play paint_shared_borders(queen<Painter> p, queen<Box> box) {
+    queen<TableGrid> t = box.table;
+    check (t == vacant || t.above == vacant) { checkmate; }
+    white rook i = 0;
+    perpetual (i < t.rows && p.work > 0) {
+        queen<Box> cell = t.row[i].first;
+        perpetual (cell != vacant && !is_outside(p, &t.row[i].reach)) {
+            check (has(cell, IS_CELL) && !has(cell, IS_OUT)) {
+                queen<Edge> left = strongest_edge(&t.beside[i * (t.columns + 1) + cell.column], cell.rows, t.columns + 1);
+                queen<Edge> right = strongest_edge(&t.beside[i * (t.columns + 1) + cell.column + cell.columns], cell.rows, t.columns + 1);
+                queen<Edge> top = strongest_edge(&t.above[i * t.columns + cell.column], cell.columns, 1);
+                queen<Edge> bottom = strongest_edge(&t.above[(i + cell.rows) * t.columns + cell.column], cell.columns, 1);
+                white rook x = cell.page_x + p.x;
+                white rook y = cell.page_y + p.y;
+                white rook far = x + cell.width;
+                white rook low = y + cell.height;
+                paint_edge(p, left, x, y - passes(left, top), low + passes(left, bottom), false);
+                paint_edge(p, right, far, y - passes(right, top), low + passes(right, bottom), false);
+                paint_edge(p, top, y, x - passes(top, left), far + passes(top, right), true);
+                paint_edge(p, bottom, low, x - passes(bottom, left), far + passes(bottom, right), true);
+            }
+            cell = cell.next;
+        }
+        i = i + 1;
+    }
+}
+
+play edge_wide(queen<Edge> edge) -> white rook { check (edge == vacant) { checkmate 0; } checkmate promote edge.width to white rook; }
+
+// Where a line meets another one, the wider one goes through to the other side.
+play passes(queen<Edge> edge, queen<Edge> other) -> white rook {
+    white rook half = edge_wide(other) * DOT / 2;
+    check (edge_wide(edge) >= edge_wide(other)) { checkmate half; }
+    checkmate -half;
+}
+
+play strongest_edge(queen<Edge> edge, white rook amount, white rook step) -> queen<Edge> {
+    queen<Edge> best = vacant;
+    white rook i = 0;
+    perpetual (i < amount) { check (best == vacant || edge[i * step].width > best.width) { best = &edge[i * step]; } i = i + 1; }
+    checkmate best;
+}
+
+// A line in the middle of `middle`, in 64ths
+play paint_edge(queen<Painter> p, queen<Edge> edge, white rook middle, white rook begin, white rook end, king level) {
+    white rook wide = edge_wide(edge);
+    white rook at = to_pixel(middle - wide * DOT / 2);
+    white rook from = to_pixel(begin);
+    white rook to = to_pixel(end);
+    check (wide == 0) { checkmate; }
+    black rook word = promote edge.way to black rook;
+    black rook color = promote edge.color to black rook;
+    check (word == WORD_INSET) { word = WORD_RIDGE; }
+    check (word == WORD_OUTSET) { word = WORD_GROOVE; }
+    white rook part = wide;
+    white rook rest = 0;
+    black rook other = color;
+    check (word == WORD_DOUBLE && wide > 2) { part = (wide + 1) / 3; rest = part; }
+    check (wide > 1 && (word == WORD_RIDGE || word == WORD_GROOVE)) { part = (wide + 1) / 2; rest = wide - part; color = shaded(color, word == WORD_GROOVE); other = shaded(other, word == WORD_RIDGE); }
+    check (level) { paint_side(p, from, at, to, at + part, true, color, word); } else { paint_side(p, at, from, at + part, to, false, color, word); }
+    check (part == wide) { checkmate; }
+    check (level) { paint_side(p, from, at + wide - rest, to, at + wide, true, other, word); } else { paint_side(p, at + wide - rest, from, at + wide, to, false, other, word); }
+}
+
+// ---- Text ----
+
+play paint_text(queen<Painter> p, queen<Strip> strip, white rook x, white rook y) {
+    queen<Box> box = strip.box;
+    queen<Style> style = box.style;
+    queen<black pawn> text = box.text;
+    black rook color = color_of(style, CSS_COLOR);
+    black rook shown = cover_of(p, color);
+    black bishop paint = underpromote color >> 8 to black bishop;
+    white rook size = letter_size(style);
+    white rook way = letter_style(style);
+    white rook at = x + strip.x;
+    white rook base = to_pixel(y + strip.base + p.y);
+    king spaced = value_bits(style.values[CSS_LETTER_SPACING]) != 0 || value_bits(style.values[CSS_WORD_SPACING]) != 0;
+    white rook begin = x + inside_left(place_around(box));
+    white rook top = to_pixel(y + strip.y + p.y);
+    white rook bottom = to_pixel(y + strip.y + strip.height + p.y);
+    king marked = has_mark(p, box);
+    white rook end = smaller(x + strip.x + strip.width, p.dots_end);
+    check (!marked) { paint_text_lines(p, box, at, end, base, LINE_UNDER | LINE_OVER); }
+    white rook i = strip.from;
+    perpetual (i < strip.to) {
+        white rook here = i;
+        black rook sign = promote text[i] to black rook;
+        check (sign < 128) { i = i + 1; } else { sign = next_sign(text, &i, box.bytes); }
+        white rook step = 0;
+        check (sign == 9) { step = tab_width(box, at - begin); } else { step = width_of_sign(box, sign) * DOT; }
+        check (spaced && sign != 0xad && sign != 0x200b) { step = step + spacing(box, sign); }
+        check (sign == 32) { step = step + strip.gap; }
+        check (at + step > p.dots_end) { sign = ELLIPSIS_SIGN; i = strip.to; p.dots_end = NO_LINE_LEFT; }
+        white rook left = to_pixel(at + p.x);
+        check (left > p.to.clip.right + size) { draw; }
+        check (left + size * 2 >= p.to.clip.left) {
+            check (marked) { black rook light = mark_color(p, box, here); check (light != 0) { blend_box(p, left, top, to_pixel(at + step + p.x), bottom, light); paint = 0; } else { paint = underpromote color >> 8 to black bishop; } }
+            check (sign > 32 && sign != 0xad && size > 0) { draw_faint_sign(p.to, left, base, sign, size, way, paint, shown); p.work = p.work - size * size - 20; }
+        }
+        at = at + step;
+    }
+    check (strip.ends & STRIP_HYPHEN != 0 && p.dots_end != NO_LINE_LEFT) { draw_faint_sign(p.to, to_pixel(at + p.x), base, 45, size, way, paint, shown); }
+    check (marked) { paint_text_lines(p, box, x + strip.x, end, base, LINE_UNDER | LINE_OVER); }
+    paint_text_lines(p, box, x + strip.x, end, base, LINE_THROUGH);
+}
+
+// Lines under, over and through a text. They come from any element around it, in the color of that one.
+play paint_text_lines(queen<Painter> p, queen<Box> box, white rook from, white rook end, white rook base, black rook which) {
+    queen<Box> one = box.parent;
+    white rook left = to_pixel(from + p.x);
+    white rook right = to_pixel(end + p.x);
+    perpetual (one != vacant) {
+        black rook lines = value_bits(one.style.values[CSS_TEXT_DECORATION_LINE]) & which;
+        check (lines != 0 && value_kind(one.style.values[CSS_TEXT_DECORATION_LINE]) == A_WHOLE) {
+            white rook size = letter_size(one.style);
+            white rook thick = larger((size + 8) / 16, 1);
+            black rook color = color_of(one.style, CSS_TEXT_DECORATION_COLOR);
+            check (lines & LINE_UNDER != 0) { blend_box(p, left, base + (thick + 1) / 2, right, base + (thick + 1) / 2 + thick, color); }
+            check (lines & LINE_OVER != 0) { white rook top = base - letters_above(one.style) / DOT; blend_box(p, left, top, right, top + thick, color); }
+            check (lines & LINE_THROUGH != 0) { white rook middle = base - size * 5 / 16; blend_box(p, left, middle, right, middle + thick, color); }
+        }
+        // A box that floats or stands in a line doesn't take part.
+        check (is_real(one) && has(one, IS_ATOM | IS_OUT)) { draw; }
+        one = one.parent;
+    }
+}
+
+play has_mark(queen<Painter> p, queen<Box> box) -> king {
+    white rook i = 0;
+    perpetual (i < p.marks_count) { check (p.marks[i].box == box) { checkmate true; } i = i + 1; }
+    checkmate false;
+}
+
+play mark_color(queen<Painter> p, queen<Box> box, white rook at) -> black rook {
+    white rook i = 0;
+    perpetual (i < p.marks_count) {
+        queen<Mark> mark = &p.marks[i];
+        i = i + 1;
+        check (mark.box != box || at < mark.from || at >= mark.to) { tempo; }
+        check (mark.number == p.chosen) { checkmate CHOSEN_COLOR; }
+        checkmate MARK_COLOR;
+    }
+    checkmate 0;
+}
+
+// The sign in front of a list item, which is drawn and not a letter.
+play paint_sign(queen<Painter> p, queen<Box> box, white rook x, white rook base) {
+    queen<Style> style = box.style;
+    black rook color = color_of(style, CSS_COLOR);
+    black rook word = value_bits(style.values[CSS_LIST_STYLE_TYPE]);
+    white rook above = letters_above(style) / DOT;
+    white rook size = (above * 2 / 3 + 1) / 2;
+    white rook left = to_pixel(x + p.x);
+    white rook top = to_pixel(base + p.y) - above + 3 * (above - above * 2 / 3) / 2;
+    check (word == WORD_DISCLOSURE_OPEN || word == WORD_DISCLOSURE_CLOSED) {
+        // A triangle, row by row
+        white rook wide = letter_size(style) * 66 / 100;
+        white rook tall = (letter_size(style) * 57 + 50) / 100;
+        white rook i = 0;
+        top = to_pixel(base + p.y) - wide;
+        perpetual (i < tall && word == WORD_DISCLOSURE_OPEN) { white rook far = i * wide / (tall * 2); blend_box(p, left + far, top + i, left + wide - far, top + i + 1, color); i = i + 1; }
+        perpetual (i < wide && word == WORD_DISCLOSURE_CLOSED) { blend_box(p, left, top + i, left + (smaller(i, wide - 1 - i) * 2 + 1) * tall / wide, top + i + 1, color); i = i + 1; }
+        checkmate;
+    }
+    Edging e = NO_EDGING;
+    e.area = Area { left: left, top: top, right: left + size, bottom: top + size };
+    check (word != WORD_SQUARE) { white rook i = 0; perpetual (i < 4) { e.round_x[i] = size * 4; e.round_y[i] = size * 4; i = i + 1; } }
+    check (word != WORD_CIRCLE) { paint_rounded(p, &e, color); checkmate; }
+    black rook[4] colors = [color; 4];
+    black rook[4] words = [WORD_SOLID; 4];
+    e.wide = [1; 4];
+    paint_ring(p, &e, &colors[0], &words[0]);
+}
+
+// ---- Boxes that scroll by themselves ----
+
+book white rook BAR_WIDE = 6;
+book black rook BAR_COLOR = 0x00000066;
+
+play paint_bars(queen<Painter> p, queen<Box> box) {
+    Area area = Area {
+        left: box.page_x + promote box.border[3] to white rook, top: box.page_y + promote box.border[0] to white rook,
+        right: box.page_x + box.width - promote box.border[1] to white rook, bottom: box.page_y + box.height - promote box.border[2] to white rook,
+    };
+    Area a = NOWHERE;
+    seen_area(p, &area, &a);
+    white rook high = area.bottom - area.top;
+    white rook all = box.inside_bottom - promote box.border[0] to white rook;
+    check (all > high + DOT && high > 0 && is_hiding(box, CSS_OVERFLOW_Y)) {
+        white rook room = a.bottom - a.top;
+        white rook long = larger(room * (high / DOT) / (all / DOT + 1), smaller(20, room));
+        white rook at = a.top + (room - long) * (box.scrolled_y / DOT) / larger((all - high) / DOT, 1);
+        blend_box(p, a.right - BAR_WIDE, at, a.right, at + long, BAR_COLOR);
+    }
+    white rook wide = area.right - area.left;
+    all = box.inside_right - promote box.border[3] to white rook;
+    check (all > wide + DOT && wide > 0 && is_hiding(box, CSS_OVERFLOW_X)) {
+        white rook room = a.right - a.left;
+        white rook long = larger(room * (wide / DOT) / (all / DOT + 1), smaller(20, room));
+        white rook at = a.left + (room - long) * (box.scrolled_x / DOT) / larger((all - wide) / DOT, 1);
+        blend_box(p, at, a.bottom - BAR_WIDE, at + long, a.bottom, BAR_COLOR);
+    }
+}

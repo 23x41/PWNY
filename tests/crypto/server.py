@@ -31,6 +31,11 @@ def web(line):
         line.sendall(head + b'\r\nonly half')
         line.shutdown(socket.SHUT_RDWR)  # of the connection, so TLS says nothing about an end
         return
+    elif path == '/page':
+        page = f'<title>Hidden</title><link rel=stylesheet href="http://10.0.2.2:{PLAIN}/"><style>@import "sheet";</style><body>'.encode()
+        line.sendall(head + b'Content-Type: text/html\r\nContent-Length: %d\r\n\r\n' % len(page) + page)
+    elif path == '/sheet':
+        line.sendall(head + b'Content-Type: text/css\r\nContent-Length: 24\r\n\r\nbody{background:#123456}')
     elif path == '/down':
         line.sendall(f'HTTP/1.1 302 Found\r\nLocation: http://10.0.2.2:{PLAIN}/\r\nContent-Length: 0\r\n\r\n'.encode())
     line.unwrap()

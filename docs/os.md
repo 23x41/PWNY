@@ -84,6 +84,11 @@ You can type in the window or in the terminal. Everything it prints appears in b
 | `tables.pwny` | tables |
 | `flex.pwny` | `display: flex` |
 | `layout_commands.pwny` | the command `layout` |
+| `place_page.pwny` | where each box is on the whole page, and what is in front of what |
+| `draw_page.pwny` | drawing a part of a page, and finding what is at a point of it |
+| `draw_controls.pwny` | fields, check boxes and the like, and places for pictures |
+| `load_page.pwny` | getting a page with its sheets, for the browser |
+| `browser.pwny` | the command `browse` and its window |
 | `get.pwny` | the command `get` |
 | `ping.pwny` | the commands `ping` and `trace` |
 | `records.pwny` | DNS records of many kinds, as text |
@@ -434,7 +439,7 @@ The 1.5 MB of Wikipedia's article about chess take about 0.15 seconds. One token
 There are no scripts yet, so `<noscript>` counts. Pages have to be in UTF-8. In others, letters beyond ASCII are wrong.
 
 ### Styles
-`css.pwny` and `style.pwny` give each element of a page its `Style`: a value for each of 91 properties. They never wait, and don't know where sheets come from. The steps are:
+`css.pwny` and `style.pwny` give each element of a page its `Style`: a value for each of 92 properties. They never wait, and don't know where sheets come from. The steps are:
 
 1. `start_css` gets the tree of a whole page, memory for everything, and the size of the window. It reads the browser's own sheet, and finds the `<style>`s and links of the page.
 2. `next_sheet` reads what is there, and gives back the next sheet whose text is missing. The caller loads it from `address`, which begins at the address of the sheet `from`, or of the page.
@@ -464,7 +469,7 @@ chess 5 MB and 0.3 seconds.
 - `:hover`, `:focus` and `:active` never fit. `:visited` doesn't either, so no page can find out where you were.
 - There are only letters with equal width and others. Serifs are missing, and `font-family: serif` is known but looks like the others.
 - `text-wrap` only knows `nowrap`. `@property` gives variables their first value, but nothing compares a value with its syntax.
-- `color-scheme` is ignored: pages are always light. Masks are missing, so some sites show simpler pictures instead.
+- `color-scheme` is ignored: pages are always light. `mask-image` is known, but there are no pictures yet, so an icon that is made with it isn't drawn at all. Otherwise it would be a black square.
 - The old `display: -webkit-box` is the same as `flex`.
 
 ### Layout
@@ -493,13 +498,50 @@ margins at the top of the page and of cells don't count.
 less than half a second with its tree and its styles.
 
 **What is missing or simpler:**
-- No grid, no columns, no `transform`, and `position: sticky` stays where it is.
+- No grid, no columns and no `transform`. `position: sticky` only works with `top`, and that is done while drawing.
 - Text always goes from left to right, and `counter()` gives nothing.
 - Pictures aren't loaded, so they are as large as the page says, or as their text.
 - A soft hyphen counts as invisible at the very end of a text. Chromium makes some boxes wide enough for it.
 - In tables where percents contradict each other, some columns have other widths than in Chromium.
 - In old pages, a margin that a page sets to just what is usual doesn't count either.
 - `text-box` and `content-visibility` are unknown.
+
+### Drawing pages
+After `lay_out`, `place_page` in `place_page.pwny` goes through all boxes once and notes for each where it is on the page, and how far what belongs to it reaches. It also makes the layers.
+
+**Layers.** What is in front isn't always what comes last in the page. Everything with a `position`, or that can be seen through, gets a `Layer`. Inside of one, they are sorted by `z-index`, and each
+is drawn as the standard wants it: the background, layers below 0, blocks, floats, lines, and the other layers. A layer knows what cuts it off, which isn't always what it is in.
+
+**Drawing.** `start_painter` takes a picture, the part of it to use, and how far the page is scrolled, and `paint_page` draws. Only what can be seen costs time, since `reach` says what to leave out.
+A group that can be seen through is drawn into a second picture (`spare`) first. Without one, each part gets fainter by itself. Round corners are looked at in 16 places for each dot.
+`find_at_point` does the same without drawing, and remembers the last box that would have covered the point. So a click always finds what is seen there.
+
+**Boxes that scroll** keep how far in `scrolled_x` and `scrolled_y`. `scroll_box` moves one, and then the places of everything inside.
+
+**Harm.** `p.work` counts down, and at 0 the rest isn't drawn.
+
+**What is missing or simpler:**
+- No pictures and no shadows. A gradient is only its first color.
+- `overflow: hidden` cuts at straight edges, even if the corners are round.
+- Where two colors meet in a round corner, and where different borders meet in a table with `border-collapse`, some dots aren't the same as in Chromium.
+- Wavy lines below words are straight.
+
+### The browser
+`load_page.pwny` gets a page, and `browser.pwny` shows it. Both use the same parts as `get`, `tls` and `style`.
+
+- The window never waits. A link or a button puts what it wants into `web_wanted` and types `browse ADDRESS` into the shell, like all buttons. The command makes `new_page`, calls `idle` in between, and
+  in the end puts it in the place of `web_shown`. So the old page can be used meanwhile, and two pages need memory for a moment. If there isn't enough, it tries again without the old one.
+- Who clicks on three links gets only the last one. `web_orders` counts the commands that are still waiting, so those that nobody needs any more do nothing.
+- A `Page` has everything that belongs to it, and `forget_page` gives it back. Its texts stay where they came in, since the tree points into them.
+- `is_secure` decides about the lock: the page itself has to be encrypted, and its last server must have proven who it is. The text about the certificates is kept while the page loads, because they
+  are gone afterwards. Each time that a server sends us elsewhere, it's forgotten.
+- For addresses on the disk, `host` is empty. Files can link to the web, but pages from the web can't link to files or load them, and encrypted ones load no sheets without encryption.
+- `read_typed` is for what people type. Without `https://` it guesses that, and never changes to `http://` by itself: somebody in the middle only has to block a connection to make that happen. The
+  page about the mistake has a link for it.
+- Only text is shown. `kind_of_text` asks what the server says, and looks at the text if it says nothing. Plain text becomes a page that begins with `<plaintext>`, where nothing is a tag any more.
+- `visits` has the last 40 addresses and how far each was scrolled. Going back asks the server again.
+- The search goes through the texts of a block as if they were one, so it finds words that are half bold. It marks up to 2000 parts.
+- The picture of a page is always 970 dots wide, and nothing is laid out again.
 
 ### serve
 `pages.pwny` is the side of a server, and like `http.pwny` it never waits and knows nothing about connections or disks.
@@ -796,7 +838,7 @@ have to be refused exactly when zlib refuses them. The pieces and the memory for
 the trees. `trouble.py` sends damaged, endless and very deep pages, and gives too little memory for others. More seeds: `PWNY_HTML_SEEDS=20 cargo test --test html`. With Chromium,
 `python3 tests/html/chromium.py PROGRAM SEED 4000` compares new random pages. `PROGRAM` is made from `tests/html/tree.pwny`. The few differences are cases where
 Chromium doesn't follow the standard, mostly about the character 0.
-`tests/css.rs` compares all 91 properties of each element with Chromium 150, for 747 pages: every element and kind of input, single rules, and 300 random pages (`tests/css/own.txt` and
+`tests/css.rs` compares 91 of the 92 properties of each element with Chromium 150, for 747 pages: every element and kind of input, single rules, and 300 random pages (`tests/css/own.txt` and
 `random.txt`). `trouble.py` sends damaged and endless sheets, some that take very long, and too little memory. More seeds: `PWNY_CSS_SEEDS=20 cargo test --test css`. With Chromium,
 `python3 tests/css/chromium.py PROGRAM SEED 700` compares new random pages, `PROGRAM pages FILES` saved ones, and `PROGRAM own` writes `own.txt` again from `tests/css/pages.py`. It makes
 a page that differs as short as it can. `PROGRAM` is made from `tests/css/show.pwny`. After changes in `standard.css` or `css_names.py`, run `python3 os/css_names.py`.
@@ -804,6 +846,11 @@ a page that differs as short as it can. `PROGRAM` is made from `tests/css/show.p
 Chromium gets letters for it that are as wide as ours (`fonts.py`). Every second page is laid out with another width first. `trouble.py` sends damaged, deep and endless pages, and gives too little
 memory. More seeds: `PWNY_LAYOUT_SEEDS=20 cargo test --test layout`. With Chromium, `python3 tests/layout/chromium.py PROGRAM WIDTHS 7 150` compares new random pages, `PROGRAM WIDTHS pages FILES`
 saved ones, and `PROGRAM WIDTHS own` writes `own.txt` again from `pages.py`. `PROGRAM` is made from `tests/layout/show.pwny` and `WIDTHS` from `widths.pwny`. About 9 of 10 new random pages are the same.
+It also compares how 289 random pages without text are drawn (`painted.txt`): every seventh dot in both directions has to have nearly the color that it has in Chromium. `drawn.txt` has sums of our
+own pictures of 15 more pages, with letters, controls, marks and boxes that scroll. They only show that something has changed: after a change that is meant, `python3 tests/layout/drawn.py PROGRAM FOLDER`
+makes them again, and the pictures to look at. `paint_trouble.py` draws the pages of `trouble.py`, and checks that a page looks the same when it's scrolled. `python3 tests/layout/paint_chromium.py PROGRAM 7 400`
+compares new random pages with Chromium. `PROGRAM` is made from `tests/layout/paint.pwny`. About 17 of 20 are the same, and without tables almost all.
+The browser itself is in `tests/desktop.rs` (`browses_files`) and `tests/network.rs` (`browses`, `browses_with_a_lock`), with pages of plain colors, so that the tests can see what is where.
 `tests/letters.rs` compares `fonts.pwny` with pictures made by FreeType (`tests/letters/freetype.txt`), and its UTF-8 with Rust's. It also draws every sign, with a place behind the memory
 that has to stay as it is. `python3 tests/letters/freetype.py PROGRAM` compares all signs with FreeType, if that and the DejaVu fonts are installed. `PROGRAM` is made from `tests/letters/draw.pwny`.
 `tests/names.rs` gives `names.pwny` right answers, whose result it knows, and damaged ones (`tests/names/answers.pwny`). Each lies right before memory that nobody may read. More

@@ -75,20 +75,21 @@ large = {
 }
 harmful = [(page, 800, 600, 1 << 28, 0) for page in large.values()]
 
-started = time.time()
-answers = list(ask(sys.argv[1], damaged, seed))
-assert not any(full for full, _, _ in answers), 'there was enough memory, and there were enough steps'
-# Laying a page out again with the width that it had before gives the same again.
-again = list(ask(sys.argv[1], [(*case[:4], 0) for case in damaged[:800]], seed + 77))
-wrong = [case for case, (_, _, a), (_, _, b) in zip(damaged, again, answers) if a != b]
-assert not wrong, f'{len(wrong)} pages look different after another width: {min(wrong, key=lambda case: len(case[0]))}'
-ended = sum(full == 1 for full, _, _ in ask(sys.argv[1], few, seed))
-assert 100 < ended < 450, f'{ended} pages needed more memory'
-tired = []
-for name, (full, used, _) in zip(large, ask(sys.argv[1], harmful, seed)):
-    now = time.time()
-    if os.environ.get('SHOW'): print(name, full, used, round(now - started, 2))
-    started = now
-    assert full != 1, f'{name} needs more memory'
-    if full: tired.append(name)
-print(len(damaged) + 800 + len(few) + len(harmful), 'pages,', ended, 'needed more memory, and the steps ran out on', len(tired), *tired[:9])
+if __name__ == '__main__':
+    started = time.time()
+    answers = list(ask(sys.argv[1], damaged, seed))
+    assert not any(full for full, _, _ in answers), 'there was enough memory, and there were enough steps'
+    # Laying a page out again with the width that it had before gives the same again.
+    again = list(ask(sys.argv[1], [(*case[:4], 0) for case in damaged[:800]], seed + 77))
+    wrong = [case for case, (_, _, a), (_, _, b) in zip(damaged, again, answers) if a != b]
+    assert not wrong, f'{len(wrong)} pages look different after another width: {min(wrong, key=lambda case: len(case[0]))}'
+    ended = sum(full == 1 for full, _, _ in ask(sys.argv[1], few, seed))
+    assert 100 < ended < 450, f'{ended} pages needed more memory'
+    tired = []
+    for name, (full, used, _) in zip(large, ask(sys.argv[1], harmful, seed)):
+        now = time.time()
+        if os.environ.get('SHOW'): print(name, full, used, round(now - started, 2))
+        started = now
+        assert full != 1, f'{name} needs more memory'
+        if full: tired.append(name)
+    print(len(damaged) + 800 + len(few) + len(harmful), 'pages,', ended, 'needed more memory, and the steps ran out on', len(tired), *tired[:9])

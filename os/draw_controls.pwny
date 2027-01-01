@@ -1,0 +1,236 @@
+// Draws what other browsers leave to the system: fields, lists to choose from, check boxes, bars, and the places of pictures. They only show what the page
+// says so far, and can't be changed yet.
+import "draw_page.pwny";
+
+book black rook CONTROL_GRAY = 0x767676ff;
+book black rook CONTROL_BLUE = 0x0075ffff;
+book black rook CONTROL_LIGHT = 0xefefefff;
+
+// A button or a field whose border is the one that it has without the page saying anything. Other browsers draw a thinner one then.
+play is_usual_control(queen<Box> box) -> king {
+    check (box.node == vacant || box.node.tag != TAG_INPUT && box.node.tag != TAG_BUTTON || says(box, CSS_APPEARANCE, WORD_NONE)) { checkmate false; }
+    black rook color = color_of(box.style, CSS_BORDER_TOP_COLOR);
+    checkmate says(box, CSS_BORDER_TOP_STYLE, WORD_INSET) && color == CONTROL_GRAY || says(box, CSS_BORDER_TOP_STYLE, WORD_OUTSET) && color == 255;
+}
+
+// What is inside of the border and the padding of a control, in pixels
+play control_room(queen<Painter> p, queen<Box> box, queen<Area> to) {
+    Area area = Area {
+        left: box.page_x + inside_left(box), top: box.page_y + inside_top(box),
+        right: box.page_x + box.width - promote box.border[1] + box.padding[1] to white rook, bottom: box.page_y + box.height - promote box.border[2] + box.padding[2] to white rook,
+    };
+    seen_area(p, &area, to);
+}
+
+// One line of text from a place on. New lines and several spaces are one space.
+play paint_words(queen<Painter> p, white rook x, white rook base, queen<black pawn> text, white rook bytes, queen<Style> style, black rook color, king secret) {
+    white rook at = 0;
+    king gap = true;
+    white rook size = letter_size(style);
+    white rook way = letter_style(style);
+    black bishop paint = underpromote color >> 8 to black bishop;
+    perpetual (at < bytes && x < p.to.clip.right && p.work > 0) {
+        black rook sign = next_sign(text, &at, bytes);
+        check (is_space(sign)) { check (gap) { tempo; } gap = true; x = x + sign_width(32, size, way); tempo; }
+        gap = false;
+        check (secret) { sign = 0x2022; }
+        x = x + draw_faint_sign(p.to, x, base, sign, size, way, paint, cover_of(p, color));
+        p.work = p.work - size * size - 20;
+    }
+}
+
+play paint_control(queen<Painter> p, queen<Box> box) {
+    check (p.finds) { checkmate; }
+    queen<HtmlNode> node = box.node;
+    queen<Style> style = box.style;
+    Area room = NOWHERE;
+    control_room(p, box, &room);
+    Area before = p.to.clip;
+    cut(&p.to.clip, &room);
+    check (!is_empty(&p.to.clip) && node != vacant) {
+        king plain = says(box, CSS_APPEARANCE, WORD_NONE);
+        check (node.tag == TAG_INPUT && is_type(node, " checkbox radio ")) { check (!plain) { paint_choice(p, node, &room); } }
+        else check (node.tag == TAG_INPUT && is_type(node, " range ")) { paint_bar(p, &room, 50, 100, true); }
+        else check (node.tag == TAG_INPUT && is_type(node, " color ")) { blend_box(p, room.left + 2, room.top + 2, room.right - 2, room.bottom - 2, 0x000000ff); }
+        else check (node.tag == TAG_INPUT && is_type(node, " image ") || node.tag == TAG_IMG) { paint_picture_place(p, node, style, &room); }
+        else check (node.tag == TAG_INPUT) { paint_field(p, node, style, &room); }
+        else check (node.tag == TAG_TEXTAREA) { paint_area_text(p, node, style, &room); }
+        else check (node.tag == TAG_SELECT) { paint_select(p, node, style, &room, plain); }
+        else check (node.tag == TAG_PROGRESS || node.tag == TAG_METER) {
+            white rook most = 1;
+            white rook value = 0;
+            king known = bar_number(attribute_of(node, "value"), &value);
+            most = ONE;
+            bar_number(attribute_of(node, "max"), &most);
+            check (!known) { value = 0; }
+            paint_bar(p, &room, value, most, false);
+        }
+        else check (node.tag == TAG_VIDEO || node.tag == TAG_AUDIO || node.tag == TAG_IFRAME || node.tag == TAG_EMBED || node.tag == TAG_OBJECT) { paint_picture_place(p, node, style, &room); }
+    }
+    p.to.clip = before;
+}
+
+// A number such as `0.7`, in millionths
+play bar_number(queen<black pawn> text, queen<white rook> number) -> king {
+    check (text == vacant) { checkmate false; }
+    white rook result = 0;
+    white rook part = 0;
+    white rook i = 0;
+    perpetual (i < 20 && (is_css_digit(promote text[i] to black rook) || text[i] == '.' && part == 0)) {
+        check (text[i] == '.') { part = ONE; i = i + 1; tempo; }
+        white rook digit = promote text[i] - '0' to white rook;
+        check (part == 0) { result = smaller(result * 10 + digit * ONE, MOST_NUMBER); } else { part = part / 10; result = result + digit * part; }
+        i = i + 1;
+    }
+    check (i == 0) { checkmate false; }
+    *number = result;
+    checkmate true;
+}
+
+play round_all(queen<Edging> e, white rook round) { white rook i = 0; perpetual (i < 4) { e.round_x[i] = round * 8; e.round_y[i] = round * 8; i = i + 1; } fit_corners(e, e.area.right - e.area.left, e.area.bottom - e.area.top); }
+
+play paint_bar(queen<Painter> p, queen<Area> room, white rook value, white rook most, king thumb) {
+    white rook middle = (room.top + room.bottom) / 2;
+    white rook half = smaller(room.bottom - room.top, 8) / 2;
+    Edging e = NO_EDGING;
+    e.area = Area { left: room.left, top: middle - half, right: room.right, bottom: middle + half };
+    round_all(&e, half);
+    paint_rounded(p, &e, 0xd8d8d8ff);
+    white rook wide = (room.right - room.left) * between(value, 0, larger(most, 0)) / larger(most, 1);
+    Area before = p.to.clip;
+    p.to.clip.right = smaller(before.right, room.left + wide);
+    check (!is_empty(&p.to.clip)) { paint_rounded(p, &e, CONTROL_BLUE); }
+    p.to.clip = before;
+    check (!thumb) { checkmate; }
+    e.area = Area { left: room.left + wide - 8, top: middle - 8, right: room.left + wide + 8, bottom: middle + 8 };
+    round_all(&e, 8);
+    paint_rounded(p, &e, CONTROL_BLUE);
+}
+
+play paint_choice(queen<Painter> p, queen<HtmlNode> node, queen<Area> room) {
+    king chosen = attribute_of(node, "checked") != vacant;
+    king one_of_many = is_type(node, " radio ");
+    Edging e = NO_EDGING;
+    e.area = *room;
+    white rook size = smaller(room.right - room.left, room.bottom - room.top);
+    check (one_of_many) { round_all(&e, size); } else { round_all(&e, 2); }
+    black rook color = CONTROL_GRAY;
+    check (chosen) { color = CONTROL_BLUE; }
+    paint_rounded(p, &e, color);
+    e.area = Area { left: room.left + 1, top: room.top + 1, right: room.right - 1, bottom: room.bottom - 1 };
+    check (one_of_many) { round_all(&e, size); } else { round_all(&e, 1); }
+    check (!chosen || one_of_many) { paint_rounded(p, &e, WHITE_COLOR); }
+    check (!chosen) { checkmate; }
+    check (one_of_many) {
+        white rook in_from = larger(size / 4, 1);
+        e.area = Area { left: room.left + in_from, top: room.top + in_from, right: room.right - in_from, bottom: room.bottom - in_from };
+        round_all(&e, size);
+        paint_rounded(p, &e, CONTROL_BLUE);
+        checkmate;
+    }
+    // The check mark: down to the right, and then up.
+    white rook i = 0;
+    perpetual (i < size) {
+        white rook down = size / 2 + i - size / 5;
+        check (i > size * 2 / 5) { down = size * 7 / 10 - (i - size * 2 / 5); }
+        check (i >= size / 5 && i < size * 4 / 5) { blend_box(p, room.left + i, room.top + down, room.left + i + 1, room.top + down + larger(size / 6, 1), WHITE_COLOR); }
+        i = i + 1;
+    }
+}
+
+// Where the letters of one line stand that is in the middle
+play middle_base(queen<Style> style, white rook top, white rook bottom) -> white rook {
+    white rook above = letters_above(style) / DOT;
+    checkmate top + (bottom - top - above - letters_below(style) / DOT) / 2 + above;
+}
+
+play paint_field(queen<Painter> p, queen<HtmlNode> node, queen<Style> style, queen<Area> room) {
+    queen<black pawn> text = attribute_of(node, "value");
+    black rook color = color_of(style, CSS_COLOR);
+    check (is_type(node, " file ")) { text = "No file chosen"; }
+    check (text == vacant || text[0] == 0) { text = attribute_of(node, "placeholder"); color = CONTROL_GRAY; }
+    check (text == vacant) { checkmate; }
+    king secret = is_type(node, " password ") && color != CONTROL_GRAY;
+    paint_words(p, room.left, middle_base(style, room.top, room.bottom), text, underpromote css_text_bytes(text) to white rook, style, color, secret);
+}
+
+// Breaks lines only where the text does, and when they are full.
+play paint_area_text(queen<Painter> p, queen<HtmlNode> node, queen<Style> style, queen<Area> room) {
+    queen<black pawn> text = attribute_of(node, "placeholder");
+    white rook bytes = 0;
+    black rook color = CONTROL_GRAY;
+    check (text != vacant) { bytes = underpromote css_text_bytes(text) to white rook; }
+    check (node.first != vacant && node.first.kind == TEXT_NODE && node.first.bytes > 0) { text = node.first.text; bytes = promote node.first.bytes to white rook; color = color_of(style, CSS_COLOR); }
+    white rook size = letter_size(style);
+    white rook way = letter_style(style);
+    white rook base = room.top + letters_above(style) / DOT;
+    white rook row = larger(parts_of(line_pixels(style)) / DOT, 1);
+    white rook x = room.left;
+    white rook at = 0;
+    perpetual (at < bytes && base - size < p.to.clip.bottom && p.work > 0) {
+        black rook sign = next_sign(text, &at, bytes);
+        check (sign == 10) { x = room.left; base = base + row; tempo; }
+        white rook step = sign_width(sign, size, way);
+        check (x + step > room.right && x > room.left) { x = room.left; base = base + row; }
+        check (sign > 32) { draw_faint_sign(p.to, x, base, sign, size, way, underpromote color >> 8 to black bishop, cover_of(p, color)); }
+        p.work = p.work - size * size - 20;
+        x = x + step;
+    }
+}
+
+play paint_select(queen<Painter> p, queen<HtmlNode> node, queen<Style> style, queen<Area> room, king plain) {
+    white rook shown = 1;
+    queen<black pawn> size = attribute_of(node, "size");
+    check (attribute_of(node, "multiple") != vacant) { shown = 4; }
+    check (size != vacant) { white rook wanted = 0; attribute_whole(size, &wanted); check (wanted > 0) { shown = wanted; } }
+    queen<HtmlNode> chosen = vacant;
+    queen<HtmlNode> one = node.first;
+    white rook line = (letters_above(style) + letters_below(style)) / DOT + 2;
+    white rook top = room.top;
+    perpetual (one != vacant) {
+        check (is_element(one, TAG_OPTION)) {
+            king marked = attribute_of(one, "selected") != vacant;
+            check (shown > 1 && top < p.to.clip.bottom) {
+                check (marked) { blend_box(p, room.left, top, room.right, top + line, 0xcececeff); }
+                paint_option(p, one, style, room.left + 2, middle_base(style, top, top + line));
+                top = top + line;
+            }
+            check (chosen == vacant || marked) { chosen = one; }
+        }
+        one = next_node(one, node, true);
+    }
+    check (shown > 1) { checkmate; }
+    white rook left = room.left;
+    check (!plain) { left = left + 4; }
+    check (chosen != vacant) { paint_option(p, chosen, style, left, middle_base(style, room.top, room.bottom)); }
+    check (plain) { checkmate; }
+    // The arrow
+    white rook i = 0;
+    perpetual (i < 5) { white rook y = (room.top + room.bottom) / 2 - 2 + i; blend_box(p, room.right - 14 + i, y, room.right - 4 - i, y + 1, color_of(style, CSS_COLOR)); i = i + 1; }
+}
+
+play paint_option(queen<Painter> p, queen<HtmlNode> node, queen<Style> style, white rook x, white rook base) {
+    queen<HtmlNode> text = node.first;
+    check (text == vacant || text.kind != TEXT_NODE) { checkmate; }
+    paint_words(p, x, base, text.text, promote text.bytes to white rook, style, color_of(style, CSS_COLOR), false);
+}
+
+// A frame with the words that stand for the picture
+play paint_picture_place(queen<Painter> p, queen<HtmlNode> node, queen<Style> style, queen<Area> room) {
+    white rook width = room.right - room.left;
+    white rook height = room.bottom - room.top;
+    // Tiny ones only count visitors, or hold places.
+    check (width < 8 || height < 8) { checkmate; }
+    queen<black pawn> text = attribute_of(node, "alt");
+    check (node.tag == TAG_VIDEO) { text = "video"; }
+    check (node.tag == TAG_AUDIO) { text = "sound"; }
+    check (node.tag == TAG_IFRAME) { text = attribute_of(node, "title"); check (text == vacant) { text = "another page"; } }
+    blend_box(p, room.left, room.top, room.right, room.bottom, 0x80808018);
+    Edging e = NO_EDGING;
+    e.area = *room;
+    e.wide = [1; 4];
+    black rook[4] colors = [0x80808080; 4];
+    black rook[4] words = [WORD_SOLID; 4];
+    paint_ring(p, &e, &colors[0], &words[0]);
+    check (text != vacant && height >= letter_size(style)) { paint_words(p, room.left + 4, room.top + 3 + letters_above(style) / DOT, text, underpromote css_text_bytes(text) to white rook, style, color_of(style, CSS_COLOR), false); }
+}

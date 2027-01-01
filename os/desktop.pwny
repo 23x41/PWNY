@@ -74,16 +74,16 @@ piece Window {
     black rook next;                             // the tick when its program wants to look at it again
     Picture picture;                             // what is inside
 }
-Window[12] windows = [Window {
+Window[13] windows = [Window {
     open: false, x: 0, y: 0, next: 0,
     picture: Picture {
         dots: underpromote 0 to queen<black bishop>, width: 0, height: 0,
         clip: Area { left: 0, top: 0, right: 0, bottom: 0 },
     },
-}; 12];
+}; 13];
 
 // The open ones by number, from back to front.
-white rook[12] order = [0; 12];
+white rook[13] order = [0; 13];
 white rook open_count = 0;
 
 play in_front(white rook number) -> king { checkmate open_count > 0 && order[open_count - 1] == number; }
@@ -172,6 +172,7 @@ play draw_window(white rook number) {
     fill_box(&screen, window.x, window.y, width, TITLE_HEIGHT, paint);
     draw_frame(&screen, window.x, window.y, width, height, paint);
     draw_text(&screen, window.x + 10, window.y + 5, app_name(number), WHITE_PAINT);
+    check (number == BROWSER) { draw_web_title(&screen, window.x + 50, window.y + 5); }
     check (number == caught) {
         draw_text(&screen, window.x + 26 + length_of(app_name(number)) * LETTER_WIDTH, window.y + 5,
             "Alt+F1 brings the mouse back", LIGHT_PAINT);
@@ -242,6 +243,7 @@ white rook pointer_x = 512;
 white rook pointer_y = 384;
 king button_down = false;
 white rook dragged = -1;                         // the window that is being moved
+white rook held = -1;                            // the one inside of which the button went down
 white rook drag_x = 0;                           // where it is held
 white rook drag_y = 0;
 
@@ -296,7 +298,7 @@ play press() {
         i = i - 1;
         check (x < 0 || y < 0 || x >= width || y > window.picture.height + TITLE_HEIGHT) { tempo; }
         bring_to_front(number);
-        check (y >= TITLE_HEIGHT) { click_app(number, x - 1, y - TITLE_HEIGHT); checkmate; }
+        check (y >= TITLE_HEIGHT) { held = number; click_app(number, x - 1, y - TITLE_HEIGHT); checkmate; }
         check (x >= width - 26) { close_window(number); checkmate; }
         dragged = number;
         drag_x = x;
@@ -326,10 +328,14 @@ play follow_mouse(black bishop moved) {
         pointer_y = larger(smaller(pointer_y - up, SCREEN_HEIGHT - 1), 0);
         pointer_changed();
         check (dragged >= 0) { drag(); }
+        else check (open_count > 0) {
+            white rook front = order[open_count - 1];
+            move_app(front, pointer_x - windows[front].x - 1, pointer_y - windows[front].y - TITLE_HEIGHT, held == front);
+        }
     }
     king down = moved & 1 != 0;
     check (down && !button_down) { press(); }
-    check (!down) { dragged = -1; }
+    check (!down) { dragged = -1; held = -1; }
     button_down = down;
     // The wheel, for the window in front: below 0 is up.
     white rook wheel = promote moved >> 24 to white rook;

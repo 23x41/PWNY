@@ -213,6 +213,7 @@ piece WebAnswer {
     black rook left;                             // of the page or of this chunk
     king moved;                                  // there was a `Location`
     black pawn[2048] location;
+    black pawn[128] type;                        // what it is, such as `text/html; charset=utf-8`. Empty if the server doesn't say
     black pawn[2049] line;
     white rook line_length;
     king cut_off;                                // the line was longer than that
@@ -230,6 +231,7 @@ play forget_header(queen<WebAnswer> a) {
     a.chunked = false;
     a.packing = NOT_PACKED;
     a.moved = false;
+    a.type[0] = 0;
     a.mattered = false;
 }
 
@@ -344,6 +346,13 @@ play read_header_line(queen<WebAnswer> a) {
     queen<black pawn> encoding = header_value(a, "transfer-encoding");
     queen<black pawn> packing = header_value(a, "content-encoding");
     queen<black pawn> location = header_value(a, "location");
+    queen<black pawn> type = vacant;
+    check (!a.mattered) { type = header_value(a, "content-type"); a.mattered = false; }
+    check (type != vacant) {
+        white rook i = 0;
+        perpetual (i < 127 && type[i] != 0) { a.type[i] = underpromote lower_case(promote type[i] to black rook) to black pawn; i = i + 1; }
+        a.type[i] = 0;
+    }
     check (a.mattered && a.cut_off) { break_answer(a, "a line of the header is too long"); checkmate; }
     check (length != vacant) {
         black rook value = 0;

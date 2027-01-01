@@ -302,6 +302,22 @@ play css_read_image(queen<CssReader> r) -> black rook {
     checkmate new_value(A_PICTURE, address);
 }
 
+// `mask` and `mask-image`. Only its picture matters, wherever it stands: a box that is cut to the form of an icon would be a dark square without that.
+play css_read_mask(queen<CssReader> r, queen<CssSet> set) -> king {
+    black rook image = NO_VALUE;
+    perpetual (r.kind != CSS_END) {
+        check (r.saw_broken) { checkmate false; }
+        CssReader before = *r;
+        black rook found = css_read_image(r);
+        check (found == NO_VALUE) { *r = before; css_skip_inside(r); }
+        else check (image == NO_VALUE) { image = found; }
+        css_next_word(r);
+    }
+    check (image == NO_VALUE) { image = word_value(WORD_NONE); }
+    set_value(set, CSS_MASK_IMAGE, image);
+    checkmate true;
+}
+
 play css_read_repeat(queen<CssReader> r) -> black rook {
     black rook one = css_word_number(r);
     check (!takes_word(CSS_BACKGROUND_REPEAT, one)) { checkmate NO_VALUE; }
@@ -853,6 +869,7 @@ play css_read_property(queen<CssReader> r, white rook property, king old, queen<
     check (property == CSS_ALL) { checkmate false; }
     check (property < PROPERTIES) {
         check (property == CSS_WEBKIT_BORDER_HORIZONTAL_SPACING || property == CSS_WEBKIT_BORDER_VERTICAL_SPACING) { old = false; }
+        check (property == CSS_MASK_IMAGE) { checkmate css_read_mask(r, set); }
         black rook value = css_read_own(r, property, old);
         check (value == NO_VALUE) { checkmate false; }
         set_value(set, property, value);

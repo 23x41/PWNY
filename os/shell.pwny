@@ -259,6 +259,7 @@ play do_command() {
         print("random    32 bytes that nobody can guess\n");
         print("time      since the start, and on the clock\n");
         print("fonts     letters of all kinds, or a file with them: fonts FILE\n");
+        print("browse    the web browser: browse, or browse example.com\n");
         print("desktop   with graphics, and text leads back\n");
         print("clear     empty the screen\n");
         print("test      try out the memory\n");
@@ -316,6 +317,8 @@ play do_command() {
         show_address(&line[5]);
     } else check (is_command(text, "fonts")) {
         fonts_command();
+    } else check (is_command(text, "browse")) {
+        browse_command();
     } else check (same(text, "restart")) {
         restart();
     } else check (!do_file_command(text) && !do_network_command(text)) {

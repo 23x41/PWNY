@@ -8,6 +8,7 @@ import "files_window.pwny";
 import "network_window.pwny";
 import "editor.pwny";
 import "fonts_window.pwny";
+import "browser.pwny";
 
 book white rook TERMINAL = 0;
 book white rook TASKS = 1;
@@ -19,9 +20,10 @@ book white rook HELP = 6;
 book white rook FILES = 7;
 book white rook EDITOR = 8;
 book white rook FONTS = 9;
-book white rook GUEST_1 = 10;                    // the screens of the virtual PCs
-book white rook GUEST_2 = 11;
-book white rook APPS = 12;
+book white rook BROWSER = 10;
+book white rook GUEST_1 = 11;                    // the screens of the virtual PCs
+book white rook GUEST_2 = 12;
+book white rook APPS = 13;
 
 play app_name(white rook number) -> queen<black pawn> {
     check (is_guest(number)) { checkmate &guest_in(number).name[0]; }
@@ -34,13 +36,14 @@ play app_name(white rook number) -> queen<black pawn> {
     check (number == FILES) { checkmate "Files"; }
     check (number == EDITOR) { checkmate "Editor"; }
     check (number == FONTS) { checkmate "Fonts"; }
+    check (number == BROWSER) { checkmate "Web"; }
     checkmate "Help";
 }
 
 // Can it be opened now?
 play has_app(white rook number) -> king {
     check (number == EDITOR) { checkmate text_open; }
-    check (number == FONTS) { checkmate fonts_ready; }
+    check (number == FONTS) { checkmate fonts_opened; }
     checkmate !is_guest(number) || guest_in(number).state != OFF;
 }
 
@@ -52,6 +55,7 @@ play app_width(white rook number) -> white rook {
     check (number == EDITOR) { checkmate 662; }          // 80 letters, too, and a scroll bar
     check (number == NETWORK) { checkmate 676; }         // the same
     check (number == FONTS) { checkmate 672; }
+    check (number == BROWSER) { checkmate WEB_WIDTH; }
     check (number == MEMORY || number == GUESTS) { checkmate 416; }
     checkmate 440;
 }
@@ -62,6 +66,7 @@ play app_height(white rook number) -> white rook {
     check (number == TASKS || number == CHESS || number == FILES || number == NETWORK) { checkmate 418; }
     check (number == EDITOR) { checkmate 426; }
     check (number == FONTS) { checkmate 430; }
+    check (number == BROWSER) { checkmate WEB_HEIGHT; }
     check (number == MEMORY || number == GUESTS) { checkmate 300; }
     checkmate 216;
 }
@@ -77,6 +82,7 @@ play app_x(white rook number) -> white rook {
     check (number == FILES) { checkmate 80; }
     check (number == EDITOR) { checkmate 240; }
     check (number == FONTS) { checkmate 160; }
+    check (number == BROWSER) { checkmate 20; }
     checkmate 552;
 }
 
@@ -91,6 +97,7 @@ play app_y(white rook number) -> white rook {
     check (number == FILES) { checkmate 70; }
     check (number == EDITOR) { checkmate 160; }
     check (number == FONTS) { checkmate 110; }
+    check (number == BROWSER) { checkmate 8; }
     check (number == NETWORK) { checkmate 280; }
     checkmate 470;
 }
@@ -110,6 +117,7 @@ play open_app(white rook number) {
     check (number == FILES) { list_again(); draw_files(picture); }
     check (number == EDITOR) { draw_editor(picture); }
     check (number == FONTS) { draw_fonts(picture); }
+    check (number == BROWSER) { web_dirty = true; }
 }
 
 // Its time has come. `next` says when it wants to be asked again.
@@ -128,6 +136,7 @@ play update_app(white rook number) {
     }
     check (number == FILES) { update_files_window(&window.picture); checkmate; }
     check (number == NETWORK) { update_network_window(&window.picture); checkmate; }
+    check (number == BROWSER) { update_browser(&window.picture); checkmate; }
     check (number == EDITOR) {
         window.next = ticks + 100;
         check (text_dirty) { draw_editor(&window.picture); window_changed(EDITOR); }
@@ -148,6 +157,7 @@ play click_app(white rook number, white rook x, white rook y) {
     check (number == FILES) { click_files(x, y); files_drawn(); }
     check (number == EDITOR) { click_editor(x, y); }
     check (number == FONTS) { click_fonts(x, y); }
+    check (number == BROWSER) { click_browser(x, y); windows[BROWSER].next = 0; }
     check (number == GUESTS) { click_guest_list(x, y); windows[GUESTS].next = 0; }
     check (number == TASKS) { click_tasks(x, y); windows[TASKS].next = 0; }
     check (number == NETWORK) { click_network(x, y); windows[NETWORK].next = 0; }
@@ -158,8 +168,14 @@ play key_app(white rook number, black pawn letter) {
     check (number == FILES) { key_files(letter); files_drawn(); }
     check (number == EDITOR) { key_editor(letter); }
     check (number == FONTS) { key_fonts(letter); }
+    check (number == BROWSER) { key_browser(letter); windows[BROWSER].next = 0; }
     check (number == NETWORK) { key_network(letter); windows[NETWORK].next = 0; }
     check (number == CHESS) { key_chess(letter); draw_chess(&windows[CHESS].picture); window_changed(CHESS); }
+}
+
+// The pointer is somewhere else in the window in front. `held` says that the button went down in this window, and is still down.
+play move_app(white rook number, white rook x, white rook y, king held) {
+    check (number == BROWSER) { move_browser(x, y); check (held) { drag_browser(y); windows[BROWSER].next = 0; } }
 }
 
 // The mouse's wheel was turned by so many lines.
@@ -167,6 +183,7 @@ play wheel_app(white rook number, white rook lines) {
     check (number == FILES && files_on) { scroll_files(lines); files_drawn(); }
     check (number == EDITOR) { scroll_editor(lines); }
     check (number == FONTS) { scroll_fonts(lines); show_fonts(); }
+    check (number == BROWSER) { wheel_browser(lines); windows[BROWSER].next = 0; }
     check (number == NETWORK) { wheel_network(lines); windows[NETWORK].next = 0; }
 }
 

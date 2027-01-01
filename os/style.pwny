@@ -5,7 +5,7 @@ import "style_attributes.pwny";
 
 // A finished style. Elements with the same rules in the same place share one.
 piece Style {
-    black rook[91] values;                       // by the number of the property, such as CSS_WIDTH. Percents are still there, all other lengths are in pixels
+    black rook[92] values;                       // by the number of the property, such as CSS_WIDTH. Percents are still there, all other lengths are in pixels
     queen<OwnValue> own;                         // variables such as `--color`, also those of the parent
     // How the size of the letters came about. `monospace` alone has smaller letters, unless somebody asked for a number of pixels.
     black rook size_word;
@@ -359,8 +359,8 @@ piece StyleWork {
     queen<CssDeclaration> own_declarations;
     white rook pseudo;                           // which of the three it is now
     // The winner for each property, and how strong it is
-    black rook[91] values;
-    black rook[91] ranks;
+    black rook[92] values;
+    black rook[92] ranks;
     queen<OwnWinner> own;
     black rook turn;                             // counts styles
     queen<Style> parent;
@@ -1014,7 +1014,7 @@ play same_key(queen<CssPage> c, queen<KnownStyle> known) -> king {
 
 // ---- All elements ----
 
-book black rook STYLE_BYTES = 752;
+book black rook STYLE_BYTES = 760;
 book black rook WORK_BYTES = 102400;
 book black rook LOOK_BYTES = 64;
 

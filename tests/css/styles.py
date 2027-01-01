@@ -88,7 +88,7 @@ def differences(ours, theirs):
     for i, (a, b) in enumerate(zip(ours, theirs)):
         for part in range(3):
             if (a[part] is None) != (b[part] is None): found.append((i, part, 'exists', a[part] is not None, b[part] is not None))
-            elif a[part]: found += [(i, part, name, x, y) for name, x, y in zip(PROPERTIES, a[part], b[part]) if y != '?' and not same(name, x, y)]
+            elif a[part]: found += [(i, part, name, x, y) for name, x, y in zip(PROPERTIES, a[part], b[part]) if name != 'mask-image' and y != '?' and not same(name, x, y)]
     return found
 
 

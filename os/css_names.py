@@ -112,6 +112,7 @@ align-self           | auto | own auto PLACES self-start self-end baseline last-
 row-gap              | normal | length percent + normal
 column-gap           | normal | length percent + normal
 appearance           | none | none auto button checkbox listbox menulist menulist-button meter progress-bar radio searchfield textarea textfield
+mask-image           | none | own none
 """
 
 # Several properties in one. Those that take one to four values for the sides come first, and then those with a value for both of two properties.
@@ -144,7 +145,7 @@ SHORT = {
 }
 
 # Other names for the same. Text only goes from left to right, and from top to bottom.
-ALIASES = {"word-wrap": "overflow-wrap", "-webkit-appearance": "appearance", "grid-gap": "gap", "grid-row-gap": "row-gap", "grid-column-gap": "column-gap",
+ALIASES = {"word-wrap": "overflow-wrap", "mask": "mask-image", "-webkit-mask": "mask-image", "-webkit-mask-image": "mask-image", "-webkit-appearance": "appearance", "grid-gap": "gap", "grid-row-gap": "row-gap", "grid-column-gap": "column-gap",
            "inline-size": "width", "block-size": "height", "min-inline-size": "min-width", "min-block-size": "min-height",
            "max-inline-size": "max-width", "max-block-size": "max-height",
            "border-start-start-radius": "border-top-left-radius", "border-start-end-radius": "border-top-right-radius",

@@ -1,0 +1,569 @@
+// Gets a page for the browser: its text and its sheets, from web servers or from the disk, and everything that is made of them.
+//
+// It runs in the shell like any other command, and in between, the rest of the system gets its turns. So the old page can still be used until the new one
+// is there. Everything that comes from outside has a limit: how long it may be, how long it may take, and how often a server may send us somewhere else.
+import "get.pwny";
+import "pages.pwny";
+import "show_tls.pwny";
+import "style_commands.pwny";
+import "place_page.pwny";
+
+book black rook MOST_CERTIFICATE_TEXT = 8192;
+book black rook LARGEST_TEXT = 16777216;
+book black rook FRONT_ROOM = 64;                 // for a tag in front of plain text
+
+// What came from an address
+piece Loaded {
+    black rook memory;                           // 0 if there is nothing. The text begins at FRONT_ROOM
+    black rook bytes;
+    black rook room;
+    black rook status;                           // what the server said, or 200 for a file
+    black pawn[128] type;
+}
+
+piece Page {
+    king there;
+    WebAddress address;                          // where it came from in the end. For a file, `host` is empty, and `path` is where it is on the disk
+    WebAddress base;                             // where the addresses in it begin
+    Loaded text;
+    queen<HtmlPage> html;
+    queen<CssPage> css;
+    queen<Layout> layout;
+    black rook css_memory;
+    black rook layout_memory;
+    SheetFiles sheets;
+    white rook refused;                          // sheets that would have come without encryption into a page that has it
+    black rook certificates;                     // the text about them, or 0
+    black rook certificate_bytes;
+    black pawn[128] title;
+    king made_here;                              // it only says what went wrong
+}
+
+book WebAddress NO_ADDRESS = WebAddress { encrypted: false, port: 0, host: [0; 256], path: [0; 2048], path_length: 0 };
+Loaded no_text = Loaded { memory: 0, bytes: 0, room: 0, status: 0, type: [0; 128] };
+Page no_page = Page {
+    there: false, address: WebAddress { encrypted: false, port: 0, host: [0; 256], path: [0; 2048], path_length: 0 },
+    base: WebAddress { encrypted: false, port: 0, host: [0; 256], path: [0; 2048], path_length: 0 }, text: Loaded { memory: 0, bytes: 0, room: 0, status: 0, type: [0; 128] }, html: underpromote 0 to queen<HtmlPage>,
+    css: underpromote 0 to queen<CssPage>, layout: underpromote 0 to queen<Layout>, css_memory: 0, layout_memory: 0,
+    sheets: SheetFiles { amount: 0, memory: [0; 64], missing: 0 }, refused: 0, certificates: 0, certificate_bytes: 0, title: [0; 128], made_here: false,
+};
+Page new_page = Page {
+    there: false, address: WebAddress { encrypted: false, port: 0, host: [0; 256], path: [0; 2048], path_length: 0 },
+    base: WebAddress { encrypted: false, port: 0, host: [0; 256], path: [0; 2048], path_length: 0 }, text: Loaded { memory: 0, bytes: 0, room: 0, status: 0, type: [0; 128] }, html: underpromote 0 to queen<HtmlPage>,
+    css: underpromote 0 to queen<CssPage>, layout: underpromote 0 to queen<Layout>, css_memory: 0, layout_memory: 0,
+    sheets: SheetFiles { amount: 0, memory: [0; 64], missing: 0 }, refused: 0, certificates: 0, certificate_bytes: 0, title: [0; 128], made_here: false,
+};
+
+king page_loads = false;
+queen<black pawn> load_state = "";               // what is being done
+black rook load_bytes = 0;                       // how much has come
+king load_stopped = false;                       // somebody wants no more of it
+king load_greeted = false;                       // the server was there
+
+play say_loading(queen<black pawn> state) { load_state = state; load_bytes = 0; }
+
+play wants_no_more() -> king { check (wants_stop()) { load_stopped = true; } checkmate load_stopped; }
+
+play forget_loaded(queen<Loaded> t) { check (t.memory != 0) { give_memory(t.memory); } *t = no_text; }
+
+play forget_certificates(queen<Page> p) { check (p.certificates != 0) { give_memory(p.certificates); } p.certificates = 0; p.certificate_bytes = 0; }
+
+play forget_page(queen<Page> p) {
+    white rook i = 0;
+    perpetual (i < p.sheets.amount) { give_memory(p.sheets.memory[i]); i = i + 1; }
+    check (p.layout_memory != 0) { give_memory(p.layout_memory); }
+    check (p.css_memory != 0) { give_memory(p.css_memory); }
+    forget_certificates(p);
+    forget_loaded(&p.text);
+    *p = no_page;
+}
+
+// ---- Addresses ----
+
+play is_on_disk(queen<WebAddress> address) -> king { checkmate address.host[0] == 0; }
+
+play same_page(queen<WebAddress> a, queen<WebAddress> b) -> king {
+    checkmate a.encrypted == b.encrypted && a.port == b.port && same(&a.host[0], &b.host[0]) && same(&a.path[0], &b.path[0]);
+}
+
+// Writes an address as people know it. `to` has LONGEST_ADDRESS bytes.
+play write_address(queen<WebAddress> address, queen<black pawn> to) {
+    black rook at = underpromote to to black rook;
+    check (is_on_disk(address)) { set8(add_line(at, &address.path[0]), 0); checkmate; }
+    at = add_line(at, "http");
+    check (address.encrypted) { at = add_line(at, "s"); }
+    at = add_line(add_line(at, "://"), &address.host[0]);
+    check (!usual_port(address)) { at = add_number(add_line(at, ":"), address.port); }
+    set8(add_line(at, &address.path[0]), 0);
+}
+book white rook LONGEST_ADDRESS = 2400;
+
+// Makes an address of a path on the disk. Some signs mean something else in an address.
+play address_of_file(queen<black pawn> path, queen<WebAddress> to) -> king {
+    *to = NO_ADDRESS;
+    white rook i = 0;
+    perpetual (path[i] != 0) {
+        check (path[i] == '%' || path[i] == '?' || path[i] == '#') {
+            check (!add_path_letter(to, '%') || !add_path_letter(to, hex_letter(path[i] / 16)) || !add_path_letter(to, hex_letter(path[i] % 16))) { checkmate false; }
+        }
+        else check (!add_path_letter(to, path[i])) { checkmate false; }
+        i = i + 1;
+    }
+    checkmate i > 0;
+}
+
+// Turns `%20` and the like back into what it stands for. `to` has `room` bytes. False if it's too long.
+play plain_letters(queen<black pawn> text, queen<black pawn> to, white rook room) -> king {
+    white rook i = 0;
+    white rook at = 0;
+    perpetual (text[i] != 0) {
+        check (at + 1 >= room) { to[at] = 0; checkmate false; }
+        black pawn letter = text[i];
+        check (letter == '%' && hex_value(text[i + 1]) < 16 && hex_value(text[i + 2]) < 16) {
+            letter = hex_value(text[i + 1]) * 16 + hex_value(text[i + 2]);
+            i = i + 2;
+        }
+        to[at] = letter;
+        at = at + 1;
+        i = i + 1;
+    }
+    to[at] = 0;
+    checkmate true;
+}
+
+// Reads what somebody typed: `/folder/page.html` and `./page.html` are files, and everything else is on a web server. Who doesn't say `http://` gets an
+// encrypted connection, except for an unusual port. `guessed` says whether that was our idea. Gives back what is wrong, or vacant.
+play read_typed(queen<black pawn> text, queen<WebAddress> to, queen<king> guessed) -> queen<black pawn> {
+    *guessed = false;
+    perpetual (text[0] == ' ') { text = &text[1]; }
+    check (text[0] == 0) { checkmate "there is no address"; }
+    check (text[0] == '/' || text[0] == '.') {
+        black pawn[256] path = [0; 256];
+        check (!full_path(text, &path[0])) { checkmate why; }
+        check (!address_of_file(&path[0], to)) { checkmate "the address is too long"; }
+        checkmate vacant;
+    }
+    *guessed = scheme_length(text, true) == 0;
+    queen<black pawn> wrong = read_web_address(text, vacant, to);
+    check (wrong != vacant) { checkmate wrong; }
+    check (*guessed && (to.port == 80 || to.port == 443)) { to.encrypted = true; to.port = 443; } else { *guessed = false; }
+    // Spaces at the end
+    perpetual (to.path_length > 3 && ends_with(&to.path[0], "%20")) { to.path_length = to.path_length - 3; to.path[to.path_length] = 0; }
+    checkmate vacant;
+}
+
+play ends_with(queen<black pawn> text, queen<black pawn> end) -> king {
+    white rook from = length_of(text) - length_of(end);
+    checkmate from >= 0 && same(&text[from], end);
+}
+
+// ---- Getting something ----
+
+// Makes room for so many bytes. False if there can't be as many, and then `why` says it.
+play room_for(queen<Loaded> t, black rook bytes) -> king {
+    check (bytes > LARGEST_TEXT) { checkmate fail("it's longer than 16 MiB"); }
+    bytes = bytes + FRONT_ROOM + 8;
+    check (bytes <= t.room) { checkmate true; }
+    black rook wanted = t.room * 2;
+    check (wanted < bytes) { wanted = bytes; }
+    check (wanted < 262144) { wanted = 262144; }
+    black rook new = 0;
+    check (t.memory == 0) { new = take_memory(wanted); } else { new = resize_memory(t.memory, wanted); }
+    check (new == 0) { checkmate fail("there isn't enough memory for it"); }
+    t.memory = new;
+    t.room = wanted;
+    checkmate true;
+}
+
+play add_loaded(queen<Loaded> t, black rook at, black rook bytes) -> king {
+    check (!room_for(t, t.bytes + bytes)) { checkmate false; }
+    copy(t.memory + FRONT_ROOM + t.bytes, at, bytes);
+    t.bytes = t.bytes + bytes;
+    checkmate true;
+}
+
+play load_file(queen<WebAddress> address, queen<Loaded> t) -> king {
+    black pawn[256] path = [0; 256];
+    Place place = Place { folder: 0, node: 0, kind: 0, size: 0, birth: 0, name: [0; 60] };
+    // What follows a `?` is only for servers.
+    black pawn[2048] asked = address.path;
+    white rook i = 0;
+    perpetual (asked[i] != 0 && asked[i] != '?') { i = i + 1; }
+    asked[i] = 0;
+    check (!plain_letters(&asked[0], &path[0], 256)) { checkmate fail("the path is too long"); }
+    check (!find(&path[0], &place)) { checkmate false; }
+    check (place.kind == A_FOLDER) { checkmate fail("this is a folder"); }
+    check (!room_for(t, place.size)) { checkmate false; }
+    perpetual (t.bytes < place.size) {
+        black rook part = lower_of(place.size - t.bytes, PIECE);
+        black rook bytes = read_file(place.node, place.birth, t.bytes, t.memory + FRONT_ROOM + t.bytes, part);
+        check (bytes == NOT_READ || bytes == 0) { checkmate fail("the file can't be read"); }
+        t.bytes = t.bytes + bytes;
+        load_bytes = t.bytes;
+        idle();
+        check (wants_no_more()) { checkmate fail("you have stopped it"); }
+    }
+    t.status = 200;
+    check (ends_with(&path[0], ".css")) { copy(underpromote &t.type[0] to black rook, underpromote "text/css" to black rook, 9); }
+    check (ends_with(&path[0], ".html") || ends_with(&path[0], ".htm")) { copy(underpromote &t.type[0] to black rook, underpromote "text/html" to black rook, 10); }
+    checkmate true;
+}
+
+// Keeps what `tls HOST` would say about the server. It has to be known before the page is shown, because its certificates are gone afterwards.
+play keep_certificates(queen<Wire> w, queen<Page> p, black rook from) {
+    check (p.certificates == 0) { p.certificates = take_memory(MOST_CERTIFICATE_TEXT); }
+    check (p.certificates == 0) { checkmate; }
+    catch_text();
+    print_settings(w.tls);
+    print_certificates(w.tls, from);
+    release_text();
+    p.certificate_bytes = lower_of(underpromote caught_length to black rook, MOST_CERTIFICATE_TEXT);
+    copy(p.certificates, underpromote &caught_text[0] to black rook, p.certificate_bytes);
+}
+
+// Connects to a server. For the page itself, `p` gets to know the certificates. False, and `why` or the terminal says it.
+play load_wire(queen<Wire> w, queen<WebAddress> address, queen<Page> p) -> king {
+    check (!address.encrypted || p == vacant) { checkmate open_wire(w, &address.host[0], address.port, address.encrypted); }
+    black rook keep = take_memory(TLS_MOST_MESSAGE);
+    check (keep == 0) { print("not enough memory\n"); checkmate false; }
+    king good = greet_server(w, &address.host[0], address.port, keep);
+    check (good) {
+        load_greeted = true;
+        check (w.tls.state == TLS_FAILED) { print_broken(w); leave_wire(w, false); good = false; }
+        else { keep_certificates(w, p, keep); w.tls.keep = 0; }
+    }
+    give_memory(keep);
+    checkmate good;
+}
+
+// Gets what is at an address. `address` changes if a server sends us somewhere else. `p` is vacant for anything but the page itself. If it returns false,
+// `noted_text` or `why` says what went wrong.
+play load_address(queen<WebAddress> address, queen<Loaded> t, queen<Page> p) -> king {
+    white rook moves = 0;
+    why = "";
+    check (is_on_disk(address)) { checkmate load_file(address, t); }
+    black rook buffer = take_memory(AT_ONCE);
+    check (buffer == 0) { checkmate fail("there isn't enough memory for it"); }
+    king good = false;
+    perpetual (true) {
+        black rook result = load_once(address, t, p, buffer);
+        good = result == LOAD_DONE;
+        check (result != LOAD_MOVES) { draw; }
+        moves = moves + 1;
+        check (moves > MOST_MOVES) { fail("the servers send us around in circles"); draw; }
+        queen<black pawn> wrong = read_web_address(&web_answer.location[0], address, &next_page);
+        check (wrong != vacant) { fail(wrong); draw; }
+        // A page with encryption gets nothing that comes without it, also not by a detour.
+        check (p == vacant && address.encrypted && !next_page.encrypted) { fail("it would come without encryption"); draw; }
+        *address = next_page;
+        t.bytes = 0;
+        // Those of the server before say nothing about the next one.
+        check (p != vacant) { forget_certificates(p); }
+    }
+    give_memory(buffer);
+    checkmate good;
+}
+book black rook LOAD_FAILED = 0;
+book black rook LOAD_DONE = 1;
+book black rook LOAD_MOVES = 2;
+
+play load_once(queen<WebAddress> address, queen<Loaded> t, queen<Page> p, black rook buffer) -> black rook {
+    queen<WebAnswer> a = &web_answer;
+    Wire w = NO_WIRE;
+    noted_length = 0;
+    noted_text[0] = 0;
+    notes_text = true;
+    king connected = load_wire(&w, address, p);
+    notes_text = false;
+    check (!connected) { check (same(&noted_text[0], "stopped\n")) { load_stopped = true; } checkmate LOAD_FAILED; }
+    load_greeted = true;
+    king unpacks = !names_packed_file(address);
+    fill(buffer, LONGEST_QUESTION, 0);
+    put_wire(&w, buffer, write_web_question(address, unpacks, buffer));
+    start_answer(a);
+    queen<Unpacker> u = vacant;
+    king knows = false;
+    king good = true;
+    king moves = false;
+    black rook came = 0;
+    black rook heard = ticks;
+    perpetual (good && !moves && a.state < ALL_HERE) {
+        check (wants_no_more()) { good = fail("you have stopped it"); draw; }
+        black rook got = take_wire(&w, buffer, AT_ONCE);
+        check (got == 0 && wire_over(&w)) {
+            check (wire_broken(&w)) { notes_text = true; print_broken(&w); notes_text = false; good = false; draw; }
+            end_answer(a);
+        }
+        else check (got == 0) {
+            check (ticks - heard > SILENCE) { good = fail("nothing has come for 30 seconds"); draw; }
+            idle();
+            tempo;
+        }
+        black rook used = 0;
+        perpetual (good) {
+            used = used + hear_answer(a, buffer + used, got - used);
+            check (!knows && a.state >= THE_PAGE && a.state != NONSENSE) {
+                knows = true;
+                moves = a.moved && (a.status >= 301 && a.status <= 303 || a.status == 307 || a.status == 308);
+                check (moves) { draw; }
+                t.status = a.status;
+                t.type = a.type;
+                check (unpacks && a.packing == UNKNOWN_PACKING) { good = fail("it's packed in an unknown way"); draw; }
+                check (unpacks && a.packing == WITH_GZIP) {
+                    black rook room = take_memory(UNPACK_MEMORY);
+                    check (room == 0) { good = fail("there isn't enough memory for it"); draw; }
+                    u = start_unpacking(room, GZIP);
+                }
+            }
+            came = came + a.part_bytes;
+            load_bytes = came;
+            black rook unpacked = 0;
+            perpetual (good) {
+                black rook at = a.part;
+                black rook bytes = a.part_bytes;
+                check (u != vacant) {
+                    unpacked = unpacked + unpack(u, a.part + unpacked, a.part_bytes - unpacked);
+                    at = u.part;
+                    bytes = u.part_bytes;
+                    check (bytes == 0 && u.state == UNPACK_FAILED) { good = fail(u.broken); }
+                }
+                check (bytes == 0) { draw; }
+                check (!add_loaded(t, at, bytes)) { good = false; draw; }
+                check (u == vacant) { draw; }
+                check (wants_no_more()) { good = fail("you have stopped it"); draw; }
+                poll_network();
+            }
+            check (!good || used >= got || a.state >= ALL_HERE) { draw; }
+        }
+        heard = ticks;
+        poll_network();
+    }
+    leave_wire(&w, true);
+    check (u != vacant) {
+        check (good && a.state == ALL_HERE && came > 0 && !end_unpacking(u)) { good = fail(u.broken); }
+        give_memory(underpromote u to black rook);
+    }
+    check (moves) { checkmate LOAD_MOVES; }
+    check (good && a.state == NONSENSE) { good = fail(a.broken); }
+    check (good && !room_for(t, t.bytes)) { good = false; }
+    check (good) { checkmate LOAD_DONE; }
+    checkmate LOAD_FAILED;
+}
+
+// ---- Making a page of it ----
+
+// Puts text into a page that we write ourselves. Nothing in it can be a tag.
+play put_as_text(queen<Loaded> t, queen<black pawn> text) {
+    white rook i = 0;
+    perpetual (text[i] != 0) {
+        queen<black pawn> instead = vacant;
+        check (text[i] == '<') { instead = "&lt;"; }
+        check (text[i] == '&') { instead = "&amp;"; }
+        check (text[i] == '"') { instead = "&quot;"; }
+        check (instead != vacant) { put_html(t, instead); } else { add_loaded(t, underpromote &text[i] to black rook, 1); }
+        i = i + 1;
+    }
+}
+play put_html(queen<Loaded> t, queen<black pawn> text) { add_loaded(t, underpromote text to black rook, length_of_name(text)); }
+
+play same_start(queen<black pawn> text, queen<black pawn> start) -> king { checkmate begins(text, start); }
+
+// A page that says what went wrong
+play write_why_not(queen<Page> p, queen<black pawn> title, queen<black pawn> reason, king guessed) {
+    queen<Loaded> t = &p.text;
+    forget_loaded(t);
+    t.status = 200;
+    p.made_here = true;
+    black pawn[2400] address = [0; 2400];
+    write_address(&p.address, &address[0]);
+    put_html(t, "<!doctype html><title>");
+    put_as_text(t, title);
+    put_html(t, "</title><style>body{margin:60px 80px;color:#23291f;background:#f6f3e7}h1{color:#8a6a10}code{overflow-wrap:anywhere}</style><h1>");
+    put_as_text(t, title);
+    put_html(t, "</h1><p><code>");
+    put_as_text(t, &address[0]);
+    put_html(t, "</code><p>");
+    // A sentence begins with a big letter.
+    black rook before = t.bytes;
+    put_as_text(t, reason);
+    black rook begin = t.memory + FRONT_ROOM + before;
+    check (t.bytes > before && get8(begin) >= 97 && get8(begin) <= 122) { set8(begin, get8(begin) - 32); }
+    check (guessed) {
+        p.address.encrypted = false;
+        p.address.port = 80;
+        write_address(&p.address, &address[0]);
+        p.address.encrypted = true;
+        p.address.port = 443;
+        put_html(t, "<p>Maybe this server has no encryption. Without it, everybody on the way can read and change the page: <a href=\"");
+        put_as_text(t, &address[0]);
+        put_html(t, "\">try it anyway</a>");
+    }
+}
+
+// Is it a page? Otherwise it's plain text, or something that nobody can show here.
+book black rook IS_HTML = 0;
+book black rook IS_PLAIN = 1;
+book black rook IS_OTHER = 2;
+play kind_of_text(queen<Loaded> t) -> black rook {
+    queen<black pawn> type = &t.type[0];
+    check (same_start(type, "text/html") || same_start(type, "application/xhtml+xml")) { checkmate IS_HTML; }
+    queen<black pawn> text = underpromote t.memory + FRONT_ROOM to queen<black pawn>;
+    white rook bytes = underpromote t.bytes to white rook;
+    white rook i = 0;
+    perpetual (i < smaller(bytes, 1024)) { check (text[i] == 0) { checkmate IS_OTHER; } i = i + 1; }
+    check (type[0] != 0) {
+        check (same_start(type, "text/") || same_start(type, "application/json") || same_start(type, "application/javascript") || same_start(type, "application/xml")) { checkmate IS_PLAIN; }
+        checkmate IS_OTHER;
+    }
+    // Nobody says what it is.
+    i = 0;
+    perpetual (i < bytes && is_space(promote text[i] to black rook)) { i = i + 1; }
+    check (i < bytes && text[i] == '<') { checkmate IS_HTML; }
+    checkmate IS_PLAIN;
+}
+
+// Gets the page for `p.address`, with everything that belongs to it. If that doesn't work, it becomes a page that says why. False only if there is no memory.
+play load_page(queen<Page> p, white rook width, white rook height, king guessed) -> king {
+    load_greeted = false;
+    load_stopped = false;
+    say_loading("waiting for the server");
+    king good = load_address(&p.address, &p.text, p);
+    check (!good) {
+        queen<black pawn> reason = why;
+        check (reason[0] == 0) { reason = &noted_text[0]; }
+        check (load_stopped) { reason = "You have stopped it."; }
+        forget_certificates(p);
+        write_why_not(p, "This page can't be shown", reason, guessed && !load_greeted && !load_stopped && !begins(reason, "there is no address"));
+    }
+    else check (p.text.bytes == 0 && p.text.status >= 400) {
+        black pawn[128] reason = [0; 128];
+        black rook at = add_number(add_line(underpromote &reason[0] to black rook, "The server says "), p.text.status);
+        set8(add_line(add_line(at, " "), &web_answer.reason[0]), 0);
+        write_why_not(p, "This page can't be shown", &reason[0], false);
+    }
+    else {
+        black rook kind = kind_of_text(&p.text);
+        check (kind == IS_OTHER) {
+            black pawn[256] reason = [0; 256];
+            black rook at = add_line(underpromote &reason[0] to black rook, "This is no page, but something of the kind ");
+            check (p.text.type[0] == 0) { at = add_line(at, "that isn't text"); } else { at = add_line(at, &p.text.type[0]); }
+            set8(add_line(at, ". The command get can save it."), 0);
+            write_why_not(p, "This can't be shown", &reason[0], false);
+        }
+        check (kind == IS_PLAIN) {
+            queen<black pawn> front = "<!doctype html><body style='white-space:pre-wrap'><plaintext>";
+            black rook bytes = length_of_name(front);
+            check (bytes > FRONT_ROOM) { resign "no room in front of a text"; }
+            copy(p.text.memory + FRONT_ROOM - bytes, underpromote front to black rook, bytes);
+            checkmate make_page(p, FRONT_ROOM - bytes, width, height);
+        }
+    }
+    checkmate make_page(p, FRONT_ROOM, width, height);
+}
+
+play make_page(queen<Page> p, black rook from, white rook width, white rook height) -> king {
+    black rook bytes = p.text.bytes + FRONT_ROOM - from;
+    say_loading("reading");
+    // The tree of the page lies behind its text.
+    black rook room = bytes * 6 + 65536;
+    black rook memory = take_memory(from + bytes + 16 + room);
+    check (memory == 0) { checkmate false; }
+    copy(memory + from, p.text.memory + from, bytes);
+    give_memory(p.text.memory);
+    p.text.memory = memory;
+    p.text.room = from + bytes + 16 + room;
+    p.html = start_html((memory + from + bytes + 7) / 8 * 8, room, memory + from, bytes);
+    perpetual (read_html(p.html, 100)) { idle(); }
+    find_page_base(p);
+    find_title(p);
+    black rook css_bytes = bytes * 4 + 4194304;
+    p.css_memory = take_memory(css_bytes);
+    check (p.css_memory == 0) { checkmate false; }
+    black rook seed = 0;
+    fill_random(underpromote &seed to black rook, 8);
+    p.css = start_css(p.css_memory, css_bytes, p.html, width, height, seed);
+    perpetual (true) {
+        queen<CssSheet> sheet = next_sheet(p.css);
+        check (sheet == vacant) { draw; }
+        load_page_sheet(p, sheet);
+        idle();
+    }
+    finish_css(p.css);
+    say_loading("laying it out");
+    perpetual (style_elements(p.css, 50)) { idle(); }
+    black rook layout_bytes = bytes * 24 + 4194304;
+    p.layout_memory = take_memory(layout_bytes);
+    check (p.layout_memory == 0) { checkmate false; }
+    p.layout = make_boxes(p.layout_memory, layout_bytes, p.css);
+    idle();
+    check (!p.layout.memory.full) { lay_out(p.layout, width, height); idle(); }
+    check (!p.layout.memory.full) { place_page(p.layout); }
+    check (p.layout.memory.full) { checkmate false; }
+    p.there = true;
+    checkmate true;
+}
+
+// `<base href>` says where all addresses in the page begin.
+play find_page_base(queen<Page> p) {
+    p.base = p.address;
+    queen<HtmlNode> node = p.html.root;
+    perpetual (node != vacant) {
+        check (is_element(node, TAG_BASE) && attribute_of(node, "href") != vacant) {
+            check (read_web_address(attribute_of(node, "href"), &p.address, &next_page) == vacant) { p.base = next_page; }
+            checkmate;
+        }
+        check (is_element(node, TAG_BODY)) { checkmate; }
+        node = next_node(node, p.html.root, true);
+    }
+}
+
+play find_title(queen<Page> p) {
+    queen<HtmlNode> node = p.html.root;
+    perpetual (node != vacant && !is_element(node, TAG_TITLE)) { check (is_element(node, TAG_BODY)) { checkmate; } node = next_node(node, p.html.root, true); }
+    check (node == vacant || node.first == vacant || node.first.kind != TEXT_NODE) { checkmate; }
+    queen<black pawn> text = node.first.text;
+    white rook bytes = promote node.first.bytes to white rook;
+    white rook i = 0;
+    white rook at = 0;
+    king gap = true;
+    perpetual (i < bytes && at < 120) {
+        white rook begin = i;
+        black rook sign = next_sign(text, &i, bytes);
+        king space = is_space(sign);
+        check (space && gap) { tempo; }
+        gap = space;
+        check (space) { p.title[at] = ' '; at = at + 1; tempo; }
+        perpetual (begin < i) { p.title[at] = text[begin]; at = at + 1; begin = begin + 1; }
+    }
+    p.title[at] = 0;
+}
+
+// The address of a sheet depends on that of the sheet that wants it. False if it makes no sense.
+play sheet_address(queen<Page> p, queen<CssSheet> sheet, queen<WebAddress> to) -> king {
+    WebAddress base = p.base;
+    check (sheet.from != vacant && sheet.from.address != vacant) { check (!sheet_address(p, sheet.from, &base)) { checkmate false; } }
+    checkmate read_web_address(sheet.address, &base, to) == vacant;
+}
+
+play load_page_sheet(queen<Page> p, queen<CssSheet> sheet) {
+    WebAddress address = NO_ADDRESS;
+    Loaded t = no_text;
+    king wanted = !load_stopped && p.sheets.amount < MOST_SHEET_FILES && sheet_address(p, sheet, &address);
+    // A page from the web mustn't see what is on the disk, and one with encryption wants nothing without it.
+    check (wanted && is_on_disk(&address) && !is_on_disk(&p.address)) { wanted = false; }
+    check (wanted && p.address.encrypted && !address.encrypted) { wanted = false; p.refused = p.refused + 1; }
+    check (wanted) {
+        say_loading("getting its styles");
+        // Something that isn't a sheet could be the page of an error.
+        king good = load_address(&address, &t, vacant) && t.status >= 200 && t.status < 300 && t.bytes <= MOST_SHEET_BYTES;
+        check (good && (t.type[0] == 0 || same_start(&t.type[0], "text/css"))) {
+            p.sheets.memory[p.sheets.amount] = t.memory;
+            p.sheets.amount = p.sheets.amount + 1;
+            give_sheet(sheet, t.memory + FRONT_ROOM, t.bytes);
+            checkmate;
+        }
+        forget_loaded(&t);
+    }
+    p.sheets.missing = p.sheets.missing + 1;
+    give_sheet(sheet, 0, 0);
+}

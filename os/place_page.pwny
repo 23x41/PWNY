@@ -1,0 +1,229 @@
+// What has to be known before a page can be drawn: where each box is on the page, how far everything inside reaches, and what is in front of what.
+import "layout.pwny";
+
+book white rook SHOWN = 256;
+book Area NO_CLIP = Area { left: -1099511627776, top: -1099511627776, right: 1099511627776, bottom: 1099511627776 };
+
+// What a box needs to know from those around it
+piece Placing {
+    white rook x;                                // where the places inside of it count from
+    white rook y;
+    Area clip;
+    Area away_clip;                              // for what has `position: absolute`, which only cares about boxes with a `position`
+    king fixed;
+    king away_fixed;
+    queen<Layer> home;
+    king scrolls;                                // something around it scrolls by itself
+}
+
+// Gives every box its place on the page. Again after a box was scrolled.
+play place_page(queen<Layout> l) {
+    Placing p = Placing { x: 0, y: 0, clip: NO_CLIP, away_clip: NO_CLIP, fixed: false, away_fixed: false, home: vacant, scrolls: false };
+    king new = l.root.layer == vacant;
+    place_box(l, l.root, &p);
+    check (new && !l.memory.full) { sort_layers(l.root.layer); }
+    find_end(l);
+}
+
+play is_hiding(queen<Box> box, white rook property) -> king { checkmate !says(box, property, WORD_VISIBLE); }
+
+// What a page says about its outermost box is meant for the window, which can always be scrolled here.
+play is_window_box(queen<Layout> l, queen<Box> box) -> king {
+    check (box.parent == vacant || box.parent == l.root) { checkmate true; }
+    queen<Box> home = box.parent;
+    checkmate home.parent == l.root && box.node != vacant && box.node.tag == TAG_BODY && !is_hiding(home, CSS_OVERFLOW_X) && !is_hiding(home, CSS_OVERFLOW_Y);
+}
+
+// Does it hide what sticks out? Parts of tables don't, and neither do boxes in a text.
+play hides_rest(queen<Layout> l, queen<Box> box) -> king {
+    check (box.kind != BLOCK_BOX && box.kind != FLEX_BOX && box.kind != REPLACED_BOX) { checkmate false; }
+    checkmate (is_hiding(box, CSS_OVERFLOW_X) || is_hiding(box, CSS_OVERFLOW_Y)) && !is_window_box(l, box);
+}
+
+// Cuts an area down to what such a box shows.
+play cut_to_box(queen<Area> area, queen<Box> box) {
+    check (is_hiding(box, CSS_OVERFLOW_X)) {
+        area.left = larger(area.left, box.page_x + promote box.border[3] to white rook);
+        area.right = smaller(area.right, box.page_x + box.width - promote box.border[1] to white rook);
+    }
+    check (is_hiding(box, CSS_OVERFLOW_Y)) {
+        area.top = larger(area.top, box.page_y + promote box.border[0] to white rook);
+        area.bottom = smaller(area.bottom, box.page_y + box.height - promote box.border[2] to white rook);
+    }
+}
+
+play scrolls_by_itself(queen<Layout> l, queen<Box> box) -> king {
+    checkmate hides_rest(l, box) && box.kind != REPLACED_BOX && (says(box, CSS_OVERFLOW_X, WORD_AUTO) || says(box, CSS_OVERFLOW_X, WORD_SCROLL) || says(box, CSS_OVERFLOW_Y, WORD_AUTO) || says(box, CSS_OVERFLOW_Y, WORD_SCROLL));
+}
+
+// A box with a place of its own, and not only lines or a text
+play is_real(queen<Box> box) -> king { checkmate box.kind > BREAK_BOX; }
+
+play needs_layer(queen<Box> box) -> king {
+    check (box.parent == vacant) { checkmate true; }
+    check (box.kind < BLOCK_BOX || box.kind >= ROWS_BOX) { checkmate false; }
+    checkmate !says(box, CSS_POSITION, WORD_STATIC) || value_number(box.style.values[CSS_OPACITY]) != ONE || box.parent.kind == FLEX_BOX && !says(box, CSS_Z_INDEX, WORD_AUTO);
+}
+
+play make_layer(queen<Layout> l, queen<Box> box, queen<Placing> p) {
+    check (box.layer == vacant) {
+        queen<Layer> new = underpromote css_take(&l.memory, LAYER_BYTES) to queen<Layer>;
+        check (l.memory.full) { checkmate; }
+        new.box = box;
+        box.layer = new;
+        king placed = !says(box, CSS_POSITION, WORD_STATIC) || box.parent != vacant && box.parent.kind == FLEX_BOX;
+        king has_depth = placed && !says(box, CSS_Z_INDEX, WORD_AUTO);
+        check (has_depth) { new.depth = value_number(box.style.values[CSS_Z_INDEX]); }
+        white rook cover = value_number(box.style.values[CSS_OPACITY]);
+        new.closed = has_depth || cover != ONE || box.parent == vacant || says(box, CSS_POSITION, WORD_FIXED) || says(box, CSS_POSITION, WORD_STICKY);
+        new.shown = cover * SHOWN / ONE;
+        new.sticks = says(box, CSS_POSITION, WORD_STICKY) && !says(box, CSS_TOP, WORD_AUTO) && !p.scrolls;
+        queen<Layer> home = p.home;
+        check (home != vacant) {
+            new.home = home;
+            check (home.first == vacant) { home.first = new; } else { home.last.next = new; }
+            home.last = new;
+        }
+    }
+    box.layer.clip = p.clip;
+    box.layer.fixed = p.fixed;
+    check (box.layer.closed) { p.home = box.layer; }
+}
+book black rook LAYER_BYTES = 120;
+
+// `p` is about what is around the box, and isn't changed.
+play place_box(queen<Layout> l, queen<Box> box, queen<Placing> around) {
+    Placing p = *around;
+    check (is_real(box)) {
+        check (has(box, IS_AWAY)) {
+            king stays = says(box, CSS_POSITION, WORD_FIXED);
+            p.clip = p.away_clip;
+            p.fixed = p.away_fixed || stays;
+            check (stays) { p.clip = NO_CLIP; }
+            // What was scrolled between it and the box that it belongs to doesn't take it along.
+            queen<Box> up = box.parent;
+            perpetual (up.parent != vacant && (stays || says(up, CSS_POSITION, WORD_STATIC))) {
+                check (is_real(up)) { p.x = p.x + up.scrolled_x; p.y = p.y + up.scrolled_y; }
+                up = up.parent;
+            }
+        }
+        box.page_x = p.x + box.x;
+        box.page_y = p.y + box.y;
+        p.x = box.page_x - box.scrolled_x;
+        p.y = box.page_y - box.scrolled_y + box.shift;
+        box.reach = Area { left: box.page_x, top: box.page_y, right: box.page_x + box.width, bottom: box.page_y + box.height };
+        check (needs_layer(box)) { make_layer(l, box, &p); check (l.memory.full) { checkmate; } }
+        check (hides_rest(l, box)) { cut_to_box(&p.clip, box); check (scrolls_by_itself(l, box)) { p.scrolls = true; } }
+    }
+    else { box.page_x = p.x; box.page_y = p.y; box.reach = NOWHERE; }
+    check (!says(box, CSS_POSITION, WORD_STATIC)) { p.away_clip = p.clip; p.away_fixed = p.fixed; }
+    Area inside = NOWHERE;
+    queen<Box> one = box.first;
+    perpetual (one != vacant && !l.memory.full) {
+        check (one.kind != TEXT_BOX) {
+            place_box(l, one, &p);
+            check (one.kind != BREAK_BOX && (one.kind == INLINE_BOX || one.layer == vacant)) { join_more(&inside, &one.reach); }
+        }
+        one = one.next;
+    }
+    check (is_real(box)) {
+        queen<Line> line = box.lines;
+        perpetual (line != vacant) {
+            queen<Strip> strip = line.first;
+            perpetual (strip != vacant) { add_reach(&inside, box, strip, p.x, p.y); strip = strip.next; }
+            line = line.next;
+        }
+        check (box.marker != vacant && box.marker.strips != vacant) { add_reach(&inside, box, box.marker.strips, p.x, p.y); }
+        box.inside_right = larger(inside.right - p.x, 0) + promote box.padding[1] to white rook;
+        box.inside_bottom = larger(inside.bottom - p.y, 0) + promote box.padding[2] to white rook;
+        check (hides_rest(l, box)) { cut_to_box(&inside, box); }
+    }
+    join_more(&box.reach, &inside);
+}
+
+book Area NOWHERE = Area { left: 0, top: 0, right: 0, bottom: 0 };
+
+// Like `join`, but what is empty doesn't count.
+play join_more(queen<Area> area, queen<Area> other) {
+    check (is_empty(other)) { checkmate; }
+    check (is_empty(area)) { *area = *other; } else { join(area, other); }
+}
+
+play add_reach(queen<Area> inside, queen<Box> block, queen<Strip> strip, white rook x, white rook y) {
+    Area area = Area { left: x + strip.x, top: y + strip.y, right: x + strip.x + strip.width, bottom: y + strip.y + strip.height };
+    join_more(inside, &area);
+}
+
+// How far down a box is from its place while it follows the window, whose upper edge is at `top` of the page.
+play stuck_by(queen<Layer> layer, white rook top) -> white rook {
+    queen<Box> box = layer.box;
+    queen<Box> around = place_around(box);
+    white rook wanted = top + part_size(box.style.values[CSS_TOP], 0) - box.page_y;
+    white rook room = around.page_y + around.height - promote around.border[2] + around.padding[2] to white rook - box.page_y - box.height - promote box.margin[2] to white rook;
+    checkmate larger(smaller(wanted, room), 0);
+}
+
+// ---- Order ----
+
+// Is `a` behind `b`, or as far in front and earlier on the page?
+play sort_layers(queen<Layer> layer) {
+    layer.first = sorted_layers(layer.first);
+    queen<Layer> one = layer.first;
+    perpetual (one != vacant) { check (one.first != vacant) { sort_layers(one); } one = one.next; }
+}
+
+// Sorts a list by halves, so those of the same depth stay in their order.
+play sorted_layers(queen<Layer> list) -> queen<Layer> {
+    check (list == vacant || list.next == vacant) { checkmate list; }
+    queen<Layer> middle = list;
+    queen<Layer> end = list.next;
+    perpetual (end != vacant && end.next != vacant) { middle = middle.next; end = end.next.next; }
+    queen<Layer> back = middle.next;
+    middle.next = vacant;
+    queen<Layer> front = sorted_layers(list);
+    back = sorted_layers(back);
+    queen<Layer> first_one = vacant;
+    queen<Layer> tail = vacant;
+    perpetual (front != vacant || back != vacant) {
+        queen<Layer> taken = front;
+        check (front == vacant || back != vacant && back.depth < front.depth) { taken = back; back = back.next; } else { front = front.next; }
+        check (tail == vacant) { first_one = taken; } else { tail.next = taken; }
+        tail = taken;
+        tail.next = vacant;
+    }
+    checkmate first_one;
+}
+
+// ---- The size of the page ----
+
+// How far one can scroll. What is left of the page or above it can't be reached, as in other browsers.
+play find_end(queen<Layout> l) {
+    l.page_width = l.width;
+    l.page_height = l.height;
+    check (l.root.layer != vacant) { add_layer_end(l, l.root.layer); }
+}
+
+play add_layer_end(queen<Layout> l, queen<Layer> layer) {
+    check (!layer.fixed) {
+        Area area = layer.box.reach;
+        cut(&area, &layer.clip);
+        check (!is_empty(&area) && area.right > 0 && area.bottom > 0) {
+            l.page_width = smaller(larger(l.page_width, area.right), LARGEST_PLACE);
+            l.page_height = smaller(larger(l.page_height, area.bottom), LARGEST_PLACE);
+        }
+    }
+    queen<Layer> one = layer.first;
+    perpetual (one != vacant) { add_layer_end(l, one); one = one.next; }
+}
+book white rook LARGEST_PLACE = 1099511627776;
+
+// Scrolls inside of a box, as far as there is something. True if it moved.
+play scroll_box(queen<Layout> l, queen<Box> box, white rook right, white rook down) -> king {
+    white rook before_x = box.scrolled_x;
+    white rook before_y = box.scrolled_y;
+    check (is_hiding(box, CSS_OVERFLOW_X)) { box.scrolled_x = between(before_x + right, 0, larger(box.inside_right - box.width + promote box.border[1] to white rook, 0)); }
+    check (is_hiding(box, CSS_OVERFLOW_Y)) { box.scrolled_y = between(before_y + down, 0, larger(box.inside_bottom - box.height + promote box.border[2] to white rook, 0)); }
+    check (box.scrolled_x == before_x && box.scrolled_y == before_y) { checkmate false; }
+    place_page(l);
+    checkmate true;
+}

@@ -132,6 +132,25 @@ play print_settings(queen<Tls> t) {
     print("\n");
 }
 
+// Everything about the certificates that a server sent, and who vouches for it. `keep` is where they were kept.
+play print_certificates(queen<Tls> t, black rook keep) {
+    // It was checked during the greeting, but the messages after that have taken its place. So it's read again, from our copy.
+    Der body = Der { at: keep, end: keep + t.kept_bytes };
+    Der[11] some = [NO_DER; 11];
+    black rook count = 0;
+    check (t.kept_bytes > 0 && read_certificate_list(t, &body, &some[0], &count)) {
+        king trusted = check_certificates(&some[0], count, underpromote &t.host[0] to black rook, t.host_bytes, t.now);
+        white rook i = 0;
+        perpetual (i < underpromote sent_count to white rook) { print_certificate(i); i = i + 1; }
+        check (trusted) {
+            print("trusted, because of ");
+            i = 0;
+            perpetual (trusted_name[i] != '|') { console(trusted_name[i]); i = i + 1; }
+            print("\n");
+        }
+    }
+}
+
 // `tls HOST` or `tls HOST PORT`
 play tls_command() {
     check (word_count < 2 || word_count > 3) { how_to("tls HOST, or tls HOST PORT"); checkmate; }
@@ -149,21 +168,7 @@ play tls_command() {
     print_count(w.greeted);
     print(" ms\n");
     print_settings(t);
-    // It was checked during the greeting, but the messages after that have taken its place. So it's read again, from our copy.
-    Der body = Der { at: keep, end: keep + t.kept_bytes };
-    Der[11] some = [NO_DER; 11];
-    black rook count = 0;
-    check (t.kept_bytes > 0 && read_certificate_list(t, &body, &some[0], &count)) {
-        king trusted = check_certificates(&some[0], count, underpromote &t.host[0] to black rook, t.host_bytes, t.now);
-        white rook i = 0;
-        perpetual (i < underpromote sent_count to white rook) { print_certificate(i); i = i + 1; }
-        check (trusted) {
-            print("trusted, because of ");
-            i = 0;
-            perpetual (trusted_name[i] != '|') { console(trusted_name[i]); i = i + 1; }
-            print("\n");
-        }
-    }
+    print_certificates(t, keep);
     check (t.state == TLS_FAILED) { print_broken(&w); }
     leave_wire(&w, true);
     give_memory(keep);

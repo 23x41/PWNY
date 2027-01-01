@@ -418,6 +418,11 @@ struct Files {
 
 impl Files {
     fn start(test: &str) -> Files {
+        Files::start_with(test, &[])
+    }
+
+    /// The same with more files in `docs`.
+    fn start_with(test: &str, more: &[(&str, &str)]) -> Files {
         let image = build(test, OS);
         let dir = image.parent().unwrap();
         let from = dir.join("from");
@@ -425,6 +430,9 @@ impl Files {
         std::fs::create_dir_all(from.join("many")).unwrap();
         std::fs::write(from.join("docs/note.txt"), "first line\nsecond line\n").unwrap();
         std::fs::write(from.join("it's \"odd\""), "odd").unwrap();
+        for (name, text) in more {
+            std::fs::write(from.join("docs").join(name), text).unwrap();
+        }
         for i in 0..40 {
             std::fs::write(from.join(format!("many/item{i}")), "x\n".repeat(i)).unwrap();
         }
@@ -681,6 +689,99 @@ fn shows_fonts() {
     f.pc.wait_no_text(&f.letters, "Examples");
     f.pc.send("text\rfonts\r");
     f.pc.wait("the fonts need the desktop");
+}
+
+/// Pages of plain colors. What is where can be seen without reading their letters.
+const PAGE_ONE: &str = "<!doctype html><title>Page one</title><style>body{margin:0;background:#101010}a,div{display:block;height:40px}</style>
+<a href=' two.html#far' style='background:#0000ff'></a>
+<div style='width:200px;height:100px;overflow:auto'><div style='height:100px;background:#ff0000'></div><div style='height:100px;background:#00ff00'></div></div>
+<p style='margin:0;height:60px;color:#fff'>Some Words, some <b>wo</b>rds</p>
+<div style='height:2000px;background:#ff8800'></div><p style='margin:0;height:20px'>one more of the words</p><div style='height:700px;background:#008080'></div>";
+const PAGE_TWO: &str = "<!doctype html><title>Page two</title><body style='margin:0'><div style='height:1000px;background:#880088'></div><div id=far style='height:900px;background:#00ffff'></div>";
+
+/// Waits until a dot of the page has a color. The Web window opens in one place, and its page begins below the buttons.
+fn wait_page_color(pc: &mut Pc, x: usize, y: usize, color: [u8; 3]) {
+    pc.wait_picture(|(width, _, pixels)| pixels[((76 + y) * width + 21 + x) * 3..][..3] == color);
+}
+
+/// Pages from the disk: links, back and forward, all ways to scroll, and the search.
+#[test]
+fn browses_files() {
+    const TOP_TWO: [u8; 3] = [0x88, 0, 0x88];
+    const FAR: [u8; 3] = [0, 0xff, 0xff];
+    const LINK: [u8; 3] = [0, 0, 0xff];
+    let mut f = Files::start_with("desktop_web", &[("one.html", PAGE_ONE), ("two.html", PAGE_TWO), ("50% off?.html", "<body style='background:#123456'>")]);
+    let (x, y) = button(&mut f.pc, &f.letters, "Files");
+    f.pc.send("browse\r");
+    f.says("Ctrl+L: address");
+    // The keys are for the address.
+    f.pc.press("slash d o c s slash o n e dot h t m l ret");
+    wait_page_color(&mut f.pc, 900, 10, LINK);
+    f.pc.wait("Page one, ");
+    f.pc.point(300, 90);
+    f.says("/docs/two.html");
+    // The wheel moves the box that the pointer is in, and at its end the page.
+    f.pc.point(100, 150);
+    wait_page_color(&mut f.pc, 20, 50, [0xff, 0, 0]);
+    f.wheel(-1);
+    f.wheel(-1);
+    wait_page_color(&mut f.pc, 20, 50, [0, 0xff, 0]);
+    f.pc.click(300, 90);
+    wait_page_color(&mut f.pc, 500, 2, FAR);
+    f.pc.wait("Page two, ");
+    f.pc.press("backspace");
+    wait_page_color(&mut f.pc, 900, 10, LINK);
+    f.pc.click(20 + 1 + 50, 8 + 26 + 15);
+    wait_page_color(&mut f.pc, 500, 2, FAR);
+    f.pc.press("home");
+    wait_page_color(&mut f.pc, 500, 2, TOP_TWO);
+    f.pc.click(20 + 1 + 20, 8 + 26 + 15);
+    wait_page_color(&mut f.pc, 900, 10, LINK);
+    // The end, by key and with the bar
+    f.pc.press("end");
+    wait_page_color(&mut f.pc, 500, 600, [0, 0x80, 0x80]);
+    f.pc.press("home");
+    wait_page_color(&mut f.pc, 900, 10, LINK);
+    f.pc.click(996, 680);
+    wait_page_color(&mut f.pc, 500, 600, [0, 0x80, 0x80]);
+    f.pc.press("home");
+    // A word can be half bold, and big letters are the same as small ones.
+    f.pc.press("ctrl-f w o r d s");
+    f.says("1 of 3");
+    f.pc.press("ret");
+    f.says("2 of 3");
+    f.pc.press("down");
+    f.says("3 of 3");
+    wait_page_color(&mut f.pc, 500, 400, [0, 0x80, 0x80]);
+    f.pc.press("down");
+    f.says("1 of 3");
+    f.pc.press("up");
+    f.says("3 of 3");
+    f.pc.press("x");
+    f.says("not on this page");
+    f.pc.press("esc");
+    f.says("Ctrl+L: address");
+    f.pc.click(20 + 1 + 200, 8 + 26 + 15);
+    f.says("This page is a file on this computer.");
+    f.pc.press("esc");
+    f.pc.wait_no_text(&f.letters, "This page is a file on this computer.");
+    // What a name and an address mean by the same signs isn't the same.
+    f.pc.send("browse \"./docs/50% off?.html\"\r");
+    wait_page_color(&mut f.pc, 500, 300, [0x12, 0x34, 0x56]);
+    f.says("/docs/50%25%20off%3F.html");
+    f.pc.send("browse docs/note.txt\r");
+    f.pc.wait("there is no address for this name");
+    f.pc.send("browse /docs/note.txt\r");
+    f.pc.wait("23 bytes\n");
+    f.pc.send("browse /docs\r");
+    f.pc.wait("the page can't be shown\n");
+    f.pc.send("browse a b\r");
+    f.pc.wait("it goes like this: browse, or browse ADDRESS");
+    // The other windows are still there.
+    f.pc.click(x, y);
+    f.says("many");
+    f.pc.send("text\rbrowse\r");
+    f.pc.wait("the browser needs the desktop");
 }
 
 #[test]

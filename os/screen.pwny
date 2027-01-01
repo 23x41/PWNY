@@ -32,6 +32,18 @@ white rook caught_length = 0;
 play catch_text() { caught_length = 0; catches_text = true; }
 play release_text() { catches_text = false; }
 
+// While this is on, text also goes into `noted_text`, which keeps the end of it. For whoever wants to show somewhere else why something didn't work.
+king notes_text = false;
+black pawn[256] noted_text = [0; 256];
+white rook noted_length = 0;
+
+play note_letter(black pawn letter) {
+    check (noted_length == 255) { copy(underpromote &noted_text[0] to black rook, underpromote &noted_text[1] to black rook, 254); noted_length = 254; }
+    noted_text[noted_length] = letter;
+    noted_length = noted_length + 1;
+    noted_text[noted_length] = 0;
+}
+
 play hide_own_screen() {
     check (canvas != SCREEN) { checkmate; }
     canvas = &own_screen[0];
@@ -100,6 +112,7 @@ play console(black pawn letter) {
         check (caught_length < 8192) { caught_text[caught_length] = letter; caught_length = caught_length + 1; }
         checkmate;
     }
+    check (notes_text) { note_letter(letter); }
     serial_put(letter);
     check (serial_only) { checkmate; }
     check (letter == '\n') {

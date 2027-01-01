@@ -157,6 +157,7 @@ opening {
 | `speed http://example.com/large` | measures how fast a page comes |
 | `speed 10.0.0.7`, `speed --listen` | measures the line between two PwnSlopSys |
 | `get example.com`, `get example.com page` | shows a page from a web server, or saves it as a file |
+| `browse example.com` | shows it in the browser |
 | `serve /pages`, `serve /pages 8000` | shows a folder to web browsers |
 | `nc example.com 80 hello` | connects to a port, sends words, and shows the answer |
 | `nc 10.0.2.2 9000` | sends what you type |
@@ -913,6 +914,7 @@ Anybody could write anything into it. So PwnSlopSy checks every move with the ru
 | Files | what is in a folder, with buttons to make, rename, copy and remove |
 | Editor | a text, once you have opened one |
 | Fonts | letters of all kinds, once you have typed `fonts` |
+| Web | the browser |
 | Help | the most important things about the desktop |
 
 A button in Tasks, Files or Network types a command in the terminal, so you can see what it does.
@@ -970,6 +972,33 @@ The buttons, or the keys `+`, `-`, `b`, `i` and `f`, change the size and the sty
 Imagine walking around the letter. Where you go down, everything to your right becomes ink, and where you go up on the other side, it stops being ink. So each dot only notes a difference, and adding them up from left to right gives the letter. There is no need to ask for each dot whether it's inside.
 
 {ix:UTF-8}Texts are in UTF-8, where a sign has one to four bytes. Files and pages can contain anything, so `next_sign` checks every byte. What makes no sense becomes `�`, and the text goes on behind it.
+
+### The browser
+
+{ix:browser}{ix:browse, command}`browse example.com` opens a page from the web, and `browse /docs/page.html` one from the disk. This one comes from PwnSlopSy itself. Its own program `web` is the server:
+
+```pwny file=os/pwnslopsy.pwny hide bare noserial ready="pwny> " keys=s,t,a,r,t,spc,w,e,b,spc,8,0,ret,b,r,o,w,s,e,spc,h,t,t,p,shift-semicolon,slash,slash,l,o,c,a,l,h,o,s,t,ret until="868 bytes" shot=1 caption="A page from PwnSlopSy, in PwnSlopSy's browser. It isn't encrypted, so the lock is open."
+```
+
+| Key | What it does |
+|---|---|
+| Ctrl+L | goes to the address line |
+| Ctrl+F | searches in the page. Enter goes to the next place |
+| Ctrl+R | loads the page again |
+| Backspace | goes back |
+| arrows, Page Up, Page Down, Space | scroll, like the wheel |
+| Escape | stops a page that is still coming |
+
+{ix:lock, in the browser}Look at the lock before you type or believe anything. It's closed if the page is encrypted and the server has proven who it is. A click shows the certificates. If a server can't prove it, its page isn't shown, and no button gets around that.
+
+If you leave out `https://`, the browser adds it. Some old servers have no encryption. Then you can try it without, but the browser never does that by itself: whoever sits in the middle would only have to block the encrypted way.
+
+A page is drawn from the back to the front, and only what you can see. A click on it asks the same code again: which box was the last one drawn here? If that is in a link, the browser follows it:
+
+```pwny file=os/draw_page.pwny take=link_around
+```
+
+Pictures are missing so far, so you see a gray box with a few words instead. Forms and cookies are missing, too.
 
 ## What comes next
 
@@ -1176,7 +1205,7 @@ The timer stops every guest 1000 times a second, even one that has turned interr
 ## What it doesn't have
 
 - Sound.
-- A web browser. `get` shows a page as the text that the server sends. Letters for one are there already. PwnSlopSy can also read a page, and knows how each part should look and where it is, but it can't draw it yet.
+- Pictures, forms, cookies and scripts in the browser. Pages that are made by scripts stay empty.
 - Text from right to left, and Chinese, Japanese or Korean letters.
 - More than one processor core.
 - Starting through UEFI, the newer replacement for BIOS.
