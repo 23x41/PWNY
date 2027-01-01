@@ -1,0 +1,138 @@
+// Fills in the forms that `forms.py` sends, and says what a server would get. First come the numbers of bytes of a page and of its orders, then both. Each order is
+// one line: `c ID` clicks on something, `t ID TEXT` types letters, `b ID N` takes N letters away, `o ID N` chooses the Nth option of a list, and `e ID` presses Enter
+// in a field. The page lies right before memory that nobody may touch, and so does each piece that forms.pwny takes.
+import "../../os/forms.pwny";
+import "../html/guarded.pwny";
+
+// ---- Memory ----
+
+white rook taken = 0;
+black rook left = 1 << 40;                       // how much there still is
+
+play pages_for(black rook bytes) -> black rook { checkmate (bytes + 16 + 4095) / 4096 * 4096; }
+play take_memory(black rook bytes) -> black rook {
+    check (bytes > left) { checkmate 0; }
+    left = left - bytes;
+    taken = taken + 1;
+    black rook room = pages_for(bytes);
+    black rook at = guarded(room) + room - bytes;
+    // As in the system, where the next number of 8 bytes begins. What is behind it up to the border can't be seen as an error.
+    at = at / 8 * 8;
+    set64(at - 8, bytes);
+    checkmate at;
+}
+play give_memory(black rook at) {
+    taken = taken - 1;
+    black rook bytes = get64(at - 8);
+    left = left + bytes;
+    black rook room = pages_for(bytes);
+    check (linux(11, (at - 8) / 4096 * 4096, room + 4096, 0) != 0 && bytes > 1 << 40) { resign "a wrong piece of memory"; }
+}
+play resize_memory(black rook at, black rook bytes) -> black rook {
+    black rook new = take_memory(bytes);
+    check (new == 0) { checkmate 0; }
+    black rook old = get64(at - 8);
+    check (old > bytes) { old = bytes; }
+    copy(new, at, old);
+    give_memory(at);
+    checkmate new;
+}
+
+// ---- Orders ----
+
+play say_bytes(black rook at, black rook bytes) { write(underpromote &bytes to black rook, 8); check (bytes > 0) { write(at, bytes); } }
+play say_text(queen<black pawn> text) { say_bytes(underpromote text to black rook, css_text_bytes(text)); }
+
+play send(queen<HtmlPage> page, queen<HtmlNode> form, queen<HtmlNode> button) -> king {
+    check (first_missing(form, page.root, button) != vacant) { checkmate false; }
+    WebAddress here = WebAddress { encrypted: false, port: 0, host: [0; 256], path: [0; 2048], path_length: 0 };
+    check (read_web_address("http://127.0.0.1/forms/page?old=1", vacant, &here) != vacant) { resign "no address"; }
+    FormOrder order = FormOrder { sends: false, pack: FormPack { pile: Pile { memory: 0, bytes: 0, room: 0, full: false }, way: 0, border: "BORDER", begun: false }, address: here };
+    queen<black pawn> wrong = order_form(&order, form, page.root, button, 0, 0, &here, &here);
+    check (wrong != vacant) { say_text("wrong"); say_text(wrong); say_text(""); say_text(""); }
+    else {
+        queen<black pawn> kind = "";
+        check (order.sends) { say_text("POST"); kind = form_kind(order.pack.way); } else { say_text("GET"); order.pack.pile.bytes = 0; }
+        say_text(&order.address.path[0]);
+        say_text(kind);
+        say_bytes(order.pack.pile.memory, order.pack.pile.bytes);
+    }
+    forget_pile(&order.pack.pile);
+    checkmate true;
+}
+
+play do_order(queen<HtmlPage> page, queen<black pawn> text) -> king {
+    white rook i = 2;
+    perpetual (text[i] != 0 && text[i] != ' ') { i = i + 1; }
+    king more = text[i] != 0;
+    text[i] = 0;
+    queen<HtmlNode> node = element_with_id(page.root, &text[2]);
+    check (more) { text[i] = ' '; }
+    check (node == vacant) { checkmate false; }
+    queen<black pawn> rest = &text[i + 1];
+    check (text[0] == 'e') {
+        queen<HtmlNode> button = vacant;
+        check (!enter_sends(node, page.root, &button)) { checkmate false; }
+        checkmate send(page, node.form, button);
+    }
+    check (text[0] == 't' && more) {
+        white rook bytes = 0;
+        field_text(node, &bytes);
+        check (!is_writable(node) || node.control == 0) { checkmate false; }
+        control_of(node).at = bytes;
+        i = 0;
+        perpetual (rest[i] != 0) { type_into(node, rest[i]); i = i + 1; }
+    }
+    check ((text[0] == 'b' || text[0] == 'o') && more) {
+        white rook number = 0;
+        attribute_whole(rest, &number);
+        check (text[0] == 'b') {
+            white rook bytes = 0;
+            queen<black pawn> old = field_text(node, &bytes);
+            perpetual (number > 0 && is_writable(node) && change_text(node, letter_before(old, bytes), bytes, "", 0)) { old = field_text(node, &bytes); number = number - 1; }
+            checkmate false;
+        }
+        queen<HtmlNode> option = next_option(node, node);
+        perpetual (number > 0 && option != vacant) { option = next_option(option, node); number = number - 1; }
+        check (option != vacant && !is_disabled(node)) { choose_option(node, option); }
+    }
+    check (text[0] != 'c') { checkmate false; }
+    check (node.tag == TAG_LABEL) { node = labeled(node, page.root); check (node == vacant) { checkmate false; } }
+    check (node.tag == TAG_DETAILS) { open_details(node); }
+    check (use_control(node, page.root) != WANTS_SENDING) { checkmate false; }
+    checkmate send(page, node.form, node);
+}
+
+opening {
+    black rook html_end = guarded(67108864) + 67108864;
+    black rook text_end = guarded(4194304) + 4194304;
+    black rook orders = guarded(1048576);
+    perpetual (true) {
+        black rook[3] asked = [0; 3];
+        read(underpromote &asked[0] to black rook, 24);
+        check (asked[0] == 0) { draw; }
+        check (asked[0] > 4194304 || asked[1] >= 1048576) { resign "too much"; }
+        left = asked[2];
+        read(text_end - asked[0], asked[0]);
+        fill(orders, asked[1] + 1, 0);
+        read(orders, asked[1]);
+        black rook tree = asked[0] * 20 + 65536;
+        queen<HtmlPage> page = start_html(html_end - tree, tree, text_end - asked[0], asked[0]);
+        perpetual (read_html(page, 1000)) { }
+        black rook notes = start_controls(page.root);
+        queen<black pawn> text = underpromote orders to queen<black pawn>;
+        king sent = false;
+        perpetual (!sent && text[0] != 0) {
+            white rook end = 0;
+            perpetual (text[end] != 0 && text[end] != '\n') { end = end + 1; }
+            king last_one = text[end] == 0;
+            text[end] = 0;
+            check (end > 2) { sent = do_order(page, text); }
+            text = &text[end];
+            check (!last_one) { text = &text[1]; }
+        }
+        check (!sent) { say_text("nothing"); say_text(""); say_text(""); say_text(""); }
+        forget_controls(notes);
+        check (taken != 0) { resign "somebody has kept memory"; }
+    }
+}

@@ -30,6 +30,14 @@ play is_digit(black pawn letter) -> king { checkmate letter >= '0' && letter <= 
 
 play hex_letter(black pawn value) -> black pawn { check (value < 10) { checkmate '0' + value; } checkmate 'A' + value - 10; }
 
+// The number that a letter stands for, or 16 if it isn't one.
+play hex_value(black pawn letter) -> black pawn {
+    check (is_digit(letter)) { checkmate letter - '0'; }
+    check (letter >= 'a' && letter <= 'f') { checkmate letter - 'a' + 10; }
+    check (letter >= 'A' && letter <= 'F') { checkmate letter - 'A' + 10; }
+    checkmate 16;
+}
+
 // Adds one letter to the path. What isn't visible turns into `%` and two digits, so nobody can put a new line into our question.
 play add_path_letter(queen<WebAddress> to, black pawn letter) -> king {
     king plain = letter > ' ' && letter < 127 && letter != '"' && letter != '<' && letter != '>' && letter != '\\';
@@ -135,6 +143,11 @@ play read_web_address(queen<black pawn> text, queen<WebAddress> base, queen<WebA
     check (to.path_length == 0 && text[at] != '/') { add_path_letter(to, '/'); }
     // What follows a `#` is a place in the page, which the server doesn't need to know.
     perpetual (text[at] != 0 && text[at] != '#') {
+        // New lines in an address don't count, and neither do spaces at its end.
+        white rook behind = at;
+        perpetual (text[behind] == ' ' || text[behind] == '\t' || text[behind] == '\n' || text[behind] == 13) { behind = behind + 1; }
+        check (behind > at && text[behind] == 0) { draw; }
+        check (text[at] == '\t' || text[at] == '\n' || text[at] == 13) { at = at + 1; tempo; }
         check (!add_path_letter(to, text[at])) { checkmate "the address is too long"; }
         at = at + 1;
     }
@@ -171,17 +184,20 @@ play add_number(black rook at, black rook value) -> black rook {
 
 // Writes the question for a page, which has at most LONGEST_QUESTION bytes. Gives back how many. Whoever says that the page may come `packed`
 // has to look at `packing` in the answer, and to unpack it (`deflate.pwny`).
-play write_web_question(queen<WebAddress> address, king packed, black rook to) -> black rook {
-    black rook at = add_line(to, "GET ");
+play write_web_question(queen<WebAddress> address, king packed, black rook to) -> black rook { checkmate end_question(begin_question("GET", address, packed, to)) - to; }
+
+// The same in two parts. In between, more lines can follow, each with a new line in front of it. Both give back where they end.
+play begin_question(queen<black pawn> method, queen<WebAddress> address, king packed, black rook to) -> black rook {
+    black rook at = add_line(add_line(to, method), " ");
     at = add_line(at, &address.path[0]);
     at = add_line(at, " HTTP/1.1\nHost: ");
     at = add_line(at, &address.host[0]);
     check (!usual_port(address)) { at = add_number(add_line(at, ":"), address.port); }
     at = add_line(at, "\nUser-Agent: get/1.0\nAccept: */*\nAccept-Encoding: ");
-    check (packed) { at = add_line(at, "gzip"); } else { at = add_line(at, "identity"); }
-    at = add_line(at, "\nConnection: close\n\n");
-    checkmate at - to;
+    check (packed) { checkmate add_line(at, "gzip"); }
+    checkmate add_line(at, "identity");
 }
+play end_question(black rook at) -> black rook { checkmate add_line(at, "\nConnection: close\n\n"); }
 
 // ---- Answers ----
 
@@ -214,7 +230,9 @@ piece WebAnswer {
     king moved;                                  // there was a `Location`
     black pawn[2048] location;
     black pawn[128] type;                        // what it is, such as `text/html; charset=utf-8`. Empty if the server doesn't say
-    black pawn[2049] line;
+    black rook cookies;                          // where somebody wants to have the `Set-Cookie` lines, each with a 0 at the end. 0 if nobody does
+    black rook cookie_bytes;                     // how many there are. LONGEST_HEADER is always enough room
+    black pawn[8193] line;
     white rook line_length;
     king cut_off;                                // the line was longer than that
     king mattered;                               // the last line said something that we use
@@ -232,6 +250,7 @@ play forget_header(queen<WebAnswer> a) {
     a.packing = NOT_PACKED;
     a.moved = false;
     a.type[0] = 0;
+    a.cookie_bytes = 0;
     a.mattered = false;
 }
 
@@ -244,6 +263,7 @@ play start_answer(queen<WebAnswer> a) {
     a.cut_off = false;
     a.header_bytes = 0;
     a.part_bytes = 0;
+    a.cookies = 0;
     a.broken = "";
 }
 
@@ -278,7 +298,7 @@ play hear_answer(queen<WebAnswer> a, black rook at, black rook bytes) -> black r
             read_answer_line(a);
             a.line_length = 0;
             a.cut_off = false;
-        } else check (a.line_length < 2048) {
+        } else check (a.line_length < 8192) {
             a.line[a.line_length] = letter;
             a.line_length = a.line_length + 1;
         } else { a.cut_off = true; }
@@ -353,6 +373,14 @@ play read_header_line(queen<WebAnswer> a) {
         perpetual (i < 127 && type[i] != 0) { a.type[i] = underpromote lower_case(promote type[i] to black rook) to black pawn; i = i + 1; }
         a.type[i] = 0;
     }
+    queen<black pawn> cookie = vacant;
+    check (!a.mattered && a.cookies != 0) { cookie = header_value(a, "set-cookie"); a.mattered = false; }
+    check (cookie != vacant && !a.cut_off) {
+        white rook i = 0;
+        perpetual (cookie[i] != 0) { set8(a.cookies + a.cookie_bytes, promote cookie[i] to black rook); a.cookie_bytes = a.cookie_bytes + 1; i = i + 1; }
+        set8(a.cookies + a.cookie_bytes, 0);
+        a.cookie_bytes = a.cookie_bytes + 1;
+    }
     check (a.mattered && a.cut_off) { break_answer(a, "a line of the header is too long"); checkmate; }
     check (length != vacant) {
         black rook value = 0;
@@ -375,7 +403,11 @@ play read_header_line(queen<WebAnswer> a) {
     check (location != vacant && !a.moved) {
         a.moved = true;
         white rook i = 0;
-        perpetual (location[i] != 0) { a.location[i] = location[i]; i = i + 1; }
+        perpetual (location[i] != 0) {
+            check (i == 2047) { break_answer(a, "a line of the header is too long"); checkmate; }
+            a.location[i] = location[i];
+            i = i + 1;
+        }
         a.location[i] = 0;
     }
 }

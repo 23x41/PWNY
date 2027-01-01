@@ -143,6 +143,7 @@ piece CssNames {
     queen<queen<CssAtom>> lists;
     black rook seed;
     king old;                                    // an old page, where capital letters in classes don't matter
+    king watches;                                // something looks different once somebody has ticked a box, or typed
 }
 
 play new_css_names(queen<CssNames> names, queen<CssMemory> m, black rook seed, king old) {
@@ -364,6 +365,7 @@ play read_state(queen<CssNames> names, queen<CssReader> r, queen<CssCompound> to
     check (css_name_is(r, "defined")) { kind = WANTS_ANYTHING; }
     check (kind == 0 && (is_listed(MIRACLES, r.name, r.bytes) || name_begins(r, "-webkit-"))) { kind = WANTS_MIRACLE; }
     check (kind == 0) { checkmate false; }
+    check (kind == WANTS_CHECKED || kind == WANTS_HINT) { names.watches = true; }
     queen<CssPart> part = new_part(names.memory, to, kind);
     part.way = way;
     part.begin = 1;

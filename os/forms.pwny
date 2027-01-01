@@ -1,0 +1,561 @@
+// Forms: who belongs to which, what happens if somebody types or ticks something, and what a server gets to read in the end. The rules are those of
+// https://html.spec.whatwg.org/multipage/form-control-infrastructure.html. Nothing here waits, or knows what a form looks like. Whoever
+// imports this also has `take_memory`, `resize_memory` and `give_memory`.
+import "control_values.pwny";
+
+play element_with_id(queen<HtmlNode> root, queen<black pawn> id) -> queen<HtmlNode> {
+    queen<HtmlNode> node = root;
+    perpetual (node != vacant) {
+        check (node.kind == ELEMENT_NODE) { queen<black pawn> own = attribute_of(node, "id"); check (own != vacant && same(own, id)) { checkmate node; } }
+        node = next_node(node, root, true);
+    }
+    checkmate vacant;
+}
+
+// ---- At the beginning ----
+
+book white rook MOST_TICKED = 500;               // radio buttons. A page that has more ticked ones may have two in one group
+book white rook MOST_LOOKED_UP = 200;            // forms that are only named by their controls
+
+// Notes for everything that somebody can change. They lie in one piece of memory, which `forget_controls` gives back. 0 if there is nothing, or no memory: then
+// the page can only be read.
+play start_controls(queen<HtmlNode> root) -> black rook {
+    white rook amount = 0;
+    queen<HtmlNode> node = root;
+    perpetual (node != vacant) { check (has_notes(node)) { amount = amount + 1; } node = next_part(node, root); }
+    check (amount == 0) { checkmate 0; }
+    queen<Control> sample = underpromote 4096 to queen<Control>;
+    black rook bytes = underpromote &sample[amount] to black rook - 4096 + 8;
+    black rook memory = take_memory(bytes);
+    check (memory == 0) { checkmate 0; }
+    fill(memory, bytes, 0);
+    set64(memory, underpromote amount to black rook);
+    queen<Control> notes = underpromote memory + 8 to queen<Control>;
+    queen<HtmlNode>[500] ticked = [vacant; 500];
+    white rook ticked_count = 0;
+    white rook looked_up = 0;
+    queen<black pawn> last_id = vacant;
+    queen<HtmlNode> last_form = vacant;
+    white rook i = 0;
+    node = root;
+    perpetual (node != vacant) {
+        check (kind_of_control(node) != NO_CONTROL) {
+            queen<black pawn> id = attribute_of(node, "form");
+            check (id != vacant) {
+                check (last_id == vacant || !same(id, last_id)) {
+                    last_form = vacant;
+                    check (looked_up < MOST_LOOKED_UP && id[0] != 0) { last_form = element_with_id(root, id); check (last_form != vacant && last_form.tag != TAG_FORM) { last_form = vacant; } }
+                    last_id = id;
+                    looked_up = looked_up + 1;
+                }
+                node.form = last_form;
+            }
+            else check (node.form == vacant) { queen<HtmlNode> up = node.parent; perpetual (up != vacant && up.tag != TAG_FORM) { up = up.parent; } node.form = up; }
+        }
+        check (has_notes(node)) {
+            queen<Control> c = &notes[i];
+            i = i + 1;
+            c.node = node;
+            c.ticked = is_ticked(node);
+            node.control = underpromote c to black rook;
+            // In each group, the last one wins.
+            check (c.ticked && kind_of_control(node) == A_RADIO && ticked_count < MOST_TICKED) {
+                white rook k = 0;
+                perpetual (k < ticked_count) { check (is_same_group(ticked[k], node)) { control_of(ticked[k]).ticked = false; } k = k + 1; }
+                ticked[ticked_count] = node;
+                ticked_count = ticked_count + 1;
+            }
+        }
+        node = next_part(node, root);
+    }
+    i = 0;
+    perpetual (i < amount) { check (notes[i].node.tag == TAG_SELECT) { tidy_list(notes[i].node); } i = i + 1; }
+    i = 0;
+    perpetual (i < amount) { notes[i].first_ticked = notes[i].ticked; i = i + 1; }
+    checkmate memory;
+}
+
+play has_notes(queen<HtmlNode> node) -> king { checkmate node.tag == TAG_INPUT || node.tag == TAG_TEXTAREA || node.tag == TAG_SELECT || node.tag == TAG_OPTION || node.tag == TAG_DETAILS; }
+
+play forget_controls(black rook memory) {
+    check (memory == 0) { checkmate; }
+    queen<Control> notes = underpromote memory + 8 to queen<Control>;
+    black rook i = 0;
+    perpetual (i < get64(memory)) { check (notes[i].room > 0) { give_memory(underpromote notes[i].text to black rook); } i = i + 1; }
+    give_memory(memory);
+}
+
+play is_same_group(queen<HtmlNode> a, queen<HtmlNode> b) -> king {
+    queen<black pawn> name = attribute_of(a, "name");
+    queen<black pawn> other = attribute_of(b, "name");
+    checkmate a.form == b.form && name != vacant && other != vacant && name[0] != 0 && same(name, other);
+}
+
+// Only one thing can be chosen in most lists. If it's nothing, those that are closed show the first one.
+play tidy_list(queen<HtmlNode> list) {
+    check (attribute_of(list, "multiple") != vacant) { checkmate; }
+    queen<HtmlNode> last_one = vacant;
+    queen<HtmlNode> usual = vacant;
+    queen<HtmlNode> one = next_option(list, list);
+    perpetual (one != vacant) {
+        check (usual == vacant && !is_disabled(one)) { usual = one; }
+        check (one.control != 0 && control_of(one).ticked) { check (last_one != vacant) { control_of(last_one).ticked = false; } last_one = one; }
+        one = next_option(one, list);
+    }
+    check (last_one == vacant && usual != vacant && usual.control != 0 && is_closed_list(list)) { control_of(usual).ticked = true; }
+}
+
+// ---- When somebody does something ----
+
+// A click on a box or a radio button. False if nothing changes.
+play tick_control(queen<HtmlNode> node, queen<HtmlNode> root) -> king {
+    check (node.control == 0) { checkmate false; }
+    queen<Control> c = control_of(node);
+    check (kind_of_control(node) == A_BOX) { c.ticked = !c.ticked; checkmate true; }
+    check (c.ticked) { checkmate false; }
+    queen<HtmlNode> other = root;
+    perpetual (other != vacant) { check (kind_of_control(other) == A_RADIO && other.control != 0 && is_same_group(other, node)) { control_of(other).ticked = false; } other = next_part(other, root); }
+    c.ticked = true;
+    checkmate true;
+}
+
+play choose_option(queen<HtmlNode> list, queen<HtmlNode> option) -> king {
+    check (option.control == 0 || is_disabled(option)) { checkmate false; }
+    check (attribute_of(list, "multiple") != vacant) { control_of(option).ticked = !control_of(option).ticked; checkmate true; }
+    check (control_of(option).ticked) { checkmate false; }
+    queen<HtmlNode> one = next_option(list, list);
+    perpetual (one != vacant) { check (one.control != 0) { control_of(one).ticked = one == option; } one = next_option(one, list); }
+    checkmate true;
+}
+
+// The next option in this direction that can be chosen
+play choose_beside(queen<HtmlNode> list, king back) -> king {
+    queen<HtmlNode> chosen = chosen_option(list);
+    queen<HtmlNode> before = vacant;
+    queen<HtmlNode> one = next_option(list, list);
+    king passed = chosen == vacant;
+    perpetual (one != vacant) {
+        check (one == chosen) { check (back) { draw; } passed = true; }
+        else check (!is_disabled(one)) { check (!back && passed) { before = one; draw; } check (back) { before = one; } }
+        one = next_option(one, list);
+    }
+    check (before == vacant) { checkmate false; }
+    checkmate choose_option(list, before);
+}
+
+book white rook LONGEST_TYPED = 1048576;
+
+// Puts a text in the place of what is there from `from` to `to`. False if it doesn't fit, or if there is no memory.
+play change_text(queen<HtmlNode> node, white rook from, white rook to, queen<black pawn> text, white rook bytes) -> king {
+    check (node.control == 0) { checkmate false; }
+    queen<Control> c = control_of(node);
+    white rook before = 0;
+    queen<black pawn> old = field_text(node, &before);
+    white rook after = before - (to - from) + bytes;
+    check (after > LONGEST_TYPED) { checkmate false; }
+    check (c.room <= after) {
+        black rook room = underpromote after * 2 + 256 to black rook;
+        black rook memory = take_memory(room);
+        check (memory == 0) { checkmate false; }
+        copy(memory, underpromote old to black rook, underpromote before to black rook);
+        check (c.room > 0) { give_memory(underpromote c.text to black rook); }
+        c.text = underpromote memory to queen<black pawn>;
+        c.room = underpromote room to white rook;
+    }
+    // What stands behind it moves, in the direction where nothing is lost.
+    white rook left = before - to;
+    white rook i = 0;
+    check (bytes <= to - from) { perpetual (i < left) { c.text[from + bytes + i] = c.text[to + i]; i = i + 1; } }
+    else { i = left; perpetual (i > 0) { i = i - 1; c.text[from + bytes + i] = c.text[to + i]; } }
+    i = 0;
+    perpetual (i < bytes) { c.text[from + i] = text[i]; i = i + 1; }
+    c.bytes = after;
+    c.text[after] = 0;
+    c.at = from + bytes;
+    checkmate true;
+}
+
+play count_letters(queen<black pawn> text, white rook bytes) -> white rook {
+    white rook i = 0;
+    white rook amount = 0;
+    perpetual (i < bytes) { check (text[i] & 0xc0 != 0x80) { amount = amount + 1; check (text[i] >= 0xf0) { amount = amount + 1; } } i = i + 1; }
+    checkmate amount;
+}
+
+play type_into(queen<HtmlNode> node, black pawn letter) -> king {
+    white rook bytes = 0;
+    queen<black pawn> text = field_text(node, &bytes);
+    queen<black pawn> most = attribute_of(node, "maxlength");
+    white rook limit = 0;
+    check (most != vacant && is_digit(most[0]) && attribute_whole(most, &limit) && count_letters(text, bytes) >= limit) { checkmate false; }
+    check (is_type(node, " number ") && !is_digit(letter) && letter != '-' && letter != '+' && letter != '.' && letter != 'e') { checkmate false; }
+    check (node.control == 0) { checkmate false; }
+    white rook at = smaller(control_of(node).at, bytes);
+    checkmate change_text(node, at, at, &letter, 1);
+}
+
+// Back to what the page said
+play reset_form(queen<HtmlNode> form, queen<HtmlNode> root) {
+    queen<HtmlNode> node = root;
+    perpetual (node != vacant) {
+        check (node.control != 0 && node.form == form && kind_of_control(node) != NO_CONTROL) {
+            reset_control(control_of(node));
+            check (node.tag == TAG_SELECT) { queen<HtmlNode> one = next_option(node, node); perpetual (one != vacant) { check (one.control != 0) { reset_control(control_of(one)); } one = next_option(one, node); } }
+        }
+        node = next_part(node, root);
+    }
+}
+play reset_control(queen<Control> c) {
+    check (c.room > 0) { give_memory(underpromote c.text to black rook); }
+    c.text = vacant;
+    c.room = 0;
+    c.bytes = 0;
+    c.at = 0;
+    c.from = 0;
+    c.ticked = c.first_ticked;
+}
+
+// `<details>` opens and closes. The page itself says so by an attribute, which sheets can ask for.
+play open_details(queen<HtmlNode> node) -> king {
+    check (node.control == 0) { checkmate false; }
+    queen<HtmlAttribute> before = vacant;
+    queen<HtmlAttribute> one = node.attributes;
+    perpetual (one != vacant && !same(one.name, "open")) { before = one; one = one.next; }
+    check (one == vacant) {
+        queen<HtmlAttribute> new = &control_of(node).open;
+        *new = HtmlAttribute { name: "open", value: "", next: node.attributes };
+        node.attributes = new;
+    }
+    else check (before == vacant) { node.attributes = one.next; }
+    else { before.next = one.next; }
+    checkmate true;
+}
+
+// What a label is for
+play labeled(queen<HtmlNode> label, queen<HtmlNode> root) -> queen<HtmlNode> {
+    queen<black pawn> id = attribute_of(label, "for");
+    queen<HtmlNode> node = vacant;
+    check (id != vacant) { node = element_with_id(root, id); check (node == vacant) { checkmate vacant; } }
+    else { node = next_part(label, label); perpetual (node != vacant && (kind_of_control(node) == NO_CONTROL || kind_of_control(node) == A_HIDDEN)) { node = next_part(node, label); } }
+    check (node == vacant || kind_of_control(node) == NO_CONTROL || kind_of_control(node) == A_HIDDEN) { checkmate vacant; }
+    checkmate node;
+}
+
+// What a click on a control does, or a key that stands for one
+book black rook DID_NOTHING = 0;
+book black rook DID_CHANGE = 1;
+book black rook WANTS_SENDING = 2;               // it is a button that sends its form
+book black rook WANTS_TYPING = 3;
+book black rook WANTS_CHOOSING = 4;
+
+play use_control(queen<HtmlNode> node, queen<HtmlNode> root) -> black rook {
+    check (is_disabled(node)) { checkmate DID_NOTHING; }
+    black rook kind = kind_of_control(node);
+    check ((kind == A_BOX || kind == A_RADIO) && tick_control(node, root)) { checkmate DID_CHANGE; }
+    check (is_submit(node) && node.form != vacant) { checkmate WANTS_SENDING; }
+    check (kind == A_RESET && node.form != vacant) { reset_form(node.form, root); checkmate DID_CHANGE; }
+    check (node.control != 0 && (kind == A_FIELD || kind == AN_AREA)) { checkmate WANTS_TYPING; }
+    check (node.control != 0 && kind == A_CHOICE) { checkmate WANTS_CHOOSING; }
+    checkmate DID_NOTHING;
+}
+
+play is_submit(queen<HtmlNode> node) -> king { black rook kind = kind_of_control(node); checkmate kind == A_SUBMIT || kind == AN_IMAGE; }
+
+// Enter in a field works like a click on the first button that sends the form. If there is none, only a form with a single field is sent. `button` is vacant
+// then. False if nothing happens.
+play enter_sends(queen<HtmlNode> field, queen<HtmlNode> root, queen<queen<HtmlNode>> button) -> king {
+    *button = vacant;
+    check (field.form == vacant) { checkmate false; }
+    white rook fields = 0;
+    queen<HtmlNode> node = root;
+    perpetual (node != vacant) {
+        check (node.form == field.form) {
+            check (is_submit(node)) { *button = node; checkmate !is_disabled(node); }
+            check (kind_of_control(node) == A_FIELD) { fields = fields + 1; }
+        }
+        node = next_part(node, root);
+    }
+    checkmate fields <= 1;
+}
+
+// ---- What is in it ----
+
+// A text that grows
+piece Pile { black rook memory; black rook bytes; black rook room; king full; }
+
+play pile_byte(queen<Pile> pile, black pawn letter) {
+    check (pile.full) { checkmate; }
+    check (pile.bytes == pile.room) {
+        black rook room = pile.room * 2 + 1024;
+        black rook memory = 0;
+        check (pile.memory == 0) { memory = take_memory(room); } else { memory = resize_memory(pile.memory, room); }
+        check (memory == 0) { pile.full = true; checkmate; }
+        pile.memory = memory;
+        pile.room = room;
+    }
+    set8(pile.memory + pile.bytes, promote letter to black rook);
+    pile.bytes = pile.bytes + 1;
+}
+// Lines end with two letters here, as in all of HTTP.
+play pile_text(queen<Pile> pile, queen<black pawn> text) { white rook i = 0; perpetual (text[i] != 0) { check (text[i] == '\n') { pile_byte(pile, 13); } pile_byte(pile, text[i]); i = i + 1; } }
+play forget_pile(queen<Pile> pile) { check (pile.memory != 0) { give_memory(pile.memory); } *pile = Pile { memory: 0, bytes: 0, room: 0, full: false }; }
+
+// How a form is packed
+book black rook AS_ADDRESS = 0;                  // `name=chess&words=a+b%21`, also for everything that goes into an address
+book black rook AS_PARTS = 1;                    // `multipart/form-data`
+book black rook AS_LINES = 2;                    // `text/plain`
+
+piece FormPack {
+    Pile pile;
+    black rook way;
+    queen<black pawn> border;                    // between two parts. Nobody may guess it, because it mustn't be in a text
+    king begun;
+}
+
+// New lines have two letters here, whatever they had before.
+play pile_packed(queen<FormPack> pack, queen<black pawn> text, white rook bytes, king name) {
+    white rook i = 0;
+    perpetual (i < bytes) {
+        black pawn letter = text[i];
+        i = i + 1;
+        check (letter == 13 && i < bytes && text[i] == 10) { tempo; }
+        check (letter == 13) { letter = 10; }
+        check (letter == 10) { pile_packed_letter(pack, 13, name); }
+        pile_packed_letter(pack, letter, name);
+    }
+}
+
+play pile_packed_letter(queen<FormPack> pack, black pawn letter, king name) {
+    queen<Pile> pile = &pack.pile;
+    check (pack.way == AS_ADDRESS && letter == ' ') { pile_byte(pile, '+'); checkmate; }
+    king plain = true;
+    check (pack.way == AS_ADDRESS) { plain = is_letter(letter) || is_digit(letter) || letter == '*' || letter == '-' || letter == '.' || letter == '_'; }
+    check (pack.way == AS_PARTS && name) { plain = letter != '"' && letter != 10 && letter != 13; }
+    check (plain) { pile_byte(pile, letter); checkmate; }
+    pile_byte(pile, '%');
+    pile_byte(pile, hex_letter(letter / 16));
+    pile_byte(pile, hex_letter(letter % 16));
+}
+
+play pack_pair(queen<FormPack> pack, queen<black pawn> name, queen<black pawn> more, queen<black pawn> value, white rook bytes, king file) {
+    queen<Pile> pile = &pack.pile;
+    check (pack.way == AS_PARTS) { pile_text(pile, "--"); pile_text(pile, pack.border); pile_text(pile, "\nContent-Disposition: form-data; name=\""); }
+    check (pack.way == AS_ADDRESS && pack.begun) { pile_byte(pile, '&'); }
+    pack.begun = true;
+    pile_packed(pack, name, underpromote css_text_bytes(name) to white rook, true);
+    pile_text(pile, more);
+    check (pack.way == AS_PARTS) {
+        pile_byte(pile, '"');
+        check (file) { pile_text(pile, "; filename=\"\"\nContent-Type: application/octet-stream"); }
+        pile_text(pile, "\n\n");
+    }
+    else { pile_byte(pile, '='); }
+    pile_packed(pack, value, bytes, false);
+    check (pack.way != AS_ADDRESS) { pile_text(pile, "\n"); }
+}
+
+play pack_text(queen<FormPack> pack, queen<black pawn> name, queen<black pawn> value) { pack_pair(pack, name, "", value, underpromote css_text_bytes(value) to white rook, false); }
+
+// The words of an option, with one space between two of them
+play option_words(queen<HtmlNode> option, queen<Pile> to) {
+    queen<HtmlNode> node = option;
+    king gap = false;
+    perpetual (node != vacant) {
+        check (node.kind == TEXT_NODE) {
+            white rook i = 0;
+            perpetual (i < promote node.bytes to white rook) {
+                black pawn letter = node.text[i];
+                i = i + 1;
+                check (is_space(promote letter to black rook)) { gap = true; tempo; }
+                check (gap && to.bytes > 0) { pile_byte(to, ' '); }
+                gap = false;
+                pile_byte(to, letter);
+            }
+        }
+        node = next_node(node, option, !is_element(node, TAG_SCRIPT));
+    }
+}
+
+// Everything that one form has to say. `button` is the one that sends it, or vacant. For a picture, `x` and `y` are where somebody has clicked.
+play pack_form(queen<FormPack> pack, queen<HtmlNode> form, queen<HtmlNode> root, queen<HtmlNode> button, white rook x, white rook y) {
+    queen<HtmlNode> node = root;
+    perpetual (node != vacant) {
+        check (node.form == form && kind_of_control(node) != NO_CONTROL && !is_disabled(node)) { pack_control(pack, node, button, x, y); }
+        node = next_part(node, root);
+    }
+    check (pack.way == AS_PARTS) { pile_text(&pack.pile, "--"); pile_text(&pack.pile, pack.border); pile_text(&pack.pile, "--\n"); }
+}
+
+play pack_number(queen<FormPack> pack, queen<black pawn> name, queen<black pawn> more, white rook number) {
+    black pawn[24] text = [0; 24];
+    black rook begin = underpromote &text[0] to black rook;
+    black rook end = add_number(begin, underpromote larger(number, 0) to black rook);
+    pack_pair(pack, name, more, &text[0], underpromote end - begin to white rook, false);
+}
+
+play pack_control(queen<FormPack> pack, queen<HtmlNode> node, queen<HtmlNode> button, white rook x, white rook y) {
+    black rook kind = kind_of_control(node);
+    queen<black pawn> name = attribute_of(node, "name");
+    check (name == vacant) { name = ""; }
+    check (kind == AN_IMAGE) {
+        check (node != button) { checkmate; }
+        queen<black pawn> dot = ".";
+        check (name[0] == 0) { dot = ""; }
+        black pawn[3] more = [0; 3];
+        white rook at = 0;
+        check (dot[0] != 0) { more[0] = '.'; at = 1; }
+        more[at] = 'x';
+        pack_number(pack, name, &more[0], x);
+        more[at] = 'y';
+        pack_number(pack, name, &more[0], y);
+        checkmate;
+    }
+    check (name[0] == 0 || kind == A_RESET || kind == A_SCRIPT_BUTTON || kind == A_SUBMIT && node != button) { checkmate; }
+    queen<black pawn> value = attribute_of(node, "value");
+    white rook bytes = 0;
+    check (kind == A_BOX || kind == A_RADIO) {
+        check (!is_ticked(node)) { checkmate; }
+        check (value == vacant) { value = "on"; }
+        pack_text(pack, name, value);
+        checkmate;
+    }
+    check (kind == A_CHOICE) {
+        queen<HtmlNode> one = next_option(node, node);
+        perpetual (one != vacant) {
+            check (is_ticked(one) && !is_disabled(one)) {
+                value = attribute_of(one, "value");
+                Pile words = Pile { memory: 0, bytes: 0, room: 0, full: false };
+                check (value == vacant) { option_words(one, &words); pack_pair(pack, name, "", underpromote words.memory to queen<black pawn>, underpromote words.bytes to white rook, false); }
+                else { pack_text(pack, name, value); }
+                forget_pile(&words);
+            }
+            one = next_option(one, node);
+        }
+        checkmate;
+    }
+    check (kind == A_FILE_FIELD) { pack_pair(pack, name, "", "", 0, true); checkmate; }
+    check (kind == A_HIDDEN && same_word(name, "_charset_")) { pack_text(pack, name, "UTF-8"); checkmate; }
+    check (kind == A_SUBMIT && value == vacant) {
+        value = "";
+        // The word on it counts if it has no value of its own. We are free to choose it.
+        check (node.tag == TAG_INPUT) { value = "Submit"; }
+        pack_text(pack, name, value);
+        checkmate;
+    }
+    check (kind == A_RANGE) {
+        black pawn[48] number = [0; 48];
+        write_form_number(range_value(node), &number[0]);
+        pack_text(pack, name, &number[0]);
+        checkmate;
+    }
+    check (kind == A_COLOR_FIELD) {
+        black pawn[8] color = [0; 8];
+        value = field_text(node, &bytes);
+        king good = bytes == 7 && value[0] == '#';
+        white rook i = 1;
+        color[0] = '#';
+        perpetual (i < 7) { color[i] = '0'; check (good) { good = hex_value(value[i]) < 16; color[i] = underpromote lower_case(promote value[i] to black rook) to black pawn; } i = i + 1; }
+        check (!good) { i = 1; perpetual (i < 7) { color[i] = '0'; i = i + 1; } }
+        pack_text(pack, name, &color[0]);
+        checkmate;
+    }
+    value = field_text(node, &bytes);
+    check (kind != A_FIELD) { pack_pair(pack, name, "", value, bytes, false); checkmate; }
+    // A field has only one line, and some of them have no spaces around what is in them.
+    Pile line = Pile { memory: 0, bytes: 0, room: 0, full: false };
+    white rook i = 0;
+    king trims = is_type(node, " email url ");
+    check (trims) { perpetual (i < bytes && is_space(promote value[i] to black rook)) { i = i + 1; } perpetual (bytes > i && is_space(promote value[bytes - 1] to black rook)) { bytes = bytes - 1; } }
+    white rook number = 0;
+    check (is_type(node, " number ") && !read_form_number(value, bytes, &number)) { i = bytes; }
+    perpetual (i < bytes) { check (value[i] != 10 && value[i] != 13) { pile_byte(&line, value[i]); } i = i + 1; }
+    pack_pair(pack, name, "", underpromote line.memory to queen<black pawn>, underpromote line.bytes to white rook, false);
+    check (line.full) { pack.pile.full = true; }
+    forget_pile(&line);
+}
+
+// ---- Where it goes ----
+
+piece FormOrder {
+    king sends;                                  // it goes along with the question, and not in the address
+    FormPack pack;
+    WebAddress address;
+}
+
+play choice_of(queen<HtmlNode> form, queen<HtmlNode> button, queen<black pawn> own, queen<black pawn> name) -> queen<black pawn> {
+    check (button != vacant && is_submit(button) && attribute_of(button, own) != vacant) { checkmate attribute_of(button, own); }
+    checkmate attribute_of(form, name);
+}
+
+// Makes the question of a form. `page` is where the form is, and `base` where the addresses in it begin. Gives back what is wrong, or vacant. In both cases, the
+// caller has to forget `order.pack.pile`, and has to give `order.pack.border` before.
+play order_form(queen<FormOrder> order, queen<HtmlNode> form, queen<HtmlNode> root, queen<HtmlNode> button, white rook x, white rook y, queen<WebAddress> page, queen<WebAddress> base) -> queen<black pawn> {
+    queen<black pawn> method = choice_of(form, button, "formmethod", "method");
+    queen<black pawn> action = choice_of(form, button, "formaction", "action");
+    queen<black pawn> type = choice_of(form, button, "formenctype", "enctype");
+    check (method != vacant && same_word(method, "dialog")) { checkmate "this form does nothing without a script"; }
+    order.sends = method != vacant && same_word(method, "post");
+    order.pack.way = AS_ADDRESS;
+    check (order.sends && type != vacant && same_word(type, "multipart/form-data")) { order.pack.way = AS_PARTS; }
+    check (order.sends && type != vacant && same_word(type, "text/plain")) { order.pack.way = AS_LINES; }
+    perpetual (action != vacant && is_space(promote action[0] to black rook)) { action = &action[1]; }
+    check (action == vacant || action[0] == 0) { order.address = *page; }
+    else {
+        queen<black pawn> wrong = read_web_address(action, base, &order.address);
+        check (wrong != vacant) { checkmate wrong; }
+    }
+    pack_form(&order.pack, form, root, button, x, y);
+    check (order.pack.pile.full) { checkmate "there isn't enough memory for this form"; }
+    check (order.sends) { checkmate vacant; }
+    queen<WebAddress> to = &order.address;
+    white rook i = 0;
+    perpetual (i < to.path_length && to.path[i] != '?') { i = i + 1; }
+    to.path_length = i;
+    to.path[i] = 0;
+    black rook k = 0;
+    king fits = add_path_letter(to, '?');
+    perpetual (fits && k < order.pack.pile.bytes) { fits = add_path_letter(to, underpromote get8(order.pack.pile.memory + k) to black pawn); k = k + 1; }
+    check (!fits) { checkmate "there is too much in this form for an address"; }
+    checkmate vacant;
+}
+
+// The first control that has to be filled in and isn't, or vacant
+play first_missing(queen<HtmlNode> form, queen<HtmlNode> root, queen<HtmlNode> button) -> queen<HtmlNode> {
+    check (attribute_of(form, "novalidate") != vacant || button != vacant && attribute_of(button, "formnovalidate") != vacant) { checkmate vacant; }
+    queen<HtmlNode> node = root;
+    perpetual (node != vacant) {
+        check (node.form == form && attribute_of(node, "required") != vacant && !is_disabled(node) && is_missing(node, root)) { checkmate node; }
+        node = next_part(node, root);
+    }
+    checkmate vacant;
+}
+
+play is_missing(queen<HtmlNode> node, queen<HtmlNode> root) -> king {
+    black rook kind = kind_of_control(node);
+    check (kind != A_CHOICE && attribute_of(node, "readonly") != vacant) { checkmate false; }
+    check (kind == A_BOX) { checkmate !is_ticked(node); }
+    check (kind == A_RADIO) {
+        check (is_ticked(node)) { checkmate false; }
+        queen<HtmlNode> other = root;
+        perpetual (other != vacant) { check (kind_of_control(other) == A_RADIO && is_ticked(other) && is_same_group(other, node)) { checkmate false; } other = next_part(other, root); }
+        checkmate true;
+    }
+    check (kind == A_CHOICE) {
+        queen<HtmlNode> one = chosen_option(node);
+        check (one == vacant) { checkmate true; }
+        queen<black pawn> value = attribute_of(one, "value");
+        checkmate value != vacant && value[0] == 0;
+    }
+    check (kind == A_FILE_FIELD) { checkmate true; }
+    check (kind != A_FIELD && kind != AN_AREA) { checkmate false; }
+    white rook bytes = 0;
+    field_text(node, &bytes);
+    checkmate bytes == 0;
+}
+
+// What `Content-Type` says about a form. For one in parts, the border follows.
+play form_kind(black rook way) -> queen<black pawn> {
+    check (way == AS_PARTS) { checkmate "multipart/form-data; boundary="; }
+    check (way == AS_LINES) { checkmate "text/plain"; }
+    checkmate "application/x-www-form-urlencoded";
+}

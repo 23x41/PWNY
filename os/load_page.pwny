@@ -8,6 +8,8 @@ import "show_tls.pwny";
 import "style_commands.pwny";
 import "place_page.pwny";
 import "load_photos.pwny";
+import "forms.pwny";
+import "cookies.pwny";
 
 book black rook MOST_CERTIFICATE_TEXT = 8192;
 book black rook LARGEST_TEXT = 16777216;
@@ -20,6 +22,14 @@ piece Loaded {
     black rook room;
     black rook status;                           // what the server said, or 200 for a file
     black pawn[128] type;
+}
+
+// What goes along with the question for a page, if somebody has sent a form
+piece Sent {
+    black rook memory;                           // 0 if there is nothing
+    black rook bytes;
+    black rook way;                              // how it is packed, as in forms.pwny
+    black pawn[40] border;
 }
 
 piece Page {
@@ -40,9 +50,14 @@ piece Page {
     king made_here;                              // it only says what went wrong
     queen<Photos> photos;
     Loaded picture;                              // if somebody opened a picture by itself
+    Sent sent;                                   // the form that this page is the answer to
+    king from_page;                              // somebody came here from another page, and not by typing its address
+    WebAddress from;                             // and that was this one
+    black rook controls;                         // what somebody has typed and ticked, from forms.pwny
 }
 
 book WebAddress NO_ADDRESS = WebAddress { encrypted: false, port: 0, host: [0; 256], path: [0; 2048], path_length: 0 };
+Sent no_form = Sent { memory: 0, bytes: 0, way: 0, border: [0; 40] };
 Loaded no_text = Loaded { memory: 0, bytes: 0, room: 0, status: 0, type: [0; 128] };
 Page no_page = Page {
     there: false, address: WebAddress { encrypted: false, port: 0, host: [0; 256], path: [0; 2048], path_length: 0 },
@@ -50,6 +65,8 @@ Page no_page = Page {
     css: underpromote 0 to queen<CssPage>, layout: underpromote 0 to queen<Layout>, css_memory: 0, layout_memory: 0,
     sheets: SheetFiles { amount: 0, memory: [0; 64], missing: 0 }, refused: 0, certificates: 0, certificate_bytes: 0, title: [0; 128], made_here: false,
     photos: underpromote 0 to queen<Photos>, picture: Loaded { memory: 0, bytes: 0, room: 0, status: 0, type: [0; 128] },
+    sent: Sent { memory: 0, bytes: 0, way: 0, border: [0; 40] }, from_page: false,
+    from: WebAddress { encrypted: false, port: 0, host: [0; 256], path: [0; 2048], path_length: 0 }, controls: 0,
 };
 Page new_page = Page {
     there: false, address: WebAddress { encrypted: false, port: 0, host: [0; 256], path: [0; 2048], path_length: 0 },
@@ -57,6 +74,8 @@ Page new_page = Page {
     css: underpromote 0 to queen<CssPage>, layout: underpromote 0 to queen<Layout>, css_memory: 0, layout_memory: 0,
     sheets: SheetFiles { amount: 0, memory: [0; 64], missing: 0 }, refused: 0, certificates: 0, certificate_bytes: 0, title: [0; 128], made_here: false,
     photos: underpromote 0 to queen<Photos>, picture: Loaded { memory: 0, bytes: 0, room: 0, status: 0, type: [0; 128] },
+    sent: Sent { memory: 0, bytes: 0, way: 0, border: [0; 40] }, from_page: false,
+    from: WebAddress { encrypted: false, port: 0, host: [0; 256], path: [0; 2048], path_length: 0 }, controls: 0,
 };
 
 king page_loads = false;
@@ -71,6 +90,8 @@ play wants_no_more() -> king { check (wants_stop()) { load_stopped = true; } che
 
 play forget_loaded(queen<Loaded> t) { check (t.memory != 0) { give_memory(t.memory); } *t = no_text; }
 
+play forget_sent(queen<Sent> sent) { check (sent.memory != 0) { give_memory(sent.memory); } *sent = no_form; }
+
 play forget_certificates(queen<Page> p) { check (p.certificates != 0) { give_memory(p.certificates); } p.certificates = 0; p.certificate_bytes = 0; }
 
 play forget_page(queen<Page> p) {
@@ -79,6 +100,8 @@ play forget_page(queen<Page> p) {
     check (p.layout_memory != 0) { give_memory(p.layout_memory); }
     check (p.css_memory != 0) { give_memory(p.css_memory); }
     forget_photos(p);
+    forget_controls(p.controls);
+    forget_sent(&p.sent);
     forget_certificates(p);
     forget_loaded(&p.text);
     *p = no_page;
@@ -242,17 +265,31 @@ play load_wire(queen<Wire> w, queen<WebAddress> address, queen<Page> p) -> king 
     checkmate good;
 }
 
-// Gets what is at an address. `address` changes if a server sends us somewhere else. `p` is vacant for anything but the page itself. If it returns false,
-// `noted_text` or `why` says what went wrong.
-play load_address(queen<WebAddress> address, queen<Loaded> t, queen<Page> p) -> king {
+// Who asks a server for the page itself? It can keep some cookies to itself if another site has sent us there.
+play who_asks(queen<Page> p, queen<WebAddress> address) -> black rook {
+    check (!p.from_page || same_site(&p.from, address)) { checkmate FROM_HERE; }
+    check (p.sent.memory != 0) { checkmate FROM_ABROAD; }
+    checkmate BY_LINK;
+}
+book black rook NO_COOKIES = 9;
+
+// Gets what is at an address. `address` changes if a server sends us somewhere else. `whole` is true for the page itself, and false for its parts: what belongs to
+// other sites is got without cookies. If it returns false, `noted_text` or `why` says what went wrong.
+play load_address(queen<WebAddress> address, queen<Loaded> t, queen<Page> p, king whole) -> king {
     white rook moves = 0;
     why = "";
     check (is_on_disk(address)) { checkmate load_file(address, t); }
-    black rook buffer = take_memory(AT_ONCE);
+    // Behind the buffer for what comes is room for the question, and then for cookies.
+    black rook buffer = take_memory(AT_ONCE + LONGEST_HEADER);
     check (buffer == 0) { checkmate fail("there isn't enough memory for it"); }
     king good = false;
+    king ours = true;                            // all servers so far were of the same site
+    king same_server = true;
     perpetual (true) {
-        black rook result = load_once(address, t, p, buffer);
+        black rook who = NO_COOKIES;
+        check (whole) { who = who_asks(p, address); }
+        else { ours = ours && same_site(&p.address, address); check (ours) { who = FROM_HERE; } }
+        black rook result = load_once(address, t, p, buffer, who, whole, same_server);
         good = result == LOAD_DONE;
         check (result != LOAD_MOVES) { draw; }
         moves = moves + 1;
@@ -260,11 +297,17 @@ play load_address(queen<WebAddress> address, queen<Loaded> t, queen<Page> p) -> 
         queen<black pawn> wrong = read_web_address(&web_answer.location[0], address, &next_page);
         check (wrong != vacant) { fail(wrong); draw; }
         // A page with encryption gets nothing that comes without it, also not by a detour.
-        check (p == vacant && address.encrypted && !next_page.encrypted) { fail("it would come without encryption"); draw; }
+        check (!whole && address.encrypted && !next_page.encrypted) { fail("it would come without encryption"); draw; }
+        // Most servers answer to a form with the address of the next page, which isn't for the form. A few want to have it somewhere else.
+        check (whole && p.sent.memory != 0) {
+            check (web_answer.status < 307) { forget_sent(&p.sent); }
+            else check (address.encrypted && !next_page.encrypted) { fail("the form would be sent without encryption"); draw; }
+        }
+        same_server = same_server && address.port == next_page.port && same(&address.host[0], &next_page.host[0]);
         *address = next_page;
         t.bytes = 0;
         // Those of the server before say nothing about the next one.
-        check (p != vacant) { forget_certificates(p); }
+        check (whole) { forget_certificates(p); }
     }
     give_memory(buffer);
     checkmate good;
@@ -273,23 +316,72 @@ book black rook LOAD_FAILED = 0;
 book black rook LOAD_DONE = 1;
 book black rook LOAD_MOVES = 2;
 
-play load_once(queen<WebAddress> address, queen<Loaded> t, queen<Page> p, black rook buffer) -> black rook {
+// Writes the question, and gives back how many bytes it has.
+play write_page_question(queen<WebAddress> address, queen<Page> p, king packed, black rook who, king whole, king same_server, black rook to) -> black rook {
+    king sends = whole && p.sent.memory != 0;
+    queen<black pawn> method = "GET";
+    check (sends) { method = "POST"; }
+    black rook at = begin_question(method, address, packed, to);
+    check (who != NO_COOKIES) {
+        black rook begin = add_line(at, "\nCookie: ");
+        black rook end = say_cookies(begin, address, seconds_now(), who);
+        check (end > begin) { at = end; }
+    }
+    check (sends) {
+        at = add_line(add_line(at, "\nContent-Type: "), form_kind(p.sent.way));
+        check (p.sent.way == AS_PARTS) { at = add_line(at, &p.sent.border[0]); }
+        at = add_number(add_line(at, "\nContent-Length: "), p.sent.bytes);
+        // Where the form was. Many servers only take it from themselves.
+        at = add_line(at, "\nOrigin: ");
+        check (is_on_disk(&p.from) || !same_server) { at = add_line(at, "null"); }
+        else {
+            at = add_line(at, "http");
+            check (p.from.encrypted) { at = add_line(at, "s"); }
+            at = add_line(add_line(at, "://"), &p.from.host[0]);
+            check (!usual_port(&p.from)) { at = add_number(add_line(at, ":"), p.from.port); }
+        }
+    }
+    checkmate end_question(at) - to;
+}
+
+// Sends all of it, however long it is. False if that doesn't work, and then `why` says it.
+play send_all(queen<Wire> w, black rook at, black rook bytes) -> king {
+    black rook heard = ticks;
+    perpetual (bytes > 0) {
+        check (wants_no_more()) { checkmate fail("you have stopped it"); }
+        black rook put = put_wire(w, at, lower_of(bytes, AT_ONCE));
+        at = at + put;
+        bytes = bytes - put;
+        check (put > 0) { heard = ticks; poll_network(); tempo; }
+        // Whoever doesn't want to hear the end may already have said why.
+        check (wire_over(w)) { checkmate true; }
+        check (ticks - heard > SILENCE) { checkmate fail("the server hasn't taken anything for 30 seconds"); }
+        idle();
+    }
+    checkmate true;
+}
+
+play load_once(queen<WebAddress> address, queen<Loaded> t, queen<Page> p, black rook buffer, black rook who, king whole, king same_server) -> black rook {
     queen<WebAnswer> a = &web_answer;
     Wire w = NO_WIRE;
     noted_length = 0;
     noted_text[0] = 0;
     notes_text = true;
-    king connected = load_wire(&w, address, p);
+    queen<Page> shown = vacant;
+    check (whole) { shown = p; }
+    king connected = load_wire(&w, address, shown);
     notes_text = false;
     check (!connected) { check (same(&noted_text[0], "stopped\n")) { load_stopped = true; } checkmate LOAD_FAILED; }
     load_greeted = true;
     king unpacks = !names_packed_file(address);
-    fill(buffer, LONGEST_QUESTION, 0);
-    put_wire(&w, buffer, write_web_question(address, unpacks, buffer));
+    black rook notes = buffer + AT_ONCE;
+    king good = send_all(&w, notes, write_page_question(address, p, unpacks, who, whole, same_server, notes));
+    check (good && whole && p.sent.memory != 0) { good = send_all(&w, p.sent.memory, p.sent.bytes); }
+    check (!good) { leave_wire(&w, true); checkmate LOAD_FAILED; }
     start_answer(a);
+    check (who != NO_COOKIES) { a.cookies = notes; }
     queen<Unpacker> u = vacant;
     king knows = false;
-    king good = true;
     king moves = false;
     black rook came = 0;
     black rook heard = ticks;
@@ -310,6 +402,12 @@ play load_once(queen<WebAddress> address, queen<Loaded> t, queen<Page> p, black 
             used = used + hear_answer(a, buffer + used, got - used);
             check (!knows && a.state >= THE_PAGE && a.state != NONSENSE) {
                 knows = true;
+                black rook cookie = 0;
+                perpetual (cookie < a.cookie_bytes) {
+                    queen<black pawn> text = underpromote notes + cookie to queen<black pawn>;
+                    hear_cookie(address, text, seconds_now());
+                    cookie = cookie + css_text_bytes(text) + 1;
+                }
                 moves = a.moved && (a.status >= 301 && a.status <= 303 || a.status == 307 || a.status == 308);
                 check (moves) { draw; }
                 t.status = a.status;
@@ -428,12 +526,16 @@ play kind_of_text(queen<Loaded> t) -> black rook {
     checkmate IS_PLAIN;
 }
 
+book black rook COOKIE_ROOM = 1048576;
+
 // Gets the page for `p.address`, with everything that belongs to it. If that doesn't work, it becomes a page that says why. False only if there is no memory.
 play load_page(queen<Page> p, white rook width, white rook height, king guessed) -> king {
     load_greeted = false;
     load_stopped = false;
     say_loading("waiting for the server");
-    king good = load_address(&p.address, &p.text, p);
+    // Without memory for them, there are no cookies.
+    check (cookie_jar == 0) { black rook jar = take_memory(COOKIE_ROOM); check (jar != 0) { open_jar(jar, COOKIE_ROOM); } }
+    king good = load_address(&p.address, &p.text, p, true);
     check (!good) {
         queen<black pawn> reason = why;
         check (reason[0] == 0) { reason = &noted_text[0]; }
@@ -486,7 +588,7 @@ play make_page(queen<Page> p, black rook from, white rook width, white rook heig
     black rook css_bytes = 0;
     say_loading("reading");
     // The tree of the page lies behind its text.
-    black rook room = bytes * 6 + 65536;
+    black rook room = bytes * 7 + 65536;
     black rook memory = take_memory(from + bytes + 16 + room);
     check (memory == 0) { checkmate false; }
     copy(memory + from, p.text.memory + from, bytes);
@@ -495,6 +597,7 @@ play make_page(queen<Page> p, black rook from, white rook width, white rook heig
     p.text.room = from + bytes + 16 + room;
     p.html = start_html((memory + from + bytes + 7) / 8 * 8, room, memory + from, bytes);
     perpetual (read_html(p.html, 100)) { idle(); }
+    p.controls = start_controls(p.html.root);
     find_page_base(p);
     find_title(p);
     // Some pages have sheets that are much longer than themselves, so they get as much room as this PC can spare.
@@ -523,14 +626,16 @@ play make_page(queen<Page> p, black rook from, white rook width, white rook heig
     checkmate true;
 }
 
+king lays_quietly = false;                       // others get no turn in between. For a window, which is such a turn itself
+
 // Finds a place for everything, also again when pictures have come. If that doesn't work, all stays as it was.
 play lay_page_out(queen<Page> p, white rook width, white rook height) -> king {
     black rook bytes = p.text.bytes * 24 + 4194304;
     black rook memory = take_memory(bytes);
     check (memory == 0) { checkmate false; }
     queen<Layout> l = make_boxes(memory, bytes, p.css);
-    idle();
-    check (!l.memory.full) { lay_out(l, width, height); idle(); }
+    check (!lays_quietly) { idle(); }
+    check (!l.memory.full) { lay_out(l, width, height); check (!lays_quietly) { idle(); } }
     check (!l.memory.full) { place_page(l); }
     check (l.memory.full) { give_memory(memory); checkmate false; }
     check (p.layout_memory != 0) { give_memory(p.layout_memory); }
@@ -591,7 +696,7 @@ play load_page_sheet(queen<Page> p, queen<CssSheet> sheet) {
     check (wanted) {
         say_loading("getting its styles");
         // Something that isn't a sheet could be the page of an error.
-        king good = load_address(&address, &t, vacant) && t.status >= 200 && t.status < 300 && t.bytes <= MOST_SHEET_BYTES;
+        king good = load_address(&address, &t, p, false) && t.status >= 200 && t.status < 300 && t.bytes <= MOST_SHEET_BYTES;
         check (good && (t.type[0] == 0 || same_start(&t.type[0], "text/css"))) {
             p.sheets.memory[p.sheets.amount] = t.memory;
             p.sheets.amount = p.sheets.amount + 1;

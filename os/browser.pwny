@@ -4,6 +4,7 @@
 // the old one can still be read, and then it takes the place of the old one.
 import "load_page.pwny";
 import "draw_page.pwny";
+import "use_forms.pwny";
 import "apps.pwny";
 import "field.pwny";
 import "fonts_window.pwny";
@@ -22,6 +23,7 @@ book white rook WEB_STEP = 48;                   // pixels for an arrow key or a
 book black rook ON_PAGE = 0;
 book black rook ON_ADDRESS = 1;
 book black rook ON_SEARCH = 2;
+book black rook ON_FIELD = 3;                    // `web_field` in the page
 black rook web_focus = 1;
 
 Page web_shown = Page {
@@ -30,6 +32,8 @@ Page web_shown = Page {
     css: underpromote 0 to queen<CssPage>, layout: underpromote 0 to queen<Layout>, css_memory: 0, layout_memory: 0,
     sheets: SheetFiles { amount: 0, memory: [0; 64], missing: 0 }, refused: 0, certificates: 0, certificate_bytes: 0, title: [0; 128], made_here: false,
     photos: underpromote 0 to queen<Photos>, picture: Loaded { memory: 0, bytes: 0, room: 0, status: 0, type: [0; 128] },
+    sent: Sent { memory: 0, bytes: 0, way: 0, border: [0; 40] }, from_page: false,
+    from: WebAddress { encrypted: false, port: 0, host: [0; 256], path: [0; 2048], path_length: 0 }, controls: 0,
 };
 black pawn[2400] web_typed = [0; 2400];          // the address line
 white rook web_typed_length = 0;
@@ -49,6 +53,7 @@ queen<black pawn> web_says = "";                 // instead of the link
 
 piece Visit {
     WebAddress address;
+    king sent;                                   // it was the answer to a form
     white rook x;
     white rook y;
 }
@@ -71,6 +76,7 @@ play add_visit(queen<WebAddress> address) {
         visit_at = MOST_VISITS - 1;
     }
     visit(visit_at).address = *address;
+    visit(visit_at).sent = false;
     visit(visit_at).x = 0;
     visit(visit_at).y = 0;
     visit_count = visit_at + 1;
@@ -90,6 +96,27 @@ king web_guessed = false;                        // that it is encrypted
 black rook web_way = 0;
 white rook web_visit = 0;                        // for GO_STEP
 black pawn[256] web_place = [0; 256];            // what stood behind `#`
+king web_from_page = false;                      // the wish comes from a page, and not from somebody who typed
+WebAddress web_from = WebAddress { encrypted: false, port: 0, host: [0; 256], path: [0; 2048], path_length: 0 };
+Sent web_sent = Sent { memory: 0, bytes: 0, way: 0, border: [0; 40] };    // a form
+
+// Something that has to be wanted twice: the first time, the window only says what it means.
+book black rook SURE_OF_NOTHING = 0;
+book black rook ASKED_AGAIN = 1;
+book black rook ASKED_OPEN = 2;
+black rook web_asks = 0;
+black rook web_sure = 0;                         // what was asked right before this click or key
+
+play is_sure(black rook what, queen<black pawn> text) -> king {
+    check (web_sure == what) { checkmate true; }
+    web_asks = what;
+    web_says = text;
+    web_dirty = true;
+    checkmate false;
+}
+
+play from_nobody() { web_from_page = false; forget_sent(&web_sent); }
+play from_this_page() { web_from_page = true; web_from = web_shown.address; forget_sent(&web_sent); }
 
 // Has the shell do it. If it still gets another page, nobody wants that one any more.
 play order_page(queen<WebAddress> address, black rook way, queen<black pawn> place) {
@@ -125,14 +152,31 @@ play type_shown() {
     type_address(&text[0]);
 }
 
-play web_again() { check (web_shown.there) { web_guessed = false; order_page(&web_shown.address, GO_AGAIN, ""); } }
+play web_again() {
+    check (!web_shown.there) { checkmate; }
+    queen<Sent> sent = &web_shown.sent;
+    check (sent.memory != 0 && !is_sure(ASKED_AGAIN, "This would send the form once more. Do it again if you want that.")) { checkmate; }
+    from_nobody();
+    web_from_page = web_shown.from_page;
+    web_from = web_shown.from;
+    check (sent.memory != 0) {
+        black rook memory = take_memory(sent.bytes + 1);
+        check (memory == 0) { web_says = "there isn't enough memory for this form"; web_dirty = true; checkmate; }
+        copy(memory, sent.memory, sent.bytes);
+        web_sent = *sent;
+        web_sent.memory = memory;
+    }
+    web_guessed = false;
+    order_page(&web_shown.address, GO_AGAIN, "");
+}
 
 play go_steps(white rook steps) {
     white rook to = visit_at + steps;
     check (to < 0 || to >= visit_count) { checkmate; }
-    check (web_shown.there && same_page(&web_shown.address, &visit(to).address)) { go_to_visit(to); checkmate; }
+    check (web_shown.there && web_shown.sent.memory == 0 && !visit(to).sent && same_page(&web_shown.address, &visit(to).address)) { go_to_visit(to); checkmate; }
     web_visit = to;
     web_guessed = false;
+    from_nobody();
     order_page(&visit(to).address, GO_STEP, "");
 }
 
@@ -150,6 +194,7 @@ play go_to_typed() {
     find_place_name(&web_typed[0], &place[0]);
     queen<black pawn> wrong = read_typed(&web_typed[0], &address, &web_guessed);
     check (wrong != vacant) { web_says = wrong; web_dirty = true; checkmate; }
+    from_nobody();
     order_page(&address, GO_ON, &place[0]);
 }
 
@@ -180,6 +225,7 @@ play follow_link(queen<HtmlNode> link) {
         checkmate;
     }
     web_guessed = false;
+    from_this_page();
     order_page(&address, GO_ON, &place[0]);
 }
 
@@ -443,10 +489,28 @@ play draw_web_bottom(queen<Picture> to) {
         checkmate;
     }
     check (web_says[0] != 0) { draw_plain(to, 10, y + 9, web_says, 118, GOLD_PAINT); checkmate; }
+    check (web_focus == ON_FIELD && is_open_secret(web_field)) { draw_text(to, 10, y + 9, "Everybody on the way can read what you type here: this page has no encryption.", RED_PAINT); checkmate; }
     check (web_link[0] != 0) { draw_plain(to, 10, y + 9, &web_link[0], 118, GRAY_INK); checkmate; }
     check (web_shown.refused > 0) { draw_text(to, 10, y + 9, "Parts of this page would have come without encryption, so they are missing.", GRAY_INK); checkmate; }
     check (web_shown.there && web_shown.html.full) { draw_text(to, 10, y + 9, "This page is too large, so its end is missing.", GRAY_INK); checkmate; }
     draw_text(to, 10, y + 9, "Ctrl+L: address   Ctrl+F: find   Ctrl+R: reload   Backspace: back   Space: on", GRAY_INK);
+}
+
+// How many cookies this site has here, and a button against them
+book white rook WEB_COOKIES = 618;
+play draw_cookie_line(queen<Picture> to) {
+    check (is_on_disk(&web_shown.address)) { checkmate; }
+    white rook amount = count_cookies(site_of(&web_shown.address.host[0]));
+    fill_box(to, 0, WEB_COOKIES, to.width, 1, SHADE);
+    check (amount == 0) { draw_text(to, 24, WEB_COOKIES + 14, "This site has no cookies here.", INK); checkmate; }
+    draw_text(to, 24, WEB_COOKIES + 14, "Cookies that this site has here:", INK);
+    draw_number(to, 24 + 33 * LETTER_WIDTH, WEB_COOKIES + 14, underpromote amount to black rook, INK);
+    draw_button(to, 400, WEB_COOKIES + 7, 120, "Forget them");
+}
+
+play click_lock(white rook x, white rook y) {
+    check (hits(x, y, 400, WEB_COOKIES + 7, 120) && !is_on_disk(&web_shown.address)) { forget_cookies(site_of(&web_shown.address.host[0])); checkmate; }
+    web_lock_open = false;
 }
 
 play web_painter(queen<Painter> p, queen<Picture> to) {
@@ -457,6 +521,7 @@ play web_painter(queen<Painter> p, queen<Picture> to) {
 // What `tls HOST` says, in place of the page
 play draw_certificates(queen<Picture> to) {
     fill_box(to, 0, WEB_TOP, to.width, WEB_BOTTOM - WEB_TOP, WHITE_PAINT);
+    draw_cookie_line(to);
     white rook y = WEB_TOP + 20;
     check (!is_secure(&web_shown)) {
         king web = !is_on_disk(&web_shown.address);
@@ -472,7 +537,7 @@ play draw_certificates(queen<Picture> to) {
     white rook i = 0;
     white rook x = 0;
     y = y + 36;
-    perpetual (i < bytes && y + LETTER_HEIGHT < WEB_BOTTOM) {
+    perpetual (i < bytes && y + LETTER_HEIGHT < WEB_COOKIES) {
         check (text[i] == '\n' || x == 114) { y = y + 20; x = 0; check (text[i] == '\n') { i = i + 1; } tempo; }
         draw_plain(to, 24 + x * LETTER_WIDTH, y, &text[i], 1, INK);
         x = x + 1;
@@ -483,14 +548,16 @@ play draw_certificates(queen<Picture> to) {
 play draw_web_page(queen<Picture> to) {
     Painter p = Painter {
         l: vacant, to: vacant, view: NOWHERE, scroll_x: 0, scroll_y: 0, stuck: 0, spare: vacant, marks: vacant, marks_count: 0, chosen: 0, x: 0, y: 0, shown: 0, work: 0, dots_end: 0,
-        painted: vacant, finds: false, found: vacant, scroller: vacant,
+        painted: vacant, finds: false, found: vacant, scroller: vacant, room: NOWHERE, focus: vacant, focus_area: NOWHERE, focus_clip: NOWHERE,
     };
     web_painter(&p, to);
     p.marks = &web_marks[0];
     p.marks_count = web_mark_count;
     p.chosen = web_chosen;
     p.spare = underpromote web_spare to queen<black bishop>;
+    check (web_focus == ON_FIELD) { p.focus = web_field; }
     paint_page(&p);
+    draw_web_focus(to, &p);
     fill_box(to, WEB_VIEW, WEB_TOP, SCROLL_WIDTH, WEB_BOTTOM - WEB_TOP, SHADE);
     draw_scroll(to, WEB_VIEW, WEB_TOP, WEB_BOTTOM - WEB_TOP, web_y, web_rows(), web_end() + web_rows());
 }
@@ -520,19 +587,22 @@ play draw_web_title(queen<Picture> to, white rook x, white rook y) {
 
 Picture web_dot = Picture { dots: underpromote 0 to queen<black bishop>, width: 1, height: 1, clip: Area { left: 0, top: 0, right: 0, bottom: 0 } };
 
+Area web_found_room = Area { left: 0, top: 0, right: 0, bottom: 0 };    // the inside of the control there
+
 // What is at a point of the window, and which box there scrolls by itself. Both can be vacant.
 play web_at(white rook x, white rook y, queen<queen<Box>> scroller) -> queen<Box> {
     *scroller = vacant;
     check (!web_shown.there || web_lock_open || x < 0 || x >= WEB_VIEW || y < WEB_TOP || y >= WEB_BOTTOM) { checkmate vacant; }
     Painter p = Painter {
         l: vacant, to: vacant, view: NOWHERE, scroll_x: 0, scroll_y: 0, stuck: 0, spare: vacant, marks: vacant, marks_count: 0, chosen: 0, x: 0, y: 0, shown: 0, work: 0, dots_end: 0,
-        painted: vacant, finds: false, found: vacant, scroller: vacant,
+        painted: vacant, finds: false, found: vacant, scroller: vacant, room: NOWHERE, focus: vacant, focus_area: NOWHERE, focus_clip: NOWHERE,
     };
     web_painter(&p, &web_dot);
     queen<Box> found = find_at_point(&p, x, y);
     queen<Box> up = found;
     perpetual (up != vacant && !(is_real(up) && scrolls_by_itself(web_shown.layout, up))) { up = up.parent; }
     *scroller = up;
+    web_found_room = p.room;
     check (found == vacant) { *scroller = p.scroller; }
     checkmate found;
 }
@@ -542,7 +612,8 @@ play look_at_link() {
     queen<Box> scroller = vacant;
     queen<Box> box = web_at(web_pointer_x, web_pointer_y, &scroller);
     queen<HtmlNode> link = vacant;
-    check (box != vacant) { link = link_around(box); }
+    check (box != vacant) { link = clickable_around(box); check (link != vacant && !is_link(link)) { link = vacant; } }
+    check (web_list != vacant) { point_at_list(web_pointer_x, web_pointer_y); link = vacant; }
     black pawn[2400] text = [0; 2400];
     check (link != vacant) {
         WebAddress address = NO_ADDRESS;
@@ -577,6 +648,8 @@ play click_browser(white rook x, white rook y) {
     web_dirty = true;
     web_says = "";
     web_bar_held = false;
+    web_sure = web_asks;
+    web_asks = SURE_OF_NOTHING;
     check (y < WEB_TOP) {
         check (hits(x, y, 6, 7, 30)) { go_steps(-1); }
         check (hits(x, y, 40, 7, 30)) { go_steps(1); }
@@ -592,14 +665,15 @@ play click_browser(white rook x, white rook y) {
         check (hits(x, y, 696, WEB_BOTTOM + 3, 60)) { close_search(); }
         checkmate;
     }
-    check (web_focus == ON_ADDRESS) { web_focus = ON_PAGE; }
-    check (web_lock_open) { web_lock_open = false; checkmate; }
+    check (web_lock_open) { click_lock(x, y); checkmate; }
+    check (web_list != vacant) { click_list(x, y); checkmate; }
+    check (web_focus == ON_ADDRESS || web_focus == ON_FIELD && x < WEB_VIEW) { web_focus = ON_PAGE; }
     check (x >= WEB_VIEW) { web_bar_held = true; drag_browser(y); checkmate; }
     queen<Box> scroller = vacant;
     queen<Box> box = web_at(x, y, &scroller);
-    queen<HtmlNode> link = vacant;
-    check (box != vacant) { link = link_around(box); }
-    check (link != vacant) { follow_link(link); checkmate; }
+    queen<HtmlNode> node = vacant;
+    check (box != vacant) { node = clickable_around(box); }
+    check (node != vacant) { click_node(node, box, x, y); checkmate; }
     // The bars of a box that scrolls by itself
     check (scroller != vacant) {
         white rook inside_x = (x + web_x) * DOT - scroller.page_x;
@@ -612,7 +686,9 @@ play click_browser(white rook x, white rook y) {
 
 play wheel_browser(white rook lines) {
     queen<Box> scroller = vacant;
-    web_at(web_pointer_x, web_pointer_y, &scroller);
+    check (web_list != vacant) { web_list_from = web_list_from + lines; web_dirty = true; checkmate; }
+    queen<Box> box = web_at(web_pointer_x, web_pointer_y, &scroller);
+    check (box != vacant && box.node != vacant && wheel_control(box, lines)) { web_dirty = true; checkmate; }
     web_pointer_moved = true;
     check (scroller != vacant && scroll_box(web_shown.layout, scroller, 0, lines * WEB_STEP / 2 * DOT)) { web_dirty = true; checkmate; }
     scroll_web(0, lines * WEB_STEP / 2);
@@ -621,16 +697,23 @@ play wheel_browser(white rook lines) {
 play key_browser(black pawn letter) {
     web_dirty = true;
     web_says = "";
+    web_sure = web_asks;
+    web_asks = SURE_OF_NOTHING;
     check (letter == 12) { web_focus = ON_ADDRESS; type_address(""); checkmate; }          // Ctrl+L
     check (letter == 6) { open_search(); checkmate; }                                     // Ctrl+F
     check (letter == 18) { web_again(); checkmate; }                                      // Ctrl+R
     check (letter == ESCAPE) {
         check (page_loads) { stop_ordered = true; load_stopped = true; }
+        else check (web_list != vacant) { web_list = vacant; }
         else check (web_focus == ON_SEARCH) { close_search(); }
+        else check (web_focus == ON_FIELD) { web_focus = ON_PAGE; }
         else check (web_lock_open) { web_lock_open = false; }
         else check (web_focus == ON_ADDRESS && web_shown.there) { type_shown(); web_focus = ON_PAGE; }
         checkmate;
     }
+    check (web_list != vacant) { key_list(letter); checkmate; }
+    check (letter == '\t' && web_focus != ON_ADDRESS && web_focus != ON_SEARCH && web_shown.there && !web_lock_open) { next_web_field(); checkmate; }
+    check (web_focus == ON_FIELD && key_control(letter)) { checkmate; }
     check (letter == UP) { check (web_focus == ON_SEARCH) { next_found(-1); } else { scroll_web(0, -WEB_STEP); } checkmate; }
     check (letter == DOWN) { check (web_focus == ON_SEARCH) { next_found(1); } else { scroll_web(0, WEB_STEP); } checkmate; }
     check (letter == PAGE_UP) { scroll_web(0, 40 - web_rows()); checkmate; }
@@ -648,6 +731,8 @@ play key_browser(black pawn letter) {
         search_page();
         checkmate;
     }
+    // What a field doesn't want isn't for the page either.
+    check (web_focus == ON_FIELD && letter != HOME && letter != END) { checkmate; }
     check (letter == HOME) { scroll_web(0, -web_y); }
     check (letter == END) { scroll_web(0, web_end()); }
     check (letter == ' ') { scroll_web(0, web_rows() - 40); }
@@ -661,6 +746,7 @@ queen<black pawn> web_state_shown = "";
 
 play update_browser(queen<Picture> to) {
     windows[BROWSER].next = ticks + 15;
+    check (!page_loads) { show_changes(); }
     check (web_dirty) {
         web_dirty = false;
         draw_browser(to);
@@ -708,6 +794,7 @@ play browse_command() {
         find_place_name(word(1), &web_place[0]);
         web_way = GO_ON;
         web_focus = ON_PAGE;
+        from_nobody();
     }
     stop_ordered = false;                        // that was for the page before
     browse_to();
@@ -718,20 +805,37 @@ play browse_to() {
     black rook way = web_way;
     white rook step = web_visit;
     black pawn[256] place = web_place;
+    WebAddress from = web_from;
+    king from_page = web_from_page;
     forget_page(&new_page);
     new_page.address = web_wanted;
+    new_page.from = from;
+    new_page.from_page = from_page;
+    new_page.sent = web_sent;
+    web_sent = no_form;
+    king sends = new_page.sent.memory != 0;
     page_loads = true;
     web_says = "";
     web_dirty = true;
     WebAddress first_wanted = web_wanted;
     king guessed = web_guessed;
-    king good = load_page(&new_page, WEB_VIEW, WEB_BOTTOM - WEB_TOP, guessed);
-    check (!good && web_shown.there && !load_stopped) {
+    king good = false;
+    check (way == GO_STEP && step < visit_count && visit(step).sent) {
+        load_stopped = false;
+        write_why_not(&new_page, "This page was the answer to a form", "It isn't here any more, and going back doesn't send the form again. To send it again, go back to the form.", false);
+        good = make_page(&new_page, FRONT_ROOM, WEB_VIEW, WEB_BOTTOM - WEB_TOP);
+    }
+    else { good = load_page(&new_page, WEB_VIEW, WEB_BOTTOM - WEB_TOP, guessed); }
+    // No form is sent twice.
+    check (!good && web_shown.there && !load_stopped && !sends) {
         // Perhaps there is enough room without the old page.
         forget_marks();
+        leave_fields();
         forget_page(&web_shown);
         forget_page(&new_page);
         new_page.address = first_wanted;
+        new_page.from = from;
+        new_page.from_page = from_page;
         good = load_page(&new_page, WEB_VIEW, WEB_BOTTOM - WEB_TOP, guessed);
     }
     king too_large = !good && !load_stopped && !web_asked;
@@ -756,9 +860,12 @@ play browse_to() {
         check (web_focus != ON_ADDRESS) { type_shown(); }
         checkmate;
     }
-    check (way == GO_ON && !(visit_count > 0 && place[0] == 0 && same_page(&visit(visit_at).address, &new_page.address))) { add_visit(&new_page.address); }
+    sends = new_page.sent.memory != 0;
+    check (way == GO_ON && !(visit_count > 0 && place[0] == 0 && !sends && !visit(visit_at).sent && same_page(&visit(visit_at).address, &new_page.address))) { add_visit(&new_page.address); }
     check (way == GO_STEP && step < visit_count) { note_place(); visit_at = step; }
+    check (way != GO_STEP && visit_count > 0) { visit(visit_at).sent = sends; }
     forget_marks();
+    leave_fields();
     forget_page(&web_shown);
     web_shown = new_page;
     new_page = no_page;
@@ -769,6 +876,7 @@ play browse_to() {
     scroll_web(0, 0);
     check (web_focus != ON_ADDRESS) { type_shown(); }
     check (web_focus == ON_SEARCH) { search_page(); }
+    check (web_focus == ON_PAGE && way == GO_ON && place[0] == 0) { find_first_field(); }
     say_what_came();
     show_photos();
 }
@@ -776,9 +884,10 @@ play browse_to() {
 // The page can be read while its pictures come. They move it at most once a second, and never what stands at the top of the window.
 play show_photos() {
     queen<Page> p = &web_shown;
-    check (!collect_photos(p) || p.photos.amount == 0) { checkmate; }
-    page_loads = true;
+    page_loads = true;                           // so nobody else changes the page
+    king some = collect_photos(p) && p.photos.amount > 0;
     load_stopped = false;
+    check (!some) { page_loads = false; web_dirty = true; checkmate; }
     say_loading("getting its pictures");
     king moved = false;
     black rook since = ticks;
@@ -794,6 +903,7 @@ play show_photos() {
             check (!moved) { moved = photo_moves_page(p, photo); }
         }
         check (moved && ticks - since > 1000) { lay_out_again(); moved = false; since = ticks; }
+        show_changes();
         i = i + 1;
         idle();
     }

@@ -127,8 +127,9 @@ unchanged and online: CATG64 and InvisOS at the same time, with their desktops, 
   - [x] HTML is read into a tree, with every mistake understood as in other browsers. `html` shows the tree of a saved page
   - [x] CSS says how each element looks, compared with Chromium on thousands of pages. `style` shows that for a saved page
   - [x] Layout: blocks, lines, floats, lists, tables and flexboxes get their places, compared with Chromium. `layout` shows where something is
-  - [x] The browser's window, with an address line, back and forward, links, search, and a lock that shows the certificates. `browse` opens it. Forms and cookies come next
+  - [x] The browser's window, with an address line, back and forward, links, search, and a lock that shows the certificates. `browse` opens it
   - [x] Pictures in the browser: PNG, JPEG and GIF, in any size and behind other things. Damaged ones do no harm
+  - [x] Forms in the browser, so you can search and log in. Cookies go only to the site they came from, and `cookies` lists them
 
 ## Quick start
 
@@ -376,7 +377,20 @@ around that. Sheets without encryption aren't loaded into an encrypted page.
 A page is there before its pictures: PNG, JPEG, and the first picture of a GIF. They come one after the other, and what you read stays where it is. If one is missing or damaged, its words stand there.
 `browse /docs/photo.jpg` shows a picture by itself. Encrypted pages ask for all of them with encryption.
 
-What's missing: SVG and WebP pictures, forms, cookies, scripts, and a history that stays when the PC is off. Pages that need scripts show little or nothing. The browser can't change a file, and no page from the
+Fields, boxes, lists and buttons work with the mouse and the keys: Tab goes to the next one, Space ticks or presses, arrows choose, and Enter sends. No form is sent twice before you have asked for it
+twice, and the same goes for a form that would leave an encrypted page without encryption. Below a field for a password, a warning says if others could read it.
+
+Sites can leave cookies here, which is how they know that you have logged in. Each site gets only its own, its pictures and sheets from other sites get none, and all of them are gone when the PC is off:
+
+```
+cookies
+cookies forget example.com
+cookies forget
+```
+
+The first command shows the names, but not what is in them, since that can be as good as a password. A click on the lock also says how many cookies a site has, with a button to forget them.
+
+What's missing: SVG and WebP pictures, sending files, choosing colors and dates, scripts, and a history and cookies that stay when the PC is off. Pages that need scripts show little or nothing. The browser can't change a file, and no page from the
 web can open one. It needs at least 40 MiB of memory for small pages, and 128 MiB are enough for Wikipedia.
 
 With `https://`, the page is encrypted, and the server has to prove who it is. If it can't, `get` says why and asks for nothing. `tls` shows more about a server:
@@ -479,7 +493,7 @@ Ctrl+S saves. If you close the editor's window, the text is still there when you
 `fonts note.txt` shows a text with proportional letters, and `fonts` alone shows examples. The buttons, or the keys `+`, `-`, `b`, `i` and `f`, change
 the size and make the letters bold, italic or equally wide. Texts are in UTF-8. There are about 3000 signs: Latin letters with all accents, Greek,
 Cyrillic, and symbols. Others, such as Chinese, Arabic or Hebrew letters, appear as boxes. File names and what you type are still limited to ASCII.
-The letters come from the DejaVu fonts, whose notice is in `os/glyphs.pwny`.
+The letters come from the DejaVu fonts, whose notice is in `os/glyphs.pwny`. `os/suffixes.pwny` is made from the public suffix list, and is under the Mozilla Public License 2.0, as that list is.
 
 With the PC off, `python3 os/files.py list files.img` shows what is on the disk, `get files.img / FOLDER` copies everything from it,
 and `check` looks for mistakes.

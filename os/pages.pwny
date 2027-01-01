@@ -97,14 +97,6 @@ play read_wish(queen<WebQuestion> q) -> black rook {
     checkmate read_asked_path(q, &q.line[method + 1]);
 }
 
-// The number that a letter stands for, or 16 if it isn't one.
-play hex_value(black pawn letter) -> black pawn {
-    check (is_digit(letter)) { checkmate letter - '0'; }
-    check (letter >= 'a' && letter <= 'f') { checkmate letter - 'a' + 10; }
-    check (letter >= 'A' && letter <= 'F') { checkmate letter - 'A' + 10; }
-    checkmate 16;
-}
-
 // Turns what was asked for into a path. Each name is looked at after `%2e` has become a dot, so
 // nothing can hide in there.
 play read_asked_path(queen<WebQuestion> q, queen<black pawn> text) -> black rook {

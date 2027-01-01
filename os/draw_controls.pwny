@@ -1,6 +1,7 @@
-// Draws what other browsers leave to the system: fields, lists to choose from, check boxes, bars, and the places of pictures. They only show what the page
-// says so far, and can't be changed yet.
+// Draws what other browsers leave to the system: fields, lists to choose from, check boxes, bars, and the places of pictures. What
+// somebody has typed or ticked is known by controls.pwny.
 import "draw_page.pwny";
+import "control_values.pwny";
 
 book black rook CONTROL_GRAY = 0x767676ff;
 book black rook CONTROL_BLUE = 0x0075ffff;
@@ -39,19 +40,51 @@ play paint_words(queen<Painter> p, white rook x, white rook base, queen<black pa
     }
 }
 
+// The width of a text as it stands in a field
+play field_width(queen<black pawn> text, white rook bytes, queen<Style> style, king secret) -> white rook {
+    white rook at = 0;
+    white rook width = 0;
+    perpetual (at < bytes) { black rook sign = next_sign(text, &at, bytes); check (secret) { sign = 0x2022; } width = width + sign_width(sign, letter_size(style), letter_style(style)); }
+    checkmate width;
+}
+
+// One line of text from a place on, with all of its spaces
+play paint_line(queen<Painter> p, white rook x, white rook base, queen<black pawn> text, white rook bytes, queen<Style> style, black rook color, king secret) {
+    white rook at = 0;
+    white rook size = letter_size(style);
+    white rook way = letter_style(style);
+    perpetual (at < bytes && x < p.to.clip.right && p.work > 0) {
+        black rook sign = next_sign(text, &at, bytes);
+        check (secret) { sign = 0x2022; }
+        white rook step = sign_width(sign, size, way);
+        check (sign > 32 && x + step + size > p.to.clip.left) { draw_faint_sign(p.to, x, base, sign, size, way, underpromote color >> 8 to black bishop, cover_of(p, color)); p.work = p.work - size * size; }
+        p.work = p.work - 20;
+        x = x + step;
+    }
+}
+
+play paint_caret(queen<Painter> p, white rook x, white rook base, queen<Style> style) {
+    blend_box(p, x, base - letters_above(style) / DOT, x + 1, base + letters_below(style) / DOT, color_of(style, CSS_COLOR));
+}
+
 play paint_control(queen<Painter> p, queen<Box> box) {
-    check (p.finds) { checkmate; }
+    check (p.finds) { check (p.found == box) { control_room(p, box, &p.room); } checkmate; }
     queen<HtmlNode> node = box.node;
     queen<Style> style = box.style;
     Area room = NOWHERE;
     control_room(p, box, &room);
+    check (p.focus != vacant && node == p.focus) { p.room = room; }
+    check (node != vacant && node.control != 0) { control_of(node).wide = room.right - room.left; }
     Area before = p.to.clip;
     cut(&p.to.clip, &room);
     check (!is_empty(&p.to.clip) && node != vacant) {
         king plain = says(box, CSS_APPEARANCE, WORD_NONE);
         check (node.tag == TAG_INPUT && is_type(node, " checkbox radio ")) { check (!plain) { paint_choice(p, node, &room); } }
-        else check (node.tag == TAG_INPUT && is_type(node, " range ")) { paint_bar(p, &room, 50, 100, true); }
-        else check (node.tag == TAG_INPUT && is_type(node, " color ")) { blend_box(p, room.left + 2, room.top + 2, room.right - 2, room.bottom - 2, 0x000000ff); }
+        else check (node.tag == TAG_INPUT && is_type(node, " range ")) {
+            white rook least = number_attribute(node, "min", 0);
+            paint_bar(p, &room, (range_value(node) - least) / 1000, larger(number_attribute(node, "max", 100 * ONE) - least, 0) / 1000, true);
+        }
+        else check (node.tag == TAG_INPUT && is_type(node, " color ")) { blend_box(p, room.left + 2, room.top + 2, room.right - 2, room.bottom - 2, field_color(node)); }
         else check (node.tag == TAG_INPUT && is_type(node, " image ") || node.tag == TAG_IMG) { paint_picture_place(p, box, node, style, &room); }
         else check (node.tag == TAG_INPUT) { paint_field(p, node, style, &room); }
         else check (node.tag == TAG_TEXTAREA) { paint_area_text(p, node, style, &room); }
@@ -107,8 +140,19 @@ play paint_bar(queen<Painter> p, queen<Area> room, white rook value, white rook 
     paint_rounded(p, &e, CONTROL_BLUE);
 }
 
+// The color in a color field, or black
+play field_color(queen<HtmlNode> node) -> black rook {
+    white rook bytes = 0;
+    queen<black pawn> text = field_text(node, &bytes);
+    black rook color = 0;
+    white rook i = 1;
+    check (bytes != 7 || text[0] != '#') { checkmate 255; }
+    perpetual (i < 7) { black pawn digit = hex_value(text[i]); check (digit > 15) { checkmate 255; } color = color << 4 | promote digit to black rook; i = i + 1; }
+    checkmate color << 8 | 255;
+}
+
 play paint_choice(queen<Painter> p, queen<HtmlNode> node, queen<Area> room) {
-    king chosen = attribute_of(node, "checked") != vacant;
+    king chosen = is_ticked(node);
     king one_of_many = is_type(node, " radio ");
     Edging e = NO_EDGING;
     e.area = *room;
@@ -145,61 +189,115 @@ play middle_base(queen<Style> style, white rook top, white rook bottom) -> white
 }
 
 play paint_field(queen<Painter> p, queen<HtmlNode> node, queen<Style> style, queen<Area> room) {
-    queen<black pawn> text = attribute_of(node, "value");
-    black rook color = color_of(style, CSS_COLOR);
-    check (is_type(node, " file ")) { text = "No file chosen"; }
-    check (text == vacant || text[0] == 0) { text = attribute_of(node, "placeholder"); color = CONTROL_GRAY; }
-    check (text == vacant) { checkmate; }
-    king secret = is_type(node, " password ") && color != CONTROL_GRAY;
-    paint_words(p, room.left, middle_base(style, room.top, room.bottom), text, underpromote css_text_bytes(text) to white rook, style, color, secret);
+    white rook bytes = 0;
+    queen<black pawn> text = field_text(node, &bytes);
+    white rook base = middle_base(style, room.top, room.bottom);
+    king secret = is_type(node, " password ");
+    white rook from = 0;
+    check (is_type(node, " file ")) { paint_line(p, room.left, base, "No file chosen", 14, style, color_of(style, CSS_COLOR), false); checkmate; }
+    check (bytes == 0) {
+        text = attribute_of(node, "placeholder");
+        check (text != vacant) { paint_words(p, room.left, base, text, underpromote css_text_bytes(text) to white rook, style, CONTROL_GRAY, false); }
+    }
+    else {
+        check (p.focus == node && node.control != 0) { from = control_of(node).from; }
+        paint_line(p, room.left - from, base, text, bytes, style, color_of(style, CSS_COLOR), secret);
+    }
+    check (p.focus != node || node.control == 0 || !is_writable(node)) { checkmate; }
+    white rook before = 0;
+    check (bytes > 0) { before = field_width(text, smaller(control_of(node).at, bytes), style, secret); }
+    paint_caret(p, room.left + before - from, base, style);
 }
 
-// Breaks lines only where the text does, and when they are full.
-play paint_area_text(queen<Painter> p, queen<HtmlNode> node, queen<Style> style, queen<Area> room) {
-    queen<black pawn> text = attribute_of(node, "placeholder");
-    white rook bytes = 0;
-    black rook color = CONTROL_GRAY;
-    check (text != vacant) { bytes = underpromote css_text_bytes(text) to white rook; }
-    check (node.first != vacant && node.first.kind == TEXT_NODE && node.first.bytes > 0) { text = node.first.text; bytes = promote node.first.bytes to white rook; color = color_of(style, CSS_COLOR); }
+// Where the row ends that begins at `at`, and where the next one begins: -1 if there is none. Lines are broken at spaces, and words only if they are wider than all.
+play field_row(queen<black pawn> text, white rook at, white rook bytes, white rook wide, queen<Style> style, queen<white rook> end) -> white rook {
     white rook size = letter_size(style);
     white rook way = letter_style(style);
-    white rook base = room.top + letters_above(style) / DOT;
-    white rook row = larger(parts_of(line_pixels(style)) / DOT, 1);
-    white rook x = room.left;
-    white rook at = 0;
-    perpetual (at < bytes && base - size < p.to.clip.bottom && p.work > 0) {
+    white rook begin = at;
+    white rook gap = -1;
+    white rook x = 0;
+    perpetual (at < bytes) {
+        white rook before = at;
         black rook sign = next_sign(text, &at, bytes);
-        check (sign == 10) { x = room.left; base = base + row; tempo; }
+        check (sign == 10) { *end = before; checkmate at; }
         white rook step = sign_width(sign, size, way);
-        check (x + step > room.right && x > room.left) { x = room.left; base = base + row; }
-        check (sign > 32) { draw_faint_sign(p.to, x, base, sign, size, way, underpromote color >> 8 to black bishop, cover_of(p, color)); }
-        p.work = p.work - size * size - 20;
+        // Spaces may stand out.
+        check (sign == 32) { gap = at; }
+        else check (x + step > wide && before > begin) { check (gap > begin) { before = gap; } *end = before; checkmate before; }
         x = x + step;
+    }
+    *end = bytes;
+    checkmate -1;
+}
+
+play row_height(queen<Style> style) -> white rook { checkmate larger(parts_of(line_pixels(style)) / DOT, 1); }
+play area_width(queen<Style> style, white rook wide) -> white rook { check (is_word_value(style.values[CSS_WHITE_SPACE], WORD_PRE)) { checkmate NO_LIMIT; } checkmate larger(wide - BAR_WIDE, 1); }
+
+play paint_area_text(queen<Painter> p, queen<HtmlNode> node, queen<Style> style, queen<Area> room) {
+    white rook bytes = 0;
+    queen<black pawn> text = field_text(node, &bytes);
+    black rook color = color_of(style, CSS_COLOR);
+    king empty = bytes == 0;
+    check (empty) { text = attribute_of(node, "placeholder"); check (text == vacant) { text = ""; } bytes = underpromote css_text_bytes(text) to white rook; color = CONTROL_GRAY; }
+    white rook row = row_height(style);
+    white rook wide = area_width(style, room.right - room.left);
+    white rook from = 0;
+    white rook shown = larger((room.bottom - room.top) / row, 1);
+    white rook caret = -1;
+    check (node.control != 0) {
+        from = control_of(node).from;
+        control_of(node).rows = shown;
+        check (p.focus == node && is_writable(node)) { caret = smaller(control_of(node).at, bytes); check (empty) { caret = 0; } }
+    }
+    white rook base = room.top + (row - (letters_above(style) + letters_below(style)) / DOT) / 2 + letters_above(style) / DOT;
+    white rook number = 0;
+    white rook at = 0;
+    perpetual (at >= 0 && p.work > 0) {
+        white rook end = 0;
+        white rook next = field_row(text, at, bytes, wide, style, &end);
+        white rook y = base + (number - from) * row;
+        check (number >= from && y - row < p.to.clip.bottom) {
+            paint_line(p, room.left, y, &text[at], end - at, style, color, false);
+            check (caret >= at && (caret < next || next < 0)) { paint_caret(p, room.left + field_width(&text[at], smaller(caret, end) - at, style, false), y, style); caret = -1; }
+        }
+        p.work = p.work - (end - at) * 4 - 20;
+        number = number + 1;
+        at = next;
+    }
+    check (number > shown) {
+        // How far it is scrolled
+        white rook high = room.bottom - room.top;
+        white rook long = larger(high * shown / number, 8);
+        white rook top = room.top + (high - long) * smaller(from, number - shown) / (number - shown);
+        blend_box(p, room.right - 6, top, room.right - 1, top + long, 0x00000060);
     }
 }
 
+play option_height(queen<Style> style) -> white rook { checkmate (letters_above(style) + letters_below(style)) / DOT + 2; }
+
 play paint_select(queen<Painter> p, queen<HtmlNode> node, queen<Style> style, queen<Area> room, king plain) {
-    white rook shown = 1;
-    queen<black pawn> size = attribute_of(node, "size");
-    check (attribute_of(node, "multiple") != vacant) { shown = 4; }
-    check (size != vacant) { white rook wanted = 0; attribute_whole(size, &wanted); check (wanted > 0) { shown = wanted; } }
-    queen<HtmlNode> chosen = vacant;
-    queen<HtmlNode> one = node.first;
-    white rook line = (letters_above(style) + letters_below(style)) / DOT + 2;
-    white rook top = room.top;
-    perpetual (one != vacant) {
-        check (is_element(one, TAG_OPTION)) {
-            king marked = attribute_of(one, "selected") != vacant;
-            check (shown > 1 && top < p.to.clip.bottom) {
-                check (marked) { blend_box(p, room.left, top, room.right, top + line, 0xcececeff); }
-                paint_option(p, one, style, room.left + 2, middle_base(style, top, top + line));
-                top = top + line;
+    white rook line = option_height(style);
+    check (!is_closed_list(node)) {
+        white rook from = 0;
+        check (node.control != 0) { from = control_of(node).from; control_of(node).rows = larger((room.bottom - room.top) / line, 1); }
+        white rook top = room.top - from * line;
+        queen<HtmlNode> row = next_list_row(node, node);
+        perpetual (row != vacant && top < p.to.clip.bottom) {
+            check (top + line > p.to.clip.top) {
+                white rook left = room.left + 2;
+                check (row.tag == TAG_OPTION && is_ticked(row)) { blend_box(p, room.left, top, room.right, top + line, 0xcececeff); }
+                check (row.tag == TAG_OPTION && row.parent != vacant && row.parent.tag == TAG_OPTGROUP) { left = left + 12; }
+                paint_option(p, row, style, left, middle_base(style, top, top + line));
             }
-            check (chosen == vacant || marked) { chosen = one; }
+            p.work = p.work - 20;
+            top = top + line;
+            row = next_list_row(row, node);
         }
-        one = next_node(one, node, true);
+        checkmate;
     }
-    check (shown > 1) { checkmate; }
+    queen<HtmlNode> chosen = chosen_option(node);
+    // Without notes about the page, the first one stands for all.
+    check (chosen == vacant && node.control == 0) { chosen = next_option(node, node); }
     white rook left = room.left;
     check (!plain) { left = left + 4; }
     check (chosen != vacant) { paint_option(p, chosen, style, left, middle_base(style, room.top, room.bottom)); }
@@ -210,9 +308,11 @@ play paint_select(queen<Painter> p, queen<HtmlNode> node, queen<Style> style, qu
 }
 
 play paint_option(queen<Painter> p, queen<HtmlNode> node, queen<Style> style, white rook x, white rook base) {
-    queen<HtmlNode> text = node.first;
-    check (text == vacant || text.kind != TEXT_NODE) { checkmate; }
-    paint_words(p, x, base, text.text, promote text.bytes to white rook, style, color_of(style, CSS_COLOR), false);
+    white rook bytes = 0;
+    queen<black pawn> text = list_words(node, &bytes);
+    black rook color = color_of(style, CSS_COLOR);
+    check (is_disabled(node)) { color = CONTROL_GRAY; }
+    paint_words(p, x, base, text, bytes, style, color, false);
 }
 
 // A picture, or a frame with the words that stand for it

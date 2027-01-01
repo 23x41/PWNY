@@ -1,0 +1,187 @@
+// What a control is, and what is in it: its kind, what can be chosen in a list, and numbers. forms.pwny changes that and sends it, and draw_controls.pwny shows it.
+import "style.pwny";
+import "http.pwny";
+import "picture.pwny";
+
+// ---- Kinds ----
+
+book black rook NO_CONTROL = 0;
+book black rook A_FIELD = 1;                     // one line of text, whatever it is for
+book black rook AN_AREA = 2;                     // several lines
+book black rook A_BOX = 3;
+book black rook A_RADIO = 4;                     // one of several
+book black rook A_CHOICE = 5;
+book black rook A_SUBMIT = 6;
+book black rook A_RESET = 7;
+book black rook AN_IMAGE = 8;                    // a picture that sends the form
+book black rook A_RANGE = 9;
+book black rook A_COLOR_FIELD = 10;
+book black rook A_FILE_FIELD = 11;
+book black rook A_HIDDEN = 12;
+book black rook A_SCRIPT_BUTTON = 13;            // it does nothing without a script
+
+play kind_of_control(queen<HtmlNode> node) -> black rook {
+    check (node.kind != ELEMENT_NODE) { checkmate NO_CONTROL; }
+    check (node.tag == TAG_TEXTAREA) { checkmate AN_AREA; }
+    check (node.tag == TAG_SELECT) { checkmate A_CHOICE; }
+    check (node.tag == TAG_BUTTON) {
+        check (is_type(node, " reset ")) { checkmate A_RESET; }
+        check (is_type(node, " button ")) { checkmate A_SCRIPT_BUTTON; }
+        checkmate A_SUBMIT;
+    }
+    check (node.tag != TAG_INPUT) { checkmate NO_CONTROL; }
+    check (is_type(node, " hidden ")) { checkmate A_HIDDEN; }
+    check (is_type(node, " checkbox ")) { checkmate A_BOX; }
+    check (is_type(node, " radio ")) { checkmate A_RADIO; }
+    check (is_type(node, " submit ")) { checkmate A_SUBMIT; }
+    check (is_type(node, " reset ")) { checkmate A_RESET; }
+    check (is_type(node, " button ")) { checkmate A_SCRIPT_BUTTON; }
+    check (is_type(node, " image ")) { checkmate AN_IMAGE; }
+    check (is_type(node, " range ")) { checkmate A_RANGE; }
+    check (is_type(node, " color ")) { checkmate A_COLOR_FIELD; }
+    check (is_type(node, " file ")) { checkmate A_FILE_FIELD; }
+    checkmate A_FIELD;
+}
+
+// The next element in the order of the page. What is in a template, or only a proposal, isn't there.
+play next_part(queen<HtmlNode> node, queen<HtmlNode> root) -> queen<HtmlNode> {
+    perpetual (true) {
+        node = next_node(node, root, !is_element(node, TAG_TEMPLATE) && !is_element(node, TAG_DATALIST));
+        check (node == vacant || node.kind == ELEMENT_NODE) { checkmate node; }
+    }
+}
+
+// ---- Lists ----
+
+// Does the list only show what is chosen, until somebody opens it?
+play is_closed_list(queen<HtmlNode> node) -> king { checkmate attribute_of(node, "multiple") == vacant && list_rows(node) == 1; }
+play list_rows(queen<HtmlNode> node) -> white rook {
+    white rook rows = 1;
+    check (attribute_of(node, "multiple") != vacant) { rows = 4; }
+    queen<black pawn> size = attribute_of(node, "size");
+    check (size != vacant) { white rook wanted = 0; attribute_whole(size, &wanted); check (wanted > 0) { rows = smaller(wanted, 1000); } }
+    checkmate rows;
+}
+
+play next_option(queen<HtmlNode> node, queen<HtmlNode> list) -> queen<HtmlNode> {
+    perpetual (true) { node = next_part(node, list); check (node == vacant || node.tag == TAG_OPTION) { checkmate node; } }
+}
+
+play chosen_option(queen<HtmlNode> list) -> queen<HtmlNode> {
+    queen<HtmlNode> one = next_option(list, list);
+    perpetual (one != vacant && !is_ticked(one)) { one = next_option(one, list); }
+    checkmate one;
+}
+
+// ---- Numbers ----
+
+// Such as `-2.5e1`, in millionths. Larger ones than 1000000000000 stay at that. False if it isn't one.
+play read_form_number(queen<black pawn> text, white rook bytes, queen<white rook> number) -> king {
+    white rook i = 0;
+    king below = bytes > 0 && text[0] == '-';
+    check (below) { i = 1; }
+    white rook result = 0;
+    white rook part = 0;
+    king any = false;
+    perpetual (i < bytes && (is_digit(text[i]) || text[i] == '.' && part == 0)) {
+        check (text[i] == '.') { part = ONE; i = i + 1; check (i == bytes || !is_digit(text[i])) { checkmate false; } tempo; }
+        white rook digit = promote text[i] - '0' to white rook;
+        check (part == 0) { result = smaller(result * 10 + digit * ONE, 1000000000000 * ONE); } else { part = part / 10; result = result + digit * part; }
+        any = true;
+        i = i + 1;
+    }
+    check (!any) { checkmate false; }
+    check (i < bytes && (text[i] == 'e' || text[i] == 'E')) {
+        i = i + 1;
+        king smaller_one = i < bytes && text[i] == '-';
+        check (i < bytes && (text[i] == '-' || text[i] == '+')) { i = i + 1; }
+        check (i == bytes) { checkmate false; }
+        white rook times = 0;
+        perpetual (i < bytes && is_digit(text[i])) { times = smaller(times * 10 + promote text[i] - '0' to white rook, 40); i = i + 1; }
+        perpetual (times > 0) { check (smaller_one) { result = result / 10; } else { result = smaller(result, 100000000000 * ONE) * 10; } times = times - 1; }
+    }
+    check (i < bytes) { checkmate false; }
+    check (below) { result = -result; }
+    *number = result;
+    checkmate true;
+}
+
+play write_form_number(white rook number, queen<black pawn> to) {
+    black rook at = underpromote to to black rook;
+    check (number < 0) { at = add_line(at, "-"); number = -number; }
+    at = add_number(at, underpromote number / ONE to black rook);
+    white rook rest = number % ONE;
+    check (rest > 0) { at = add_line(at, "."); }
+    white rook part = ONE / 10;
+    perpetual (rest > 0) { at = add_number(at, underpromote rest / part to black rook); rest = rest % part; part = part / 10; }
+    set8(at, 0);
+}
+
+play number_attribute(queen<HtmlNode> node, queen<black pawn> name, white rook usual) -> white rook {
+    queen<black pawn> text = attribute_of(node, name);
+    white rook number = usual;
+    check (text == vacant || !read_form_number(text, underpromote css_text_bytes(text) to white rook, &number)) { checkmate usual; }
+    checkmate number;
+}
+
+play range_step(queen<HtmlNode> node) -> white rook {
+    queen<black pawn> step = attribute_of(node, "step");
+    check (step != vacant && same_word(step, "any")) { checkmate 0; }
+    white rook wide = number_attribute(node, "step", ONE);
+    check (wide <= 0) { checkmate ONE; }
+    checkmate wide;
+}
+
+// Where the bar of a range is, in millionths: never outside of it, and on one of its steps
+play range_value(queen<HtmlNode> node) -> white rook {
+    white rook least = number_attribute(node, "min", 0);
+    white rook most = number_attribute(node, "max", 100 * ONE);
+    white rook bytes = 0;
+    queen<black pawn> text = field_text(node, &bytes);
+    white rook value = least;
+    check (!read_form_number(text, bytes, &value)) { value = least; check (most > least) { value = least + (most - least) / 2; } }
+    checkmate range_place(node, value);
+}
+play range_place(queen<HtmlNode> node, white rook value) -> white rook {
+    white rook least = number_attribute(node, "min", 0);
+    white rook most = number_attribute(node, "max", 100 * ONE);
+    check (most < least) { checkmate least; }
+    value = between(value, least, most);
+    white rook step = range_step(node);
+    check (step == 0) { checkmate value; }
+    // Without a beginning, the steps go through what the page has chosen.
+    white rook base = least;
+    check (attribute_of(node, "min") == vacant) { base = number_attribute(node, "value", 0); }
+    white rook far = value - base;
+    white rook steps = (larger(far, -far) + step / 2) / step;
+    check (far < 0) { steps = -((-far + (step - 1) / 2) / step); }
+    value = base + steps * step;
+    check (value > most) { value = value - step; }
+    check (value < least) { value = value + step; }
+    check (value > most) { checkmate between(base, least, most); }
+    checkmate value;
+}
+
+// ---- Rows ----
+
+// What a list shows: its options, and the names of groups. Vacant at the end.
+play next_list_row(queen<HtmlNode> node, queen<HtmlNode> list) -> queen<HtmlNode> {
+    perpetual (true) { node = next_part(node, list); check (node == vacant || node.tag == TAG_OPTION || node.tag == TAG_OPTGROUP) { checkmate node; } }
+}
+
+play count_list_rows(queen<HtmlNode> list) -> white rook {
+    white rook rows = 0;
+    queen<HtmlNode> one = next_list_row(list, list);
+    perpetual (one != vacant) { rows = rows + 1; one = next_list_row(one, list); }
+    checkmate rows;
+}
+
+// The words of a row. Spaces can be too many in there.
+play list_words(queen<HtmlNode> row, queen<white rook> bytes) -> queen<black pawn> {
+    queen<black pawn> label = attribute_of(row, "label");
+    *bytes = 0;
+    check (label != vacant && label[0] != 0) { *bytes = underpromote css_text_bytes(label) to white rook; checkmate label; }
+    check (row.tag == TAG_OPTGROUP || row.first == vacant || row.first.kind != TEXT_NODE) { checkmate ""; }
+    *bytes = promote row.first.bytes to white rook;
+    checkmate row.first.text;
+}

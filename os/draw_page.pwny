@@ -29,6 +29,11 @@ piece Painter {
     king finds;
     queen<Box> found;                            // what somebody sees there
     queen<Box> scroller;                         // the innermost box that scrolls by itself
+    Area room;                                   // the inside of the control that was found, or otherwise of the one with the keys
+    // The control that gets the keys, and where it is
+    queen<HtmlNode> focus;
+    Area focus_area;
+    Area focus_clip;
 }
 piece Mark { queen<Box> box; white rook from; white rook to; white rook number; }
 
@@ -40,7 +45,7 @@ book black rook CHOSEN_COLOR = 0xff9632ff;
 play start_painter(queen<Painter> p, queen<Layout> l, queen<Picture> to, queen<Area> view, white rook scroll_x, white rook scroll_y) {
     *p = Painter {
         l: l, to: to, view: *view, scroll_x: scroll_x, scroll_y: scroll_y, stuck: 0, spare: vacant, marks: vacant, marks_count: 0, chosen: -1, x: 0, y: 0, shown: SHOWN_ALL, work: MOST_WORK,
-        dots_end: NO_LIMIT, painted: vacant, finds: false, found: vacant, scroller: vacant,
+        dots_end: NO_LIMIT, painted: vacant, finds: false, found: vacant, scroller: vacant, room: NOWHERE, focus: vacant, focus_area: NOWHERE, focus_clip: NOWHERE,
     };
 }
 book black rook SHOWN_ALL = 256;
@@ -379,12 +384,18 @@ play is_link(queen<HtmlNode> node) -> king {
     checkmate node.kind == ELEMENT_NODE && (node.tag == TAG_A || node.tag == TAG_AREA) && attribute_of(node, "href") != vacant;
 }
 
-// The link that a box is in, or vacant
-play link_around(queen<Box> box) -> queen<HtmlNode> {
+// Does something happen after a click on it?
+play is_clickable(queen<HtmlNode> node) -> king {
+    check (node.kind != ELEMENT_NODE) { checkmate false; }
+    checkmate is_link(node) || node.tag == TAG_LABEL || node.tag == TAG_INPUT || node.tag == TAG_BUTTON || node.tag == TAG_SELECT || node.tag == TAG_TEXTAREA || node.tag == TAG_SUMMARY && node.parent != vacant && node.parent.tag == TAG_DETAILS;
+}
+
+// The link or control that a box is in, or vacant
+play clickable_around(queen<Box> box) -> queen<HtmlNode> {
     perpetual (box != vacant && box.node == vacant) { box = box.parent; }
     check (box == vacant) { checkmate vacant; }
     queen<HtmlNode> node = box.node;
-    perpetual (node != vacant && !is_link(node)) { node = node.parent; }
+    perpetual (node != vacant && !is_clickable(node)) { node = node.parent; }
     checkmate node;
 }
 
@@ -397,10 +408,11 @@ play paint_frame(queen<Painter> p, queen<Box> box, queen<Area> area, king begins
     white rook height = e.area.bottom - e.area.top;
     black rook behind = background_of(p, style);
     check (p.finds) {
-        // What can't be seen hides nothing, except for an empty box that is a link.
-        check (touches(&e.area, &p.to.clip) && (behind & 255 != 0 || box.kind == REPLACED_BOX || link_around(box) != vacant)) { p.found = box; }
+        // What can't be seen hides nothing, except for an empty box that does something.
+        check (touches(&e.area, &p.to.clip) && (behind & 255 != 0 || box.kind == REPLACED_BOX || clickable_around(box) != vacant)) { p.found = box; }
         checkmate;
     }
+    check (p.focus != vacant && box.node == p.focus) { p.focus_area = e.area; p.focus_clip = p.to.clip; }
     white rook i = 0;
     perpetual (i < 4) {
         king here = i % 2 == 0 || i == 3 && begins || i == 1 && ends;

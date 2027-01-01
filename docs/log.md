@@ -1043,3 +1043,19 @@ Most servers send pages packed with gzip if they are asked to, and some do it wi
 - Most pictures that are still missing are SVG. Those are programs for drawing, and not dots, so they aren't part of this step.
 - In step 39, GitHub's computers failed in a test that asked for a name that doesn't exist. Their name server answers that it has a problem. The system was right both times, so the test takes any reason now. The reasons themselves are tested with a name server of our own.
 - Of 36 mistakes that I put into the readers by chance, the tests found 34. The other two change nothing.
+
+## Online, step 41: forms and cookies
+
+`forms.pwny` fills in and packs forms, `cookies.pwny` keeps cookies, and `use_forms.pwny` brings both into the window. Searching with DuckDuckGo works, and so does logging in.
+
+- What somebody typed is kept beside the tree and not in it. The page's own text stays as it came, which *Reset* needs, and a page without forms costs nothing.
+- Both parts know nothing of windows or connections. So I could give Chromium the same clicks and the same cookies, and compare what it sends. That found mistakes that no example of mine had, such as a cookie without a name but with `=` in it, or a field that is `required` but can't be changed.
+- "Apart for each site" needs the public suffix list. Without it, `a.co.uk` could set cookies for `b.co.uk`. The list takes 164 KB of the image. It's sorted, so one name is found in about 14 steps.
+- Pictures and sheets from other sites get no cookies, although the standard leaves that open. They are what people are followed with. A page that needs them will lack something.
+- Cookies aren't stored on the disk. Step 42 brings a place for such things. Until then, a log-in ends with the PC.
+- A form isn't sent again by going back or by a second try without the old page, and loading the page again needs two presses. I didn't want a window that asks yes or no, so the same key or click is the answer.
+- Many menus on the web have no script and only a hidden box with `:checked`. So a tick can change the styles of the whole page, which is then laid out again. Only pages whose sheets look at it pay for that.
+- `link_around` became `clickable_around`. So the code that says what is under a click still is in one place.
+- Larger nodes made an old mistake in `html.pwny` visible: at the very end of its memory, a text could be written over its own node, since each was asked about alone. The test with too little memory found it.
+- Web addresses lose their tabs and new lines now, instead of getting `%09` and `%0A`. That's what the standard for addresses in pages says. A line can still not be added to a question.
+- QEMU can give a second address of its network to a small program (`tests/relay.py`). That way, one server in a test is two sites.

@@ -1,0 +1,58 @@
+// Keeps cookies as `jar.py` says. Each line is an order: `S ADDRESS|LINE` is what a server at an address says behind `Set-Cookie:`, `G ADDRESS` asks what it
+// would hear (`L` if somebody follows a link there from another site, and `P` if that one sends something), `T SECONDS` sets the clock, `F HOST` forgets what the
+// site of a host has kept, `C` empties the jar, and `E HOST` asks for its site. The jar lies right before memory that nobody may touch.
+import "../../os/cookies.pwny";
+import "../html/guarded.pwny";
+
+black pawn[20000] order = [0; 20000];
+black rook order_end = 0;
+black pawn[65536] coming = [0; 65536];
+black rook came = 0;
+black rook taken = 0;
+
+play next_byte() -> black rook {
+    check (taken == came) { came = linux(0, 0, underpromote &coming[0] to black rook, 65536); taken = 0; check (came == 0) { checkmate 256; } }
+    taken = taken + 1;
+    checkmate promote coming[taken - 1] to black rook;
+}
+
+play read_order() -> king {
+    order_end = 0;
+    perpetual (true) {
+        black rook letter = next_byte();
+        check (letter == 256) { checkmate false; }
+        check (letter == 10) { order[order_end] = 0; checkmate true; }
+        check (order_end == 19999) { resign "an order is too long"; }
+        order[order_end] = underpromote letter to black pawn;
+        order_end = order_end + 1;
+    }
+}
+
+black pawn[20000] said = [0; 20000];
+play say(black rook end) { set8(end, 10); write(underpromote &said[0] to black rook, end + 1 - underpromote &said[0] to black rook); }
+
+opening {
+    black rook bytes = 65536;
+    black rook memory = guarded(bytes);
+    open_jar(memory, bytes);
+    black rook now = 1800000000;
+    WebAddress address = WebAddress { encrypted: false, port: 0, host: [0; 256], path: [0; 2048], path_length: 0 };
+    black rook begin = underpromote &said[0] to black rook;
+    perpetual (read_order()) {
+        black pawn what = order[0];
+        check (what == 'C') { open_jar(memory, bytes); tempo; }
+        queen<black pawn> text = &order[2];
+        white rook i = 0;
+        check (what == 'T') { now = 0; perpetual (is_digit(text[i])) { now = now * 10 + promote text[i] - '0' to black rook; i = i + 1; } tempo; }
+        check (what == 'F') { say(add_number(begin, underpromote forget_cookies(site_of(text)) to black rook)); tempo; }
+        check (what == 'E') { say(add_line(begin, site_of(text))); tempo; }
+        perpetual (text[i] != 0 && (what != 'S' || text[i] != '|')) { i = i + 1; }
+        check (what == 'S') { text[i] = 0; i = i + 1; }
+        check (read_web_address(text, vacant, &address) != vacant) { resign "a wrong address"; }
+        check (what == 'S') { hear_cookie(&address, &text[i], now); tempo; }
+        black rook who = FROM_HERE;
+        check (what == 'L') { who = BY_LINK; }
+        check (what == 'P') { who = FROM_ABROAD; }
+        say(say_cookies(begin, &address, now, who));
+    }
+}

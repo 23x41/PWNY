@@ -87,6 +87,11 @@ You can type in the window or in the terminal. Everything it prints appears in b
 | `place_page.pwny` | where each box is on the whole page, and what is in front of what |
 | `draw_page.pwny` | drawing a part of a page, and finding what is at a point of it |
 | `draw_controls.pwny` | fields, check boxes and the like, and places for missing pictures |
+| `controls.pwny` | what somebody has typed and ticked |
+| `control_values.pwny` | kinds of controls, what can be chosen, and numbers |
+| `forms.pwny` | what clicks and keys do to controls, and packing a form for sending |
+| `cookies.pwny` | keeping cookies, and who gets them |
+| `suffixes.pwny` | the public suffix list, written by `suffixes.py` |
 | `draw_photos.pwny` | the pictures of a page, in any size |
 | `photos.pwny` | which address belongs to which picture |
 | `load_page.pwny` | getting a page with its sheets, for the browser |
@@ -94,6 +99,7 @@ You can type in the window or in the terminal. Everything it prints appears in b
 | `images.pwny` | reading a picture of any kind |
 | `png.pwny`, `jpeg.pwny`, `gif.pwny` | reading each kind |
 | `browser.pwny` | the command `browse` and its window |
+| `use_forms.pwny` | forms in that window, and the command `cookies` |
 | `get.pwny` | the command `get` |
 | `ping.pwny` | the commands `ping` and `trace` |
 | `records.pwny` | DNS records of many kinds, as text |
@@ -394,9 +400,10 @@ our file. `answer_callers` is for many callers at once, without files.
 - `read_web_address` reads an address into a `WebAddress`. With the page it was on as `base`, it also understands `../other` and the like, as RFC 3986 says. Letters that aren't
   visible turn into `%0A` and so on, so an address can't add lines to the question.
 - `write_web_question` writes the question. It always asks the server to hang up afterwards. With `packed`, the server may use gzip.
+  `begin_question` and `end_question` do it in two steps, for those who have more lines to say.
 - `hear_answer` gets the answer in pieces of any size. Its `state` says what comes next, and after each call `part` and `part_bytes` say which bytes belong to the page. The end is
   known by a length, by chunks, or by the end of the connection, which `end_answer` reports. From `ALL_HERE` on, there is nothing more to read, and with `NONSENSE`, `broken` says why.
-- A header can have 64 KiB, and a line that matters 2048 bytes. Two different lengths, and transfers packed in other ways than `chunked`, are refused.
+- A header can have 64 KiB, a line that matters 8192 bytes, and an address 2048. Two different lengths, and transfers packed in other ways than `chunked`, are refused.
 - `packing` says whether the page itself is packed: `NOT_PACKED`, `WITH_GZIP` or `UNKNOWN_PACKING`. `length` and `part` are about the packed bytes. Whoever asked for them has to
   unpack them.
 
@@ -550,7 +557,33 @@ cover less count less. `paint_photo` is for `<img>` with `object-fit`, and `pain
 - `visits` has the last 40 addresses and how far each was scrolled. Going back asks the server again.
 - The search goes through the texts of a block as if they were one, so it finds words that are half bold. It marks up to 2000 parts.
 - The picture of a page is always 970 dots wide.
+- A page that was the answer to a form keeps what was sent (`sent`), since loading it again sends that again, after a question. Going back to one never sends anything: a page says so instead.
 - The styles get up to an eighth of the memory. GitHub's sheets need more than 5.5 MB, for a page of 0.4 MB.
+
+### Forms
+An element that can be filled in has a `Control` with what somebody did to it, and `node.control` leads there. Until something happens, its text is still the page's own. `start_controls` makes them for
+a whole page, and everybody asks `controls.pwny`: drawing, styles (`:checked`, `:placeholder-shown`) and sending.
+
+- `use_control` is a click, `type_into` and `change_text` are keys. They say what happened, and never draw or send. So a program on Linux can use them in tests.
+- `order_form` packs a form in one of the three ways that exist, and finds its address. `GET` puts it into the address, and `POST` behind the header. `load_page.pwny` sends that. If the server answers with
+  301, 302 or 303, the next question is a plain `GET`, and with 307 or 308 the form goes along, but never from an encrypted server to one without encryption.
+- `use_forms.pwny` has the keys if `web_focus` is `ON_FIELD`. `web_field` gets them, and `web_list` is the list that is open. Both are forgotten with the page.
+- If a sheet asks for `:checked` or `:placeholder-shown`, or a `<details>` opens, the page gets new styles and another layout (`show_changes`). That happens in a handler of the window, where nobody may
+  call `idle`, so `lays_quietly` is set. If it takes more than 3 seconds, it isn't done again for this page.
+- `is_sure` is for what has to be wanted twice: the first time, the window only says what it means, and the next click or key has to be the same wish.
+- A text can have up to 1 MiB. What is typed into a page is gone when you leave it.
+- **Missing:** sending files, choosing colors and dates, suggestions, selecting and copying text in a field, and the checks for `type=email` and `pattern`. `required` is checked.
+
+### Cookies
+`cookies.pwny` follows RFC 6265 with the changes that all browsers have: `SameSite`, `Lax` if a cookie says nothing, and the names `__Host-` and `__Secure-`. It gets the lines and the time, and knows nothing of
+connections. All cookies are in one block of 1 MiB (`open_jar`), and the oldest make room for new ones.
+
+- A *site* is the last part of a name that somebody can own: `example.co.uk`, and not `co.uk`. Only the public suffix list knows where that begins (`site_of`). A page with encryption and one without are two sites.
+- `say_cookies` has to know who asks: `FROM_HERE`, `BY_LINK` from another site, or `FROM_ABROAD`, which is a form from there. `SameSite=Strict` needs the first, and `Lax` one of the first two.
+- Sheets and pictures get and set cookies only if they and all servers on the way are of the page's own site. Other browsers still allow more, and that's how somebody can be followed through the web.
+- Scripts can't steal any, as there are none. `HttpOnly` is kept but changes nothing.
+- `Referer` is never sent. A form says in `Origin` which page it was on, since many servers refuse it otherwise.
+- At most 180 for each site, 4096 bytes each, for 400 days.
 
 ### Pictures
 `images.pwny` knows what kind a file is from its first bytes, and never from its name. `measure_image` finds the size and how much memory the work needs, `start_image` begins, and each
@@ -867,6 +900,9 @@ Chromium doesn't follow the standard, mostly about the character 0.
 `tests/images.rs` reads 300 PNG and GIF pictures of every kind, made by `tests/images/cases.py`, which knows their dots, and 240 JPEG pictures with what libjpeg makes of them (`jpegs.dat`). Then it
 reads 6000 damaged ones, with memory around them that nobody may touch. More seeds: `PWNY_IMAGE_SEEDS=50 cargo test --test images`. With Pillow and `cjpeg`, `python3 tests/images/jpegs.py PROGRAM 7` compares
 new JPEG pictures, and with a file behind that it writes `jpegs.dat` again. `PROGRAM` is made from `tests/images/image.pwny`.
+`tests/cookies.rs` has 94 questions about the rules for cookies, and 235 random walks through sites with what Chromium sent on each (`random.txt`). `tests/forms.rs` has 21 forms of our own, 300 random ones
+with what Chromium sent for the same clicks and keys, and damaged ones with keys that make no sense. `python3 tests/forms/chromium.py PROGRAM SEED 300` compares new ones, and with a file behind that it
+writes `random.txt` again. `tests/cookies/chromium.py` is the same for cookies. The programs are made from `form.pwny` and `jar.pwny`. In a few rare forms, Chromium does something else than the standard.
 `tests/css.rs` compares all properties but one of each element with Chromium 150, for 780 pages: every element and kind of input, single rules, and 300 random pages (`tests/css/own.txt` and
 `random.txt`). `trouble.py` sends damaged and endless sheets, some that take very long, and too little memory. More seeds: `PWNY_CSS_SEEDS=20 cargo test --test css`. With Chromium,
 `python3 tests/css/chromium.py PROGRAM SEED 700` compares new random pages, `PROGRAM pages FILES` saved ones, and `PROGRAM own` writes `own.txt` again from `tests/css/pages.py`. It makes
@@ -879,7 +915,7 @@ It also compares how 289 random pages without text are drawn (`painted.txt`): ev
 own pictures of 15 more pages, with letters, controls, marks and boxes that scroll. They only show that something has changed: after a change that is meant, `python3 tests/layout/drawn.py PROGRAM FOLDER`
 makes them again, and the pictures to look at. `paint_trouble.py` draws the pages of `trouble.py`, and checks that a page looks the same when it's scrolled. `python3 tests/layout/paint_chromium.py PROGRAM 7 400`
 compares new random pages with Chromium. `PROGRAM` is made from `tests/layout/paint.pwny`. About 17 of 20 are the same, and without tables almost all.
-The browser itself is in `tests/desktop.rs` (`browses_files`, `shows_pictures`) and `tests/network.rs` (`browses`, `browses_with_a_lock`), with pages of plain colors, so that the tests can see what is where.
+The browser itself is in `tests/desktop.rs` (`browses_files`, `shows_pictures`) and `tests/network.rs` (`browses`, `browses_with_a_lock`, `sends_forms_and_keeps_cookies`), with pages of plain colors, so that the tests can see what is where.
 `tests/letters.rs` compares `fonts.pwny` with pictures made by FreeType (`tests/letters/freetype.txt`), and its UTF-8 with Rust's. It also draws every sign, with a place behind the memory
 that has to stay as it is. `python3 tests/letters/freetype.py PROGRAM` compares all signs with FreeType, if that and the DejaVu fonts are installed. `PROGRAM` is made from `tests/letters/draw.pwny`.
 `tests/names.rs` gives `names.pwny` right answers, whose result it knows, and damaged ones (`tests/names/answers.pwny`). Each lies right before memory that nobody may read. More

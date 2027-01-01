@@ -50,7 +50,7 @@ opening {
         Area view = to.clip;
         Painter p = Painter {
             l: l, to: vacant, view: view, scroll_x: 0, scroll_y: 0, stuck: 0, spare: vacant, marks: vacant, marks_count: 0, chosen: 0, x: 0, y: 0, shown: 0, work: 0, dots_end: 0, painted: vacant, finds: false,
-            found: vacant, scroller: vacant,
+            found: vacant, scroller: vacant, room: NOWHERE, focus: vacant, focus_area: NOWHERE, focus_clip: NOWHERE,
         };
         check (!l.memory.full) {
             // Scrolls everything that scrolls by itself, and back.

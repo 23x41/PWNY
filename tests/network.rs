@@ -893,11 +893,22 @@ fn serve_answers(answers: Vec<(&'static str, Vec<Vec<u8>>)>) -> (u16, std::sync:
                     _ => break,
                 }
             }
+            // A form comes behind the header.
+            let head = String::from_utf8_lossy(&asked).to_string();
+            let body = head.split("Content-Length: ").nth(1).map_or(0, |b| b.split("\r\n").next().unwrap().parse::<usize>().unwrap());
+            while asked.len() < head.len() + body {
+                match client.read(&mut bytes) {
+                    Ok(count) if count > 0 => asked.extend(&bytes[..count]),
+                    _ => break,
+                }
+            }
             let asked = String::from_utf8(asked).unwrap();
             let path = asked.split(' ').nth(1).unwrap_or("").to_string();
             heard.lock().unwrap().push(asked);
             let parts = answers.iter().find(|(p, _)| *p == path).map(|(_, parts)| parts.clone());
             for part in parts.unwrap_or(vec![b"HTTP/1.1 404 Not Found\r\nContent-Length: 8\r\n\r\nno page\n".to_vec()]) {
+                // `PORT_` in a page is this server's, which always has 5 digits here.
+                let part = String::from_utf8(part).map_or_else(|e| e.into_bytes(), |text| text.replace("PORT_", &port.to_string()).into_bytes());
                 if client.write_all(&part).is_err() {
                     break;
                 }
@@ -1198,6 +1209,108 @@ fn browses_with_a_lock() {
     std::io::Read::read_to_string(servers.stdout.as_mut().unwrap(), &mut says).unwrap();
     servers.wait().unwrap();
     assert_eq!(says, "0 trusted\n");
+}
+
+/// Somebody fills in forms and sends them. Cookies go back to the site they came from, and other sites can't use them.
+#[test]
+fn sends_forms_and_keeps_cookies() {
+    let answer = |more: &str, page: &str| vec![format!("HTTP/1.1 200 OK\r\nContent-Type: text/html\r\n{more}Content-Length: {}\r\n\r\n{page}", page.len()).into_bytes()];
+    let style = "<style>body{margin:0}a,button,input,select,label,summary,div{display:block;box-sizing:border-box;width:900px;height:40px;margin:0;border:0}</style>";
+    let (port, questions) = serve_answers(vec![
+        ("/", answer("Set-Cookie: seen=1\r\n", &format!("<title>Front</title>{style}<form action=in method=post><input name=who autofocus><input name=word type=password>\
+          <input name=box type=checkbox id=box value='a b'><label for=box>box</label><select name=piece><option>rook<option>queen<option value=k>knight</select>\
+          <input name=need required><button name=go value=1>Go</button></form><div style='background:#ff0000'></div>\
+          <style>input:checked+label{{background:#00ff00}}</style><details><summary>more</summary><div style='background:#0000ff'></div></details>"))),
+        ("/in", vec![b"HTTP/1.1 303 See Other\r\nSet-Cookie: user=7; HttpOnly; SameSite=Lax\r\nSet-Cookie: secret=9; SameSite=Strict\r\nLocation: /home\r\nContent-Length: 0\r\n\r\n".to_vec()]),
+        ("/home", answer("", &format!("<title>Home</title>{style}<form action=/keep method=post><input name=text value=twice><button>Keep</button></form><div style='background:#00ffff'></div>"))),
+        ("/keep", answer("", &format!("<title>Kept</title>{style}<div style='background:#ff00ff'></div>"))),
+        ("/other", answer("Set-Cookie: theirs=5\r\n", &format!("<title>Other</title>{style}<a href='//10.0.2.2:PORT_/home'>link</a><form action='//10.0.2.2:PORT_/keep' method=post><button>form</button></form>\
+          <img src='//10.0.2.2:PORT_/picture'>"))),
+    ]);
+    // The same server under another address is another site for the browser.
+    let relay = format!("user,model=e1000,guestfwd=tcp:10.0.2.7:80-cmd:python3 {}/tests/relay.py {port}", env!("CARGO_MANIFEST_DIR"));
+    let mut pc = Pc::start(&build("net_forms", OS), &[IMITATED, &["-nic", &relay]].concat());
+    let letters = with_desktop(&mut pc);
+    let here = format!("http://10.0.2.2:{port}");
+    // What the last question for a path was
+    let asked = |what: &str| questions.lock().unwrap().iter().rev().find(|q| q.starts_with(what)).unwrap_or_else(|| panic!("nobody asked {what}")).clone();
+    let row = |pc: &mut Pc, number: usize| pc.click(521, 76 + 40 * number + 20);
+
+    pc.send(&format!("browse {here}\r"));
+    pc.wait("Front, ");
+    pc.wait("pwny> ");
+    assert!(!asked("GET / ").contains("Cookie"));
+    pc.press("p a w n");
+    pc.press("tab");
+    pc.press("e 4");
+    pc.wait_text(&letters, "Everybody on the way can read what you type here");
+    // A click on the words ticks the box, and the sheet sees that.
+    row(&mut pc, 3);
+    wait_page_color(&mut pc, 700, 140, [0, 0xff, 0]);
+    row(&mut pc, 4);
+    pc.press("down");
+    pc.press("down");
+    pc.press("ret");
+    row(&mut pc, 6);
+    pc.wait_text(&letters, "This has to be filled in first.");
+    pc.press("shift-7");
+    row(&mut pc, 8);
+    wait_page_color(&mut pc, 700, 380, [0, 0, 0xff]);
+    row(&mut pc, 6);
+    pc.wait("Home, ");
+    let form = asked("POST /in ");
+    assert!(form.ends_with("\r\n\r\nwho=pawn&word=e4&box=a+b&piece=k&need=%26&go=1"), "{form}");
+    assert!(form.contains(&format!("\r\nOrigin: {here}\r\n")) && form.contains("\r\nContent-Type: application/x-www-form-urlencoded\r\n"), "{form}");
+    assert!(form.contains("\r\nCookie: seen=1\r\n"), "{form}");
+    let home = asked("GET /home ");
+    assert!(home.contains("\r\nCookie: seen=1; user=7; secret=9\r\n") && !home.contains("Origin"), "{home}");
+    wait_page_color(&mut pc, 700, 100, [0, 0xff, 0xff]);
+
+    // No form is sent twice before somebody has wanted that twice.
+    row(&mut pc, 1);
+    pc.wait("Kept, ");
+    wait_page_color(&mut pc, 700, 20, [0xff, 0, 0xff]);
+    let kept = || questions.lock().unwrap().iter().filter(|q| q.starts_with("POST /keep ")).count();
+    pc.press("ctrl-r");
+    pc.wait_text(&letters, "This would send the form once more.");
+    assert_eq!(kept(), 1);
+    pc.press("ctrl-r");
+    pc.wait("Kept, ");
+    assert_eq!(kept(), 2);
+    assert!(asked("POST /keep ").ends_with("\r\n\r\ntext=twice"));
+    pc.press("backspace");
+    wait_page_color(&mut pc, 700, 100, [0, 0xff, 0xff]);
+    pc.click(76, 55);
+    pc.wait("the page can't be shown\n");
+    assert_eq!(kept(), 2);
+
+    // Another site: its pictures come without cookies, a link only brings along what the cookie allows, and a form nothing.
+    pc.send("browse http://10.0.2.7/other\r");
+    pc.wait("Other, ");
+    pc.wait("0 pictures, 1 missing\n");
+    assert!(!asked("GET /other ").contains("Cookie") && !asked("GET /picture ").contains("Cookie"));
+    row(&mut pc, 1);
+    pc.wait("Kept, ");
+    let form = asked("POST /keep ");
+    assert!(form.contains("\r\nOrigin: http://10.0.2.7\r\n") && !form.contains("user=7") && !form.contains("secret=9"), "{form}");
+    pc.press("backspace");
+    pc.wait("0 pictures, 1 missing\n");
+    row(&mut pc, 0);
+    pc.wait("Home, ");
+    let home = asked("GET /home ");
+    assert!(home.contains("user=7") && !home.contains("secret=9") && !home.contains("theirs"), "{home}");
+    assert!(asked("GET /other ").contains("\r\nCookie: theirs=5\r\n"));
+
+    pc.send("cookies\r");
+    pc.wait("10.0.2.2/  secret, until the PC is off\n");
+    pc.send("cookies forget 10.0.2.7\r");
+    pc.wait("1 cookie forgotten\n");
+    pc.click_text(&letters, "Unsafe");
+    pc.wait_text(&letters, "Cookies that this site has here: 3");
+    pc.click_text(&letters, "Forget them");
+    pc.wait_text(&letters, "This site has no cookies here.");
+    pc.send("cookies\r");
+    pc.wait("there are no cookies\n");
 }
 
 /// `get`, `nc`, `speed` and `tls` with OpenSSL on the other side. Servers that can't prove who they are get nothing.

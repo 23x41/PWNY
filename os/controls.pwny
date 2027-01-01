@@ -1,0 +1,54 @@
+// What somebody has done to the fields and boxes of a page: typed texts, and what is ticked. The page itself stays as it came, so a button can bring all of that
+// back. Whoever draws an element, or decides how it looks, asks here. Where nobody has done anything, the page says it.
+import "html.pwny";
+
+piece Control {
+    queen<HtmlNode> node;
+    queen<black pawn> text;                      // vacant as long as nobody has typed
+    white rook bytes;
+    white rook room;
+    king ticked;                                 // for boxes, and for what can be chosen in a list
+    king first_ticked;                           // what the page wanted
+    white rook at;                               // where the next letter goes, in bytes
+    white rook from;                             // what is seen of it: from this pixel on, or with several rows, from this row
+    white rook wide;                             // the room for it when it was drawn the last time, in pixels
+    white rook rows;                             // and in rows
+    HtmlAttribute open;                          // for `<details>`
+}
+
+play control_of(queen<HtmlNode> node) -> queen<Control> { checkmate underpromote node.control to queen<Control>; }
+
+play is_ticked(queen<HtmlNode> node) -> king {
+    check (node.control != 0) { checkmate control_of(node).ticked; }
+    check (node.tag == TAG_OPTION) { checkmate attribute_of(node, "selected") != vacant; }
+    checkmate attribute_of(node, "checked") != vacant;
+}
+
+// The text in a field. `bytes` says how long it is.
+play field_text(queen<HtmlNode> node, queen<white rook> bytes) -> queen<black pawn> {
+    *bytes = 0;
+    check (node.control != 0 && control_of(node).text != vacant) { *bytes = control_of(node).bytes; checkmate control_of(node).text; }
+    check (node.tag == TAG_TEXTAREA) {
+        check (node.first == vacant || node.first.kind != TEXT_NODE) { checkmate ""; }
+        *bytes = promote node.first.bytes to white rook;
+        checkmate node.first.text;
+    }
+    queen<black pawn> text = attribute_of(node, "value");
+    check (text == vacant) { checkmate ""; }
+    perpetual (text[*bytes] != 0) { *bytes = *bytes + 1; }
+    checkmate text;
+}
+
+// Where the letter before or behind a place in a text begins. Some have several bytes.
+play letter_before(queen<black pawn> text, white rook at) -> white rook {
+    check (at == 0) { checkmate 0; }
+    at = at - 1;
+    perpetual (at > 0 && text[at] & 0xc0 == 0x80) { at = at - 1; }
+    checkmate at;
+}
+play letter_behind(queen<black pawn> text, white rook at, white rook bytes) -> white rook {
+    check (at >= bytes) { checkmate bytes; }
+    at = at + 1;
+    perpetual (at < bytes && text[at] & 0xc0 == 0x80) { at = at + 1; }
+    checkmate at;
+}

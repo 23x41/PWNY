@@ -1,6 +1,6 @@
 # PwnSlopSy goes online: TCP, TLS 1.3, tools and a web browser
 
-**Status:** steps 1 to 40 are done. `[x]` marks finished steps, and `docs/log.md` says how each was built.
+**Status:** steps 1 to 41 are done. `[x]` marks finished steps, and `docs/log.md` says how each was built.
 
 **Goal:** PwnSlopSy opens `https://` pages in its own browser, checks who the server is, and has a full set of network tools. All of it in Pwny.
 
@@ -64,7 +64,7 @@
 38. [x] (L) Layout: blocks, lines, lists and tables, then flexbox.
 39. [x] (M) The window: address line, back, forward, reload, scrolling, links, search in the page, and a lock that shows the certificate.
 40. [x] (M) Pictures: PNG, JPEG and GIF. Broken ones must do no harm.
-41. [ ] (M) Forms, so that searching works. Cookies, kept apart for each site.
+41. [x] (M) Forms, so that searching works. Cookies, kept apart for each site.
 42. [ ] (S) Bookmarks, history, downloads and a cache on the disk.
 43. [ ] (M) Tabs. Each page is a protected task of its own, so a crash only closes that tab.
 44. [ ] (M) A fixed set of real pages as a test, compared as pictures. **Done when** Wikipedia, example.com and the PWNY page on GitHub can be read.

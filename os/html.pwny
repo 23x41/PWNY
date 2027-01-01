@@ -35,6 +35,8 @@ piece HtmlNode {
     queen<HtmlNode> next;
     queen<HtmlAttribute> attributes;
     black rook look;                             // for css.pwny, which decides how it looks. 0 until then
+    black rook control;                          // for controls.pwny, if somebody can do something with it. 0 until then
+    queen<HtmlNode> form;                        // to which it belongs if it is a control, even if it isn't inside of that
 }
 
 book black bishop SVG_SPACE = 256;
@@ -836,9 +838,11 @@ play open_node(queen<HtmlPage> p, queen<HtmlNode> node) {
 // An element for the tag that was read, for one that nobody wrote, or for one that is open only for a moment
 play open_element(queen<HtmlPage> p) -> queen<HtmlNode> {
     queen<HtmlNode> node = new_element(p, p.tag, p.name, p.attributes);
+    check (p.form != vacant && p.templates == 0 && is_form_part(p.tag)) { node.form = p.form; }
     open_node(p, node);
     checkmate node;
 }
+play is_form_part(black bishop tag) -> king { checkmate tag == TAG_INPUT || tag == TAG_BUTTON || tag == TAG_SELECT || tag == TAG_TEXTAREA || tag == TAG_FIELDSET || tag == TAG_OUTPUT || tag == TAG_OBJECT; }
 play open_tag(queen<HtmlPage> p, black bishop tag) -> queen<HtmlNode> {
     queen<HtmlNode> node = new_element(p, tag, tag_name(tag), vacant);
     open_node(p, node);
@@ -877,7 +881,8 @@ play add_text(queen<HtmlPage> p, black rook at, black rook bytes) {
     }
     black rook room = old + bytes;
     check (old > 0) { room = room * 2; }
-    check (!html_room(p, room + 1)) { checkmate; }
+    // Both a text and its node have to fit.
+    check (old == 0 && !html_room(p, room + 1 + underpromote &p.spare[1] to black rook - underpromote p.spare to black rook) || !html_room(p, room + 1)) { checkmate; }
     black rook place = p.low;
     check (old > 0) { copy(place, underpromote node.text to black rook, old); }
     else {

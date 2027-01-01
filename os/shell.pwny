@@ -260,6 +260,7 @@ play do_command() {
         print("time      since the start, and on the clock\n");
         print("fonts     letters of all kinds, or a file with them: fonts FILE\n");
         print("browse    the web browser: browse, or browse example.com\n");
+        print("cookies   what web sites have left here: cookies, or cookies forget SITE\n");
         print("desktop   with graphics, and text leads back\n");
         print("clear     empty the screen\n");
         print("test      try out the memory\n");
@@ -319,6 +320,8 @@ play do_command() {
         fonts_command();
     } else check (is_command(text, "browse")) {
         browse_command();
+    } else check (is_command(text, "cookies")) {
+        cookies_command();
     } else check (same(text, "restart")) {
         restart();
     } else check (!do_file_command(text) && !do_network_command(text)) {

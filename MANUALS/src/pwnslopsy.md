@@ -158,6 +158,7 @@ opening {
 | `speed 10.0.0.7`, `speed --listen` | measures the line between two PwnSlopSys |
 | `get example.com`, `get example.com page` | shows a page from a web server, or saves it as a file |
 | `browse example.com` | shows it in the browser |
+| `cookies`, `cookies forget` | shows what web sites have left here, or throws it away |
 | `serve /pages`, `serve /pages 8000` | shows a folder to web browsers |
 | `nc example.com 80 hello` | connects to a port, sends words, and shows the answer |
 | `nc 10.0.2.2 9000` | sends what you type |
@@ -993,12 +994,37 @@ Imagine walking around the letter. Where you go down, everything to your right b
 
 If you leave out `https://`, the browser adds it. Some old servers have no encryption. Then you can try it without, but the browser never does that by itself: whoever sits in the middle would only have to block the encrypted way.
 
-A page is drawn from the back to the front, and only what you can see. A click on it asks the same code again: which box was the last one drawn here? If that is in a link, the browser follows it:
+A page is drawn from the back to the front, and only what you can see. A click on it asks the same code again: which box was the last one drawn here? If that is in a link, a button or something else that can be used, the browser does what it is for:
 
-```pwny file=os/draw_page.pwny take=link_around
+```pwny file=os/draw_page.pwny take=clickable_around
 ```
 
-Forms and cookies are missing so far.
+### Forms
+
+{ix:forms, in the browser}{ix:search, in the web}Fields, boxes, lists and buttons work as you would expect, so you can search the web or log in somewhere. A click puts the keys into a field, and then these are for it:
+
+| Key | What it does |
+|---|---|
+| Tab | goes to the next field, box or button |
+| Space | ticks a box, presses a button, opens a list |
+| arrows | move in a text, choose in a list, or move a slider |
+| Enter | sends the form, and begins a new line in a large field |
+| Escape | gives the keys back to the page |
+
+{ix:password, in the browser}Some things can't be taken back once they are sent. So the browser asks before it sends a form for the second time, and before a form leaves an encrypted page without encryption. It asks in the line at the bottom, and if you do the same once more, it happens. That line also warns you if you type a password where others could read it.
+
+Files can't be sent yet, and colors can't be chosen.
+
+### Cookies
+
+{ix:cookies}{ix:cookies, command}A web server forgets you after each page. So it can leave a *cookie* here, a small text that it gets back with the next question. That is how a shop knows what is in your cart. It's also how others can follow you from site to site, if a browser lets them.
+
+This one doesn't. A cookie only goes back to the site that it came from, and pictures from other sites get none at all. But what is a site? `shop.example.com` and `example.com` belong together, while `a.co.uk` and `b.co.uk` don't. No rule tells which is which, so there is a public list of all such ends, with about 10000 names. PwnSlopSy comes with it:
+
+```pwny file=os/cookies.pwny take=site_of
+```
+
+`cookies` lists what is here, and `cookies forget example.com` throws the cookies of a site away. Without a name, all of them go. You can also click on the lock, and then on `Forget them`. When the PC is off, they are gone anyway.
 
 ### Pictures
 
@@ -1218,7 +1244,7 @@ The timer stops every guest 1000 times a second, even one that has turned interr
 ## What it doesn't have
 
 - Sound.
-- SVG and WebP pictures, forms, cookies and scripts in the browser. Pages that are made by scripts stay empty.
+- SVG and WebP pictures, sending files, and scripts in the browser. Its cookies are gone when the PC is off. Pages that are made by scripts stay empty.
 - Text from right to left, and Chinese, Japanese or Korean letters.
 - More than one processor core.
 - Starting through UEFI, the newer replacement for BIOS.

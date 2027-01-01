@@ -1,0 +1,470 @@
+// Cookies: what a server wants to hear again with each question, so that it knows who is asking. The rules are those of RFC 6265 and of the draft that will
+// take its place: https://httpwg.org/http-extensions/draft-ietf-httpbis-rfc6265bis.html
+//
+// Each site only gets its own. What belongs together is the part of a name that somebody can buy, with everything in front of it: `a.example.co.uk` and
+// `example.co.uk` are one site, but `example.co.uk` and `other.co.uk` are two. Nothing here waits, and all cookies lie in memory from the caller.
+import "http.pwny";
+import "suffixes.pwny";
+import "calendar.pwny";
+
+// ---- Sites ----
+
+book black rook ENDS_HERE = 1;
+book black rook ENDS_BELOW = 2;
+book black rook NO_END = 4;
+
+// What the list says about a name, or 0. The search jumps into the middle of the text, and then to the beginning of a name.
+play suffix_kind(queen<black pawn> name) -> black rook {
+    white rook low = 0;
+    white rook high = SUFFIX_BYTES;
+    perpetual (low < high) {
+        white rook middle = (low + high) / 2;
+        perpetual (middle > low && SUFFIXES[middle - 1] != '|') { middle = middle - 1; }
+        white rook i = 0;
+        perpetual (name[i] != 0 && name[i] == SUFFIXES[middle + i]) { i = i + 1; }
+        black pawn other = SUFFIXES[middle + i];
+        check (name[i] == 0 && other == '~') { checkmate promote SUFFIXES[middle + i + 1] - '0' to black rook; }
+        black pawn mine = name[i];
+        check (mine == 0) { mine = '~'; }
+        check (mine < other) { high = middle; tempo; }
+        low = middle;
+        perpetual (SUFFIXES[low] != '|') { low = low + 1; }
+        low = low + 1;
+    }
+    checkmate 0;
+}
+
+// Numbers belong to nobody else.
+play is_bare_address(queen<black pawn> host) -> king {
+    white rook i = 0;
+    perpetual (is_digit(host[i]) || host[i] == '.') { i = i + 1; }
+    checkmate i > 0 && host[i] == 0;
+}
+
+// The name behind the next dot, or vacant
+play name_above(queen<black pawn> name) -> queen<black pawn> {
+    white rook i = 0;
+    perpetual (name[i] != 0 && name[i] != '.') { i = i + 1; }
+    check (name[i] == 0) { checkmate vacant; }
+    checkmate &name[i + 1];
+}
+
+// Can everybody have a name right below this one? Names that aren't in the list end with their last part.
+play is_shared_end(queen<black pawn> host) -> king {
+    queen<black pawn> above = name_above(host);
+    black rook kind = suffix_kind(host);
+    check (kind & NO_END != 0) { checkmate false; }
+    check (above == vacant || kind & ENDS_HERE != 0) { checkmate true; }
+    checkmate suffix_kind(above) & ENDS_BELOW != 0;
+}
+
+// The part of a host that says whose it is
+play site_of(queen<black pawn> host) -> queen<black pawn> {
+    check (is_bare_address(host)) { checkmate host; }
+    queen<black pawn> site = host;
+    queen<black pawn> name = host;
+    perpetual (name != vacant) {
+        // The longest end counts, but one that isn't an end after all counts more.
+        check (suffix_kind(name) & NO_END != 0) { checkmate name; }
+        check (is_shared_end(name)) { checkmate site; }
+        site = name;
+        name = name_above(name);
+    }
+    checkmate site;
+}
+
+// With and without encryption are two sites, too: everybody on the way could have written the other one.
+play same_site(queen<WebAddress> a, queen<WebAddress> b) -> king {
+    checkmate a.host[0] != 0 && a.encrypted == b.encrypted && same(site_of(&a.host[0]), site_of(&b.host[0]));
+}
+
+// ---- The cookies ----
+
+piece Cookie {
+    black rook bytes;                            // with its texts, which follow: host, path, name and value, each with a 0 at the end
+    black rook until;                            // the second when it ends, or 0 if only the PC decides that
+    black rook made;                             // numbers that grow with each cookie, not times
+    black rook used;
+    king only_host;                              // not for names below that one
+    king encrypted;                              // never goes anywhere without encryption
+    black pawn abroad;                           // what happens if somebody comes from another site: one of these
+}
+book black pawn COMES_ALONG = 0;                 // `SameSite=None`
+book black pawn FOR_LINKS = 1;                   // only if somebody follows a link, and so for pages that want nothing changed. Also if the server says nothing
+book black pawn NEVER_ABROAD = 2;
+
+book black rook MOST_COOKIE_BYTES = 4096;        // name and value
+book white rook MOST_SITE_COOKIES = 180;
+book black rook MOST_COOKIE_LINE = 16384;        // of all that one server gets at once
+book black rook LONGEST_COOKIE_LIFE = 34560000;  // 400 days
+
+black rook cookie_jar = 0;
+black rook cookie_room = 0;
+black rook cookie_end = 0;
+black rook cookie_number = 0;
+
+play open_jar(black rook memory, black rook bytes) { cookie_jar = memory; cookie_room = bytes; cookie_end = memory; }
+
+play first_cookie() -> queen<Cookie> { checkmate cookie_at(cookie_jar); }
+play next_cookie(queen<Cookie> cookie) -> queen<Cookie> { checkmate cookie_at(underpromote cookie to black rook + cookie.bytes); }
+play cookie_at(black rook at) -> queen<Cookie> { check (at >= cookie_end) { checkmate vacant; } checkmate underpromote at to queen<Cookie>; }
+
+play cookie_host(queen<Cookie> cookie) -> queen<black pawn> { checkmate underpromote &cookie[1] to queen<black pawn>; }
+play cookie_path(queen<Cookie> cookie) -> queen<black pawn> { checkmate behind_text(cookie_host(cookie)); }
+play cookie_name(queen<Cookie> cookie) -> queen<black pawn> { checkmate behind_text(cookie_path(cookie)); }
+play cookie_value(queen<Cookie> cookie) -> queen<black pawn> { checkmate behind_text(cookie_name(cookie)); }
+play behind_text(queen<black pawn> text) -> queen<black pawn> { white rook i = 0; perpetual (text[i] != 0) { i = i + 1; } checkmate &text[i + 1]; }
+
+// The others move together, so nobody may keep the address of a cookie. Gives back the one behind it.
+play drop_cookie(queen<Cookie> cookie) -> queen<Cookie> {
+    black rook at = underpromote cookie to black rook;
+    black rook behind = at + cookie.bytes;
+    copy(at, behind, cookie_end - behind);
+    cookie_end = cookie_end - (behind - at);
+    checkmate cookie_at(at);
+}
+
+play drop_old_cookies(black rook now) {
+    queen<Cookie> one = first_cookie();
+    perpetual (one != vacant) { check (one.until != 0 && one.until <= now) { one = drop_cookie(one); } else { one = next_cookie(one); } }
+}
+
+// Drops the one that was used least recently, of one site or of all.
+play drop_oldest(queen<black pawn> site) {
+    queen<Cookie> oldest = vacant;
+    queen<Cookie> one = first_cookie();
+    perpetual (one != vacant) {
+        check ((site == vacant || same(site_of(cookie_host(one)), site)) && (oldest == vacant || one.used < oldest.used)) { oldest = one; }
+        one = next_cookie(one);
+    }
+    check (oldest != vacant) { drop_cookie(oldest); }
+}
+
+play count_cookies(queen<black pawn> site) -> white rook {
+    white rook amount = 0;
+    queen<Cookie> one = first_cookie();
+    perpetual (one != vacant) { check (site == vacant || same(site_of(cookie_host(one)), site)) { amount = amount + 1; } one = next_cookie(one); }
+    checkmate amount;
+}
+
+// Those of one site, or with vacant all of them. Gives back how many that were.
+play forget_cookies(queen<black pawn> site) -> white rook {
+    white rook amount = 0;
+    queen<Cookie> one = first_cookie();
+    perpetual (one != vacant) {
+        check (site == vacant || same(site_of(cookie_host(one)), site)) { one = drop_cookie(one); amount = amount + 1; } else { one = next_cookie(one); }
+    }
+    checkmate amount;
+}
+
+// ---- Where a cookie belongs ----
+
+// Is a host the one of a cookie, or below it?
+play host_fits(queen<black pawn> host, queen<black pawn> wanted) -> king {
+    white rook behind = length_of_letters(host) - length_of_letters(wanted);
+    check (behind == 0) { checkmate same(host, wanted); }
+    checkmate behind > 0 && host[behind - 1] == '.' && same(&host[behind], wanted) && !is_bare_address(host);
+}
+play length_of_letters(queen<black pawn> text) -> white rook { white rook i = 0; perpetual (text[i] != 0) { i = i + 1; } checkmate i; }
+
+// Is a path the one of a cookie, or below it? What follows a `?` doesn't count.
+play path_fits(queen<black pawn> path, queen<black pawn> wanted) -> king {
+    white rook i = 0;
+    perpetual (wanted[i] != 0) { check (path[i] != wanted[i] || path[i] == '?') { checkmate false; } i = i + 1; }
+    checkmate path[i] == 0 || path[i] == '?' || path[i] == '/' || i > 0 && wanted[i - 1] == '/';
+}
+
+// ---- Hearing one ----
+
+// Small things to read a line with
+piece CookiePart { queen<black pawn> text; white rook from; white rook to; }
+
+play trim_part(queen<CookiePart> part) {
+    perpetual (part.from < part.to && (part.text[part.from] == ' ' || part.text[part.from] == '\t')) { part.from = part.from + 1; }
+    perpetual (part.to > part.from && (part.text[part.to - 1] == ' ' || part.text[part.to - 1] == '\t')) { part.to = part.to - 1; }
+}
+play part_bytes(queen<CookiePart> part) -> white rook { checkmate part.to - part.from; }
+play part_is(queen<CookiePart> part, queen<black pawn> word) -> king { checkmate part_bytes(part) == length_of_letters(word) && part_starts(part, word); }
+play part_starts(queen<CookiePart> part, queen<black pawn> word) -> king { white rook length = length_of_letters(word); checkmate part_bytes(part) >= length && same_letters(&part.text[part.from], word, length); }
+
+// Cuts `name=value` at the first `=`. Without one, there is only a name.
+play cut_part(queen<CookiePart> whole, queen<CookiePart> name, queen<CookiePart> value) -> king {
+    white rook at = whole.from;
+    perpetual (at < whole.to && whole.text[at] != '=') { at = at + 1; }
+    *name = *whole;
+    *value = *whole;
+    name.to = at;
+    value.from = at;
+    check (at < whole.to) { value.from = at + 1; }
+    trim_part(name);
+    trim_part(value);
+    checkmate at < whole.to;
+}
+
+// One line behind `Set-Cookie:`. `now` is in seconds. What breaks a rule is left out without a word, as everywhere.
+play hear_cookie(queen<WebAddress> from, queen<black pawn> line, black rook now) {
+    check (cookie_jar == 0) { checkmate; }
+    white rook end = 0;
+    perpetual (line[end] != 0) { check (line[end] < ' ' && line[end] != '\t' || line[end] == 127) { checkmate; } end = end + 1; }
+    CookiePart whole = CookiePart { text: line, from: 0, to: 0 };
+    CookiePart name = whole;
+    CookiePart value = whole;
+    perpetual (whole.to < end && line[whole.to] != ';') { whole.to = whole.to + 1; }
+    white rook at = whole.to;
+    // Without a `=`, it's a value without a name.
+    check (!cut_part(&whole, &name, &value)) { value = name; name.to = name.from; }
+    check (part_bytes(&name) + part_bytes(&value) == 0 || underpromote part_bytes(&name) + part_bytes(&value) to black rook > MOST_COOKIE_BYTES) { checkmate; }
+    // `=a=b` would look like the cookie `a` when it comes back.
+    white rook letter = value.from;
+    perpetual (part_bytes(&name) == 0 && letter < value.to) { check (line[letter] == '=') { checkmate; } letter = letter + 1; }
+    Cookie new = Cookie { bytes: 0, until: 0, made: 0, used: 0, only_host: true, encrypted: false, abroad: FOR_LINKS };
+    black pawn[256] host = from.host;
+    black pawn[1025] path = [0; 1025];
+    usual_path(from, &path[0]);
+    king has_age = false;
+    king has_path = false;
+    king good = true;
+    perpetual (at < end) {
+        whole.from = at + 1;
+        whole.to = whole.from;
+        perpetual (whole.to < end && line[whole.to] != ';') { whole.to = whole.to + 1; }
+        at = whole.to;
+        CookiePart key = whole;
+        CookiePart word = whole;
+        cut_part(&whole, &key, &word);
+        check (part_bytes(&word) > 1024) { tempo; }
+        check (part_is(&key, "secure")) { new.encrypted = true; }
+        else check (part_is(&key, "samesite")) {
+            new.abroad = FOR_LINKS;
+            check (part_is(&word, "none")) { new.abroad = COMES_ALONG; }
+            check (part_is(&word, "strict")) { new.abroad = NEVER_ABROAD; }
+        }
+        else check (part_is(&key, "path")) { has_path = part_is(&word, "/"); read_cookie_path(&word, from, &path[0]); }
+        else check (part_is(&key, "domain")) { good = read_cookie_host(&word, from, &host[0], &new); }
+        else check (part_is(&key, "max-age")) { check (read_age(&word, now, &new.until)) { has_age = true; } }
+        else check (part_is(&key, "expires") && !has_age) { read_cookie_date(&word, now, &new.until); }
+    }
+    check (!good || !place_cookie(from, &new, &host[0])) { checkmate; }
+    check (new.encrypted && !from.encrypted || new.abroad == COMES_ALONG && !new.encrypted) { checkmate; }
+    // These names are a promise. A name that somebody hides in a cookie without one doesn't count, too.
+    queen<CookiePart> first_part = &name;
+    check (part_bytes(&name) == 0) { first_part = &value; }
+    king safe = part_starts(first_part, "__secure-");
+    king own = part_starts(first_part, "__host-");
+    check ((safe || own) && (part_bytes(&name) == 0 || !new.encrypted)) { checkmate; }
+    check (own && (!new.only_host || !has_path)) { checkmate; }
+    store_cookie(from, &new, &host[0], &path[0], &name, &value, now);
+}
+
+// Up to the last `/` of the path that was asked for
+play usual_path(queen<WebAddress> from, queen<black pawn> to) {
+    white rook last_one = 0;
+    white rook i = 0;
+    perpetual (from.path[i] != 0 && from.path[i] != '?') { check (from.path[i] == '/') { last_one = i; } i = i + 1; }
+    i = 0;
+    perpetual (i < last_one && i < 1024) { to[i] = from.path[i]; i = i + 1; }
+    check (i == 0) { to[0] = '/'; i = 1; }
+    to[i] = 0;
+}
+
+play read_cookie_path(queen<CookiePart> word, queen<WebAddress> from, queen<black pawn> to) {
+    check (part_bytes(word) == 0 || word.text[word.from] != '/') { usual_path(from, to); checkmate; }
+    white rook i = 0;
+    perpetual (i < part_bytes(word)) { to[i] = word.text[word.from + i]; i = i + 1; }
+    to[i] = 0;
+}
+
+// `Domain=example.com`, for everything below that name. False if it can't be a name. Whether it is the server's own is for `place_cookie`.
+play read_cookie_host(queen<CookiePart> word, queen<WebAddress> from, queen<black pawn> to, queen<Cookie> new) -> king {
+    new.only_host = true;
+    white rook i = 0;
+    perpetual (from.host[i] != 0) { to[i] = from.host[i]; i = i + 1; }
+    to[i] = 0;
+    check (part_bytes(word) == 0) { checkmate true; }
+    white rook at = word.from;
+    check (word.text[at] == '.') { at = at + 1; }
+    check (word.to - at > 253 || word.to == at) { checkmate false; }
+    i = 0;
+    perpetual (at < word.to) { to[i] = underpromote lower_case(promote word.text[at] to black rook) to black pawn; i = i + 1; at = at + 1; }
+    to[i] = 0;
+    new.only_host = false;
+    checkmate true;
+}
+
+// May this server have a cookie for that host? Nobody gets one for all of `.com`.
+play place_cookie(queen<WebAddress> from, queen<Cookie> new, queen<black pawn> host) -> king {
+    check (new.only_host) { checkmate true; }
+    check (!host_fits(&from.host[0], host)) { checkmate false; }
+    check (is_bare_address(host) || is_shared_end(host)) { check (!same(&from.host[0], host)) { checkmate false; } new.only_host = true; }
+    checkmate true;
+}
+
+// `Max-Age=3600`. 1 stands for a time that is long over.
+play read_age(queen<CookiePart> word, black rook now, queen<black rook> until) -> king {
+    white rook at = word.from;
+    king back = at < word.to && word.text[at] == '-';
+    check (back) { at = at + 1; }
+    check (at == word.to) { checkmate false; }
+    black rook age = 0;
+    perpetual (at < word.to) {
+        check (!is_digit(word.text[at])) { checkmate false; }
+        age = age * 10 + promote word.text[at] - '0' to black rook;
+        check (age > LONGEST_COOKIE_LIFE) { age = LONGEST_COOKIE_LIFE; }
+        at = at + 1;
+    }
+    *until = now + age;
+    check (back || age == 0) { *until = 1; }
+    checkmate true;
+}
+
+book queen<black pawn> MONTH_NAMES = "janfebmaraprmayjunjulaugsepoctnovdec";
+
+play is_date_gap(black pawn letter) -> king { checkmate letter == '\t' || letter >= ' ' && letter <= '/' || letter >= ';' && letter <= '@' || letter >= '[' && letter <= '`' || letter >= '{' && letter <= '~'; }
+
+// `Wed, 21 Oct 2026 07:28:00 GMT`, and everything that somebody has ever written in its place
+play read_cookie_date(queen<CookiePart> word, black rook now, queen<black rook> until) {
+    white rook at = word.from;
+    white rook day = -1;
+    white rook month = -1;
+    white rook year = -1;
+    white rook second = -1;
+    perpetual (true) {
+        perpetual (at < word.to && is_date_gap(word.text[at])) { at = at + 1; }
+        check (at == word.to) { draw; }
+        white rook from = at;
+        perpetual (at < word.to && !is_date_gap(word.text[at])) { at = at + 1; }
+        white rook[3] parts = [0; 3];
+        white rook i = from;
+        white rook digits = 0;
+        white rook number = 0;
+        perpetual (i < at && is_digit(word.text[i])) { check (digits < 5) { number = number * 10 + promote word.text[i] - '0' to white rook; } digits = digits + 1; i = i + 1; }
+        check (second < 0 && read_cookie_time(word, from, at, &parts[0])) { second = parts[0] * 3600 + parts[1] * 60 + parts[2]; check (parts[0] > 23 || parts[1] > 59 || parts[2] > 59) { checkmate; } tempo; }
+        check (day < 0 && (digits == 1 || digits == 2)) { day = number; tempo; }
+        check (month < 0 && at - from >= 3) {
+            i = 0;
+            perpetual (i < 12 && !same_letters(&word.text[from], &MONTH_NAMES[i * 3], 3)) { i = i + 1; }
+            check (i < 12) { month = i + 1; tempo; }
+        }
+        check (year < 0 && digits >= 2 && digits <= 4) { year = number; }
+    }
+    check (year >= 70 && year <= 99) { year = year + 1900; }
+    check (year >= 0 && year <= 69) { year = year + 2000; }
+    check (day < 1 || month < 1 || year < 1601 || second < 0) { checkmate; }
+    white rook most = 31;
+    check (month == 4 || month == 6 || month == 9 || month == 11) { most = 30; }
+    check (month == 2) { most = 28; check (year % 4 == 0 && (year % 100 != 0 || year % 400 == 0)) { most = 29; } }
+    check (day > most) { checkmate; }
+    *until = 1;
+    check (year < 1970) { checkmate; }
+    black rook seconds = seconds_at(underpromote year to black rook, underpromote month to black rook, underpromote day to black rook) + underpromote second to black rook;
+    check (seconds > now + LONGEST_COOKIE_LIFE) { seconds = now + LONGEST_COOKIE_LIFE; }
+    check (seconds > 0) { *until = seconds; }
+}
+
+// `7:28:00`, and after that anything but a digit
+play read_cookie_time(queen<CookiePart> word, white rook at, white rook end, queen<white rook> parts) -> king {
+    white rook i = 0;
+    perpetual (i < 3) {
+        white rook digits = 0;
+        perpetual (at < end && digits < 3 && is_digit(word.text[at])) { parts[i] = parts[i] * 10 + promote word.text[at] - '0' to white rook; digits = digits + 1; at = at + 1; }
+        check (digits == 0 || digits > 2) { checkmate false; }
+        check (i < 2) { check (at == end || word.text[at] != ':') { checkmate false; } at = at + 1; }
+        i = i + 1;
+    }
+    checkmate true;
+}
+
+play part_same(queen<CookiePart> part, queen<black pawn> text) -> king {
+    white rook i = 0;
+    perpetual (i < part_bytes(part)) { check (text[i] == 0 || text[i] != part.text[part.from + i]) { checkmate false; } i = i + 1; }
+    checkmate text[i] == 0;
+}
+
+play store_cookie(queen<WebAddress> from, queen<Cookie> new, queen<black pawn> host, queen<black pawn> path, queen<CookiePart> name, queen<CookiePart> value, black rook now) {
+    drop_old_cookies(now);
+    cookie_number = cookie_number + 1;
+    new.made = cookie_number;
+    new.used = cookie_number;
+    queen<Cookie> one = first_cookie();
+    queen<Cookie> old = vacant;
+    perpetual (one != vacant) {
+        check (part_same(name, cookie_name(one))) {
+            // Who can change what comes without encryption mustn't put something else over what came with it.
+            check (!from.encrypted && one.encrypted && (host_fits(host, cookie_host(one)) || host_fits(cookie_host(one), host)) && path_fits(path, cookie_path(one))) { checkmate; }
+            check (same(cookie_host(one), host) && one.only_host == new.only_host && same(cookie_path(one), path)) { old = one; }
+        }
+        one = next_cookie(one);
+    }
+    check (old != vacant) { new.made = old.made; drop_cookie(old); }
+    check (new.until != 0 && new.until <= now) { checkmate; }
+    queen<black pawn> site = site_of(host);
+    check (count_cookies(site) >= MOST_SITE_COOKIES) { drop_oldest(site); }
+    black rook head = underpromote &new[1] to black rook - underpromote new to black rook;
+    black rook texts = underpromote length_of_letters(host) + length_of_letters(path) + part_bytes(name) + part_bytes(value) + 4 to black rook;
+    new.bytes = (head + texts + 7) / 8 * 8;
+    check (new.bytes > cookie_room) { checkmate; }
+    perpetual (cookie_jar + cookie_room - cookie_end < new.bytes) { drop_oldest(vacant); }
+    black rook at = cookie_end;
+    *(underpromote at to queen<Cookie>) = *new;
+    cookie_end = at + new.bytes;
+    at = keep_letters(at + head, host, length_of_letters(host));
+    at = keep_letters(at, path, length_of_letters(path));
+    at = keep_letters(at, &name.text[name.from], part_bytes(name));
+    keep_letters(at, &value.text[value.from], part_bytes(value));
+}
+
+play keep_letters(black rook at, queen<black pawn> text, white rook bytes) -> black rook {
+    copy(at, underpromote text to black rook, underpromote bytes to black rook);
+    set8(at + underpromote bytes to black rook, 0);
+    checkmate at + underpromote bytes to black rook + 1;
+}
+
+// ---- Saying them again ----
+
+// Who is asking
+book black rook FROM_HERE = 0;                   // somebody who typed the address, or a page of the same site
+book black rook BY_LINK = 1;                     // a page of another site, and nothing is sent along
+book black rook FROM_ABROAD = 2;                 // a page of another site that sends something, such as a form
+
+play cookie_goes_to(queen<Cookie> cookie, queen<WebAddress> to, black rook who) -> king {
+    check (cookie.encrypted && !to.encrypted) { checkmate false; }
+    check (who == BY_LINK && cookie.abroad == NEVER_ABROAD || who == FROM_ABROAD && cookie.abroad != COMES_ALONG) { checkmate false; }
+    check (cookie.only_host) { check (!same(&to.host[0], cookie_host(cookie))) { checkmate false; } }
+    else check (!host_fits(&to.host[0], cookie_host(cookie))) { checkmate false; }
+    checkmate path_fits(&to.path[0], cookie_path(cookie));
+}
+
+// Writes `a=b; c=d` at `at`, and gives back where that ends: at most MOST_COOKIE_LINE bytes later. Longer paths come first, and then older cookies.
+play say_cookies(black rook at, queen<WebAddress> to, black rook now, black rook who) -> black rook {
+    check (cookie_jar == 0) { checkmate at; }
+    drop_old_cookies(now);
+    cookie_number = cookie_number + 1;
+    black rook begin = at;
+    white rook last_path = 1 << 20;
+    black rook last_made = 0;
+    perpetual (true) {
+        // The next one in this order. There are never many.
+        queen<Cookie> best = vacant;
+        white rook best_path = 0;
+        queen<Cookie> one = first_cookie();
+        perpetual (one != vacant) {
+            check (cookie_goes_to(one, to, who)) {
+                white rook path = length_of_letters(cookie_path(one));
+                king later = path < last_path || path == last_path && one.made > last_made;
+                check (later && (best == vacant || path > best_path || path == best_path && one.made < best.made)) { best = one; best_path = path; }
+            }
+            one = next_cookie(one);
+        }
+        check (best == vacant) { checkmate at; }
+        last_path = best_path;
+        last_made = best.made;
+        best.used = cookie_number;
+        queen<black pawn> name = cookie_name(best);
+        queen<black pawn> value = cookie_value(best);
+        black rook bytes = underpromote length_of_letters(name) + length_of_letters(value) + 3 to black rook;
+        check (at - begin + bytes > MOST_COOKIE_LINE) { tempo; }
+        check (at > begin) { at = add_line(at, "; "); }
+        check (name[0] != 0) { at = add_line(add_line(at, name), "="); }
+        at = add_line(at, value);
+    }
+}

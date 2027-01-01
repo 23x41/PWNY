@@ -4,6 +4,7 @@
 // of those with an address, and then `finish_css`. https://drafts.csswg.org/css-cascade/ says which rule wins.
 import "css_selectors.pwny";
 import "photos.pwny";
+import "controls.pwny";
 
 piece CssSheet {
     queen<CssSheet> next;

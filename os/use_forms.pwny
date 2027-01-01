@@ -1,0 +1,518 @@
+// What the browser's window does with forms: clicks and keys for fields, boxes and lists, the list that opens, and sending it all.
+//
+// forms.pwny knows what each of these means. A page whose sheets look at what is ticked gets new styles and another layout after each change.
+import "browser.pwny";
+import "forms.pwny";
+
+queen<HtmlNode> web_field = vacant;              // gets the keys if `web_focus` is ON_FIELD
+queen<HtmlNode> web_list = vacant;               // the open list
+Area web_list_area = Area { left: 0, top: 0, right: 0, bottom: 0 };
+white rook web_list_from = 0;                    // its first row that can be seen
+white rook web_list_at = 0;                      // the row that would be chosen
+king web_changed = false;                        // something in the page looks different now
+king web_slow = false;                           // its layout takes so long that only the first one counts
+
+book white rook WEB_LIST_ROW = 20;
+book white rook MOST_LIST_ROWS = 14;
+
+play leave_fields() {
+    web_field = vacant;
+    web_list = vacant;
+    web_changed = false;
+    web_slow = false;
+    check (web_focus == ON_FIELD) { web_focus = ON_PAGE; }
+}
+
+// Sheets can ask what is ticked, and whether something was typed.
+play note_change() { check (web_shown.css.names.watches) { web_changed = true; } web_dirty = true; }
+
+// Gives everything its looks and its place again. This is never done while another page loads, or the pictures of this one are counted.
+play show_changes() {
+    check (!web_changed || !web_shown.there) { checkmate; }
+    web_changed = false;
+    check (web_slow || !style_again(web_shown.css)) { checkmate; }
+    black rook since = ticks;
+    perpetual (style_elements(web_shown.css, 1000)) { }
+    lays_quietly = true;
+    lay_out_again();
+    lays_quietly = false;
+    web_slow = ticks - since > 3000;
+}
+
+// The blue line around what gets the keys, and above all else the open list
+play draw_web_focus(queen<Picture> to, queen<Painter> p) {
+    check (p.focus == vacant) { checkmate; }
+    Area before = to.clip;
+    to.clip = p.focus_clip;
+    cut(&to.clip, &before);
+    queen<Area> area = &p.focus_area;
+    check (!is_empty(&to.clip) && !is_empty(area)) {
+        draw_frame(to, area.left, area.top, area.right - area.left, area.bottom - area.top, 0x1a73e8);
+        draw_frame(to, area.left + 1, area.top + 1, area.right - area.left - 2, area.bottom - area.top - 2, 0x1a73e8);
+    }
+    to.clip = before;
+    check (web_list == vacant) { checkmate; }
+    check (is_empty(area)) { web_list = vacant; checkmate; }
+    white rook rows = count_list_rows(web_list);
+    white rook shown = between(rows, 1, MOST_LIST_ROWS);
+    white rook wide = larger(area.right - area.left, 80);
+    queen<HtmlNode> row = next_list_row(web_list, web_list);
+    white rook i = 0;
+    perpetual (row != vacant && i < 1000) {
+        white rook bytes = 0;
+        queen<black pawn> text = list_words(row, &bytes);
+        check (bytes < 200) { wide = larger(wide, signs_width(text, bytes, 14, 0) + 40); }
+        row = next_list_row(row, web_list);
+        i = i + 1;
+    }
+    wide = smaller(wide, 600);
+    white rook left = between(area.left, 0, WEB_VIEW - wide);
+    white rook top = area.bottom;
+    white rook high = shown * WEB_LIST_ROW + 2;
+    check (top + high > WEB_BOTTOM) { top = larger(area.top - high, WEB_TOP); }
+    web_list_area = Area { left: left, top: top, right: left + wide, bottom: top + high };
+    web_list_from = between(web_list_from, 0, larger(rows - shown, 0));
+    fill_box(to, left, top, wide, high, WHITE_PAINT);
+    draw_frame(to, left, top, wide, high, GRAY_INK);
+    row = next_list_row(web_list, web_list);
+    i = 0;
+    perpetual (row != vacant && i < web_list_from + shown) {
+        white rook y = top + 1 + (i - web_list_from) * WEB_LIST_ROW;
+        check (i >= web_list_from) {
+            white rook bytes = 0;
+            queen<black pawn> text = list_words(row, &bytes);
+            black bishop paint = INK;
+            white rook in_from = 8;
+            white rook style = 0;
+            check (i == web_list_at) { fill_box(to, left + 1, y, wide - 2, WEB_LIST_ROW, 0x1a73e8); paint = WHITE_PAINT; }
+            check (row.tag == TAG_OPTGROUP) { style = BOLD_STYLE; }
+            else check (is_disabled(row)) { paint = 0xa0a0a0; }
+            check (row.tag == TAG_OPTION && row.parent.tag == TAG_OPTGROUP) { in_from = 20; }
+            to.clip = Area { left: left + 1, top: y, right: left + wide - 1, bottom: y + WEB_LIST_ROW };
+            cut(&to.clip, &before);
+            check (!is_empty(&to.clip)) { draw_list_words(to, left + in_from, y + 15, text, bytes, style, paint); }
+            to.clip = before;
+        }
+        row = next_list_row(row, web_list);
+        i = i + 1;
+    }
+    check (rows > shown) { draw_scroll(to, left + wide - SCROLL_WIDTH - 1, top + 1, high - 2, web_list_from, shown, rows); }
+}
+
+// New lines and several spaces are one space here, and none at the beginning.
+play draw_list_words(queen<Picture> to, white rook x, white rook base, queen<black pawn> text, white rook bytes, white rook style, black bishop paint) {
+    white rook at = 0;
+    king gap = true;
+    perpetual (at < bytes && x < to.clip.right) {
+        black rook sign = next_sign(text, &at, bytes);
+        check (is_space(sign)) { check (gap) { tempo; } gap = true; sign = 32; } else { gap = false; }
+        x = x + draw_sign(to, x, base, sign, 14, style, paint);
+    }
+}
+
+play list_row(white rook number) -> queen<HtmlNode> {
+    queen<HtmlNode> row = next_list_row(web_list, web_list);
+    perpetual (row != vacant && number > 0) { row = next_list_row(row, web_list); number = number - 1; }
+    checkmate row;
+}
+
+play open_list(queen<HtmlNode> list) {
+    web_list = list;
+    web_list_at = 0;
+    queen<HtmlNode> chosen = chosen_option(list);
+    queen<HtmlNode> row = next_list_row(list, list);
+    white rook i = 0;
+    perpetual (row != vacant) { check (row == chosen) { web_list_at = i; } i = i + 1; row = next_list_row(row, list); }
+    web_list_from = web_list_at - MOST_LIST_ROWS / 2;
+    check (i == 0) { web_list = vacant; }
+}
+
+play row_at(white rook x, white rook y) -> white rook {
+    queen<Area> area = &web_list_area;
+    check (x < area.left || x >= area.right || y <= area.top || y >= area.bottom - 1) { checkmate -1; }
+    checkmate web_list_from + (y - area.top - 1) / WEB_LIST_ROW;
+}
+
+play point_at_list(white rook x, white rook y) {
+    white rook row = row_at(x, y);
+    check (row >= 0 && row != web_list_at) { web_list_at = row; web_dirty = true; }
+}
+
+play choose_row(white rook number) {
+    queen<HtmlNode> list = web_list;
+    queen<HtmlNode> row = list_row(number);
+    check (row != vacant && (row.tag == TAG_OPTGROUP || is_disabled(row))) { checkmate; }
+    web_list = vacant;
+    check (row != vacant && choose_option(list, row)) { note_change(); }
+}
+
+play click_list(white rook x, white rook y) {
+    white rook row = row_at(x, y);
+    check (row < 0) { web_list = vacant; checkmate; }
+    // The bar at its side
+    check (count_list_rows(web_list) > MOST_LIST_ROWS && x >= web_list_area.right - SCROLL_WIDTH - 1) {
+        web_list_from = (y - web_list_area.top) * count_list_rows(web_list) / (web_list_area.bottom - web_list_area.top) - MOST_LIST_ROWS / 2;
+        checkmate;
+    }
+    choose_row(row);
+}
+
+play key_list(black pawn letter) {
+    white rook rows = count_list_rows(web_list);
+    check (letter == '\n' || letter == ' ' || letter == '\t') { choose_row(web_list_at); checkmate; }
+    white rook step = 0;
+    check (letter == UP) { step = -1; }
+    check (letter == DOWN) { step = 1; }
+    check (letter == PAGE_UP) { step = -MOST_LIST_ROWS; }
+    check (letter == PAGE_DOWN) { step = MOST_LIST_ROWS; }
+    check (letter == HOME) { step = -rows; }
+    check (letter == END) { step = rows; }
+    web_list_at = between(web_list_at + step, 0, rows - 1);
+    // A letter goes to the next row that begins with it.
+    white rook tries = 1;
+    perpetual (step == 0 && letter > ' ' && letter < 127 && tries <= smaller(rows, 1000)) {
+        white rook bytes = 0;
+        white rook row = (web_list_at + tries) % rows;
+        queen<black pawn> text = list_words(list_row(row), &bytes);
+        white rook i = 0;
+        perpetual (i < bytes && is_space(promote text[i] to black rook)) { i = i + 1; }
+        check (i < bytes && lower_case(promote text[i] to black rook) == lower_case(promote letter to black rook)) { web_list_at = row; draw; }
+        tries = tries + 1;
+    }
+    check (web_list_at < web_list_from) { web_list_from = web_list_at; }
+    check (web_list_at >= web_list_from + MOST_LIST_ROWS) { web_list_from = web_list_at - MOST_LIST_ROWS + 1; }
+}
+
+// Brings a control into the window
+play show_control(queen<HtmlNode> node) {
+    queen<Box> box = box_of(web_shown.layout.root, node);
+    check (box == vacant || !is_real(box)) { checkmate; }
+    Area area = Area { left: box.page_x, top: box.page_y, right: box.page_x + box.width, bottom: box.page_y + box.height };
+    show_part(box, &area);
+}
+
+play focus_on(queen<HtmlNode> node) {
+    web_field = node;
+    web_focus = ON_FIELD;
+    web_dirty = true;
+}
+
+// A field for a password on a page that came without encryption
+play is_open_secret(queen<HtmlNode> node) -> king { checkmate is_type(node, " password ") && !is_secure(&web_shown) && !is_on_disk(&web_shown.address); }
+
+// The place of the next letter stays visible.
+play show_caret(queen<HtmlNode> node) {
+    queen<Control> c = control_of(node);
+    queen<Style> style = style_of(node);
+    white rook bytes = 0;
+    queen<black pawn> text = field_text(node, &bytes);
+    c.at = smaller(c.at, bytes);
+    check (node.tag == TAG_TEXTAREA) {
+        white rook row = row_of(node, c.at, vacant);
+        check (row < c.from) { c.from = row; }
+        check (row >= c.from + larger(c.rows, 1)) { c.from = row - larger(c.rows, 1) + 1; }
+        checkmate;
+    }
+    white rook x = field_width(text, c.at, style, is_type(node, " password "));
+    check (x - c.from > c.wide - 2) { c.from = x - c.wide + 2; }
+    check (x < c.from) { c.from = larger(x - c.wide / 4, 0); }
+}
+
+// In which row of a large field a place is. `begin` gets where that row begins.
+play row_of(queen<HtmlNode> node, white rook at, queen<white rook> begin) -> white rook {
+    white rook bytes = 0;
+    queen<black pawn> text = field_text(node, &bytes);
+    white rook wide = area_width(style_of(node), control_of(node).wide);
+    white rook from = 0;
+    white rook row = 0;
+    perpetual (true) {
+        white rook end = 0;
+        white rook next = field_row(text, from, bytes, wide, style_of(node), &end);
+        check (next < 0 || at < next) { check (begin != vacant) { *begin = from; } checkmate row; }
+        from = next;
+        row = row + 1;
+    }
+}
+
+// Goes to a row, as near as possible to `x`. Rows that don't exist are the first or the last one.
+play go_to_row(queen<HtmlNode> node, white rook row, white rook x) {
+    white rook bytes = 0;
+    queen<black pawn> text = field_text(node, &bytes);
+    white rook wide = area_width(style_of(node), control_of(node).wide);
+    white rook from = 0;
+    white rook end = 0;
+    perpetual (true) {
+        white rook next = field_row(text, from, bytes, wide, style_of(node), &end);
+        check (next < 0 || row <= 0) {
+            // Where a long line was broken, its last letter is the end.
+            check (next == end && next > from) { end = letter_before(text, end); }
+            draw;
+        }
+        from = next;
+        row = row - 1;
+    }
+    control_of(node).at = from + place_in_field(&text[from], end - from, x, style_of(node), false);
+}
+
+// The place between two letters that is nearest to `x`
+play place_in_field(queen<black pawn> text, white rook bytes, white rook x, queen<Style> style, king secret) -> white rook {
+    white rook at = 0;
+    white rook left = 0;
+    perpetual (at < bytes) {
+        white rook before = at;
+        black rook sign = next_sign(text, &at, bytes);
+        check (secret) { sign = 0x2022; }
+        white rook wide = sign_width(sign, letter_size(style), letter_style(style));
+        check (left + wide / 2 >= x) { checkmate before; }
+        left = left + wide;
+    }
+    checkmate bytes;
+}
+
+// After a page has come: some want to have the keys at once.
+play find_first_field() {
+    queen<HtmlNode> node = web_shown.html.root;
+    perpetual (node != vacant) {
+        check (attribute_of(node, "autofocus") != vacant && use_kind(node) && box_of(web_shown.layout.root, node) != vacant) { focus_on(node); control_of(node).at = 1 << 30; checkmate; }
+        node = next_part(node, web_shown.html.root);
+    }
+}
+play use_kind(queen<HtmlNode> node) -> king { black rook kind = kind_of_control(node); checkmate node.control != 0 && (kind == A_FIELD || kind == AN_AREA) && is_writable(node); }
+
+// The key Tab
+play next_web_field() {
+    queen<HtmlNode> root = web_shown.html.root;
+    queen<HtmlNode> node = root;
+    check (web_focus == ON_FIELD) { node = web_field; }
+    white rook rounds = 0;
+    perpetual (rounds < 2) {
+        node = next_part(node, root);
+        check (node == vacant) { rounds = rounds + 1; node = root; tempo; }
+        black rook kind = kind_of_control(node);
+        check (kind == NO_CONTROL || kind == A_HIDDEN || is_disabled(node)) { tempo; }
+        queen<Box> box = box_of(web_shown.layout.root, node);
+        check (box == vacant || !says(box, CSS_VISIBILITY, WORD_VISIBLE)) { tempo; }
+        show_control(node);
+        focus_on(node);
+        check (node.control != 0) { control_of(node).at = 1 << 30; }
+        checkmate;
+    }
+}
+
+// Something on the page was clicked that does something. `x` and `y` are in the window.
+play click_node(queen<HtmlNode> node, queen<Box> box, white rook x, white rook y) {
+    check (is_link(node)) { follow_link(node); checkmate; }
+    check (node.tag == TAG_SUMMARY) { check (open_details(node.parent)) { web_changed = true; } checkmate; }
+    king direct = node.tag != TAG_LABEL;
+    check (!direct) { node = labeled(node, web_shown.html.root); check (node == vacant) { checkmate; } }
+    press_control(node, direct && box.node == node, x, y);
+}
+
+// `direct` is false if there is no place on it, because somebody has used a key or a label.
+play press_control(queen<HtmlNode> node, king direct, white rook x, white rook y) {
+    black rook kind = kind_of_control(node);
+    check (is_disabled(node)) { checkmate; }
+    focus_on(node);
+    Area room = NOWHERE;
+    check (direct) { room = web_found_room; }
+    black rook does = use_control(node, web_shown.html.root);
+    check (does == DID_CHANGE) { note_change(); }
+    check (does == WANTS_SENDING) { send_form(node.form, node, larger(x - room.left, 0), larger(y - room.top, 0)); }
+    check (does == WANTS_TYPING) {
+        check (!direct) { control_of(node).at = 1 << 30; show_caret(node); checkmate; }
+        white rook bytes = 0;
+        queen<black pawn> text = field_text(node, &bytes);
+        check (kind == AN_AREA) { go_to_row(node, control_of(node).from + larger(y - room.top, 0) / row_height(style_of(node)), x - room.left); }
+        else { control_of(node).at = place_in_field(text, bytes, x - room.left + control_of(node).from, style_of(node), is_type(node, " password ")); }
+    }
+    check (does == WANTS_CHOOSING) {
+        check (is_closed_list(node)) { open_list(node); checkmate; }
+        check (!direct) { checkmate; }
+        queen<HtmlNode> before = web_list;
+        web_list = node;
+        queen<HtmlNode> row = list_row(control_of(node).from + larger(y - room.top, 0) / option_height(style_of(node)));
+        web_list = before;
+        check (row != vacant && row.tag == TAG_OPTION && choose_option(node, row)) { note_change(); }
+    }
+    check (kind == A_RANGE && direct) {
+        white rook least = number_attribute(node, "min", 0);
+        white rook most = larger(number_attribute(node, "max", 100 * ONE), least);
+        put_range(node, least + (most - least) / 1000 * between((x - room.left) * 1000 / larger(room.right - room.left, 1), 0, 1000));
+    }
+    check (kind == A_COLOR_FIELD) { web_says = "Colors can't be chosen here yet."; }
+    check (kind == A_FILE_FIELD) { web_says = "Files can't be sent from here yet."; }
+    check (kind == A_SCRIPT_BUTTON) { web_says = "This button needs a script, and those don't work here."; }
+}
+
+play put_range(queen<HtmlNode> node, white rook value) {
+    black pawn[48] number = [0; 48];
+    write_form_number(range_place(node, value), &number[0]);
+    white rook bytes = 0;
+    field_text(node, &bytes);
+    change_text(node, 0, bytes, &number[0], underpromote css_text_bytes(&number[0]) to white rook);
+}
+
+// The wheel moves what is in a large field, or in a list that is always open. False if there is nothing more in this direction.
+play wheel_control(queen<Box> box, white rook lines) -> king {
+    queen<HtmlNode> node = box.node;
+    check (box.kind != REPLACED_BOX || node.control == 0) { checkmate false; }
+    queen<Control> c = control_of(node);
+    white rook rows = 0;
+    check (node.tag == TAG_TEXTAREA) { rows = row_of(node, LONGEST_TYPED * 32, vacant) + 1; }
+    else check (node.tag == TAG_SELECT && !is_closed_list(node)) { rows = count_list_rows(node); }
+    white rook before = c.from;
+    c.from = between(c.from + lines, 0, larger(rows - c.rows, 0));
+    checkmate c.from != before;
+}
+
+// A key for the control that has them. False if it's for the page.
+play key_control(black pawn letter) -> king {
+    queen<HtmlNode> node = web_field;
+    black rook kind = kind_of_control(node);
+    check (kind == A_FIELD || kind == AN_AREA) { checkmate key_text(node, letter, kind == AN_AREA); }
+    check (letter == '\n' || letter == ' ') {
+        check (letter == '\n' && (kind == A_BOX || kind == A_RADIO || kind == A_RANGE)) { enter_form(node); checkmate true; }
+        press_control(node, false, 0, 0);
+        checkmate true;
+    }
+    king back = letter == UP || letter == LEFT;
+    check (!back && letter != DOWN && letter != RIGHT || node.control == 0) { checkmate false; }
+    check (kind == A_CHOICE) { check (attribute_of(node, "multiple") == vacant && choose_beside(node, back)) { note_change(); } checkmate true; }
+    check (kind == A_RANGE) {
+        white rook step = range_step(node);
+        check (step == 0) { step = (number_attribute(node, "max", 100 * ONE) - number_attribute(node, "min", 0)) / 100; }
+        // Up is more here.
+        check (letter == DOWN || letter == LEFT) { step = -step; }
+        put_range(node, range_value(node) + step);
+        checkmate true;
+    }
+    check (kind == A_RADIO) {
+        queen<HtmlNode> next = beside_radio(node, back);
+        check (next != vacant) { focus_on(next); check (tick_control(next, web_shown.html.root)) { note_change(); } }
+        checkmate true;
+    }
+    checkmate false;
+}
+
+// The next button of the same group, and behind the last one the first
+play beside_radio(queen<HtmlNode> node, king back) -> queen<HtmlNode> {
+    queen<HtmlNode> root = web_shown.html.root;
+    queen<HtmlNode> before = vacant;
+    queen<HtmlNode> first_one = vacant;
+    queen<HtmlNode> last_one = vacant;
+    queen<HtmlNode> behind = vacant;
+    king passed = false;
+    queen<HtmlNode> one = root;
+    perpetual (one != vacant) {
+        check (one == node) { passed = true; }
+        else check (kind_of_control(one) == A_RADIO && is_same_group(one, node) && !is_disabled(one)) {
+            check (first_one == vacant) { first_one = one; }
+            check (!passed) { before = one; }
+            check (passed && behind == vacant) { behind = one; }
+            last_one = one;
+        }
+        one = next_part(one, root);
+    }
+    check (back) { check (before != vacant) { checkmate before; } checkmate last_one; }
+    check (behind != vacant) { checkmate behind; }
+    checkmate first_one;
+}
+
+play enter_form(queen<HtmlNode> node) {
+    queen<HtmlNode> button = vacant;
+    check (enter_sends(node, web_shown.html.root, &button)) { send_form(node.form, button, 0, 0); }
+}
+
+play key_text(queen<HtmlNode> node, black pawn letter, king large) -> king {
+    queen<Control> c = control_of(node);
+    white rook bytes = 0;
+    queen<black pawn> text = field_text(node, &bytes);
+    c.at = smaller(c.at, bytes);
+    check (letter == '\n' && !large) { enter_form(node); checkmate true; }
+    king writes = is_writable(node);
+    white rook begin = 0;
+    check (letter == LEFT) { c.at = letter_before(text, c.at); }
+    else check (letter == RIGHT) { c.at = letter_behind(text, c.at, bytes); }
+    else check ((letter == HOME || letter == END) && !large) { c.at = 0; check (letter == END) { c.at = bytes; } }
+    else check (letter == HOME || letter == END) {
+        white rook row = row_of(node, c.at, &begin);
+        check (letter == HOME) { c.at = begin; } else { go_to_row(node, row, 1 << 30); }
+    }
+    else check ((letter == UP || letter == DOWN) && large) {
+        white rook row = row_of(node, c.at, &begin);
+        white rook x = field_width(&text[begin], c.at - begin, style_of(node), false);
+        check (letter == UP && row > 0) { go_to_row(node, row - 1, x); }
+        check (letter == DOWN) { go_to_row(node, row + 1, x); }
+    }
+    else check (letter == BACKSPACE) { white rook from = letter_before(text, c.at); check (writes && from < c.at) { change_text(node, from, c.at, "", 0); } }
+    else check (letter == DELETE) { white rook to = letter_behind(text, c.at, bytes); check (writes && to > c.at) { change_text(node, c.at, to, "", 0); } }
+    else check (letter >= ' ' && letter < 127 || letter == '\n') { check (writes && !type_into(node, letter) && bytes > 1000) { web_says = "This text can't get any longer."; } }
+    else { checkmate false; }
+    white rook after = 0;
+    field_text(node, &after);
+    check ((after == 0) != (bytes == 0)) { note_change(); }
+    show_caret(node);
+    checkmate true;
+}
+
+// Sends a form, if everything is in it that the page wants.
+play send_form(queen<HtmlNode> form, queen<HtmlNode> button, white rook x, white rook y) {
+    queen<HtmlNode> missing = first_missing(form, web_shown.html.root, button);
+    check (missing != vacant) {
+        show_control(missing);
+        focus_on(missing);
+        web_says = "This has to be filled in first.";
+        check (kind_of_control(missing) == A_FILE_FIELD) { web_says = "This form wants a file, and those can't be sent from here yet."; }
+        checkmate;
+    }
+    black pawn[40] border = [0; 40];
+    black rook[2] luck = [0; 2];
+    fill_random(underpromote &luck[0] to black rook, 16);
+    white rook i = 0;
+    perpetual (i < 32) { border[i] = hex_letter(underpromote luck[i / 16] & 15 to black pawn); luck[i / 16] = luck[i / 16] >> 4; i = i + 1; }
+    FormOrder order = FormOrder { sends: false, pack: FormPack { pile: Pile { memory: 0, bytes: 0, room: 0, full: false }, way: 0, border: &border[0], begun: false }, address: web_shown.address };
+    queen<black pawn> wrong = order_form(&order, form, web_shown.html.root, button, x, y, &web_shown.address, &web_shown.base);
+    check (wrong == vacant && is_on_disk(&order.address) && !is_on_disk(&web_shown.address)) { wrong = "this form makes no sense"; }
+    check (wrong == vacant && web_shown.address.encrypted && !order.address.encrypted && !is_sure(ASKED_OPEN, "This form would be sent without encryption, for everybody to read. Do it again if you want that.")) { forget_pile(&order.pack.pile); checkmate; }
+    check (wrong != vacant) { forget_pile(&order.pack.pile); web_says = wrong; checkmate; }
+    from_this_page();
+    // A file takes nothing.
+    check (order.sends && !is_on_disk(&order.address)) {
+        // An empty form is still sent.
+        check (order.pack.pile.memory == 0) { order.pack.pile.memory = take_memory(8); }
+        web_sent = Sent { memory: order.pack.pile.memory, bytes: order.pack.pile.bytes, way: order.pack.way, border: border };
+        order.pack.pile.memory = 0;
+    }
+    forget_pile(&order.pack.pile);
+    web_guessed = false;
+    order_page(&order.address, GO_ON, "");
+}
+
+// ---- The command `cookies` ----
+
+// `cookies`, `cookies forget` and `cookies forget SITE`. Their values aren't shown, because whoever knows them can often log in with them.
+play cookies_command() {
+    check (!split_words(&line[0])) { checkmate; }
+    check (word_count > 3 || word_count > 1 && !same(word(1), "forget")) { how_to("cookies, cookies forget, or cookies forget SITE"); checkmate; }
+    drop_old_cookies(seconds_now());
+    check (word_count > 1) {
+        queen<black pawn> site = vacant;
+        check (word_count == 3) { site = site_of(word(2)); }
+        white rook amount = forget_cookies(site);
+        print_int(amount);
+        check (amount == 1) { print(" cookie"); } else { print(" cookies"); }
+        print(" forgotten\n");
+        web_dirty = true;
+        checkmate;
+    }
+    queen<Cookie> one = first_cookie();
+    check (one == vacant) { print("there are no cookies\n"); checkmate; }
+    perpetual (one != vacant && !wants_stop()) {
+        print(cookie_host(one));
+        print(cookie_path(one));
+        print("  ");
+        print_foreign(underpromote cookie_name(one) to black rook, css_text_bytes(cookie_name(one)));
+        check (one.until == 0) { print(", until the PC is off\n"); } else { print(", until "); print_date(one.until); print("\n"); }
+        one = next_cookie(one);
+    }
+}

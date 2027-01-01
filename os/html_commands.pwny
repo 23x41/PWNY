@@ -59,7 +59,7 @@ play show_html(queen<black pawn> path) {
     check (place.kind == A_FOLDER) { fail("this is a folder, `ls` shows it"); say_why(path); checkmate; }
     check (place.size > LARGEST_PAGE) { print("a page can have at most 16 MiB\n"); checkmate; }
     // The text first, and then the tree
-    black rook room = place.size * 6 + 65536;
+    black rook room = place.size * 7 + 65536;
     black rook memory = take_memory(place.size + room);
     check (memory == 0) { print("not enough memory\n"); checkmate; }
     black rook got = 0;

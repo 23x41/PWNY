@@ -124,6 +124,20 @@ play attribute_part_fits(queen<CssPage> c, queen<HtmlNode> node, queen<CssPart> 
     checkmate false;
 }
 
+// A whole number, as in `rows="3"`. What follows it doesn't matter.
+play attribute_whole(queen<black pawn> text, queen<white rook> number) -> king {
+    white rook i = 0;
+    perpetual (is_space(promote text[i] to black rook)) { i = i + 1; }
+    king minus = text[i] == '-';
+    check (minus || text[i] == '+') { i = i + 1; }
+    check (!is_css_digit(promote text[i] to black rook)) { checkmate false; }
+    white rook result = 0;
+    perpetual (is_css_digit(promote text[i] to black rook)) { result = smaller(result * 10 + promote text[i] - '0' to white rook, 2147483647); i = i + 1; }
+    check (minus) { result = -result; }
+    *number = result;
+    checkmate true;
+}
+
 play is_of(queen<HtmlNode> node, queen<black pawn> tags) -> king {
     check (node.tag == 0 || node.tag >= SVG_SPACE) { checkmate false; }
     checkmate is_listed(tags, underpromote node.text to black rook, css_text_bytes(node.text));
@@ -285,8 +299,7 @@ play part_fits(queen<CssPage> c, queen<CssPart> part, queen<HtmlNode> node) -> k
         checkmate (is_of(node, " a area ") || node.tag == SVG_SPACE + TAG_A) && (attribute_of(node, "href") != vacant || node.tag > SVG_SPACE && attribute_of(node, "xlink:href") != vacant);
     }
     check (kind == WANTS_CHECKED) {
-        check (node.tag == TAG_OPTION) { checkmate attribute_of(node, "selected") != vacant; }
-        checkmate node.tag == TAG_INPUT && is_type(node, " checkbox radio ") && attribute_of(node, "checked") != vacant;
+        checkmate (node.tag == TAG_OPTION || node.tag == TAG_INPUT && is_type(node, " checkbox radio ")) && is_ticked(node);
     }
     check (kind == WANTS_DISABLED) { checkmate is_disabled(node); }
     check (kind == WANTS_ENABLED) { checkmate is_of(node, " button input select textarea fieldset optgroup option ") && !is_disabled(node); }
@@ -297,7 +310,10 @@ play part_fits(queen<CssPage> c, queen<CssPart> part, queen<HtmlNode> node) -> k
     check (kind == WANTS_WRITABLE) { checkmate is_writable(node); }
     check (kind == WANTS_READ_ONLY) { checkmate !is_writable(node); }
     check (kind == WANTS_HINT) {
-        checkmate is_of(node, " input textarea ") && attribute_of(node, "placeholder") != vacant && node.first == vacant && (attribute_of(node, "value") == vacant || attribute_of(node, "value")[0] == 0);
+        white rook bytes = 0;
+        check (!is_of(node, " input textarea ") || attribute_of(node, "placeholder") == vacant) { checkmate false; }
+        field_text(node, &bytes);
+        checkmate bytes == 0;
     }
     check (kind == WANTS_LANGUAGE) { checkmate language_fits(node, part.value); }
     check (kind == WANTS_DIRECTION) { checkmate direction_fits(node, part.value); }
@@ -1103,6 +1119,8 @@ play style_element(queen<CssPage> c, queen<HtmlNode> node) {
     queen<StyleWork> w = c.work;
     queen<Look> look = look_of(node);
     check (c.memory.full || look == underpromote c.plain_look to queen<Look>) { node.look = c.plain_look; checkmate; }
+    look.before = vacant;
+    look.after = vacant;
     queen<HtmlNode> around = parent_element(node);
     queen<Style> parent = c.first_style;
     check (around != vacant) { parent = look_of(around).style; }
@@ -1142,4 +1160,12 @@ play style_elements(queen<CssPage> c, white rook amount) -> king {
         check (c.node == vacant && !c.named) { c.named = true; c.node = c.root; }
     }
     checkmate c.node != vacant;
+}
+
+// Gives all elements their styles once more, because somebody has changed something. Those that are the same as before take no memory. False if there may be too
+// little of it for the others: then all stays as it is. Otherwise, call `style_elements` again.
+play style_again(queen<CssPage> c) -> king {
+    check (c.memory.full || c.memory.at + 262144 > c.memory.end || c.work == vacant || c.node != vacant) { checkmate false; }
+    c.node = c.root;
+    checkmate true;
 }

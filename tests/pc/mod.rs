@@ -160,8 +160,14 @@ impl Pc {
         let mut got = String::new();
         let mut bytes = [0; 4096];
         while !got.ends_with("(qemu) ") {
-            let count = self.monitor.read(&mut bytes).expect("QEMU's monitor doesn't answer");
-            assert!(count > 0, "QEMU stopped");
+            let count = match self.monitor.read(&mut bytes) {
+                Ok(count) if count > 0 => count,
+                // It may have ended by itself: with 0 after the PC has restarted, and otherwise by a mistake.
+                other => {
+                    thread::sleep(Duration::from_millis(200));
+                    panic!("QEMU's monitor doesn't answer: {other:?}, it has ended: {:?}, and the PC said: {}", self.child.try_wait(), self.got)
+                }
+            };
             got += &String::from_utf8_lossy(&bytes[..count]);
         }
         got

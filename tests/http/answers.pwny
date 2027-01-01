@@ -42,8 +42,8 @@ play try_addresses() {
     typed("https://example.com:80/", "s example.com 80 /");
     typed("http://10.0.2.2:/x", "10.0.2.2 80 /x");
     typed("example.com?q=/../x", "example.com 80 /?q=/../x");
-    typed("example.com/a b\t\"", "example.com 80 /a%20b%09%22");
-    typed("example.com/x\n\nGET", "example.com 80 /x%0A%0AGET");
+    typed("example.com/a b\t\"", "example.com 80 /a%20b%22");
+    typed("example.com/x\n\nGET", "example.com 80 /xGET");
     typed("example.com/a%20b", "example.com 80 /a%20b");
     typed("example.com/../../a/./b/..", "example.com 80 /a/");
     typed("example.com//a/.../b", "example.com 80 //a/.../b");
@@ -115,9 +115,10 @@ black pawn[6000] page = [0; 6000];
 black rook page_length = 0;
 black pawn[70000] got = [0; 70000];
 black rook got_length = 0;
+black rook cookie_window = 0;                    // the same for cookies
 black rook window = 0;                           // 64 KiB, and then the forbidden page
 WebAnswer a = WebAnswer {
-    state: 0, status: 0, reason: [0; 64], has_length: false, length: 0, chunked: false, packing: 0, left: 0, moved: false, location: [0; 2048], type: [0; 128], line: [0; 2049],
+    state: 0, status: 0, reason: [0; 64], has_length: false, length: 0, chunked: false, packing: 0, left: 0, moved: false, location: [0; 2048], type: [0; 128], cookies: 0, cookie_bytes: 0, line: [0; 8193],
     line_length: 0, cut_off: false, mattered: false, header_bytes: 0, part: 0, part_bytes: 0, broken: underpromote 0 to queen<black pawn>,
 };
 
@@ -154,7 +155,7 @@ play say_other_line() {
     check (which == 1) { say("Set-Cookie: a=b;\n  c=d\n"); }
     check (which == 2) { say("X-Content-Length: 7\n"); }
     check (which == 3) { say("Content-Lengthy: 7\n"); }
-    check (which == 4) { say("X-Long: "); fill(here(), 5000, 'l'); end = end + 5000; say("\n"); }
+    check (which == 4) { say("X-Long: "); fill(here(), 9000, 'l'); end = end + 9000; say("\n"); }
     check (which == 5) { say("no colon\n"); }
 }
 
@@ -203,6 +204,7 @@ play make_answer() {
 // Gives it the answer in pieces. Gives back how much of it was read.
 play hear_all() -> black rook {
     start_answer(&a);
+    a.cookies = cookie_window;
     got_length = 0;
     black rook done = 0;
     black rook usual = 1 + random(2) * random(5000);
@@ -218,7 +220,8 @@ play hear_all() -> black rook {
             check (got_length + a.part_bytes <= 70000) { copy(underpromote &got[0] to black rook + got_length, a.part, a.part_bytes); }
             got_length = got_length + a.part_bytes;
         }
-        check (a.line_length > 2048) { resign "a line is too long"; }
+        check (a.line_length > 8192) { resign "a line is too long"; }
+        check (a.cookie_bytes > 65536) { resign "too many cookies"; }
         done = done + used;
     }
     checkmate done;
@@ -315,7 +318,9 @@ opening {
     perpetual (input[i] >= '0' && input[i] <= '9') { luck = luck * 10 + promote input[i] to black rook; i = i + 1; }
     luck = luck * 977 + 1;
     window = linux(9, 0, 65536 + 4096, 3);
+    cookie_window = linux(9, 0, 65536 + 4096, 3);
     linux(10, window + 65536, 4096, 0);
+    linux(10, cookie_window + 65536, 4096, 0);
     try_addresses();
     try_strange_answers();
     try_packings();
