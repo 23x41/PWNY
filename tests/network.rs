@@ -906,7 +906,17 @@ fn serve_answers(answers: Vec<(&'static str, Vec<Vec<u8>>)>) -> (u16, std::sync:
     (port, questions)
 }
 
-/// `get` shows pages and saves them: with a length, in chunks, after being sent elsewhere, and never half of one.
+/// Packed by Python, which has zlib.
+fn gzip(data: &[u8]) -> Vec<u8> {
+    use std::io::Write;
+    use std::process::{Command, Stdio};
+    let code = "import gzip, sys; sys.stdout.buffer.write(gzip.compress(sys.stdin.buffer.read()))";
+    let mut child = Command::new("python3").args(["-c", code]).stdin(Stdio::piped()).stdout(Stdio::piped()).spawn().unwrap();
+    child.stdin.take().unwrap().write_all(data).unwrap();
+    child.wait_with_output().unwrap().stdout
+}
+
+/// `get` shows pages and saves them: packed, with a length, in chunks, after being sent elsewhere, and never half of one.
 #[test]
 fn gets_pages() {
     let image = build("net_get", OS);
@@ -922,7 +932,31 @@ fn gets_pages() {
     }
     chunks.push(b"0\r\nLast: line\r\n\r\n".to_vec());
     let moved = |to: &str| vec![format!("HTTP/1.1 302 Found\r\nLocation: {to}\r\nContent-Length: 6\r\n\r\nmoved\n").into_bytes()];
+    // Texts that get smaller, much smaller, and pages that are packed in a wrong way
+    let text: Vec<u8> = (0..60_000u32).flat_map(|i| format!("move {} is {}\n", i, i * 7919 % 1000).into_bytes()).collect();
+    let packed_text = gzip(&text);
+    let says_packed = |how: &str, page: &[u8]| {
+        vec![[format!("HTTP/1.1 200 OK\r\nContent-Encoding: {how}\r\nContent-Length: {}\r\n\r\n", page.len()).as_bytes(), page].concat()]
+    };
+    let mut packed_chunks = vec![b"HTTP/1.1 200 OK\r\nContent-Encoding: gzip\r\nTransfer-Encoding: chunked\r\n\r\n".to_vec()];
+    for part in packed_text.chunks(9_999) {
+        packed_chunks.push([format!("{:x}\r\n", part.len()).as_bytes(), part, b"\r\n"].concat());
+    }
+    packed_chunks.push(b"0\r\n\r\n".to_vec());
+    let small = gzip(b"a packed page");
+    let mut wrong = small.clone();
+    *wrong.last_mut().unwrap() ^= 1;
+    let without_end = [b"HTTP/1.1 200 OK\r\nContent-Encoding: gzip\r\n\r\n", &packed_text[..packed_text.len() / 2]].concat();
     let (port, questions) = serve_answers(vec![
+        ("/packed", says_packed("gzip", &small)),
+        ("/text", packed_chunks),
+        ("/nothing-packed", says_packed("gzip", b"")),
+        ("/wrong", says_packed("gzip", &wrong)),
+        ("/cut", vec![without_end]),
+        ("/lie", says_packed("gzip", b"<p>this is not packed at all</p>")),
+        ("/brotli", says_packed("br", b"who knows")),
+        ("/bomb", says_packed("gzip", &gzip(&vec![b'a'; 100_000_000]))),
+        ("/game.tar.gz?x=1", says_packed("x-gzip", &small)),
         ("/", vec![b"HTTP/1.1 200 OK\r\nContent-Length: 14\r\n\r\nthe first page".to_vec()]),
         ("/large", chunks),
         ("/a/moved", moved("../b/./next?x=1#place")),
@@ -961,6 +995,18 @@ fn gets_pages() {
     get(&format!("{here}/secret index.html"), &["it goes on at https://localhost:1/x\nthe other side refuses it\n"]);
     get(&format!("{here}/other index.html"), &["this isn't an answer of a web server\n"]);
     get(&format!("{here}/ no/folder"), &["no/folder: "]);
+    get(&format!("{here}/packed"), &["a packed page\n"]);
+    get(&format!("{here}/text text"), &[&format!("/text: {} bytes in ", text.len()), &format!(" ms, packed {}\n", packed_text.len())]);
+    get(&format!("{here}/nothing-packed nothing"), &["/nothing: 0 bytes in "]);
+    get(&format!("{here}/game.tar.gz?x=1 /"), &[&format!("/game.tar.gz: {} bytes in ", small.len())]);
+    get(&format!("{here}/wrong"), &["a packed page\nthe packed data is damaged\n"]);
+    get(&format!("{here}/wrong index.html"), &["the packed data is damaged\n"]);
+    get(&format!("{here}/cut index.html"), &["the packed data ended too early\n"]);
+    get(&format!("{here}/lie index.html"), &["this isn't packed with gzip\n"]);
+    get(&format!("{here}/brotli"), &["the page is packed in an unknown way\n"]);
+    get(&format!("{here}/brotli index.html"), &["index.html: the page is packed in an unknown way\n"]);
+    // 100 KB that become more than the disk has
+    get(&format!("{here}/bomb index.html"), &["the disk is full\n"]);
     get("ftp://10.0.2.2/", &["only addresses with http:// and https:// work\n"]);
     get("", &["it goes like this: get URL"]);
     // Nothing is left of all that.
@@ -970,9 +1016,12 @@ fn gets_pages() {
 
     let first = questions.lock().unwrap()[0].clone();
     assert!(first.starts_with(&format!("GET / HTTP/1.1\r\nHost: 10.0.2.2:{port}\r\n")), "{first}");
+    assert!(first.contains("\r\nAccept-Encoding: gzip\r\n"), "{first}");
+    let file = questions.lock().unwrap().iter().find(|q| q.starts_with("GET /game.tar.gz")).unwrap().clone();
+    assert!(file.contains("\r\nAccept-Encoding: identity\r\n"), "{file}");
     assert_eq!(questions.lock().unwrap().iter().filter(|q| q.starts_with("GET /circle ")).count(), 11);
     let check = files_tool(&["check", disk]);
-    assert!(check.starts_with("no mistakes: 3 files and folders"), "{check}");
+    assert!(check.starts_with("no mistakes: 5 files and folders"), "{check}");
     let got = |name: &str| {
         let to = dir.join("got");
         let _ = std::fs::remove_file(&to);
@@ -981,6 +1030,8 @@ fn gets_pages() {
     };
     assert!(got("/moved") == large, "a wrong byte");
     assert_eq!(got("/index.html"), b"the first page");
+    assert!(got("/text") == text, "a wrong byte in a packed page");
+    assert_eq!(got("/game.tar.gz"), small);
     assert_eq!(got("/nothing"), b"");
 }
 

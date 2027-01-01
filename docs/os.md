@@ -63,6 +63,7 @@ You can type in the window or in the terminal. Everything it prints appears in b
 | `listening.pwny` | ports where others can call us |
 | `network_commands.pwny` | the commands for connections |
 | `http.pwny` | HTTP: addresses of pages, questions, and reading answers |
+| `deflate.pwny` | unpacking gzip and zlib |
 | `get.pwny` | the command `get` |
 | `ping.pwny` | the commands `ping` and `trace` |
 | `records.pwny` | DNS records of many kinds, as text |
@@ -360,13 +361,33 @@ our file. `answer_callers` is for many callers at once, without files.
 
 - `read_web_address` reads an address into a `WebAddress`. With the page it was on as `base`, it also understands `../other` and the like, as RFC 3986 says. Letters that aren't
   visible turn into `%0A` and so on, so an address can't add lines to the question.
-- `write_web_question` writes the question. It always asks the server to hang up afterwards.
+- `write_web_question` writes the question. It always asks the server to hang up afterwards. With `packed`, the server may use gzip.
 - `hear_answer` gets the answer in pieces of any size. Its `state` says what comes next, and after each call `part` and `part_bytes` say which bytes belong to the page. The end is
   known by a length, by chunks, or by the end of the connection, which `end_answer` reports. From `ALL_HERE` on, there is nothing more to read, and with `NONSENSE`, `broken` says why.
-- A header can have 64 KiB, and a line that matters 2048 bytes. Two different lengths, and packings other than `chunked`, are refused.
+- A header can have 64 KiB, and a line that matters 2048 bytes. Two different lengths, and transfers packed in other ways than `chunked`, are refused.
+- `packing` says whether the page itself is packed: `NOT_PACKED`, `WITH_GZIP` or `UNKNOWN_PACKING`. `length` and `part` are about the packed bytes. Whoever asked for them has to
+  unpack them.
 
 `get.pwny` puts this together with a connection and a file. It follows redirects up to 10 times. While a page arrives, its file has no name yet, so half a page never takes the
 place of a whole file. The name comes from the address that was typed, not from where the server leads. After 30 seconds without a byte, `get` gives up.
+
+It asks for gzip, except in two cases. `speed URL` measures the line, so there the server shouldn't make anything shorter. And if the name ends in `.gz` or `.tgz`, the packed
+file itself is wanted: some servers say that such a page is packed, which would mean to unpack it.
+
+### Unpacking
+`deflate.pwny` unpacks DEFLATE with gzip or zlib around it, or nothing (`GZIP`, `ZLIB`, `BARE`). zlib is for PNG pictures. It never waits and only needs `bytes.pwny`.
+
+- `start_unpacking` makes an `Unpacker` in memory of `UNPACK_MEMORY` bytes (48 KiB).
+- `unpack` takes packed bytes in pieces of any size, and says how many it has read. `part` and `part_bytes` are what came out, at most 32 KiB, until the next call. Call it again
+  with the rest, even if that is nothing, until it has read everything and nothing comes out any more. A few bytes can become a thousand times as many, so whoever calls it has to
+  set a limit, and let others have a turn in between. For `get`, the limit is the disk or Escape.
+- `end_unpacking` says whether everything was there. If not, or if `state` is `UNPACK_FAILED`, `broken` says why. What came out before that can't be trusted.
+- The window has the last 32 KiB, and begins again after its end. Nothing can repeat what is further back than the beginning of the data, so nobody gets to see old memory.
+- `unpack_step` does one thing after the other, and stops where bytes are missing. `unpack_quickly` does most of the work, as long as 8 more bytes and enough room are there.
+- Codes of up to 10 bits are found with one look into a table, and longer ones bit by bit. Both checksums and the length at the end are checked, but not the checksum of gzip's header.
+- Several gzip files in a row count as one. What else is behind the end is ignored.
+
+It makes about 100 MB a second on a PC with 4 GHz.
 
 ### serve
 `pages.pwny` is the side of a server, and like `http.pwny` it never waits and knows nothing about connections or disks.
@@ -657,6 +678,8 @@ gets 10 MB from the other, while 2 MB go the other way, and then saves a file th
 `tests/frames.rs` lets `frames.pwny` show frames of every kind, and damages each 4000 times (`tests/frames/show.pwny`).
 `tests/http.rs` gives `http.pwny` answers of web servers in the same way, and addresses (`tests/http/answers.pwny`). More seeds: `PWNY_HTTP_SEEDS=100 cargo test --test http`.
 It also asks `pages.pwny` right, wrong and damaged questions, and checks that no path leads out of the folder (`tests/http/questions.pwny`).
+`tests/unpack.rs` compares `deflate.pwny` with zlib (`tests/unpack/cases.py`): everything that zlib can pack, blocks written by hand that it never makes, and 8000 damaged ones, which
+have to be refused exactly when zlib refuses them. The pieces and the memory for unpacking lie right before memory that nobody may touch. More seeds: `PWNY_UNPACK_SEEDS=50 cargo test --test unpack`.
 `tests/letters.rs` compares `fonts.pwny` with pictures made by FreeType (`tests/letters/freetype.txt`), and its UTF-8 with Rust's. It also draws every sign, with a place behind the memory
 that has to stay as it is. `python3 tests/letters/freetype.py PROGRAM` compares all signs with FreeType, if that and the DejaVu fonts are installed. `PROGRAM` is made from `tests/letters/draw.pwny`.
 `tests/names.rs` gives `names.pwny` right answers, whose result it knows, and damaged ones (`tests/names/answers.pwny`). Each lies right before memory that nobody may read. More

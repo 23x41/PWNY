@@ -328,6 +328,28 @@ A redirect can lead to another one, and at worst back to the first. So `get` giv
 
 {ix:chunk}How does it know that a page is complete? Either its length stands in front of it, or it comes in *chunks*, each with its own length, and one of length 0 at the end. If the connection ends before that, the page isn't saved, and a file that had the name before stays as it was. With `https://` in front, the page is encrypted, which is what the end of this chapter is about.
 
+### Packed pages
+
+{ix:gzip}{ix:packed pages}{ix:compression}Texts repeat themselves, and web pages do it even more. So most servers send pages packed with *gzip*, and `get` unpacks them. The article about chess in Wikipedia has 1.5 MB, but only 220 KB of that are on the line:
+
+```sh norun
+pwny> get https://en.wikipedia.org/wiki/Chess chess
+/chess: 1528154 bytes in 489 ms, packed 220421
+```
+
+{ix:Huffman codes}Packing uses two ideas. The first one is to say "the same as 40 letters ago, for 12 letters" instead of repeating something. The second one is that frequent letters get short codes, and rare ones get long codes, as in Morse code. A code of 1 to 15 bits replaces the usual 8. Each page brings its own list of codes, and even that list is packed.
+
+Following the first idea is only copying, with one surprise. How can something repeat what was 1 letter ago, for 100 letters? Only one of these letters is there yet. The answer is to copy one byte after the other. Each is there when it's needed, and you get 100 times the same letter:
+
+```pwny file=os/deflate.pwny take=repeat_bytes
+```
+
+{ix:window, for unpacking}Nothing may go back further than 32 KiB, so that much memory is enough for a page of any length. When this *window* is full, it begins again at its start.
+
+Whoever made the page may want to harm you. A page could ask for something from before its beginning, where the secrets of another page might still be, so PwnSlopSy refuses that. And 100 KB can unpack to 100 MB. So `get` still listens to Escape while it unpacks, and stops when the disk is full. A checksum at the end shows whether everything is right, and only then is the page saved.
+
+If a name ends in `.gz` or `.tgz`, `get` saves the packed file as it is.
+
 ### Your own pages
 
 {ix:serve, command}{ix:web server}PwnSlopSy can also be the server. This shows a folder to every browser in your network, and to `get` on another PwnSlopSy:
@@ -1054,7 +1076,7 @@ The timer stops every guest 1000 times a second, even one that has turned interr
 ## What it doesn't have
 
 - Sound.
-- A web browser. `get` shows a page as the text that the server sends. Its letters are there already.
+- A web browser. `get` shows a page as the text that the server sends. Letters for one, and unpacking pages, are there already.
 - Text from right to left, and Chinese, Japanese or Korean letters.
 - More than one processor core.
 - Starting through UEFI, the newer replacement for BIOS.

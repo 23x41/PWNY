@@ -1,0 +1,636 @@
+// Unpacking what was packed with DEFLATE: gzip, which web servers use, and zlib, which is inside of PNG pictures. RFC 1950 to 1952.
+//
+// Packed data has letters, and "the same as 40 bytes ago, for 12 bytes". Both are written with codes of 1 to 15 bits, and what is frequent
+// gets a short one. As in `http.pwny`, nothing here waits, the data comes in pieces of any size, and whoever packed it may be an enemy.
+import "bytes.pwny";
+
+// How the data is wrapped up
+book black rook GZIP = 1;
+book black rook ZLIB = 2;
+book black rook BARE = 3;                        // not at all, and nobody can tell whether it's right
+
+book black rook UNPACK_MEMORY = 49152;           // for one Unpacker
+book black rook UNPACK_WINDOW = 32768;           // nothing repeats what is further back
+
+// What comes next. From UNPACKED on, there is nothing more to do.
+book black rook UNPACK_WRAPPING = 1;
+book black rook UNPACK_DATE = 2;                 // of the file, which we don't need
+book black rook UNPACK_EXTRA_SIZE = 3;
+book black rook UNPACK_EXTRA = 4;
+book black rook UNPACK_NAME = 5;
+book black rook UNPACK_COMMENT = 6;
+book black rook UNPACK_WRAPPING_CHECK = 7;
+book black rook UNPACK_BLOCK = 8;                // the data is in blocks, each with codes of its own
+book black rook UNPACK_PLAIN_SIZE = 9;           // of a block that isn't packed
+book black rook UNPACK_PLAIN = 10;
+book black rook UNPACK_SIZES = 11;               // how many codes there are
+book black rook UNPACK_FIRST_LENGTHS = 12;       // of the codes that the lengths of all others are written with
+book black rook UNPACK_LENGTHS = 13;
+book black rook UNPACK_LETTER = 14;
+book black rook UNPACK_DISTANCE = 15;
+book black rook UNPACK_REPEAT = 16;
+book black rook UNPACK_CHECK = 17;
+book black rook UNPACK_CHECK_SIZE = 18;
+book black rook UNPACK_MORE = 19;                // it could be over, but another file may follow
+book black rook UNPACKED = 20;
+book black rook UNPACK_FAILED = 21;              // `broken` says why
+
+// A set of codes. Most have 10 bits or less, and `quick` finds those at once: 16 times what the code stands for, plus its length.
+piece Codes {
+    black knight[1024] quick;
+    black knight[16] amounts;                    // of codes with each length
+    black knight[288] meanings;                  // of all codes, from the shortest to the longest
+}
+book black rook NEEDS_MORE = 0;
+book black rook NO_SUCH_CODE = 0xfffff;
+
+piece Unpacker {
+    black rook state;
+    black rook wrapped;                          // GZIP, ZLIB or BARE
+    black rook hold;                             // bits that were read but not used. The lowest is the next one
+    black rook held;                             // how many
+    black rook next;                             // the address of the next byte
+    black rook end;
+    black rook filled;                           // so much of the window
+    black rook summed;                           // so much of that is in `sum`
+    black rook sum;
+    black rook made;                             // bytes since the wrapping began
+    king last;                                   // this is the last block
+    black rook flags;
+    black rook left;                             // to copy or to skip
+    black rook distance;
+    black rook letters;                          // how many codes there are for letters and lengths, for distances, and in all
+    black rook distances;
+    black rook lengths_known;
+    black rook first_lengths;
+    black rook part;                             // where the unpacked bytes are that `unpack` has made
+    black rook part_bytes;
+    queen<black pawn> broken;
+    black pawn[320] lengths;
+    Codes letter_codes;                          // also for the lengths, before those are known
+    Codes distance_codes;
+    black bishop[256] sums;
+    black pawn[32768] window;                    // what was unpacked last. After its end, it goes on at its beginning
+}
+
+// 257 to 285 mean that something repeats. Each stands for several lengths, and a few more bits say which one.
+book black knight[29] REPEAT_FROM = [3, 4, 5, 6, 7, 8, 9, 10, 11, 13, 15, 17, 19, 23, 27, 31, 35, 43, 51, 59, 67, 83, 99, 115, 131, 163, 195, 227, 258];
+book black pawn[29] REPEAT_BITS = [0, 0, 0, 0, 0, 0, 0, 0, 1, 1, 1, 1, 2, 2, 2, 2, 3, 3, 3, 3, 4, 4, 4, 4, 5, 5, 5, 5, 0];
+book black knight[30] DISTANCE_FROM = [
+    1, 2, 3, 4, 5, 7, 9, 13, 17, 25, 33, 49, 65, 97, 129, 193, 257, 385, 513, 769, 1025, 1537, 2049, 3073, 4097, 6145, 8193, 12289, 16385, 24577,
+];
+book black pawn[30] DISTANCE_BITS = [0, 0, 0, 0, 1, 1, 2, 2, 3, 3, 4, 4, 5, 5, 6, 6, 7, 7, 8, 8, 9, 9, 10, 10, 11, 11, 12, 12, 13, 13];
+// The lengths of the first codes come in this order, so that those at the end are often 0 and can be left out.
+book black pawn[19] LENGTHS_ORDER = [16, 17, 18, 0, 8, 7, 9, 6, 10, 5, 11, 4, 12, 3, 13, 2, 14, 1, 15];
+
+// ---- Checksums ----
+
+play make_sums(queen<black bishop> sums) {
+    black bishop i = 0;
+    perpetual (i < 256) {
+        black bishop sum = i;
+        white rook bit = 0;
+        perpetual (bit < 8) {
+            check (sum & 1 == 1) { sum = sum >> 1 ^ 0xedb88320; } else { sum = sum >> 1; }
+            bit = bit + 1;
+        }
+        sums[i] = sum;
+        i = i + 1;
+    }
+}
+
+// CRC-32, for gzip. `sum` begins with 0xffffffff, and at the end all its bits have to be turned around.
+play add_crc(queen<black bishop> sums, black rook sum, black rook at, black rook bytes) -> black rook {
+    check (bytes == 0) { checkmate sum; }
+    checkmate asm(
+        ".next:" "movzx r8d, byte [rsi]" "xor r8b, al" "shr eax, 8" "xor eax, [rdx + r8 * 4]" "inc rsi" "dec rcx" "jnz .next",
+        rax: sum, rsi: at, rcx: bytes, rdx: sums) to black rook;
+}
+
+// Adler-32, for zlib. `sum` begins with 1.
+play add_adler(black rook sum, black rook at, black rook bytes) -> black rook {
+    black rook low = sum & 0xffff;
+    black rook high = sum >> 16;
+    black rook end = at + bytes;
+    perpetual (at < end) {
+        // The numbers have 64 bits, so 32 KiB can't make them too large.
+        black rook stop = at + 32768;
+        check (stop > end) { stop = end; }
+        perpetual (at < stop) {
+            low = low + promote *(underpromote at to queen<black pawn>) to black rook;
+            high = high + low;
+            at = at + 1;
+        }
+        low = low % 65521;
+        high = high % 65521;
+    }
+    checkmate high << 16 | low;
+}
+
+play sum_up(queen<Unpacker> u) {
+    black rook at = underpromote &u.window[0] to black rook + u.summed;
+    check (u.wrapped == GZIP) { u.sum = add_crc(&u.sums[0], u.sum, at, u.filled - u.summed); }
+    check (u.wrapped == ZLIB) { u.sum = add_adler(u.sum, at, u.filled - u.summed); }
+    u.summed = u.filled;
+}
+
+// ---- Codes ----
+
+// Makes codes from their lengths. Only the lengths are needed: codes of the same length follow each other, and longer ones come later.
+// False if there are more codes than bits can tell apart, or if some combinations of bits mean nothing. One single code is allowed, though.
+play make_codes(queen<Codes> codes, queen<black pawn> lengths, black rook amount, king may_be_one) -> king {
+    fill(underpromote codes to black rook, 2048 + 32, 0);
+    black rook i = 0;
+    perpetual (i < amount) { codes.amounts[lengths[i]] = codes.amounts[lengths[i]] + 1; i = i + 1; }
+    codes.amounts[0] = 0;
+    black rook[16] next_code = [0; 16];
+    black rook[16] place = [0; 16];
+    black rook free = 1;                         // combinations that no code begins with yet
+    black rook code = 0;
+    black rook longest = 0;
+    black rook length = 1;
+    perpetual (length < 16) {
+        black rook here = promote codes.amounts[length] to black rook;
+        free = free * 2;
+        check (here > free) { checkmate false; }
+        free = free - here;
+        check (here > 0) { longest = length; }
+        code = (code + promote codes.amounts[length - 1] to black rook) * 2;
+        next_code[length] = code;
+        place[length] = place[length - 1] + promote codes.amounts[length - 1] to black rook;
+        length = length + 1;
+    }
+    check (free > 0 && longest > 0 && !(may_be_one && longest == 1)) { checkmate false; }
+    i = 0;
+    perpetual (i < amount) {
+        length = promote lengths[i] to black rook;
+        check (length > 0) {
+            codes.meanings[place[length]] = underpromote i to black knight;
+            place[length] = place[length] + 1;
+            check (length <= 10) {
+                // Codes are written with their highest bit first, and everything else with the lowest.
+                black rook turned_code = 0;
+                black rook bit = 0;
+                perpetual (bit < length) { turned_code = turned_code << 1 | next_code[length] >> bit & 1; bit = bit + 1; }
+                // Whatever follows the code, the place in `quick` leads to it.
+                perpetual (turned_code < 1024) {
+                    codes.quick[turned_code] = underpromote i << 4 | length to black knight;
+                    turned_code = turned_code + (1 << length);
+                }
+            }
+            next_code[length] = next_code[length] + 1;
+        }
+        i = i + 1;
+    }
+    checkmate true;
+}
+
+// The code that these bits begin with, as in `quick`. Also for long ones, and if there may not be enough bits.
+play find_code(queen<Codes> codes, black rook hold, black rook held) -> black rook {
+    black rook found = promote codes.quick[hold & 1023] to black rook;
+    check (found != 0) {
+        check ((found & 15) > held) { checkmate NEEDS_MORE; }
+        checkmate found;
+    }
+    black rook code = 0;
+    black rook first_one = 0;                    // the first code with this length
+    black rook before = 0;                       // so many are shorter
+    black rook length = 1;
+    perpetual (length < 16) {
+        check (length > held) { checkmate NEEDS_MORE; }
+        code = code | hold & 1;
+        hold = hold >> 1;
+        black rook here = promote codes.amounts[length] to black rook;
+        check (code < first_one + here) { checkmate promote codes.meanings[before + code - first_one] to black rook << 4 | length; }
+        before = before + here;
+        first_one = (first_one + here) << 1;
+        code = code << 1;
+        length = length + 1;
+    }
+    checkmate NO_SUCH_CODE;
+}
+
+// ---- Bits ----
+
+// Reads until there are so many bits, at most 56. False if the data ends before that. Never reads a byte that isn't needed.
+play has_bits(queen<Unpacker> u, black rook bits) -> king {
+    perpetual (u.held < bits) {
+        check (u.next == u.end) { checkmate false; }
+        u.hold = u.hold | get8(u.next) << u.held;
+        u.held = u.held + 8;
+        u.next = u.next + 1;
+    }
+    checkmate true;
+}
+
+play use_bits(queen<Unpacker> u, black rook bits) -> black rook {
+    black rook value = u.hold & (1 << bits) - 1;
+    u.hold = u.hold >> bits;
+    u.held = u.held - bits;
+    checkmate value;
+}
+
+// The next code, which isn't used up yet, or NEEDS_MORE.
+play next_code_of(queen<Unpacker> u, queen<Codes> codes) -> black rook {
+    black rook found = find_code(codes, u.hold, u.held);
+    perpetual (found == NEEDS_MORE && has_bits(u, u.held + 1)) { found = find_code(codes, u.hold, u.held); }
+    checkmate found;
+}
+
+// ---- Unpacking ----
+
+play start_wrapping(queen<Unpacker> u) {
+    u.state = UNPACK_WRAPPING;
+    check (u.wrapped == BARE) { u.state = UNPACK_BLOCK; }
+    u.sum = 0xffffffff;
+    check (u.wrapped == ZLIB) { u.sum = 1; }
+    u.made = 0;
+}
+
+// Makes a new Unpacker in `memory`, which has UNPACK_MEMORY bytes.
+play start_unpacking(black rook memory, black rook wrapped) -> queen<Unpacker> {
+    queen<Unpacker> u = underpromote memory to queen<Unpacker>;
+    check (underpromote &u[1] to black rook > memory + UNPACK_MEMORY) { resign "unpacking needs more room"; }
+    fill(memory, UNPACK_MEMORY, 0);
+    u.wrapped = wrapped;
+    u.broken = "";
+    make_sums(&u.sums[0]);
+    start_wrapping(u);
+    checkmate u;
+}
+
+play fail_unpacking(queen<Unpacker> u, queen<black pawn> reason) -> king {
+    u.state = UNPACK_FAILED;
+    u.broken = reason;
+    checkmate true;
+}
+play is_damaged(queen<Unpacker> u) -> king { checkmate fail_unpacking(u, "the packed data is damaged"); }
+
+// Unpacks some of these bytes, and gives back how many it has read. `part` and `part_bytes` say what came out, at most 32 KiB, and it stays there
+// until the next call. Few bytes can become a thousand times as many. So call it again with the rest, even if that is nothing, until it has
+// read everything and nothing comes out any more.
+play unpack(queen<Unpacker> u, black rook at, black rook bytes) -> black rook {
+    check (u.filled == UNPACK_WINDOW) { u.filled = 0; u.summed = 0; }
+    black rook start = u.filled;
+    u.next = at;
+    u.end = at + bytes;
+    perpetual (u.state < UNPACKED && u.filled < UNPACK_WINDOW && unpack_step(u)) { }
+    sum_up(u);
+    u.part = underpromote &u.window[0] to black rook + start;
+    u.part_bytes = u.filled - start;
+    checkmate u.next - at;
+}
+
+// The data has ended. True if nothing is missing.
+play end_unpacking(queen<Unpacker> u) -> king {
+    check (u.state == UNPACK_MORE) { u.state = UNPACKED; }
+    check (u.state < UNPACKED) { fail_unpacking(u, "the packed data ended too early"); }
+    checkmate u.state == UNPACKED;
+}
+
+// Does whatever comes next. False if that needs more data.
+play unpack_step(queen<Unpacker> u) -> king {
+    black rook state = u.state;
+    check (state == UNPACK_LETTER) { checkmate unpack_letters(u); }
+    check (state == UNPACK_DISTANCE) { checkmate read_distance(u); }
+    check (state == UNPACK_REPEAT) {
+        black rook room = UNPACK_WINDOW - u.filled;
+        check (room > u.left) { room = u.left; }
+        repeat_bytes(underpromote &u.window[0] to black rook, u.filled, u.distance, room);
+        made_bytes(u, room, UNPACK_LETTER);
+        checkmate true;
+    }
+    check (state == UNPACK_PLAIN) { checkmate copy_plain(u); }
+    check (state == UNPACK_BLOCK) { checkmate read_block(u); }
+    check (state == UNPACK_PLAIN_SIZE) {
+        check (!has_bits(u, 32)) { checkmate false; }
+        u.left = use_bits(u, 16);
+        // The size comes twice, once with all bits turned around.
+        check (use_bits(u, 16) != (u.left ^ 0xffff)) { checkmate is_damaged(u); }
+        u.state = UNPACK_PLAIN;
+        check (u.left == 0) { end_block(u); }
+        checkmate true;
+    }
+    check (state == UNPACK_SIZES || state == UNPACK_FIRST_LENGTHS || state == UNPACK_LENGTHS) { checkmate read_lengths(u); }
+    checkmate read_wrapping(u);
+}
+
+play made_bytes(queen<Unpacker> u, black rook bytes, black rook and_then) {
+    u.filled = u.filled + bytes;
+    u.made = u.made + bytes;
+    u.left = u.left - bytes;
+    check (u.left == 0) { u.state = and_then; }
+}
+
+play copy_plain(queen<Unpacker> u) -> king {
+    black rook bytes = u.end - u.next;
+    check (bytes == 0) { checkmate false; }
+    check (bytes > u.left) { bytes = u.left; }
+    check (bytes > UNPACK_WINDOW - u.filled) { bytes = UNPACK_WINDOW - u.filled; }
+    copy(underpromote &u.window[0] to black rook + u.filled, u.next, bytes);
+    u.next = u.next + bytes;
+    made_bytes(u, bytes, UNPACK_PLAIN);
+    check (u.left == 0) { end_block(u); }
+    checkmate true;
+}
+
+// Copies what is `distance` bytes back in the window, which begins again after its end. If the distance
+// is short, the copy goes on with what it has just written, one byte after the other.
+play repeat_bytes(black rook window, black rook filled, black rook distance, black rook bytes) {
+    black rook from = filled - distance;
+    check (distance > filled) {
+        from = from + UNPACK_WINDOW;
+        black rook before_end = UNPACK_WINDOW - from;
+        check (before_end < bytes) {
+            copy(window + filled, window + from, before_end);
+            filled = filled + before_end;
+            bytes = bytes - before_end;
+            from = 0;
+        }
+    }
+    copy(window + filled, window + from, bytes);
+}
+
+play read_block(queen<Unpacker> u) -> king {
+    check (!has_bits(u, 3)) { checkmate false; }
+    u.last = use_bits(u, 1) == 1;
+    black rook kind = use_bits(u, 2);
+    check (kind == 3) { checkmate is_damaged(u); }
+    check (kind == 2) { u.state = UNPACK_SIZES; checkmate true; }
+    check (kind == 0) {
+        // It begins with a whole byte.
+        use_bits(u, u.held % 8);
+        u.state = UNPACK_PLAIN_SIZE;
+        checkmate true;
+    }
+    // Codes that everybody knows, for short texts.
+    queen<black pawn> lengths = &u.lengths[0];
+    black rook at = underpromote lengths to black rook;
+    fill(at, 144, 8);
+    fill(at + 144, 112, 9);
+    fill(at + 256, 24, 7);
+    fill(at + 280, 8, 8);
+    make_codes(&u.letter_codes, lengths, 288, false);
+    fill(at, 32, 5);
+    make_codes(&u.distance_codes, lengths, 32, false);
+    u.state = UNPACK_LETTER;
+    checkmate true;
+}
+
+play end_block(queen<Unpacker> u) {
+    u.state = UNPACK_BLOCK;
+    check (u.last) {
+        use_bits(u, u.held % 8);
+        u.state = UNPACK_CHECK;
+        check (u.wrapped == BARE) { u.state = UNPACKED; }
+    }
+}
+
+// The lengths of the codes in a block. They are packed as well, with codes whose lengths come first.
+play read_lengths(queen<Unpacker> u) -> king {
+    check (u.state == UNPACK_SIZES) {
+        check (!has_bits(u, 14)) { checkmate false; }
+        u.letters = use_bits(u, 5) + 257;
+        u.distances = use_bits(u, 5) + 1;
+        u.first_lengths = use_bits(u, 4) + 4;
+        check (u.letters > 286 || u.distances > 30) { checkmate is_damaged(u); }
+        fill(underpromote &u.lengths[0] to black rook, 320, 0);
+        u.lengths_known = 0;
+        u.state = UNPACK_FIRST_LENGTHS;
+    }
+    check (u.state == UNPACK_FIRST_LENGTHS) {
+        perpetual (u.lengths_known < u.first_lengths) {
+            check (!has_bits(u, 3)) { checkmate false; }
+            u.lengths[LENGTHS_ORDER[u.lengths_known]] = underpromote use_bits(u, 3) to black pawn;
+            u.lengths_known = u.lengths_known + 1;
+        }
+        check (!make_codes(&u.letter_codes, &u.lengths[0], 19, false)) { checkmate is_damaged(u); }
+        u.lengths_known = 0;
+        u.state = UNPACK_LENGTHS;
+    }
+    black rook all = u.letters + u.distances;
+    perpetual (u.lengths_known < all) {
+        black rook found = next_code_of(u, &u.letter_codes);
+        check (found == NEEDS_MORE) { checkmate false; }
+        check (found == NO_SUCH_CODE) { checkmate is_damaged(u); }
+        black rook meaning = found >> 4;
+        black rook times = 1;
+        black pawn length = underpromote meaning to black pawn;
+        check (meaning < 16) { use_bits(u, found & 15); }
+        else {
+            // 16 repeats the length before, and 17 and 18 stand for many zeros.
+            black rook more = 2;
+            times = 3;
+            length = 0;
+            check (meaning == 17) { more = 3; }
+            check (meaning == 18) { more = 7; times = 11; }
+            check (!has_bits(u, (found & 15) + more)) { checkmate false; }
+            use_bits(u, found & 15);
+            times = times + use_bits(u, more);
+            check (meaning == 16) {
+                check (u.lengths_known == 0) { checkmate is_damaged(u); }
+                length = u.lengths[u.lengths_known - 1];
+            }
+        }
+        check (u.lengths_known + times > all) { checkmate is_damaged(u); }
+        fill(underpromote &u.lengths[u.lengths_known] to black rook, times, length);
+        u.lengths_known = u.lengths_known + times;
+    }
+    // Without a code for the end, a block could never end.
+    king good = u.lengths[256] != 0 && make_codes(&u.letter_codes, &u.lengths[0], u.letters, true)
+        && make_codes(&u.distance_codes, &u.lengths[u.letters], u.distances, true);
+    check (!good) { checkmate is_damaged(u); }
+    u.state = UNPACK_LETTER;
+    checkmate true;
+}
+
+// One letter, or the length of what repeats. As long as there is enough of everything, `unpack_quickly` does the same faster.
+play unpack_letters(queen<Unpacker> u) -> king {
+    unpack_quickly(u);
+    check (u.filled == UNPACK_WINDOW) { checkmate true; }
+    black rook found = next_code_of(u, &u.letter_codes);
+    check (found == NEEDS_MORE) { checkmate false; }
+    black rook meaning = found >> 4;
+    black rook bits = found & 15;
+    check (meaning > 285) { checkmate is_damaged(u); }
+    check (meaning < 256) {
+        use_bits(u, bits);
+        u.window[u.filled] = underpromote meaning to black pawn;
+        u.filled = u.filled + 1;
+        u.made = u.made + 1;
+        checkmate true;
+    }
+    check (meaning == 256) { use_bits(u, bits); end_block(u); checkmate true; }
+    black rook more = promote REPEAT_BITS[meaning - 257] to black rook;
+    check (!has_bits(u, bits + more)) { checkmate false; }
+    use_bits(u, bits);
+    u.left = promote REPEAT_FROM[meaning - 257] to black rook + use_bits(u, more);
+    u.state = UNPACK_DISTANCE;
+    checkmate true;
+}
+
+play read_distance(queen<Unpacker> u) -> king {
+    black rook found = next_code_of(u, &u.distance_codes);
+    check (found == NEEDS_MORE) { checkmate false; }
+    black rook meaning = found >> 4;
+    check (meaning > 29) { checkmate is_damaged(u); }
+    black rook more = promote DISTANCE_BITS[meaning] to black rook;
+    check (!has_bits(u, (found & 15) + more)) { checkmate false; }
+    use_bits(u, found & 15);
+    u.distance = promote DISTANCE_FROM[meaning] to black rook + use_bits(u, more);
+    // Before the beginning, there is nothing to repeat, only what somebody else left in this memory.
+    check (u.distance > u.made) { checkmate is_damaged(u); }
+    u.state = UNPACK_REPEAT;
+    checkmate true;
+}
+
+// Goes on while there are 8 more bytes to read, and room for the longest repeat. Then nothing can run out in the middle, and all of it fits into the
+// registers. It stops in front of everything unusual.
+play unpack_quickly(queen<Unpacker> u) {
+    black rook window = underpromote &u.window[0] to black rook;
+    black rook filled = u.filled;
+    black rook start = filled;
+    black rook next = u.next;
+    black rook first_byte = next;
+    black rook last_start = u.end - 8;
+    black rook hold = u.hold;
+    black rook held = u.held;
+    queen<black knight> quick = &u.letter_codes.quick[0];
+    queen<black knight> quick_distances = &u.distance_codes.quick[0];
+    perpetual (next <= last_start && filled <= UNPACK_WINDOW - 258) {
+        check (held < 48) {
+            // Reads 8 bytes, and counts those that fit in completely. The bits of the next one that are in there already will be the same again.
+            hold = hold | *(underpromote next to queen<black rook>) << held;
+            next = next + (63 - held) / 8;
+            held = held | 56;
+        }
+        black rook found = promote quick[hold & 1023] to black rook;
+        check (found == 0) { found = find_code(&u.letter_codes, hold, held); }
+        black rook meaning = found >> 4;
+        check (meaning < 256) {
+            hold = hold >> (found & 15);
+            held = held - (found & 15);
+            *(underpromote window + filled to queen<black pawn>) = underpromote meaning to black pawn;
+            filled = filled + 1;
+            tempo;
+        }
+        check (meaning == 256 || meaning > 285) { draw; }
+        // A repeat needs 48 bits at most, and is only used up if all of it is right.
+        black rook bits = found & 15;
+        black rook more = promote REPEAT_BITS[meaning - 257] to black rook;
+        black rook bytes = promote REPEAT_FROM[meaning - 257] to black rook + (hold >> bits & (1 << more) - 1);
+        bits = bits + more;
+        found = promote quick_distances[hold >> bits & 1023] to black rook;
+        check (found == 0) { found = find_code(&u.distance_codes, hold >> bits, held - bits); }
+        meaning = found >> 4;
+        check (meaning > 29) { draw; }
+        bits = bits + (found & 15);
+        more = promote DISTANCE_BITS[meaning] to black rook;
+        black rook distance = promote DISTANCE_FROM[meaning] to black rook + (hold >> bits & (1 << more) - 1);
+        check (distance > u.made + filled - start) { draw; }
+        bits = bits + more;
+        hold = hold >> bits;
+        held = held - bits;
+        repeat_bytes(window, filled, distance, bytes);
+        filled = filled + bytes;
+    }
+    // Whole bytes that weren't needed go back.
+    black rook back = held / 8;
+    check (back > next - first_byte) { back = next - first_byte; }
+    held = held - back * 8;
+    u.hold = hold & (1 << held) - 1;
+    u.held = held;
+    u.next = next - back;
+    u.filled = filled;
+    u.made = u.made + filled - start;
+}
+
+// ---- What is around it ----
+
+// Skips the rest of a text that ends with 0. False if its end isn't here yet.
+play skip_text(queen<Unpacker> u) -> king {
+    perpetual (has_bits(u, 8)) { check (use_bits(u, 8) == 0) { checkmate true; } }
+    checkmate false;
+}
+
+play read_wrapping(queen<Unpacker> u) -> king {
+    black rook state = u.state;
+    check (state == UNPACK_WRAPPING && u.wrapped == ZLIB) {
+        check (!has_bits(u, 16)) { checkmate false; }
+        black rook way = use_bits(u, 8);
+        black rook flags = use_bits(u, 8);
+        check (way % 16 != 8 || way > 0x7f || (way << 8 | flags) % 31 != 0) { checkmate fail_unpacking(u, "this isn't packed with zlib"); }
+        // It would need words that both sides have agreed on before.
+        check (flags & 0x20 != 0) { checkmate fail_unpacking(u, "this is packed in an unknown way"); }
+        u.state = UNPACK_BLOCK;
+    }
+    else check (state == UNPACK_WRAPPING) {
+        check (!has_bits(u, 32)) { checkmate false; }
+        check (use_bits(u, 16) != 0x8b1f) { checkmate fail_unpacking(u, "this isn't packed with gzip"); }
+        black rook kind = use_bits(u, 8);
+        u.flags = use_bits(u, 8);
+        check (kind != 8 || u.flags > 0x1f) { checkmate fail_unpacking(u, "this is packed in an unknown way"); }
+        u.state = UNPACK_DATE;
+    }
+    else check (state == UNPACK_DATE) {
+        check (!has_bits(u, 48)) { checkmate false; }
+        use_bits(u, 48);
+        u.state = UNPACK_EXTRA_SIZE;
+    }
+    else check (state == UNPACK_EXTRA_SIZE) {
+        u.left = 0;
+        check (u.flags & 4 != 0) {
+            check (!has_bits(u, 16)) { checkmate false; }
+            u.left = use_bits(u, 16);
+        }
+        u.state = UNPACK_EXTRA;
+    }
+    else check (state == UNPACK_EXTRA) {
+        perpetual (u.left > 0) {
+            check (!has_bits(u, 8)) { checkmate false; }
+            use_bits(u, 8);
+            u.left = u.left - 1;
+        }
+        u.state = UNPACK_NAME;
+    }
+    else check (state == UNPACK_NAME) {
+        check (u.flags & 8 != 0 && !skip_text(u)) { checkmate false; }
+        u.state = UNPACK_COMMENT;
+    }
+    else check (state == UNPACK_COMMENT) {
+        check (u.flags & 16 != 0 && !skip_text(u)) { checkmate false; }
+        u.state = UNPACK_WRAPPING_CHECK;
+    }
+    else check (state == UNPACK_WRAPPING_CHECK) {
+        // A checksum of what we have skipped, so it doesn't matter.
+        check (u.flags & 2 != 0) {
+            check (!has_bits(u, 16)) { checkmate false; }
+            use_bits(u, 16);
+        }
+        u.state = UNPACK_BLOCK;
+    }
+    else check (state == UNPACK_CHECK) {
+        check (!has_bits(u, 32)) { checkmate false; }
+        sum_up(u);
+        black rook wanted = use_bits(u, 32);
+        king right = wanted == (u.sum ^ 0xffffffff);
+        u.state = UNPACK_CHECK_SIZE;
+        check (u.wrapped == ZLIB) {
+            // Here, the highest byte is the first one.
+            right = u.sum == ((wanted & 0xff) << 24 | (wanted & 0xff00) << 8 | wanted >> 8 & 0xff00 | wanted >> 24);
+            u.state = UNPACKED;
+        }
+        check (!right) { checkmate is_damaged(u); }
+    }
+    else check (state == UNPACK_CHECK_SIZE) {
+        check (!has_bits(u, 32)) { checkmate false; }
+        check (use_bits(u, 32) != (u.made & 0xffffffff)) { checkmate is_damaged(u); }
+        u.state = UNPACK_MORE;
+    }
+    else {
+        // Several files in a row count as one. Other things behind the end don't belong to it, and nobody else complains about them either.
+        check (!has_bits(u, 16)) { checkmate false; }
+        check (u.hold == 0x8b1f) { start_wrapping(u); } else { u.state = UNPACKED; }
+    }
+    checkmate true;
+}

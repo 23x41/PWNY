@@ -941,3 +941,19 @@ The browser needs letters of different widths and sizes, bold, italic, and more 
 - FreeType can draw without its own changes for sharpness. In all 55,000 pictures that I compared, no dot differs by more than 31 of 255, and in half of them by at most 8. The rest is rounding: we round the outline, and FreeType the places.
 - Not in here: moving pairs such as AV closer together, writing from right to left, and Chinese, Japanese and Korean, whose letters alone would be larger than the whole system.
 - While testing this, two older tests failed once on a busy PC, and both were wrong themselves. One took a ticket of OpenSSL's server for its answer to a command, and now that server sends no tickets. The other expected a typed word to come back in one piece.
+
+## Online, step 35: packed pages
+
+Most servers send pages packed with gzip if they are asked to, and some do it without asking. `get` unpacks them now, and the browser will do it in the same way.
+
+- `deflate.pwny` never waits and knows nothing about pages, like `http.pwny`. It can also read zlib, which only differs in what is around the data, because PNG pictures need that in step 40.
+- It gives back what it unpacks in parts from its own window. The other way would be to fill memory of the caller, but then every caller would have to find out how much is enough, and nobody knows that before the end.
+- There are two ways through a block. The slow one can stop after any bit, and the quick one only works while nothing can run out. The quick one gives back whole bytes that it didn't need, so the slow one never reads a byte too many. For PNG, what is behind the end belongs to somebody else.
+- Incomplete codes are refused in the same cases as in zlib. That is stricter than needed, but it allows a much better test: for every damaged page, both have to say the same.
+- The first version agreed with zlib in all cases. So I put 34 mistakes into it, to test the test. It missed 7 at first, such as 287 codes for letters, or a repeat with the longest possible codes. Each has a case of its own now, and all 34 are noticed.
+- Without a length, a page that stops in the middle looked complete. If it's packed, `get` now notices.
+- `speed URL` doesn't ask for gzip, since it would measure something else. For names with `.gz` at the end, `get` doesn't either: some servers say that such a file is a packed page, and unpacking it would save something else than its name says.
+- Only gzip. Servers often mean two different things by `deflate`, and Brotli and Zstandard would need a lot more code, while every server that knows those also knows gzip.
+- `serve` doesn't pack anything. That would be a program of its own, and the pages there are small.
+- A page that unpacks for a long time counted as silence of the server, so `get` could have given up after 30 seconds. Now the time only counts while it waits.
+- The system grew by 50 KB, and a PC with 14 MiB had too little left for the graphics card, so the test for a desktop without enough memory uses 16 MiB now.

@@ -87,7 +87,7 @@ play try_addresses() {
     copy(underpromote &long[0] to black rook, underpromote "a/" to black rook, 2);
     fill(underpromote &long[2] to black rook, 2044, 'x');
     check (read_web_address(&long[0], vacant, &found) != vacant || found.path_length != 2045) { resign "a long address"; }
-    check (write_web_question(&found, underpromote &shown[0] to black rook) > LONGEST_QUESTION) { resign "a long question"; }
+    check (write_web_question(&found, false, underpromote &shown[0] to black rook) > LONGEST_QUESTION) { resign "a long question"; }
     long[2046] = 'x';
     check (read_web_address(&long[0], vacant, &found) == vacant) { resign "too long an address"; }
     // Anything at all has to give a path without surprises.
@@ -117,7 +117,7 @@ black pawn[70000] got = [0; 70000];
 black rook got_length = 0;
 black rook window = 0;                           // 64 KiB, and then the forbidden page
 WebAnswer a = WebAnswer {
-    state: 0, status: 0, reason: [0; 64], has_length: false, length: 0, chunked: false, left: 0, moved: false, location: [0; 2048], line: [0; 2049],
+    state: 0, status: 0, reason: [0; 64], has_length: false, length: 0, chunked: false, packing: 0, left: 0, moved: false, location: [0; 2048], line: [0; 2049],
     line_length: 0, cut_off: false, mattered: false, header_bytes: 0, part: 0, part_bytes: 0, broken: underpromote 0 to queen<black pawn>,
 };
 
@@ -239,6 +239,35 @@ play says(queen<black pawn> text, queen<black pawn> broken) {
     check (!same(a.broken, broken) || (a.state == ALL_HERE) != same(broken, "")) { print(text); print(a.broken); print("\n"); resign "another result"; }
 }
 
+play packed(queen<black pawn> lines, black rook packing) {
+    end = 0;
+    say("HTTP/1.1 200 OK\n");
+    say(lines);
+    say("Content-Length: 1\n\na");
+    hear_all();
+    check (!end_answer(&a) || a.packing != packing) { print(lines); resign "another packing"; }
+}
+
+play try_packings() {
+    packed("", NOT_PACKED);
+    packed("Content-Encoding: identity\n", NOT_PACKED);
+    packed("Content-Encoding:\n", NOT_PACKED);
+    packed("Vary: Content-Encoding\nX-Content-Encoding: gzip\n", NOT_PACKED);
+    packed("content-encoding: GZip \n", WITH_GZIP);
+    packed("Content-Encoding: x-gzip\n", WITH_GZIP);
+    packed("Content-Encoding: gzip\nContent-Encoding: identity\n", WITH_GZIP);
+    packed("Content-Encoding: gzipped\n", UNKNOWN_PACKING);
+    packed("Content-Encoding: br\n", UNKNOWN_PACKING);
+    packed("Content-Encoding: gzip, gzip\n", UNKNOWN_PACKING);
+    packed("Content-Encoding: gzip\nContent-Encoding: gzip\n", UNKNOWN_PACKING);
+    packed("Content-Encoding: br\nContent-Encoding: gzip\n", UNKNOWN_PACKING);
+    // What an earlier answer said doesn't count.
+    end = 0;
+    say("HTTP/1.1 103 Early Hints\nContent-Encoding: gzip\n\nHTTP/1.1 200 OK\n\n");
+    hear_all();
+    check (a.packing != NOT_PACKED) { resign "the packing of another answer"; }
+}
+
 play try_strange_answers() {
     says("", "the server says nothing");
     says("HTTP/1.1", "the answer ended too early");
@@ -289,6 +318,7 @@ opening {
     linux(10, window + 65536, 4096, 0);
     try_addresses();
     try_strange_answers();
+    try_packings();
     black rook[4] right = [0; 4];
     black rook broken = 0;
     black rook round = 0;

@@ -1,6 +1,6 @@
 # PwnSlopSy goes online: TCP, TLS 1.3, tools and a web browser
 
-**Status:** steps 1 to 34 are done. `[x]` marks finished steps, and `docs/log.md` says how each was built.
+**Status:** steps 1 to 35 are done. `[x]` marks finished steps, and `docs/log.md` says how each was built.
 
 **Goal:** PwnSlopSy opens `https://` pages in its own browser, checks who the server is, and has a full set of network tools. All of it in Pwny.
 
@@ -58,7 +58,7 @@
 
 ## Phase 6: The web browser
 34. [x] (M) Fonts: proportional letters in several sizes, bold and italic, and Unicode beyond ASCII.
-35. [ ] (M) Unpacking gzip, which most sites send.
+35. [x] (M) Unpacking gzip, which most sites send.
 36. [ ] (L) HTML into a tree, forgiving about mistakes like other browsers.
 37. [ ] (L) CSS: selectors, inheritance, colors, fonts, margins, borders.
 38. [ ] (L) Layout: blocks, lines, lists and tables, then flexbox.

@@ -1,5 +1,6 @@
 // `get URL`: shows a page from a web server, or saves it.
 import "http.pwny";
+import "deflate.pwny";
 import "internet.pwny";
 import "wire.pwny";
 import "file_commands.pwny";
@@ -16,7 +17,7 @@ book black rook MEASURE = 2;
 WebAddress web_page = WebAddress { encrypted: false, port: 0, host: [0; 256], path: [0; 2048], path_length: 0 };
 WebAddress next_page = WebAddress { encrypted: false, port: 0, host: [0; 256], path: [0; 2048], path_length: 0 };
 WebAnswer web_answer = WebAnswer {
-    state: 0, status: 0, reason: [0; 64], has_length: false, length: 0, chunked: false, left: 0, moved: false, location: [0; 2048], line: [0; 2049],
+    state: 0, status: 0, reason: [0; 64], has_length: false, length: 0, chunked: false, packing: 0, left: 0, moved: false, location: [0; 2048], line: [0; 2049],
     line_length: 0, cut_off: false, mattered: false, header_bytes: 0, part: 0, part_bytes: 0, broken: underpromote 0 to queen<black pawn>,
 };
 
@@ -91,19 +92,32 @@ play follow_page(queen<black pawn> path, black rook what, black rook memory) {
     }
 }
 
+// Does the name end like that of a packed file? Then that file is wanted, and not what is inside. Some servers say about such a file that the page
+// is packed, which would be true for the file, but not on top of it.
+play names_packed_file(queen<WebAddress> address) -> king {
+    white rook end = 0;
+    perpetual (address.path[end] != 0 && address.path[end] != '?') { end = end + 1; }
+    check (end > 3 && same_letters(&address.path[end - 3], ".gz", 3)) { checkmate true; }
+    checkmate end > 4 && same_letters(&address.path[end - 4], ".tgz", 4);
+}
+
 // Gets `web_page`. True if it is somewhere else, which `web_answer` knows. Everything else ends with a message, if there is something to say.
 play get_page(queen<black pawn> path, black rook what, black rook memory) -> king {
     king saves = what == SAVE;
     queen<WebAnswer> a = &web_answer;
     Wire w = NO_WIRE;
     check (!open_wire(&w, &web_page.host[0], web_page.port, web_page.encrypted)) { checkmate false; }
+    // For measuring, what is on the line counts, so nobody should make it shorter.
+    king unpacks = what != MEASURE && !names_packed_file(&web_page);
     // The buffer is new and empty, and has room for this.
-    put_wire(&w, memory, write_web_question(&web_page, memory));
+    put_wire(&w, memory, write_web_question(&web_page, unpacks, memory));
     start_answer(a);
     Writer writer = Writer { node: 0, place: 0, era: 0, size: 0, waiting: 0, buffer: [0; 4096] };
     king knows = false;                          // what to do with the page
     king good = true;
     king moves = false;
+    queen<Unpacker> u = vacant;                  // if the page is packed
+    black rook came = 0;                         // of the page, on the line
     black rook start = ticks;
     black rook heard = ticks;
     black rook told = ticks;
@@ -122,7 +136,6 @@ play get_page(queen<black pawn> path, black rook what, black rook memory) -> kin
             idle();
             tempo;
         }
-        heard = ticks;
         black rook used = 0;
         perpetual (true) {
             used = used + hear_answer(a, memory + used, got - used);
@@ -142,22 +155,46 @@ play get_page(queen<black pawn> path, black rook what, black rook memory) -> kin
                 // Finding the server is over, and only the page counts.
                 check (what == MEASURE) { start = ticks; }
                 check (saves && a.has_length && a.length / BLOCK >= free_blocks) { fail("there isn't enough room on the disk"); good = false; }
+                check (unpacks && a.packing == UNKNOWN_PACKING) { fail("the page is packed in an unknown way"); good = false; }
+                check (unpacks && a.packing == WITH_GZIP && good) {
+                    black rook room = take_memory(UNPACK_MEMORY);
+                    check (room == 0) { fail("not enough memory"); good = false; }
+                    else { u = start_unpacking(room, GZIP); }
+                }
+                check (!saves && !good) { print(why); print("\n"); draw; }
                 check (saves && (!good || !start_writing(&writer))) { say_why(path); good = false; draw; }
             }
-            check (a.part_bytes > 0) {
-                total = total + a.part_bytes;
-                check (saves) {
-                    check (!add_to_file(&writer, a.part, a.part_bytes)) { say_why(path); good = false; draw; }
-                } else check (what == SHOW) {
-                    print_foreign(a.part, a.part_bytes);
-                    last = underpromote get8(a.part + a.part_bytes - 1) to black pawn;
+            came = came + a.part_bytes;
+            black rook unpacked = 0;             // so much of this part
+            perpetual (true) {
+                black rook at = a.part;
+                black rook bytes = a.part_bytes;
+                check (u != vacant) {
+                    unpacked = unpacked + unpack(u, a.part + unpacked, a.part_bytes - unpacked);
+                    at = u.part;
+                    bytes = u.part_bytes;
+                    check (bytes == 0) { good = u.state != UNPACK_FAILED; }
                 }
+                check (bytes == 0) { draw; }
+                total = total + bytes;
+                check (saves) {
+                    check (!add_to_file(&writer, at, bytes)) { say_why(path); good = false; draw; }
+                } else check (what == SHOW) {
+                    print_foreign(at, bytes);
+                    last = underpromote get8(at + bytes - 1) to black pawn;
+                }
+                check (u == vacant) { draw; }
+                // A few bytes can become a thousand times as many, so everybody else needs a turn in here, too.
+                check (wants_stop()) { good = false; draw; }
+                poll_network();
             }
-            check (used >= got || a.state >= ALL_HERE) { draw; }
+            check (!good || used >= got || a.state >= ALL_HERE) { draw; }
         }
+        // Only from now on, since writing and unpacking take time, too.
+        heard = ticks;
         check (saves && good && ticks - told > 5000) {
             told = ticks;
-            print_count(total / 1024);
+            print_count(came / 1024);
             check (a.has_length) { print(" of "); print_count(a.length / 1024); }
             print(" KiB\n");
         }
@@ -165,9 +202,17 @@ play get_page(queen<black pawn> path, black rook what, black rook memory) -> kin
         poll_network();
     }
     leave_wire(&w, true);
+    queen<black pawn> bad_packing = "";
+    check (u != vacant) {
+        // Nothing at all is an empty page, even if it's said to be packed.
+        check (good && a.state == ALL_HERE && came > 0) { good = end_unpacking(u); }
+        bad_packing = u.broken;
+        give_memory(underpromote u to black rook);
+    }
     check (last != '\n') { print("\n"); }
     check (moves) { checkmate true; }
     check (a.state == NONSENSE) { print(a.broken); print("\n"); good = false; }
+    check (bad_packing[0] != 0) { print(bad_packing); print("\n"); }
     check (what == MEASURE && good) {
         print("down  ");
         print_speed(total, ticks - start);
@@ -182,6 +227,8 @@ play get_page(queen<black pawn> path, black rook what, black rook memory) -> kin
     print_count(total);
     print(" bytes in ");
     print_count(took);
-    print(" ms\n");
+    print(" ms");
+    check (u != vacant) { print(", packed "); print_count(came); }
+    print("\n");
     checkmate false;
 }

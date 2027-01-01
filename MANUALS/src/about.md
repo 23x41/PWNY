@@ -84,6 +84,7 @@ Please report it at `https://github.com/23x41/PWNY/issues`. The page number and 
 | 60 | December 2026 | Encrypted pages with `get https://`, `nc --tls`, and the command `tls` ({ref:pwnslopsy}) |
 | 61 | December 2026 | Hard tests for TLS: a published connection, and somebody in the middle ({ref:pwnslopsy}) |
 | 62 | December 2026 | Letters of any size, bold and italic, for most alphabets, and the command `fonts` ({ref:pwnslopsy}) |
+| 63 | December 2026 | `get` asks for packed pages, and unpacks them ({ref:pwnslopsy}) |
 
 ## Type and tools
 

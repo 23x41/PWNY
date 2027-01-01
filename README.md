@@ -123,6 +123,7 @@ unchanged and online: CATG64 and InvisOS at the same time, with their desktops, 
   - [x] `get https://`, `speed https://`, `nc --tls`, and `tls HOST`, which shows the certificates and settings of a server
   - [x] Hard tests for TLS: a published connection byte for byte, OpenSSL, forged certificates, and somebody in the middle who changes every byte once
   - [x] Proportional letters of any size, bold and italic, with about 3000 signs of Unicode. `fonts` shows them, or a file with them
+  - [x] Pages packed with gzip, which most servers send. `get` unpacks them, so they arrive several times faster
 
 ## Quick start
 
@@ -314,6 +315,14 @@ get http://example.com/index.html /docs
 ```
 
 It follows up to 10 redirects, and a page that doesn't arrive completely is never saved. A file that has the name already is replaced. Escape stops it.
+
+Most servers can pack a page with gzip, and `get` unpacks it on the way. For a saved page, it then says how much was on the line:
+
+```
+/chess: 1528154 bytes in 489 ms, packed 220421
+```
+
+If the packed page is damaged or incomplete, nothing is saved. A file whose name ends in `.gz` or `.tgz` stays packed, and there is no command to unpack it yet.
 
 With `https://`, the page is encrypted, and the server has to prove who it is. If it can't, `get` says why and asks for nothing. `tls` shows more about a server:
 

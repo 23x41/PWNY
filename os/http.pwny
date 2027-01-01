@@ -169,14 +169,17 @@ play add_number(black rook at, black rook value) -> black rook {
     checkmate at + 1;
 }
 
-// Writes the question for a page, which has at most LONGEST_QUESTION bytes. Gives back how many.
-play write_web_question(queen<WebAddress> address, black rook to) -> black rook {
+// Writes the question for a page, which has at most LONGEST_QUESTION bytes. Gives back how many. Whoever says that the page may come `packed`
+// has to look at `packing` in the answer, and to unpack it (`deflate.pwny`).
+play write_web_question(queen<WebAddress> address, king packed, black rook to) -> black rook {
     black rook at = add_line(to, "GET ");
     at = add_line(at, &address.path[0]);
     at = add_line(at, " HTTP/1.1\nHost: ");
     at = add_line(at, &address.host[0]);
     check (!usual_port(address)) { at = add_number(add_line(at, ":"), address.port); }
-    at = add_line(at, "\nUser-Agent: get/1.0\nAccept: */*\nAccept-Encoding: identity\nConnection: close\n\n");
+    at = add_line(at, "\nUser-Agent: get/1.0\nAccept: */*\nAccept-Encoding: ");
+    check (packed) { at = add_line(at, "gzip"); } else { at = add_line(at, "identity"); }
+    at = add_line(at, "\nConnection: close\n\n");
     checkmate at - to;
 }
 
@@ -194,6 +197,11 @@ book black rook NONSENSE = 8;                    // `broken` says why
 
 book black rook LONGEST_HEADER = 65536;
 
+// How the page is packed
+book black rook NOT_PACKED = 0;
+book black rook WITH_GZIP = 1;
+book black rook UNKNOWN_PACKING = 2;             // or several, one around the other
+
 piece WebAnswer {
     black rook state;
     black rook status;                           // 200 if all is well, 404 if there is no such page
@@ -201,6 +209,7 @@ piece WebAnswer {
     king has_length;
     black rook length;
     king chunked;
+    black rook packing;                          // of the page itself. `length` and `part` are about what is on the line, so still packed
     black rook left;                             // of the page or of this chunk
     king moved;                                  // there was a `Location`
     black pawn[2048] location;
@@ -219,6 +228,7 @@ play forget_header(queen<WebAnswer> a) {
     a.has_length = false;
     a.length = 0;
     a.chunked = false;
+    a.packing = NOT_PACKED;
     a.moved = false;
     a.mattered = false;
 }
@@ -332,6 +342,7 @@ play read_header_line(queen<WebAnswer> a) {
     a.mattered = false;
     queen<black pawn> length = header_value(a, "content-length");
     queen<black pawn> encoding = header_value(a, "transfer-encoding");
+    queen<black pawn> packing = header_value(a, "content-encoding");
     queen<black pawn> location = header_value(a, "location");
     check (a.mattered && a.cut_off) { break_answer(a, "a line of the header is too long"); checkmate; }
     check (length != vacant) {
@@ -346,6 +357,11 @@ play read_header_line(queen<WebAnswer> a) {
     check (encoding != vacant) {
         check (a.chunked || !same_letters(encoding, "chunked", 8)) { break_answer(a, "the answer is packed in an unknown way"); checkmate; }
         a.chunked = true;
+    }
+    // `identity` means that it isn't packed, and `x-gzip` is an old name.
+    check (packing != vacant && packing[0] != 0 && !same_letters(packing, "identity", 9)) {
+        king known = same_letters(packing, "gzip", 5) || same_letters(packing, "x-gzip", 7);
+        check (known && a.packing == NOT_PACKED) { a.packing = WITH_GZIP; } else { a.packing = UNKNOWN_PACKING; }
     }
     check (location != vacant && !a.moved) {
         a.moved = true;

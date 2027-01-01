@@ -47,7 +47,7 @@ fn needs_a_card_and_memory() {
     pc.send("desktop\r");
     pc.wait("there is no graphics card that I know");
     drop(pc);
-    let mut pc = Pc::start(&image, &["-cpu", "max", "-m", "14M"]);
+    let mut pc = Pc::start(&image, &["-cpu", "max", "-m", "16M"]);
     pc.wait("pwny> ");
     pc.send("desktop\r");
     pc.wait("not enough memory for the desktop");

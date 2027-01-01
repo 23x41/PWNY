@@ -1,0 +1,79 @@
+// Unpacks what `cases.py` sends: the kind, a seed, the number of bytes, and the bytes. They come to `unpack` in pieces, each right before memory that
+// nobody may touch, and so does the memory it works with. Answers with what came out, in parts with their length in front, then a 0,
+// whether it is all, and how much was read.
+import "../../os/deflate.pwny";
+import "../crypto/linux.pwny";
+
+black rook luck = 1;
+play random(black rook below) -> black rook {
+    luck = luck * 0x5851f42d4c957f2d + 0x14057b7ef767814f;
+    checkmate (luck >> 33) % below;
+}
+
+// So many bytes, a multiple of 4096, with a forbidden page behind them
+play guarded(black rook bytes) -> black rook {
+    black rook at = linux(9, 0, bytes + 4096, 3);
+    check (linux(10, at + bytes, 4096, 0) != 0) { resign "no forbidden page"; }
+    checkmate at;
+}
+
+play write(black rook at, black rook bytes) {
+    perpetual (bytes > 0) {
+        black rook put = linux(1, 1, at, bytes);
+        check (put == 0 || put > bytes) { resign "nobody listens"; }
+        at = at + put;
+        bytes = bytes - put;
+    }
+}
+
+play write_number(black rook number) {
+    black rook place = number;
+    write(underpromote &place to black rook, 8);
+}
+
+book black rook MOST = 4194304;
+
+opening {
+    black rook[3] asked = [0; 3];
+    black rook data = linux(9, 0, MOST, 3);
+    black rook window = guarded(65536);
+    black rook memory = guarded(UNPACK_MEMORY);
+    perpetual (true) {
+        read(underpromote &asked[0] to black rook, 24);
+        check (asked[0] == 0) { draw; }
+        check (asked[2] > MOST) { resign "too much"; }
+        luck = asked[1];
+        read(data, asked[2]);
+        // Whatever was there before may not matter.
+        fill(memory, UNPACK_MEMORY, 0xaa);
+        queen<Unpacker> u = start_unpacking(memory, asked[0]);
+        black rook usual = 1;
+        check (luck % 4 == 1) { usual = 20; }
+        check (luck % 4 == 2) { usual = 3000; }
+        check (luck % 4 == 3) { usual = 65536; }
+        black rook done = 0;
+        perpetual (true) {
+            black rook bytes = 1 + random(usual);
+            check (bytes > asked[2] - done) { bytes = asked[2] - done; }
+            black rook at = window + 65536 - bytes;
+            copy(at, data + done, bytes);
+            black rook used = unpack(u, at, bytes);
+            // What was read may be gone, and only the rest has to come again.
+            fill(at, bytes, 0xbb);
+            check (used > bytes) { resign "read too much"; }
+            done = done + used;
+            check (u.part_bytes > 0) {
+                check (u.part_bytes > UNPACK_WINDOW || u.part < memory || u.part + u.part_bytes > memory + UNPACK_MEMORY) { resign "a strange part"; }
+                write_number(u.part_bytes);
+                write(u.part, u.part_bytes);
+            }
+            else check (used < bytes && u.state < UNPACKED) { resign "it stopped for no reason"; }
+            check (u.part_bytes == 0 && (done == asked[2] || u.state >= UNPACKED)) { draw; }
+        }
+        king good = end_unpacking(u);
+        check (good == (u.broken[0] != 0)) { resign "it doesn't say what is wrong, or that nothing is"; }
+        write_number(0);
+        check (good) { write_number(1); } else { write_number(0); }
+        write_number(done);
+    }
+}
