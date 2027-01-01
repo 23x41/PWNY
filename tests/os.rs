@@ -35,12 +35,13 @@ fn types_on_the_keyboard() {
 #[test]
 fn hands_out_memory() {
     let image = build("os_memory", OS);
-    for (size, says) in [("12M", " of 12\n"), ("128M", " of 128\n"), ("2G", " of 2048\n")] {
+    // The system itself needs up to 14 MiB. Below 16, the clock's chip counts the memory in another way.
+    for (size, says) in [("14M", " of 14\n"), ("128M", " of 128\n"), ("2G", " of 2048\n")] {
         let options = [TEXT_ONLY, &["-m", size]].concat();
         let mut pc = Pc::start(&image, &options);
         pc.wait(says);
         pc.wait("pwny> ");
-        if size != "12M" {
+        if size != "14M" {
             pc.send("test\r");
             pc.wait("100 pages and 4 big ones taken and given back");
             pc.wait("20000 times a piece taken or given back");
@@ -330,7 +331,21 @@ fn has_commands_for_files() {
     answers(pc, docs, "html page", &tree.join("\n"));
     answers(pc, docs, "html .", "/docs: this is a folder, `ls` shows it\n");
     answers(pc, docs, "html", "it goes like this: html FILE\n");
-    answers(pc, docs, "rm page", "");
+    // What its sheets say about an element. One of them is there, and the other isn't.
+    answers(pc, docs, "write page '<!doctype html><link rel=stylesheet href=look.css><link rel=stylesheet href=no.css><h1 class=top>a</h1><p>b<p style=\"width:calc(50% - 8px)\">c'", "");
+    answers(pc, docs, "write look.css 'h1 { color: red } .top { margin: 2px 4px } p::before { content: \"> \" }'", "");
+    let style = [
+        "<h1 class=\"top\">", "  font-size: 32px", "  font-weight: 700", "  color: rgb(255 0 0)", "  display: block", "  margin-top: 2px", "  margin-right: 4px",
+        "  margin-bottom: 2px", "  margin-left: 4px", "the only element that fits", "1 sheet is missing here\n",
+    ];
+    answers(pc, docs, "style page .top", &style.join("\n"));
+    let style = [
+        "<p>", "  display: block", "  margin-top: 16px", "  margin-bottom: 16px", "::before", "  content: \"> \"", "the first of 2 elements that fit", "1 sheet is missing here\n",
+    ];
+    answers(pc, docs, "style page body > p", &style.join("\n"));
+    answers(pc, docs, "style page 7", "this is no selector. Examples: h1, .menu a, \"ul > li:first-child\"\n1 sheet is missing here\n");
+    answers(pc, docs, "style page", "it goes like this: style FILE SELECTOR\n");
+    answers(pc, docs, "rm page look.css", "");
     answers(pc, docs, "cat 'my file", "there is no second ' for the first one\n");
     answers(pc, docs, "cat .", "/docs: this is a folder, `ls` shows it\n");
     answers(pc, docs, "cp note.txt note.txt", "/docs/note.txt: that is the same place\n");

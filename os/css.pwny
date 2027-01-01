@@ -1,0 +1,983 @@
+// Reads style sheets (CSS): the rules, and what they do on which kind of window. style.pwny then finds out what this means for each element.
+//
+// A page has sheets of its own in `<style>`, and others at some address. So first `start_css`, then `next_sheet` again and again, which wants the texts
+// of those with an address, and then `finish_css`. https://drafts.csswg.org/css-cascade/ says which rule wins.
+import "css_selectors.pwny";
+
+piece CssSheet {
+    queen<CssSheet> next;
+    queen<black pawn> address;                   // where its text is, or vacant if it's in the page
+    queen<CssSheet> from;                        // the sheet that wanted this one, so its address begins at that one's
+    black rook at;                               // the text
+    black rook end;
+    king ready;                                  // there is a text
+    king done;                                   // it has been read
+    king standard;                               // the browser's own
+    white rook depth;
+    queen<CssLayer> layer;
+    queen<CssRule> first;
+    queen<CssRule> last;
+}
+
+piece CssPage {
+    CssMemory memory;
+    CssNames names;
+    king old;
+    white rook width;                            // of the window, in pixels
+    white rook height;
+    queen<CssSheet> sheets;
+    white rook sheets_count;
+    queen<CssLayer> layers;                      // the root, whose own rules are in no layer
+    white rook layers_count;
+    queen<CssRule> for_all;                      // rules whose last part has no name
+    black rook rules;
+    white rook deep;                             // how deep a function is in itself
+    // From here on, it's for style.pwny.
+    queen<HtmlNode> root;
+    queen<HtmlNode> node;                        // the next one
+    king named;                                  // all elements have their names
+    queen<Style> root_style;
+    queen<Style> first_style;                    // where nothing is set
+    queen<Style> plain_style;                    // for what has no place in the memory any more
+    black rook plain_look;
+    queen<StyleWork> work;
+    queen<queen<KnownStyle>> known;
+    black rook style_room;                       // memory for it and what follows
+    black rook steps;                            // left for the current element
+    queen<HtmlNode> anchor;                      // where a `:has()` begins
+}
+
+book white rook MOST_SHEETS = 512;
+book white rook MOST_LAYERS = 2000;
+book white rook DEEPEST_IMPORT = 8;
+book white rook DEEPEST_BLOCK = 48;
+book black rook MOST_RULES = 0xfffff;
+
+// Where a block is
+piece CssBlock {
+    queen<CssSheet> sheet;
+    queen<CssLayer> layer;
+    queen<CssSelector> selectors;                // the block belongs to these, or vacant if there are only rules inside
+    king good;                                   // the selectors make sense
+    king nested;
+    king attribute;                              // it is the text of an attribute `style`, where a `}` ends nothing
+    queen<CssDeclaration> first;
+    queen<CssDeclaration> last;
+}
+
+play css_text_bytes(queen<black pawn> text) -> black rook { black rook bytes = 0; perpetual (text[bytes] != 0) { bytes = bytes + 1; } checkmate bytes; }
+
+// ---- Conditions ----
+
+// Something can be unknown, and then `not` doesn't make it true.
+book white rook NO = 0;
+book white rook YES = 1;
+book white rook MAYBE = -1;
+
+play yes_if(king good) -> white rook { check (good) { checkmate YES; } checkmate NO; }
+
+// A number of pixels for a comparison, or -1.
+play media_length(queen<CssReader> r) -> white rook {
+    black rook value = css_read_amount(r);
+    CssSizes sizes = CssSizes { of: [16000000, 16000000, 16000000, 8752000, 10180000, 19200000, 19200000, 0, 0, 0, 0] };
+    value = in_pixels(value, &sizes);
+    check (value_kind(value) == A_SUM) {
+        queen<CssMath> math = settled(r.memory, underpromote value_bits(value) to queen<CssMath>, &sizes);
+        check (math == vacant || math.way != MATH_VALUE) { checkmate -1; }
+        value = math.value;
+    }
+    check (value_kind(value) != A_LENGTH && value != number_value(A_NUMBER, 0)) { checkmate -1; }
+    checkmate between(value_number(value), 0, MOST_NUMBER);
+}
+
+// `<`, `<=`, `=`, `>=` or `>`, as bits: 1 less, 2 equal, 4 greater. 0 if it's none of them.
+play media_sign(queen<CssReader> r) -> black rook {
+    check (r.kind == AN_EQUALS || r.kind == A_COLON) { checkmate 2; }
+    check (r.kind != A_LESS && r.kind != A_GREATER) { checkmate 0; }
+    black rook bits = 1;
+    check (r.kind == A_GREATER) { bits = 4; }
+    check (css_letter(r, r.at) == AN_EQUALS) { css_next(r); bits = bits | 2; }
+    checkmate bits;
+}
+
+play compares(white rook a, black rook bits, white rook b) -> white rook {
+    checkmate yes_if(a < b && bits & 1 != 0 || a == b && bits & 2 != 0 || a > b && bits & 4 != 0);
+}
+
+// `16/9` as a number
+play media_ratio(queen<CssReader> r) -> white rook {
+    black rook one = css_read_amount(r);
+    check (value_kind(one) != A_NUMBER) { checkmate -1; }
+    CssReader ahead = *r;
+    check (css_peek(r, &ahead) != A_SLASH) { checkmate value_number(one); }
+    css_next_word(&ahead);
+    black rook two = css_read_amount(&ahead);
+    check (value_kind(two) != A_NUMBER) { checkmate -1; }
+    *r = ahead;
+    checkmate divided(value_number(one), value_number(two));
+}
+
+// What the window has of a feature with numbers, in millionths, or -1. `kind` turns into what to compare it with: 0 a length, 1 a ratio, 2 dots, 3 a number.
+play media_feature(queen<CssPage> c, queen<CssReader> r, queen<white rook> kind) -> white rook {
+    *kind = 0;
+    check (css_name_ends(r, "width") && (r.bytes == 5 || css_name_ends(r, "device-width"))) { checkmate c.width * ONE; }
+    check (css_name_ends(r, "height") && (r.bytes == 6 || css_name_ends(r, "device-height"))) { checkmate c.height * ONE; }
+    *kind = 1;
+    check (css_name_ends(r, "aspect-ratio")) { checkmate divided(c.width, c.height); }
+    *kind = 2;
+    check (css_name_is(r, "resolution")) { checkmate ONE; }
+    *kind = 3;
+    check (css_name_is(r, "-webkit-device-pixel-ratio")) { checkmate ONE; }
+    check (css_name_is(r, "color")) { checkmate 8 * ONE; }
+    check (css_name_is(r, "monochrome") || css_name_is(r, "grid") || css_name_is(r, "color-index")) { checkmate 0; }
+    checkmate -1;
+}
+
+play media_number(queen<CssReader> r, white rook kind) -> white rook {
+    check (kind == 0) { checkmate media_length(r); }
+    check (kind == 1) { checkmate media_ratio(r); }
+    check (kind == 2) {
+        check (r.kind != CSS_DIMENSION || r.number < 0) { checkmate -1; }
+        check (css_name_is(r, "dppx") || css_name_is(r, "x")) { checkmate r.number; }
+        check (css_name_is(r, "dpi")) { checkmate r.number / 96; }
+        check (css_name_is(r, "dpcm")) { checkmate divided(r.number, 37795276); }
+        checkmate -1;
+    }
+    black rook value = css_read_amount(r);
+    check (value_kind(value) != A_NUMBER) { checkmate -1; }
+    checkmate value_number(value);
+}
+
+// Features with words: whether ours is the one in the token.
+play media_word(queen<CssPage> c, queen<CssReader> feature, queen<CssReader> r) -> white rook {
+    queen<black pawn> ours = "";
+    check (css_name_is(feature, "orientation")) { ours = "portrait"; check (c.width > c.height) { ours = "landscape"; } }
+    check (css_name_is(feature, "hover") || css_name_is(feature, "any-hover")) { ours = "hover"; }
+    check (css_name_is(feature, "pointer") || css_name_is(feature, "any-pointer")) { ours = "fine"; }
+    check (css_name_is(feature, "prefers-color-scheme")) { ours = "light"; }
+    // Nothing moves here, so pages may as well leave it out.
+    check (css_name_is(feature, "prefers-reduced-motion")) { ours = "reduce"; }
+    check (css_name_is(feature, "scripting") || css_name_is(feature, "forced-colors") || css_name_is(feature, "inverted-colors")) { ours = "none"; }
+    check (css_name_is(feature, "prefers-contrast") || css_name_is(feature, "prefers-reduced-transparency") || css_name_is(feature, "prefers-reduced-data")) { ours = "no-preference"; }
+    check (css_name_is(feature, "update")) { ours = "fast"; }
+    check (css_name_is(feature, "overflow-block") || css_name_is(feature, "overflow-inline")) { ours = "scroll"; }
+    check (css_name_is(feature, "display-mode")) { ours = "browser"; }
+    check (css_name_is(feature, "color-gamut")) { ours = "srgb"; }
+    check (ours[0] == 0) { checkmate MAYBE; }
+    // `(hover)` alone asks whether there is anything.
+    check (r == vacant) { checkmate yes_if(!same(ours, "none") && !same(ours, "no-preference")); }
+    check (r.kind != CSS_IDENT) { checkmate MAYBE; }
+    checkmate yes_if(css_name_is(r, ours));
+}
+
+// What stands between the brackets, from `r.at` to `r.end`.
+play media_inside(queen<CssPage> c, queen<CssReader> r) -> white rook {
+    CssReader start = *r;
+    css_next_word(r);
+    check (r.kind == AN_OPENING || r.kind == CSS_IDENT && css_name_is(r, "not")) { *r = start; checkmate media_condition(c, r, false); }
+    white rook kind = 0;
+    check (r.kind == CSS_IDENT) {
+        CssReader name = *r;
+        CssReader bare = *r;
+        black rook bits = 2;
+        king limit = name_begins(&name, "min-") || name_begins(&name, "max-");
+        check (limit) {
+            bits = 6;
+            check (name_begins(&name, "max-")) { bits = 3; }
+            bare.name = name.name + 4;
+            bare.bytes = name.bytes - 4;
+        }
+        check (name_begins(&name, "-webkit-min-") || name_begins(&name, "-webkit-max-")) {
+            limit = true;
+            bits = 6;
+            check (name_begins(&name, "-webkit-max-")) { bits = 3; }
+            check (!css_name_ends(&name, "-device-pixel-ratio")) { checkmate MAYBE; }
+            css_next_word(r);
+            check (r.kind != A_COLON) { checkmate MAYBE; }
+            css_next_word(r);
+            white rook wanted = media_number(r, 3);
+            check (wanted < 0 || !css_is_over(r)) { checkmate MAYBE; }
+            checkmate compares(ONE, bits, wanted);
+        }
+        white rook ours = media_feature(c, &bare, &kind);
+        css_next_word(r);
+        check (r.kind == CSS_END) {
+            check (limit) { checkmate MAYBE; }
+            check (ours >= 0) { checkmate yes_if(ours > 0); }
+            checkmate media_word(c, &name, vacant);
+        }
+        black rook sign = media_sign(r);
+        check (sign == 0 || limit && r.kind != A_COLON) { checkmate MAYBE; }
+        king colon = r.kind == A_COLON;
+        css_next_word(r);
+        check (ours < 0) {
+            check (limit || !colon) { checkmate MAYBE; }
+            white rook fits = media_word(c, &name, r);
+            check (!css_is_over(r)) { checkmate MAYBE; }
+            checkmate fits;
+        }
+        white rook wanted = media_number(r, kind);
+        check (wanted < 0 || !css_is_over(r)) { checkmate MAYBE; }
+        check (!limit) { bits = sign; }
+        checkmate compares(ours, bits, wanted);
+    }
+    // `400px < width <= 50em`. What the number is depends on the name behind it.
+    CssReader find = *r;
+    black rook middle = 0;
+    perpetual (find.kind != CSS_END && middle == 0) { check (find.kind == CSS_IDENT && media_feature(c, &find, &kind) >= 0) { middle = find.start; } else { css_next(&find); } }
+    check (middle == 0) { checkmate MAYBE; }
+    white rook ours = media_feature(c, &find, &kind);
+    white rook one = media_number(r, kind);
+    css_next_word(r);
+    black rook bits = media_sign(r);
+    css_next_word(r);
+    check (one < 0 || bits == 0 || r.start != middle) { checkmate MAYBE; }
+    white rook result = compares(one, bits, ours);
+    css_next_word(r);
+    check (r.kind == CSS_END) { checkmate result; }
+    black rook others = media_sign(r);
+    css_next_word(r);
+    white rook two = media_number(r, kind);
+    // Both signs have to point to the same side.
+    check (two < 0 || bits & 5 == 0 || others & 5 != bits & 5 || !css_is_over(r)) { checkmate MAYBE; }
+    checkmate smaller(result, compares(ours, others, two));
+}
+
+// The reader for what is in the brackets that the token opens. `r` goes on behind them.
+play css_inside(queen<CssReader> r, queen<CssReader> inner) {
+    *inner = *r;
+    css_find_end(r, A_CLOSING, A_CLOSING, false);
+    inner.end = r.start;
+}
+
+// `(...) and (...)`, `(...) or (...)` or `not (...)`. `and_only` is for what follows `screen and`.
+play media_condition(queen<CssPage> c, queen<CssReader> r, king and_only) -> white rook {
+    css_next_word(r);
+    king turn = r.kind == CSS_IDENT && css_name_is(r, "not");
+    check (turn) { css_next_word(r); }
+    white rook result = MAYBE;
+    king ands = false;
+    king ors = false;
+    perpetual (true) {
+        check (r.kind != AN_OPENING && r.kind != CSS_FUNCTION) { r.saw_broken = true; checkmate NO; }
+        king function = r.kind == CSS_FUNCTION;
+        CssReader inner = *r;
+        css_inside(r, &inner);
+        white rook one = MAYBE;
+        c.deep = c.deep + 1;
+        check (!function && c.deep < 32) { one = media_inside(c, &inner); }
+        c.deep = c.deep - 1;
+        check (turn) { check (one == MAYBE) { checkmate MAYBE; } result = 1 - one; css_next_word(r); check (r.kind != CSS_END) { r.saw_broken = true; } checkmate result; }
+        check (ands) { check (result == NO || one == NO) { result = NO; } else { result = smaller(result, one); } }
+        else check (ors) { check (one > result) { result = one; } }
+        else { result = one; }
+        css_next_word(r);
+        check (r.kind == CSS_END) { checkmate result; }
+        king and = r.kind == CSS_IDENT && css_name_is(r, "and");
+        king or = r.kind == CSS_IDENT && css_name_is(r, "or");
+        check (!and && !or || and && ors || or && (ands || and_only)) { r.saw_broken = true; checkmate NO; }
+        ands = and;
+        ors = or;
+        css_next_word(r);
+    }
+}
+
+// Does a list such as `screen and (min-width: 600px), print` fit to the window? An empty one does.
+play media_fits(queen<CssPage> c, queen<CssReader> r) -> king {
+    black rook end = r.end;
+    css_skip_spaces(r);
+    check (r.at >= end) { checkmate true; }
+    king fits = false;
+    perpetual (true) {
+        CssReader one = *r;
+        one.end = css_find_end(r, A_COMMA, A_COMMA, false);
+        king more = r.kind == A_COMMA;
+        one.saw_broken = false;
+        CssReader start = one;
+        css_next_word(&one);
+        king turn = false;
+        check (one.kind == CSS_IDENT && (css_name_is(&one, "not") || css_name_is(&one, "only"))) {
+            CssReader ahead = one;
+            check (css_peek(&one, &ahead) == CSS_IDENT) { turn = css_name_is(&one, "not"); one = ahead; }
+        }
+        white rook result = NO;
+        check (one.kind == CSS_IDENT && !css_name_is(&one, "not")) {
+            check (!is_listed(" and or not only layer ", one.name, one.bytes)) {
+                result = yes_if(css_name_is(&one, "all") || css_name_is(&one, "screen"));
+                css_next_word(&one);
+                check (one.kind == CSS_IDENT && css_name_is(&one, "and")) {
+                    white rook rest = media_condition(c, &one, true);
+                    check (result == YES || rest == NO) { result = rest; }
+                }
+                else check (one.kind != CSS_END) { one.saw_broken = true; }
+                check (turn && result != MAYBE) { result = 1 - result; }
+            }
+        }
+        else { one = start; result = media_condition(c, &one, false); }
+        check (result == YES && !one.saw_broken) { fits = true; }
+        check (!more) { checkmate fits; }
+    }
+}
+
+// Do we know a declaration such as `display: flex`, from `r.at` to `r.end`?
+play knows_declaration(queen<CssPage> c, queen<CssReader> r) -> king {
+    css_next_word(r);
+    check (r.kind != CSS_IDENT) { checkmate false; }
+    CssReader name = *r;
+    css_next_word(r);
+    check (r.kind != A_COLON) { checkmate false; }
+    check (name_begins(&name, "--")) { checkmate true; }
+    white rook property = css_property(&name);
+    check (property < 0) { checkmate false; }
+    CssReader value = *r;
+    value.saw_var = false;
+    value.end = css_value_end(r);
+    check (value.end == 0) { checkmate false; }
+    check (r.saw_var) { checkmate true; }
+    CssSet set = CssSet { amount: 0, properties: [0; 16], values: [0; 16] };
+    checkmate css_read_property(&value, property, false, &set);
+}
+
+// A condition of `@supports`, from `r.at` to `r.end`
+play supports(queen<CssPage> c, queen<CssReader> r) -> king {
+    css_next_word(r);
+    king turn = r.kind == CSS_IDENT && css_name_is(r, "not");
+    check (turn) { css_next_word(r); }
+    king result = false;
+    king ands = false;
+    king ors = false;
+    perpetual (true) {
+        king function = r.kind == CSS_FUNCTION;
+        check (!function && r.kind != AN_OPENING) { r.saw_broken = true; checkmate false; }
+        king selector = function && css_name_is(r, "selector");
+        CssReader inner = *r;
+        css_inside(r, &inner);
+        king one = false;
+        check (selector) {
+            CssManner manner = CssManner { parent: vacant, nested: false, forgiving: false, relative: false, simple: false, single: false, depth: DEEPEST_SELECTOR };
+            king good = true;
+            read_selectors(&c.names, &inner, &manner, &good);
+            one = good;
+        }
+        else check (!function) {
+            CssReader look = inner;
+            css_next_word(&look);
+            check (look.kind == AN_OPENING || look.kind == CSS_FUNCTION || look.kind == CSS_IDENT && css_name_is(&look, "not")) {
+                c.deep = c.deep + 1;
+                check (c.deep < 32) { one = supports(c, &inner); }
+                c.deep = c.deep - 1;
+                check (inner.saw_broken) { one = false; }
+            }
+            else { one = knows_declaration(c, &inner); }
+        }
+        check (turn) { checkmate css_is_over(r) && !one; }
+        check (ands) { result = result && one; }
+        else check (ors) { result = result || one; }
+        else { result = one; }
+        css_next_word(r);
+        check (r.kind == CSS_END) { checkmate result; }
+        king and = r.kind == CSS_IDENT && css_name_is(r, "and");
+        king or = r.kind == CSS_IDENT && css_name_is(r, "or");
+        check (!and && !or || and && ors || or && ands) { r.saw_broken = true; checkmate false; }
+        ands = and;
+        ors = or;
+        css_next_word(r);
+    }
+}
+
+// ---- Layers ----
+
+play new_layer(queen<CssPage> c, queen<CssLayer> parent, queen<CssAtom> name) -> queen<CssLayer> {
+    queen<CssLayer> layer = underpromote css_take(&c.memory, 64) to queen<CssLayer>;
+    check (c.memory.full || c.layers_count == MOST_LAYERS) { checkmate parent; }
+    c.layers_count = c.layers_count + 1;
+    layer.parent = parent;
+    layer.name = name;
+    checkmate layer;
+}
+
+// A layer in another one, which may exist already. Those without a name are always new. Which one comes first is only known later, when all sheets are there.
+play css_layer(queen<CssPage> c, queen<CssLayer> parent, queen<CssAtom> name) -> queen<CssLayer> {
+    queen<CssLayer> layer = parent.first;
+    perpetual (name != vacant && layer != vacant) {
+        check (layer.name == name) { checkmate layer; }
+        layer = layer.next;
+    }
+    layer = new_layer(c, parent, name);
+    check (layer == parent) { checkmate parent; }
+    layer.next = parent.first;
+    parent.first = layer;
+    checkmate layer;
+}
+
+// Reads `base.buttons` from the token on. Vacant if it makes no sense. The token is the one behind it then.
+play read_layer_name(queen<CssPage> c, queen<CssReader> r, queen<CssLayer> parent) -> queen<CssLayer> {
+    queen<CssLayer> layer = parent;
+    white rook depth = 0;
+    perpetual (true) {
+        check (r.kind != CSS_IDENT || wide_word(r) != 0 || depth == 32) { checkmate vacant; }
+        queen<CssAtom> name = css_atom_of_token(&c.names, r, false);
+        check (name == vacant) { checkmate vacant; }
+        layer = css_layer(c, layer, name);
+        depth = depth + 1;
+        css_next(r);
+        check (r.kind != A_DOT) { check (r.kind == CSS_SPACE) { css_next(r); } checkmate layer; }
+        css_next(r);
+    }
+}
+
+// ---- Rules ----
+
+play add_rule(queen<CssPage> c, queen<CssBlock> b, queen<CssSelector> selector, queen<CssDeclaration> declarations) {
+    queen<CssRule> rule = underpromote css_take(&c.memory, 56) to queen<CssRule>;
+    check (c.memory.full) { checkmate; }
+    rule.selector = selector;
+    rule.declarations = declarations;
+    rule.layer = b.layer;
+    check (b.sheet.last == vacant) { b.sheet.first = rule; } else { b.sheet.last.next = rule; }
+    b.sheet.last = rule;
+}
+
+// Makes rules of the declarations so far. What follows a nested rule becomes one of its own, since it stands behind that one.
+play end_declarations(queen<CssPage> c, queen<CssBlock> b) {
+    queen<CssSelector> selector = b.selectors;
+    perpetual (b.first != vacant && selector != vacant) { add_rule(c, b, selector, b.first); selector = selector.next; }
+    b.first = vacant;
+    b.last = vacant;
+}
+
+play add_declaration(queen<CssPage> c, queen<CssBlock> b, white rook property, queen<CssAtom> name, black rook value, king important) {
+    queen<CssDeclaration> new = underpromote css_take(&c.memory, 32) to queen<CssDeclaration>;
+    check (c.memory.full) { checkmate; }
+    new.property = underpromote property to black pawn;
+    new.name = name;
+    new.value = value;
+    new.important = important;
+    check (b.last == vacant) { b.first = new; } else { b.last.next = new; }
+    b.last = new;
+}
+
+// Goes over the value of a declaration, and gives back where it ends, without an `!important`. 0 if it can't be one. Then `r.at` is at the `;` or `}`
+// behind it, and `r.kind` is '!' if it was important.
+play css_value_end(queen<CssReader> r) -> black rook {
+    r.saw_var = false;
+    r.saw_broken = false;
+    black rook bang = 0;
+    white rook behind = 0;                       // tokens behind the `!`, or 9 if that isn't `important`
+    black rook before = r.at;
+    king curly = false;
+    black rook end = 0;
+    perpetual (true) {
+        css_next(r);
+        check (r.kind == CSS_END || r.kind == A_SEMICOLON || r.kind == A_CURLY_END) { draw; }
+        check (r.kind == CSS_SPACE) { tempo; }
+        check (bang != 0) { behind = behind + 1; check (r.kind != CSS_IDENT || !css_name_is(r, "important")) { behind = 9; } }
+        check (r.kind == AN_EXCLAMATION) { check (bang != 0) { behind = 9; } bang = r.start; }
+        check (r.kind == A_CURLY) { curly = true; }
+        check (r.kind == A_CLOSING || r.kind == A_BRACKET) { r.saw_broken = true; }
+        css_skip_inside(r);
+        check (bang == 0) { end = r.at; }
+    }
+    check (end == 0) { end = before; }
+    r.at = r.start;
+    check (r.saw_broken || bang != 0 && behind != 1) { checkmate 0; }
+    r.saw_end = r.kind == A_CURLY_END;
+    r.kind = 0;
+    check (bang != 0) { r.kind = AN_EXCLAMATION; }
+    check (curly) { r.saw_broken = true; }
+    checkmate end;
+}
+
+// The names that came after the old pages, such as `margin-inline-start` and `inset`. They always want units.
+play is_late_name(queen<CssReader> name) -> king {
+    check (name_begins(name, "inset") || name_begins(name, "-webkit-margin-") || name_begins(name, "-webkit-padding-")) { checkmate true; }
+    black rook i = 0;
+    perpetual (i + 5 < name.bytes) {
+        black rook at = name.name + i;
+        check (begins_with_word(at, "inline") || begins_with_word(at, "block-")) { checkmate true; }
+        i = i + 1;
+    }
+    checkmate false;
+}
+
+// Whether the text at `at` begins with a word in small letters, which must fit there.
+play begins_with_word(black rook at, queen<black pawn> word) -> king {
+    white rook i = 0;
+    perpetual (word[i] != 0) { check (lower_case(get8(at + underpromote i to black rook)) != promote word[i] to black rook) { checkmate false; } i = i + 1; }
+    checkmate true;
+}
+
+// Whether each `var(--name)`, `var(--name, other)`, `env(name)` and `env(name 1, other)` in the value is written in the right way.
+play css_good_vars(queen<CssReader> value) -> king {
+    CssReader r = *value;
+    perpetual (true) {
+        css_next(&r);
+        check (r.kind == CSS_END) { checkmate true; }
+        check (r.kind == AN_EXCLAMATION || r.kind == A_SEMICOLON) { checkmate false; }
+        check (r.kind != CSS_FUNCTION) { tempo; }
+        king var = css_name_is(&r, "var");
+        check (!var && !css_name_is(&r, "env")) { tempo; }
+        CssReader inner = r;
+        css_next_word(&inner);
+        check (inner.kind != CSS_IDENT || var && (!name_begins(&inner, "--") || inner.bytes < 3)) { checkmate false; }
+        css_next_word(&inner);
+        perpetual (!var && inner.kind == CSS_NUMBER) { css_next_word(&inner); }
+        check (inner.kind != CSS_END && inner.kind != A_CLOSING && inner.kind != A_COMMA) { checkmate false; }
+    }
+}
+
+// Keeps a value as text, since only the element knows what is in its variables.
+play css_later(queen<CssPage> c, black rook at, black rook end, white rook property) -> black rook {
+    queen<CssText> text = underpromote css_take(&c.memory, 24) to queen<CssText>;
+    text.at = at;
+    text.end = end;
+    text.property = property;
+    checkmate new_value(A_LATER, underpromote text to black rook);
+}
+
+// Reads a declaration whose name is the token. False if it isn't a good one.
+play read_declaration(queen<CssPage> c, queen<CssReader> r, queen<CssBlock> b) -> king {
+    CssReader name = *r;
+    css_next_word(r);
+    check (r.kind != A_COLON) { checkmate false; }
+    king own = name_begins(&name, "--") && name.bytes > 2;
+    white rook property = CSS_OWN_NAME;
+    check (!own) { property = css_property(&name); check (property < 0) { checkmate false; } }
+    css_skip_spaces(r);
+    CssReader value = *r;
+    value.end = css_value_end(r);
+    king important = r.kind == AN_EXCLAMATION;
+    check (value.end == 0 || b.attribute && r.saw_end) { checkmate false; }
+    check (r.saw_var && !css_good_vars(&value)) { checkmate false; }
+    check (own) {
+        queen<CssAtom> atom = css_atom_of_token(&c.names, &name, false);
+        check (atom == vacant) { checkmate false; }
+        CssReader look = value;
+        css_next_word(&look);
+        black rook wide = wide_word(&look);
+        check (wide != 0 && css_is_over(&look)) { add_declaration(c, b, property, atom, new_value(A_WIDE, wide), important); checkmate true; }
+        add_declaration(c, b, property, atom, css_later(c, value.at, value.end, property), important);
+        checkmate true;
+    }
+    // Blocks in curly brackets only make sense in variables.
+    check (r.saw_broken) { checkmate false; }
+    CssSet set = CssSet { amount: 0, properties: [0; 16], values: [0; 16] };
+    check (r.saw_var) { set_all_parts(&set, property, css_later(c, value.at, value.end, property)); }
+    else check (!css_read_property(&value, property, c.old && !b.sheet.standard && !is_late_name(&name), &set)) { checkmate false; }
+    white rook i = 0;
+    perpetual (i < set.amount) { add_declaration(c, b, promote set.properties[i] to white rook, vacant, set.values[i], important); i = i + 1; }
+    checkmate true;
+}
+
+// Reads the block of a rule. The token is its `{`, and what stood before it, the prelude, goes from `from` to `to`.
+play read_rule(queen<CssPage> c, queen<CssReader> r, queen<CssBlock> around, black rook from, black rook to, white rook depth) {
+    CssReader prelude = *r;
+    prelude.at = from;
+    prelude.end = to;
+    CssManner manner = CssManner { parent: around.selectors, nested: around.nested, forgiving: false, relative: false, simple: false, single: false, depth: DEEPEST_SELECTOR };
+    king good = around.good;
+    queen<CssSelector> list = vacant;
+    check (good) { list = read_selectors(&c.names, &prelude, &manner, &good); }
+    check (!good || depth == 0) { css_skip_inside(r); checkmate; }
+    CssBlock b = CssBlock { sheet: around.sheet, layer: around.layer, selectors: list, good: true, nested: true, attribute: false, first: vacant, last: vacant };
+    css_read_block(c, r, &b, depth - 1, true);
+}
+
+// Everything that begins with an `@`. The token is its name.
+play read_at_rule(queen<CssPage> c, queen<CssReader> r, queen<CssBlock> b, white rook depth, king inside) {
+    CssReader name = *r;
+    CssReader prelude = *r;
+    prelude.end = css_find_end(r, A_SEMICOLON, A_CURLY, inside);
+    king block = r.kind == A_CURLY;
+    check (r.kind == A_CURLY_END) { r.at = r.start; }
+    CssBlock within = *b;
+    within.first = vacant;
+    within.last = vacant;
+    check (css_name_is(&name, "layer")) {
+        css_next_word(&prelude);
+        check (!block) {
+            // Only says which layer comes first.
+            king good = !b.nested;
+            perpetual (good && prelude.kind != CSS_END) {
+                within.layer = read_layer_name(c, &prelude, b.layer);
+                check (within.layer == vacant || prelude.kind != A_COMMA && prelude.kind != CSS_END) { draw; }
+                add_rule(c, &within, vacant, vacant);
+                check (prelude.kind == A_COMMA) { css_next_word(&prelude); }
+            }
+            checkmate;
+        }
+        check (prelude.kind == CSS_END) { within.layer = css_layer(c, b.layer, vacant); } else { within.layer = read_layer_name(c, &prelude, b.layer); }
+        check (within.layer == vacant || prelude.kind != CSS_END) { css_skip_inside(r); checkmate; }
+        add_rule(c, &within, vacant, vacant);
+    }
+    else check (!block) { checkmate; }
+    else check (css_name_is(&name, "property")) { css_next_word(&prelude); read_registration(c, r, &prelude); checkmate; }
+    else check (css_name_is(&name, "media")) { check (!media_fits(c, &prelude)) { css_skip_inside(r); checkmate; } }
+    else check (css_name_is(&name, "supports")) { prelude.saw_broken = false; check (!supports(c, &prelude) || prelude.saw_broken) { css_skip_inside(r); checkmate; } }
+    else { css_skip_inside(r); checkmate; }
+    check (depth == 0) { css_skip_inside(r); checkmate; }
+    css_read_block(c, r, &within, depth - 1, true);
+}
+
+// `@property --name { syntax: "*"; inherits: false; initial-value: 0 }`. The token is the `{`, and that of `name` is the name. The value isn't compared
+// with the syntax.
+play read_registration(queen<CssPage> c, queen<CssReader> r, queen<CssReader> name) {
+    CssReader word = *name;
+    css_next_word(name);
+    king good = word.kind == CSS_IDENT && name_begins(&word, "--") && word.bytes > 2 && name.kind == CSS_END;
+    king any = false;
+    king syntax = false;
+    king inherits = false;
+    king alone = false;
+    black rook first_at = 0;
+    black rook first_end = 0;
+    perpetual (!c.memory.full) {
+        css_next_word(r);
+        check (r.kind == CSS_END || r.kind == A_CURLY_END) { draw; }
+        check (r.kind == A_SEMICOLON) { tempo; }
+        CssReader which = *r;
+        css_next_word(r);
+        check (which.kind != CSS_IDENT || r.kind != A_COLON) { css_skip_inside(r); tempo; }
+        css_skip_spaces(r);
+        CssReader value = *r;
+        value.end = css_value_end(r);
+        check (value.end == 0 || r.saw_var) { tempo; }
+        CssReader look = value;
+        css_next_word(&look);
+        check (css_name_is(&which, "syntax") && look.kind == CSS_STRING) { syntax = true; any = look.bytes == 1 && get8(look.name) == A_STAR; }
+        check (css_name_is(&which, "inherits") && look.kind == CSS_IDENT) { alone = css_name_is(&look, "false"); inherits = alone || css_name_is(&look, "true"); }
+        check (css_name_is(&which, "initial-value")) { first_at = value.at; first_end = value.end; }
+    }
+    check (!good || !syntax || !inherits || first_at == 0 && !any) { checkmate; }
+    queen<CssAtom> atom = css_atom_of_token(&c.names, &word, false);
+    check (atom == vacant) { checkmate; }
+    atom.first_at = first_at;
+    atom.first_end = first_end;
+    atom.alone = alone;
+}
+
+// Reads rules and declarations until the end of the block, or of the sheet if it isn't `inside` of one.
+play css_read_block(queen<CssPage> c, queen<CssReader> r, queen<CssBlock> b, white rook depth, king inside) {
+    perpetual (!c.memory.full) {
+        css_next_word(r);
+        check (r.kind == CSS_END || inside && r.kind == A_CURLY_END) { draw; }
+        check (r.kind == CSS_COMMENT_SIGN && !inside || b.nested && r.kind == A_SEMICOLON) { tempo; }
+        black rook from = r.start;
+        check (r.kind == CSS_AT) { end_declarations(c, b); read_at_rule(c, r, b, depth, inside); tempo; }
+        check (b.nested && r.kind == CSS_IDENT) {
+            king own = name_begins(r, "--");
+            check (read_declaration(c, r, b)) { tempo; }
+            check (own && r.kind != A_COLON) { r.at = from; css_find_end(r, A_SEMICOLON, A_SEMICOLON, inside); check (r.kind == A_CURLY_END) { r.at = r.start; } tempo; }
+        }
+        // Then it's a rule.
+        r.at = from;
+        black rook other = A_CURLY;
+        check (b.nested) { other = A_SEMICOLON; }
+        black rook to = css_find_end(r, A_CURLY, other, inside);
+        check (r.kind == A_CURLY) { end_declarations(c, b); read_rule(c, r, b, from, to, depth); }
+        check (r.kind == A_CURLY_END && r.start == to) { r.at = r.start; }
+    }
+    end_declarations(c, b);
+}
+
+// The declarations in the attribute `style`, from `r.at` to `r.end`
+play read_attribute_block(queen<CssPage> c, queen<CssReader> r) -> queen<CssDeclaration> {
+    CssSheet sheet = CssSheet { next: vacant, address: vacant, from: vacant, at: 0, end: 0, ready: true, done: true, standard: false, depth: 0, layer: vacant, first: vacant, last: vacant };
+    CssBlock b = CssBlock { sheet: &sheet, layer: vacant, selectors: vacant, good: true, nested: true, attribute: true, first: vacant, last: vacant };
+    perpetual (!c.memory.full) {
+        css_next_word(r);
+        check (r.kind == CSS_END) { draw; }
+        check (r.kind == A_SEMICOLON) { tempo; }
+        black rook from = r.start;
+        check (r.kind == CSS_IDENT && read_declaration(c, r, &b)) { tempo; }
+        // What makes no sense ends at the next `;`.
+        r.at = from;
+        css_find_end(r, A_SEMICOLON, A_SEMICOLON, false);
+    }
+    checkmate b.first;
+}
+
+// ---- Sheets ----
+
+play new_sheet(queen<CssPage> c, queen<CssSheet> next) -> queen<CssSheet> {
+    queen<CssSheet> sheet = underpromote css_take(&c.memory, 96) to queen<CssSheet>;
+    check (c.memory.full || c.sheets_count == MOST_SHEETS) { checkmate vacant; }
+    c.sheets_count = c.sheets_count + 1;
+    sheet.layer = c.layers;
+    // In front of `next`, or at the end
+    check (c.sheets == next) { sheet.next = next; c.sheets = sheet; checkmate sheet; }
+    queen<CssSheet> before = c.sheets;
+    perpetual (before.next != next) { before = before.next; }
+    sheet.next = next;
+    before.next = sheet;
+    checkmate sheet;
+}
+
+// Gives a sheet its text, which has to stay there as long as the styles. 0 bytes if there isn't any.
+play give_sheet(queen<CssSheet> sheet, black rook at, black rook bytes) {
+    // Files can begin with a mark for their encoding. In the page itself, it would be a letter like any other.
+    check (sheet.address != vacant && bytes >= 3 && get8(at) == 0xef && get8(at + 1) == 0xbb && get8(at + 2) == 0xbf) { at = at + 3; bytes = bytes - 3; }
+    sheet.at = at;
+    sheet.end = at + bytes;
+    sheet.ready = true;
+}
+
+// `@import "more.css" layer(base) supports(display: flex) print;`. The token is its name. It becomes a sheet in front of this one.
+play read_import(queen<CssPage> c, queen<CssReader> r, queen<CssSheet> sheet) {
+    CssReader t = *r;
+    t.end = css_find_end(r, A_SEMICOLON, A_CURLY, false);
+    check (r.kind == A_CURLY) { css_skip_inside(r); checkmate; }
+    css_next_word(&t);
+    black rook address = 0;
+    check (t.kind == CSS_STRING) { address = css_kept_text(&t); } else { address = css_read_url(&t); }
+    check (address == 0 || get8(address) == 0 || sheet.depth == DEEPEST_IMPORT) { checkmate; }
+    queen<CssLayer> layer = sheet.layer;
+    CssReader ahead = t;
+    css_next_word(&ahead);
+    check (ahead.kind == CSS_IDENT && css_name_is(&ahead, "layer")) { layer = css_layer(c, layer, vacant); t = ahead; css_next_word(&ahead); }
+    else check (ahead.kind == CSS_FUNCTION && css_name_is(&ahead, "layer")) {
+        CssReader inner = ahead;
+        css_inside(&ahead, &inner);
+        css_next_word(&inner);
+        queen<CssLayer> named = read_layer_name(c, &inner, layer);
+        check (named != vacant && inner.kind == CSS_END) { layer = named; t = ahead; css_next_word(&ahead); }
+    }
+    king good = true;
+    check (ahead.kind == CSS_FUNCTION && css_name_is(&ahead, "supports")) {
+        CssReader inner = ahead;
+        css_inside(&ahead, &inner);
+        CssReader again = inner;
+        inner.saw_broken = false;
+        good = knows_declaration(c, &again) || supports(c, &inner) && !inner.saw_broken;
+        t = ahead;
+    }
+    // A layer has its place even if nothing of the sheet counts.
+    check (layer != sheet.layer) {
+        CssBlock b = CssBlock { sheet: sheet, layer: layer, selectors: vacant, good: true, nested: false, attribute: false, first: vacant, last: vacant };
+        add_rule(c, &b, vacant, vacant);
+    }
+    check (!good || !media_fits(c, &t)) { checkmate; }
+    queen<CssSheet> new = new_sheet(c, sheet);
+    check (new == vacant) { checkmate; }
+    new.address = underpromote address to queen<black pawn>;
+    new.from = sheet;
+    new.depth = sheet.depth + 1;
+    new.layer = layer;
+}
+
+play read_sheet(queen<CssPage> c, queen<CssSheet> sheet) {
+    sheet.done = true;
+    CssReader r = NEW_READER;
+    start_reader(&r, &c.memory, sheet.at, sheet.end);
+    CssBlock b = CssBlock { sheet: sheet, layer: sheet.layer, selectors: vacant, good: true, nested: false, attribute: false, first: vacant, last: vacant };
+    // `@import` only works at the beginning.
+    perpetual (true) {
+        black rook before = r.at;
+        css_next_word(&r);
+        check (r.kind == CSS_COMMENT_SIGN) { tempo; }
+        king import_it = r.kind == CSS_AT && css_name_is(&r, "import");
+        check (import_it) { read_import(c, &r, sheet); tempo; }
+        king early = r.kind == CSS_AT && (css_name_is(&r, "charset") || css_name_is(&r, "layer"));
+        check (early) {
+            CssReader look = r;
+            css_find_end(&look, A_SEMICOLON, A_CURLY, false);
+            check (look.kind != A_CURLY) { read_at_rule(c, &r, &b, DEEPEST_BLOCK, false); tempo; }
+        }
+        r.at = before;
+        draw;
+    }
+    css_read_block(c, &r, &b, DEEPEST_BLOCK, false);
+}
+
+// ---- The sheets of a page ----
+
+play next_node(queen<HtmlNode> node, queen<HtmlNode> root, king inside) -> queen<HtmlNode> {
+    check (inside && node.first != vacant) { checkmate node.first; }
+    perpetual (node != root && node != vacant) { check (node.next != vacant) { checkmate node.next; } node = node.parent; }
+    checkmate vacant;
+}
+
+// Is a word in a list with spaces?
+play css_has_word(queen<black pawn> list, queen<black pawn> word) -> king {
+    white rook i = 0;
+    perpetual (list[i] != 0) {
+        perpetual (is_space(promote list[i] to black rook)) { i = i + 1; }
+        white rook k = 0;
+        perpetual (word[k] != 0 && lower_case(promote list[i + k] to black rook) == lower_case(promote word[k] to black rook)) { k = k + 1; }
+        check (word[k] == 0 && k > 0 && (list[i + k] == 0 || is_space(promote list[i + k] to black rook))) { checkmate true; }
+        perpetual (list[i] != 0 && !is_space(promote list[i] to black rook)) { i = i + 1; }
+    }
+    checkmate false;
+}
+
+play is_element(queen<HtmlNode> node, black bishop tag) -> king { checkmate node.kind == ELEMENT_NODE && node.tag == tag; }
+
+play attribute_fits(queen<CssPage> c, queen<HtmlNode> node) -> king {
+    queen<black pawn> media = attribute_of(node, "media");
+    check (media == vacant) { checkmate true; }
+    CssReader r = NEW_READER;
+    black rook at = underpromote media to black rook;
+    start_reader(&r, &c.memory, at, at + css_text_bytes(media));
+    checkmate media_fits(c, &r);
+}
+
+play is_css(queen<HtmlNode> node) -> king {
+    queen<black pawn> type = attribute_of(node, "type");
+    checkmate type == vacant || type[0] == 0 || same_word(type, "text/css");
+}
+
+// Finds `<style>` and `<link rel=stylesheet>`, in the order of the page.
+play find_sheets(queen<CssPage> c, queen<HtmlNode> root) {
+    queen<HtmlNode> node = root;
+    perpetual (node != vacant && !c.memory.full) {
+        king template = is_element(node, TAG_TEMPLATE);
+        check (is_element(node, TAG_STYLE) || is_element(node, SVG_SPACE + TAG_STYLE)) {
+            check (node.first != vacant && node.first.kind == TEXT_NODE && is_css(node) && attribute_fits(c, node)) {
+                queen<CssSheet> sheet = new_sheet(c, vacant);
+                check (sheet != vacant) { give_sheet(sheet, underpromote node.first.text to black rook, promote node.first.bytes to black rook); }
+            }
+        }
+        check (is_element(node, TAG_LINK)) {
+            queen<black pawn> rel = attribute_of(node, "rel");
+            queen<black pawn> href = attribute_of(node, "href");
+            check (rel != vacant && href != vacant && href[0] != 0 && css_has_word(rel, "stylesheet") && !css_has_word(rel, "alternate") && attribute_of(node, "disabled") == vacant) {
+                check (is_css(node) && attribute_fits(c, node)) {
+                    queen<CssSheet> sheet = new_sheet(c, vacant);
+                    check (sheet != vacant) { sheet.address = href; }
+                }
+            }
+        }
+        node = next_node(node, root, !template);
+    }
+}
+
+play standard_sheet(queen<CssPage> c, queen<black pawn> text) {
+    queen<CssSheet> sheet = new_sheet(c, vacant);
+    check (sheet == vacant) { resign "no room for the first sheet"; }
+    sheet.standard = true;
+    give_sheet(sheet, underpromote text to black rook, css_text_bytes(text));
+    read_sheet(c, sheet);
+}
+
+book black rook STYLE_ROOM = 139264;
+book black rook CSS_LEAST_MEMORY = 327680;
+
+// Begins with the styles of a page that html.pwny has read completely. `bytes` of memory keep everything, and at least CSS_LEAST_MEMORY. The window has so
+// many pixels. `seed` is any number that the page can't know, so that it can't choose names that are slow to find.
+play start_css(black rook memory, black rook bytes, queen<HtmlPage> page, white rook width, white rook height, black rook seed) -> queen<CssPage> {
+    check (bytes < CSS_LEAST_MEMORY) { resign "styles need more room"; }
+    queen<CssPage> c = underpromote (memory + 7) / 8 * 8 to queen<CssPage>;
+    black rook begin = underpromote c to black rook;
+    black rook own = underpromote &c[1] to black rook - begin;
+    fill(begin, own, 0);
+    start_css_memory(&c.memory, begin + own, memory + bytes - begin - own);
+    c.old = page.quirks;
+    c.width = width;
+    c.height = height;
+    c.root = page.root;
+    new_css_names(&c.names, &c.memory, seed, c.old);
+    // First of all what style.pwny can't do without, so that even the largest page leaves room for it.
+    c.style_room = css_take_many(&c.memory, STYLE_ROOM);
+    c.layers = underpromote css_take(&c.memory, 64) to queen<CssLayer>;
+    standard_sheet(c, STANDARD_SHEET);
+    check (c.old) { standard_sheet(c, OLD_SHEET); }
+    find_sheets(c, page.root);
+    checkmate c;
+}
+
+// Reads all sheets that can be read, and gives back the next one whose text is missing. The caller finds it at `address`, and hands it over with
+// `give_sheet`. Vacant if nothing is missing any more. Those behind it can have their texts already.
+play next_sheet(queen<CssPage> c) -> queen<CssSheet> {
+    queen<CssSheet> missing = vacant;
+    king again = true;
+    perpetual (again) {
+        again = false;
+        queen<CssSheet> sheet = c.sheets;
+        perpetual (sheet != vacant) {
+            // Reading one can bring others, which are in front of it.
+            check (sheet.ready && !sheet.done) { read_sheet(c, sheet); again = true; }
+            sheet = sheet.next;
+        }
+    }
+    queen<CssSheet> sheet = c.sheets;
+    perpetual (sheet != vacant && missing == vacant) { check (!sheet.ready) { missing = sheet; } sheet = sheet.next; }
+    checkmate missing;
+}
+
+// Puts a layer behind the others that were seen so far.
+play see_layer(queen<CssLayer> layer) {
+    perpetual (layer.parent != vacant && !layer.seen) {
+        layer.seen = true;
+        queen<CssLayer> parent = layer.parent;
+        parent.number = parent.number + 1;
+        layer.order = parent.number;
+        layer = parent;
+    }
+}
+
+// Every layer gets a number. Rules in it win against those in layers with smaller ones. What is right in a layer comes behind the layers in it.
+play number_layers(queen<CssLayer> root) {
+    black rook number = 0;
+    queen<CssLayer> layer = root;
+    perpetual (true) {
+        // Down to where the first one is, each time with the smallest `order` that is left
+        queen<CssLayer> least = vacant;
+        queen<CssLayer> child = layer.first;
+        perpetual (child != vacant) { check (child.seen && (least == vacant || child.order < least.order)) { least = child; } child = child.next; }
+        check (least != vacant) { layer = least; layer.seen = false; layer.number = 0; tempo; }
+        layer.number = number;
+        check (number < 2047) { number = number + 1; }
+        check (layer.parent == vacant) { draw; }
+        layer = layer.parent;
+    }
+    root.number = 2047;
+}
+
+// When all sheets are there: puts the rules in order, and where they will be found.
+play finish_css(queen<CssPage> c) {
+    queen<CssSheet> sheet = c.sheets;
+    perpetual (sheet != vacant) {
+        queen<CssRule> rule = sheet.first;
+        perpetual (rule != vacant) { see_layer(rule.layer); rule = rule.next; }
+        sheet = sheet.next;
+    }
+    number_layers(c.layers);
+    sheet = c.sheets;
+    perpetual (sheet != vacant) {
+        queen<CssRule> rule = sheet.first;
+        perpetual (rule != vacant) {
+            check (rule.selector != vacant) {
+                check (c.rules < MOST_RULES) { c.rules = c.rules + 1; }
+                place_rule(c, sheet, rule);
+            }
+            rule = rule.next;
+        }
+        sheet = sheet.next;
+    }
+}
+
+// Who wins: 1 bit for `!important`, 2 for where a rule comes from, 11 for its layer, 30 for its weight, and 20 for its place.
+book black rook FROM_BROWSER = 0;
+book black rook FROM_ATTRIBUTES = 1;             // such as `bgcolor`
+book black rook FROM_PAGE = 2;
+book black rook FROM_ELEMENT = 3;                // the attribute `style`
+
+play place_rule(queen<CssPage> c, queen<CssSheet> sheet, queen<CssRule> rule) {
+    black rook from = FROM_PAGE;
+    check (sheet.standard) { from = FROM_BROWSER; }
+    rule.priority = from << 61 | rule.layer.number << 50 | rule.selector.weight << 20 | c.rules;
+    queen<CssAtom> id = vacant;
+    queen<CssAtom> class = vacant;
+    queen<CssAtom> tag = vacant;
+    queen<CssPart> part = rule.selector.last_one.parts;
+    perpetual (part != vacant) {
+        check (part.kind == WANTS_ID) { id = part.name; }
+        check (part.kind == WANTS_CLASS) { class = part.name; }
+        check (part.kind == WANTS_TAG) { tag = part.name; }
+        part = part.next;
+    }
+    check (id != vacant) { rule.next_here = id.for_id; id.for_id = rule; }
+    else check (class != vacant) { rule.next_here = class.for_class; class.for_class = rule; }
+    else check (tag != vacant) { rule.next_here = tag.for_tag; tag.for_tag = rule; }
+    else { rule.next_here = c.for_all; c.for_all = rule; }
+}

@@ -67,6 +67,17 @@ You can type in the window or in the terminal. Everything it prints appears in b
 | `html.pwny` | reading HTML into a tree |
 | `html_names.pwny` | the names of elements and characters in HTML, written by `html_names.py` |
 | `html_commands.pwny` | the command `html` |
+| `css.pwny` | reading the sheets of a page: rules, layers, conditions and imports |
+| `css_tokens.pwny` | cutting CSS into words, numbers and signs, and the memory for all of it |
+| `css_math.pwny` | numbers, lengths, and calculations such as `calc()` |
+| `css_colors.pwny` | colors |
+| `css_values.pwny` | reading the value of each property |
+| `css_selectors.pwny` | reading selectors |
+| `css_names.pwny` | the names in CSS and the browser's own sheet, written by `css_names.py` from its lists and `standard.css` |
+| `style.pwny` | which rules fit to an element, and the style that comes of it |
+| `style_attributes.pwny` | attributes that say how something looks, such as `bgcolor` |
+| `show_style.pwny` | styles as text |
+| `style_commands.pwny` | the command `style` |
 | `get.pwny` | the command `get` |
 | `ping.pwny` | the commands `ping` and `trace` |
 | `records.pwny` | DNS records of many kinds, as text |
@@ -158,6 +169,8 @@ what somebody else has left there. `test` in the shell takes and gives back 20,0
 | `0x100000` to `0x900000` | its stack |
 | `0x900000` | PwnSlopSy itself, and after it the global variables that start with zeros |
 | after that | free pages |
+
+The image can have up to 4 MiB, so PwnSlopSy needs a PC with at least 14 MiB, and 24 MiB more for the desktop.
 
 ## Date
 `set_date` reads the PC's clock at the start and once a minute, and `seconds_now` counts on with the ticks in between. The clock is taken as the
@@ -413,6 +426,40 @@ and formulas. If that gives back true, the same token is handled once more, most
 The 1.5 MB of Wikipedia's article about chess take about 0.15 seconds. One token never takes longer than about a millisecond, whatever is open, unless it's a very long text.
 
 There are no scripts yet, so `<noscript>` counts. Pages have to be in UTF-8. In others, letters beyond ASCII are wrong.
+
+### Styles
+`css.pwny` and `style.pwny` give each element of a page its `Style`: a value for each of 91 properties. They never wait, and don't know where sheets come from. The steps are:
+
+1. `start_css` gets the tree of a whole page, memory for everything, and the size of the window. It reads the browser's own sheet, and finds the `<style>`s and links of the page.
+2. `next_sheet` reads what is there, and gives back the next sheet whose text is missing. The caller loads it from `address`, which begins at the address of the sheet `from`, or of the page.
+   It calls `give_sheet`, with 0 bytes if there is none. A sheet can import more, so this goes on until `next_sheet` gives back vacant.
+3. `finish_css` puts the layers and rules into their order.
+4. `style_elements` does some elements, and gives back whether there are more. In between, others can have a turn.
+5. `style_of` has the style of a node. `look_of(node).before` and `after` are the styles of `::before` and `::after`, or vacant if there is nothing to show.
+
+**Values.** A value is one number of 64 bits: 8 for its kind, 8 for its unit, and 48 for a number in millionths or an address. After step 4, all lengths are in pixels. Only percents are
+left, since they depend on the layout, and calculations with them. `pixels_of` gives the result when the size is known. `color_of` is for colors, since a border without one has the color of the text.
+`border_width` is 0 if a border has no line: the value itself stays, as in Chromium.
+
+**Rules.** Each rule is in the list of a class, a name or a tag that its last part needs, so an element only looks at few of them. Names are kept once, so comparing them means comparing
+addresses. Which value wins is one number, too: `!important` counts most, then who wrote the rule, its layer, the weight of its selector, and its place.
+
+**The same style again.** Most elements have the same rules and the same parent style as another one. They share one `Style`.
+
+**Harm.** One element may look at 2 million others, for example for `:has()`. After that, nothing fits any more. Brackets, blocks, variables and imports can only be so deep, and there are at most
+512 sheets. If the memory is full, `c.memory.full` is true, and the remaining elements look plain. At least `CSS_LEAST_MEMORY` is needed. A usual page needs 1 to 2 MB, and Wikipedia's article about
+chess 5 MB and 0.3 seconds.
+
+**What is missing or simpler:**
+- `display: grid` counts as a mistake, so that pages use what they have for old browsers.
+- No `color-mix()`, `color()`, `attr()` outside of `content`, `@container`, `@scope`, `@font-face` and `@keyframes`. So nothing moves, and the window says `prefers-reduced-motion`.
+- Text always goes from left to right for names such as `margin-inline-start`.
+- Corners are round in the same way in both directions. Only the first picture of a background counts, and its size is ignored.
+- `:hover`, `:focus` and `:active` never fit. `:visited` doesn't either, so no page can find out where you were.
+- There are only letters with equal width and others. Serifs are missing, and `font-family: serif` is known but looks like the others.
+- `text-wrap` only knows `nowrap`. `@property` gives variables their first value, but nothing compares a value with its syntax.
+- `color-scheme` is ignored: pages are always light. Masks are missing, so some sites show simpler pictures instead.
+- The old `display: -webkit-box` is the same as `flex`.
 
 ### serve
 `pages.pwny` is the side of a server, and like `http.pwny` it never waits and knows nothing about connections or disks.
@@ -709,6 +756,10 @@ have to be refused exactly when zlib refuses them. The pieces and the memory for
 the trees. `trouble.py` sends damaged, endless and very deep pages, and gives too little memory for others. More seeds: `PWNY_HTML_SEEDS=20 cargo test --test html`. With Chromium,
 `python3 tests/html/chromium.py PROGRAM SEED 4000` compares new random pages. `PROGRAM` is made from `tests/html/tree.pwny`. The few differences are cases where
 Chromium doesn't follow the standard, mostly about the character 0.
+`tests/css.rs` compares all 91 properties of each element with Chromium 150, for 747 pages: every element and kind of input, single rules, and 300 random pages (`tests/css/own.txt` and
+`random.txt`). `trouble.py` sends damaged and endless sheets, some that take very long, and too little memory. More seeds: `PWNY_CSS_SEEDS=20 cargo test --test css`. With Chromium,
+`python3 tests/css/chromium.py PROGRAM SEED 700` compares new random pages, `PROGRAM pages FILES` saved ones, and `PROGRAM own` writes `own.txt` again from `tests/css/pages.py`. It makes
+a page that differs as short as it can. `PROGRAM` is made from `tests/css/show.pwny`. After changes in `standard.css` or `css_names.py`, run `python3 os/css_names.py`.
 `tests/letters.rs` compares `fonts.pwny` with pictures made by FreeType (`tests/letters/freetype.txt`), and its UTF-8 with Rust's. It also draws every sign, with a place behind the memory
 that has to stay as it is. `python3 tests/letters/freetype.py PROGRAM` compares all signs with FreeType, if that and the DejaVu fonts are installed. `PROGRAM` is made from `tests/letters/draw.pwny`.
 `tests/names.rs` gives `names.pwny` right answers, whose result it knows, and damaged ones (`tests/names/answers.pwny`). Each lies right before memory that nobody may read. More

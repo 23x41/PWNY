@@ -1,0 +1,126 @@
+// Values of CSS as text, as pages write them. For the command `style`, and for tests.
+import "style.pwny";
+
+// Where the text goes. More than fits is left out.
+piece StyleText {
+    black rook at;
+    black rook end;
+}
+
+play put_sign(queen<StyleText> out, black pawn letter) { check (out.at < out.end) { set8(out.at, promote letter to black rook); out.at = out.at + 1; } }
+play put_text(queen<StyleText> out, queen<black pawn> text) { white rook i = 0; perpetual (text[i] != 0) { put_sign(out, text[i]); i = i + 1; } }
+
+play put_whole(queen<StyleText> out, white rook number) {
+    check (number < 0) { put_sign(out, '-'); number = -number; }
+    check (number > 9) { put_whole(out, number / 10); }
+    put_sign(out, '0' + underpromote number % 10 to black pawn);
+}
+
+// A number in millionths. Zeros at the end are left out.
+play put_number(queen<StyleText> out, white rook number) {
+    check (number < 0) { put_sign(out, '-'); number = -number; }
+    put_whole(out, number / ONE);
+    number = number % ONE;
+    check (number > 0) { put_sign(out, '.'); }
+    white rook part = ONE / 10;
+    perpetual (number > 0) { put_sign(out, '0' + underpromote number / part to black pawn); number = number % part; part = part / 10; }
+}
+
+play put_color(queen<StyleText> out, black rook color) {
+    black rook cover = color & 255;
+    white rook shift = 24;
+    put_text(out, "rgb(");
+    perpetual (shift > 0) {
+        check (shift < 24) { put_sign(out, ' '); }
+        put_whole(out, underpromote color >> underpromote shift to black rook & 255 to white rook);
+        shift = shift - 8;
+    }
+    check (cover < 255) { put_text(out, " / "); put_number(out, (underpromote cover to white rook * 1000 + 127) / 255 * 1000); }
+    put_sign(out, ')');
+}
+
+play put_math(queen<StyleText> out, queen<CssMath> math, king inner) {
+    check (math.way == MATH_VALUE) { put_value(out, math.value); checkmate; }
+    queen<CssMath> one = math.first;
+    check (math.way == MATH_MIN) { put_text(out, "min("); }
+    else check (math.way == MATH_MAX) { put_text(out, "max("); }
+    else check (inner) { put_sign(out, '('); }
+    else { put_text(out, "calc("); }
+    perpetual (one != vacant) {
+        // `- 5px` instead of `+ -5px`
+        check (math.way == MATH_SUM && one != math.first && one.way == MATH_VALUE && value_number(one.value) < 0) { put_value(out, scaled_value(one.value, -ONE)); }
+        else { put_math(out, one, true); }
+        one = one.next;
+        check (one != vacant) {
+            check (math.way != MATH_SUM) { put_text(out, ", "); }
+            else check (one.way == MATH_VALUE && value_number(one.value) < 0) { put_text(out, " - "); }
+            else { put_text(out, " + "); }
+        }
+    }
+    check (math.way == MATH_TIMES) { put_text(out, " * "); put_number(out, value_number(math.value)); }
+    put_sign(out, ')');
+}
+
+play put_quoted(queen<StyleText> out, queen<black pawn> text) {
+    put_sign(out, '"');
+    white rook i = 0;
+    perpetual (text[i] != 0) { check (text[i] == '"' || text[i] == '\\') { put_sign(out, '\\'); } put_sign(out, text[i]); i = i + 1; }
+    put_sign(out, '"');
+}
+
+play put_content(queen<StyleText> out, queen<CssContent> one) {
+    perpetual (one != vacant) {
+        check (one.kind == CONTENT_TEXT) { put_quoted(out, one.text); }
+        check (one.kind == CONTENT_OPEN) { put_text(out, "open-quote"); }
+        check (one.kind == CONTENT_CLOSE) { put_text(out, "close-quote"); }
+        check (one.kind == CONTENT_NO_OPEN) { put_text(out, "no-open-quote"); }
+        check (one.kind == CONTENT_NO_CLOSE) { put_text(out, "no-close-quote"); }
+        check (one.kind == CONTENT_ATTRIBUTE || one.kind == CONTENT_COUNTER || one.kind == CONTENT_PICTURE) {
+            check (one.kind == CONTENT_ATTRIBUTE) { put_text(out, "attr("); }
+            check (one.kind == CONTENT_COUNTER) { put_text(out, "counter("); }
+            check (one.kind == CONTENT_PICTURE) { put_text(out, "url("); }
+            put_text(out, one.text);
+            put_sign(out, ')');
+        }
+        one = one.next;
+        check (one != vacant) { put_sign(out, ' '); }
+    }
+}
+
+play put_value(queen<StyleText> out, black rook value) {
+    black rook kind = value_kind(value);
+    black rook bits = value_bits(value);
+    check (kind == A_WORD) { put_text(out, &CSS_WORD_NAMES[CSS_WORD_NAMES_AT[bits - 1]]); }
+    check (kind == A_NUMBER) { put_number(out, value_number(value)); }
+    check (kind == A_WHOLE) { put_whole(out, value_number(value)); }
+    check (kind == A_LENGTH) { put_number(out, value_number(value)); put_text(out, "px"); }
+    check (kind == A_PART) { put_number(out, value_number(value)); put_sign(out, '%'); }
+    check (value == CURRENT_COLOR) { put_text(out, "currentcolor"); }
+    else check (kind == A_COLOR) { put_color(out, bits); }
+    check (kind == A_TEXT) { put_quoted(out, underpromote bits to queen<black pawn>); }
+    check (kind == A_SUM) { put_math(out, underpromote bits to queen<CssMath>, false); }
+    check (kind == A_PICTURE) { put_text(out, "url("); put_text(out, underpromote bits to queen<black pawn>); put_sign(out, ')'); }
+    check (kind == A_PAINT) { put_text(out, underpromote bits to queen<black pawn>); }
+    check (kind == A_LIST) { put_content(out, underpromote bits to queen<CssContent>); }
+}
+
+// The value of a property. A few have numbers for what pages write as words.
+play write_style_value(queen<StyleText> out, white rook property, black rook value) {
+    black rook bits = value_bits(value);
+    check (property == CSS_FONT_FAMILY) {
+        check (bits == underpromote SANS_LETTERS to black rook) { put_text(out, "sans-serif"); }
+        else check (bits == underpromote SERIF_LETTERS to black rook) { put_text(out, "serif"); }
+        else { put_text(out, "monospace"); }
+        checkmate;
+    }
+    check (property == CSS_TEXT_DECORATION_LINE) {
+        check (bits == 0) { put_text(out, "none"); }
+        check (bits & LINE_UNDER != 0) { put_text(out, "underline"); check (bits > 1) { put_sign(out, ' '); } }
+        check (bits & LINE_OVER != 0) { put_text(out, "overline"); check (bits > 3) { put_sign(out, ' '); } }
+        check (bits & LINE_THROUGH != 0) { put_text(out, "line-through"); }
+        checkmate;
+    }
+    put_value(out, value);
+}
+
+play style_property_name(white rook property) -> queen<black pawn> { checkmate &PROPERTY_NAMES[PROPERTY_NAMES_AT[PROPERTY_PLACES[property]]]; }

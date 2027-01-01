@@ -1,0 +1,448 @@
+// Values in CSS, and calculations such as `calc(100% - 2em)`, `min()`, `max()` and `clamp()`.
+import "css_tokens.pwny";
+import "picture.pwny";                          // for `smaller` and `larger`
+
+// ---- Values ----
+
+// A value is one number of 64 bits. The highest 8 say what it is, then 8 for the unit of a length, and 48 for the rest. Numbers are in millionths.
+book black rook NO_VALUE = 0;
+book black rook A_WORD = 1;                      // one of those in css_names.pwny
+book black rook A_NUMBER = 2;
+book black rook A_WHOLE = 3;                     // not in millionths
+book black rook A_LENGTH = 4;
+book black rook A_PART = 5;                      // percent
+book black rook A_COLOR = 6;                     // red, green, blue, and how much it covers, 8 bits each
+book black rook A_TEXT = 7;                      // the address of a text
+book black rook A_SUM = 8;                       // the address of a CssMath
+book black rook A_WIDE = 9;                      // `inherit` and so on
+book black rook A_LATER = 10;                    // has a `var()`, so nobody knows yet: the address of a CssText
+book black rook A_PICTURE = 11;                  // the address of a picture's address
+book black rook A_LIST = 12;                     // the first CssContent
+book black rook A_PAINT = 13;                    // a picture that is made of colors, as text
+
+book black rook CURRENT_COLOR = 0x0601000000000000; // the same color as the text has
+
+play value_kind(black rook value) -> black rook { checkmate value >> 56; }
+play value_unit(black rook value) -> black rook { checkmate value >> 48 & 255; }
+play value_bits(black rook value) -> black rook { checkmate value & 0xffffffffffff; }
+play value_number(black rook value) -> white rook { checkmate underpromote value << 16 to white rook >> 16; }
+play new_value(black rook kind, black rook bits) -> black rook { checkmate kind << 56 | bits & 0xffffffffffff; }
+play word_value(black rook word) -> black rook { checkmate A_WORD << 56 | word; }
+play is_word_value(black rook value, black rook word) -> king { checkmate value == A_WORD << 56 | word; }
+
+play limited(white rook number) -> white rook {
+    check (number > MOST_NUMBER) { checkmate MOST_NUMBER; }
+    check (number < -MOST_NUMBER) { checkmate -MOST_NUMBER; }
+    checkmate number;
+}
+play number_value(black rook kind, white rook number) -> black rook { checkmate new_value(kind, underpromote limited(number) to black rook); }
+play length_value(black rook unit, white rook number) -> black rook { checkmate number_value(A_LENGTH, number) | unit << 48; }
+
+// ---- Calculating with millionths ----
+
+// a * b. What is too large becomes the largest number.
+play css_times(white rook a, white rook b) -> white rook {
+    check (a < 0) { checkmate -css_times(-a, b); }
+    check (b < 0) { checkmate -css_times(a, -b); }
+    check (a > MOST_NUMBER) { a = MOST_NUMBER; }
+    check (b > MOST_NUMBER) { b = MOST_NUMBER; }
+    white rook high = (a / ONE) * (b / ONE);
+    check (high >= MOST_NUMBER / ONE) { checkmate MOST_NUMBER; }
+    checkmate limited(high * ONE + (a / ONE) * (b % ONE) + (a % ONE) * (b / ONE) + ((a % ONE) * (b % ONE) + ONE / 2) / ONE);
+}
+
+play divided(white rook a, white rook b) -> white rook {
+    check (a < 0) { checkmate -divided(-a, b); }
+    check (b < 0) { checkmate -divided(a, -b); }
+    check (b == 0) { check (a == 0) { checkmate 0; } checkmate MOST_NUMBER; }
+    check (a / b >= MOST_NUMBER / ONE) { checkmate MOST_NUMBER; }
+    white rook rest = a % b;
+    white rook result = a / b * ONE;
+    check (b > ONE * ONE) { rest = rest / 128; b = b / 128; }
+    checkmate limited(result + (rest * ONE + b / 2) / b);
+}
+
+// ---- Units ----
+
+// The others are always the same number of pixels, or the same as one of these.
+book black rook IN_PIXELS = 0;
+book black rook IN_EM = 1;                       // the size of the letters
+book black rook IN_REM = 2;                      // the same of the whole page
+book black rook IN_EX = 3;                       // the height of an `x`
+book black rook IN_CH = 4;                       // the width of a `0`
+book black rook IN_LH = 5;                       // the height of a line
+book black rook IN_RLH = 6;
+book black rook IN_VW = 7;                       // a hundredth of the window's width
+book black rook IN_VH = 8;
+book black rook IN_VMIN = 9;
+book black rook IN_VMAX = 10;
+
+// How many pixels each unit has, in millionths
+piece CssSizes { white rook[11] of; }
+
+// The unit of the token, and how often it is in there, as a fraction. -1 if that's no length.
+play css_unit(queen<CssReader> r, queen<white rook> over, queen<white rook> under) -> white rook {
+    *over = 1;
+    *under = 1;
+    check (css_name_is(r, "px")) { checkmate 0; }
+    check (css_name_is(r, "em") || css_name_is(r, "ic")) { checkmate 1; }
+    check (css_name_is(r, "rem")) { checkmate 2; }
+    check (css_name_is(r, "ex")) { checkmate 3; }
+    check (css_name_is(r, "ch")) { checkmate 4; }
+    check (css_name_is(r, "lh")) { checkmate 5; }
+    check (css_name_is(r, "rlh")) { checkmate 6; }
+    // An inch always has 96 pixels.
+    *over = 96;
+    check (css_name_is(r, "in")) { checkmate 0; }
+    *under = 72;
+    check (css_name_is(r, "pt")) { checkmate 0; }
+    *under = 6;
+    check (css_name_is(r, "pc")) { checkmate 0; }
+    *over = 9600;
+    *under = 254;
+    check (css_name_is(r, "cm")) { checkmate 0; }
+    *under = 2540;
+    check (css_name_is(r, "mm")) { checkmate 0; }
+    *under = 10160;
+    check (css_name_is(r, "q")) { checkmate 0; }
+    *over = 1;
+    *under = 1;
+    // The window never has bars that come and go, so its small, large and current size are the same. Without other boxes to measure, `cqw` is the window's, too.
+    CssReader rest = *r;
+    black rook before = lower_case(css_letter(r, r.name));
+    check (r.bytes > 2 && (before == 115 || before == 108 || before == 100) && lower_case(get8(r.name + 1)) == 118) { rest.name = r.name + 1; rest.bytes = r.bytes - 1; }
+    check (r.bytes > 2 && before == 99 && lower_case(get8(r.name + 1)) == 113) { rest.name = r.name + 1; rest.bytes = r.bytes - 1; }
+    check (rest.bytes < 2 || before == 99 && rest.bytes == r.bytes) { checkmate -1; }
+    check (before != 99 && lower_case(get8(rest.name)) != 118) { checkmate -1; }
+    rest.name = rest.name + 1;
+    rest.bytes = rest.bytes - 1;
+    check (css_name_is(&rest, "w") || css_name_is(&rest, "i")) { checkmate 7; }
+    check (css_name_is(&rest, "h") || css_name_is(&rest, "b")) { checkmate 8; }
+    check (css_name_is(&rest, "min")) { checkmate 9; }
+    check (css_name_is(&rest, "max")) { checkmate 10; }
+    checkmate -1;
+}
+
+// The value of a token that is a number, or NO_VALUE. Angles and times aren't known here.
+play css_token_value(queen<CssReader> r) -> black rook {
+    check (r.kind == CSS_NUMBER) { checkmate number_value(A_NUMBER, r.number); }
+    check (r.kind == CSS_PERCENT) { checkmate number_value(A_PART, r.number); }
+    check (r.kind != CSS_DIMENSION) { checkmate NO_VALUE; }
+    white rook over = 1;
+    white rook under = 1;
+    white rook unit = css_unit(r, &over, &under);
+    check (unit < 0) { checkmate NO_VALUE; }
+    checkmate length_value(underpromote unit to black rook, r.number * over / under);
+}
+
+// ---- Calculations ----
+
+book black pawn MATH_VALUE = 0;                  // only `value`
+book black pawn MATH_SUM = 1;                    // of all in the list
+book black pawn MATH_TIMES = 2;                  // the first one, so many times: `value`
+book black pawn MATH_MIN = 3;
+book black pawn MATH_MAX = 4;
+
+piece CssMath {
+    black pawn way;
+    black pawn types;                            // what is in it: IS_NUMBER, IS_LENGTH or IS_PART
+    black rook value;
+    queen<CssMath> first;
+    queen<CssMath> next;
+}
+
+book black pawn IS_NUMBER = 1;
+book black pawn IS_LENGTH = 2;
+book black pawn IS_PART = 4;
+
+book white rook DEEPEST_MATH = 32;
+
+// Vacant if there is no memory left.
+play new_math(queen<CssMemory> m, black pawn way, black rook value, queen<CssMath> first_one) -> queen<CssMath> {
+    queen<CssMath> new = underpromote css_take(m, 32) to queen<CssMath>;
+    check (m.full) { checkmate vacant; }
+    new.way = way;
+    new.value = value;
+    new.first = first_one;
+    black rook kind = value_kind(value);
+    check (way == MATH_VALUE) {
+        new.types = IS_NUMBER;
+        check (kind == A_LENGTH) { new.types = IS_LENGTH; }
+        check (kind == A_PART) { new.types = IS_PART; }
+    }
+    else { new.types = first_one.types; }
+    checkmate new;
+}
+
+play is_number_math(queen<CssMath> math) -> king { checkmate math.types == IS_NUMBER; }
+
+// The result of a list of numbers.
+play fold_numbers(black pawn way, queen<CssMath> list) -> white rook {
+    white rook result = value_number(list.value);
+    list = list.next;
+    perpetual (list != vacant) {
+        white rook other = value_number(list.value);
+        check (way == MATH_SUM) { result = limited(result + other); }
+        check (way == MATH_MIN && other < result || way == MATH_MAX && other > result) { result = other; }
+        list = list.next;
+    }
+    checkmate result;
+}
+
+// One of the ways for a list. Numbers have their result right away. Vacant if the types don't fit together.
+play math_of(queen<CssReader> r, black pawn way, queen<CssMath> list) -> queen<CssMath> {
+    black pawn types = 0;
+    queen<CssMath> one = list;
+    perpetual (one != vacant) { types = types | one.types; one = one.next; }
+    check (types == IS_NUMBER) { checkmate new_math(r.memory, MATH_VALUE, number_value(A_NUMBER, fold_numbers(way, list)), vacant); }
+    check (types & IS_NUMBER != 0) { checkmate vacant; }
+    queen<CssMath> new = new_math(r.memory, way, 0, list);
+    check (new != vacant) { new.types = types; }
+    checkmate new;
+}
+
+play math_times(queen<CssReader> r, queen<CssMath> a, queen<CssMath> b) -> queen<CssMath> {
+    check (is_number_math(a)) { queen<CssMath> other = a; a = b; b = other; }
+    check (!is_number_math(b)) { checkmate vacant; }
+    white rook factor = value_number(b.value);
+    check (a.way == MATH_VALUE) { checkmate new_math(r.memory, MATH_VALUE, scaled_value(a.value, factor), vacant); }
+    checkmate new_math(r.memory, MATH_TIMES, number_value(A_NUMBER, factor), a);
+}
+
+play scaled_value(black rook value, white rook factor) -> black rook {
+    checkmate number_value(value_kind(value), css_times(value_number(value), factor)) | value_unit(value) << 48;
+}
+
+// Each of these begins before its first token, and ends behind its last one. They give back vacant for what makes no sense.
+play css_math_sum(queen<CssReader> r, white rook depth) -> queen<CssMath> {
+    queen<CssMath> list = css_math_product(r, depth);
+    check (list == vacant) { checkmate vacant; }
+    queen<CssMath> last_one = list;
+    perpetual (true) {
+        // A sign has to have spaces on both sides. Otherwise it belongs to a number.
+        black rook at = r.at;
+        css_next(r);
+        king space = r.kind == CSS_SPACE;
+        check (space) { css_next(r); }
+        black rook sign = r.kind;
+        check (!space || sign != A_PLUS && sign != A_MINUS) { r.at = at; draw; }
+        css_next(r);
+        check (r.kind != CSS_SPACE) { checkmate vacant; }
+        queen<CssMath> other = css_math_product(r, depth);
+        check (other == vacant) { checkmate vacant; }
+        check (sign == A_MINUS) {
+            queen<CssMath> minus = new_math(r.memory, MATH_VALUE, number_value(A_NUMBER, -ONE), vacant);
+            check (minus == vacant) { checkmate vacant; }
+            other = math_times(r, other, minus);
+            check (other == vacant) { checkmate vacant; }
+        }
+        last_one.next = other;
+        last_one = other;
+    }
+    check (list == last_one) { checkmate list; }
+    checkmate math_of(r, MATH_SUM, list);
+}
+
+play css_math_product(queen<CssReader> r, white rook depth) -> queen<CssMath> {
+    queen<CssMath> result = css_math_one(r, depth);
+    perpetual (result != vacant) {
+        black rook at = r.at;
+        css_next_word(r);
+        black rook sign = r.kind;
+        check (sign != A_STAR && sign != A_SLASH) { r.at = at; draw; }
+        queen<CssMath> other = css_math_one(r, depth);
+        check (other == vacant) { checkmate vacant; }
+        check (sign == A_SLASH) {
+            check (!is_number_math(other)) { checkmate vacant; }
+            check (is_number_math(result)) {
+                result = new_math(r.memory, MATH_VALUE, number_value(A_NUMBER, divided(value_number(result.value), value_number(other.value))), vacant);
+                tempo;
+            }
+            check (result.way == MATH_VALUE) {
+                // Not through 1 / x, which would make a third of 100% a bit too small.
+                black rook value = result.value;
+                value = number_value(value_kind(value), divided(value_number(value), value_number(other.value))) | value_unit(value) << 48;
+                result = new_math(r.memory, MATH_VALUE, value, vacant);
+                tempo;
+            }
+            other = new_math(r.memory, MATH_VALUE, number_value(A_NUMBER, divided(ONE, value_number(other.value))), vacant);
+            check (other == vacant) { checkmate vacant; }
+        }
+        result = math_times(r, result, other);
+    }
+    checkmate result;
+}
+
+play css_math_one(queen<CssReader> r, white rook depth) -> queen<CssMath> {
+    css_next_word(r);
+    check (r.kind == AN_OPENING) {
+        check (depth == 0) { checkmate vacant; }
+        queen<CssMath> inner = css_math_sum(r, depth - 1);
+        css_next_word(r);
+        check (r.kind != A_CLOSING && r.kind != CSS_END) { checkmate vacant; }
+        checkmate inner;
+    }
+    check (r.kind == CSS_FUNCTION) { checkmate css_math_function(r, depth); }
+    check (r.kind == CSS_IDENT) {
+        white rook number = 0;
+        check (css_name_is(r, "pi")) { number = 3141593; }
+        check (css_name_is(r, "e")) { number = 2718282; }
+        check (css_name_is(r, "infinity")) { number = MOST_NUMBER; }
+        check (css_name_is(r, "-infinity")) { number = -MOST_NUMBER; }
+        check (number == 0) { checkmate vacant; }
+        checkmate new_math(r.memory, MATH_VALUE, number_value(A_NUMBER, number), vacant);
+    }
+    black rook value = css_token_value(r);
+    check (value == NO_VALUE) { checkmate vacant; }
+    checkmate new_math(r.memory, MATH_VALUE, value, vacant);
+}
+
+play is_math_function(queen<CssReader> r) -> king {
+    checkmate r.kind == CSS_FUNCTION && (css_name_is(r, "calc") || css_name_is(r, "min") || css_name_is(r, "max") || css_name_is(r, "clamp") || css_name_is(r, "-webkit-calc"));
+}
+
+// The token is the name of the function.
+play css_math_function(queen<CssReader> r, white rook depth) -> queen<CssMath> {
+    check (depth == 0 || !is_math_function(r)) { checkmate vacant; }
+    king least = css_name_is(r, "min");
+    king most = css_name_is(r, "max");
+    king clamp = css_name_is(r, "clamp");
+    queen<CssMath> list = vacant;
+    queen<CssMath> last_one = vacant;
+    white rook amount = 0;
+    perpetual (true) {
+        queen<CssMath> one = css_math_sum(r, depth - 1);
+        check (one == vacant) { checkmate vacant; }
+        check (last_one == vacant) { list = one; } else { last_one.next = one; }
+        last_one = one;
+        amount = amount + 1;
+        css_next_word(r);
+        // A sheet may end anywhere, which closes everything.
+        check (r.kind == A_CLOSING || r.kind == CSS_END) { draw; }
+        check (r.kind != A_COMMA) { checkmate vacant; }
+    }
+    check (least) { checkmate math_of(r, MATH_MIN, list); }
+    check (most) { checkmate math_of(r, MATH_MAX, list); }
+    check (!clamp) { check (amount != 1) { checkmate vacant; } checkmate list; }
+    check (amount != 3) { checkmate vacant; }
+    // clamp(a, b, c) is max(a, min(b, c)).
+    queen<CssMath> inner = math_of(r, MATH_MIN, list.next);
+    check (inner == vacant) { checkmate vacant; }
+    list.next = inner;
+    checkmate math_of(r, MATH_MAX, list);
+}
+
+// A number of any kind, which may be a calculation. The token is its first one. NO_VALUE if it's something else.
+play css_read_amount(queen<CssReader> r) -> black rook {
+    check (r.kind != CSS_FUNCTION) { checkmate css_token_value(r); }
+    queen<CssMath> math = css_math_function(r, DEEPEST_MATH);
+    check (math == vacant) { checkmate NO_VALUE; }
+    check (is_number_math(math)) { checkmate math.value; }
+    checkmate new_value(A_SUM, underpromote math to black rook);
+}
+
+// ---- Results ----
+
+// A length in pixels. Percents stay as they are.
+play in_pixels(black rook value, queen<CssSizes> sizes) -> black rook {
+    check (value_kind(value) != A_LENGTH || value_unit(value) == 0) { checkmate value; }
+    checkmate length_value(0, css_times(value_number(value), sizes.of[value_unit(value)]));
+}
+
+// A calculation with the units of an element, as far as it can be done without knowing what the percents are of. Vacant if there is no memory left.
+play settled(queen<CssMemory> m, queen<CssMath> math, queen<CssSizes> sizes) -> queen<CssMath> {
+    check (math.way == MATH_VALUE) { checkmate new_math(m, MATH_VALUE, in_pixels(math.value, sizes), vacant); }
+    check (math.way == MATH_TIMES) {
+        queen<CssMath> one = settled(m, math.first, sizes);
+        check (one == vacant) { checkmate vacant; }
+        checkmate settled_times(m, one, value_number(math.value));
+    }
+    white rook pixels = 0;
+    white rook part = 0;
+    king has_pixels = false;
+    king has_part = false;
+    queen<CssMath> others = vacant;
+    queen<CssMath> last_one = vacant;
+    queen<CssMath> from = math.first;
+    perpetual (from != vacant) {
+        queen<CssMath> one = settled(m, from, sizes);
+        check (one == vacant) { checkmate vacant; }
+        // A sum in a sum is only one sum.
+        queen<CssMath> after = vacant;
+        check (math.way == MATH_SUM && one.way == MATH_SUM) { one = one.first; }
+        perpetual (one != vacant) {
+            after = one.next;
+            one.next = vacant;
+            black rook kind = value_kind(one.value);
+            white rook number = value_number(one.value);
+            check (one.way != MATH_VALUE) { check (last_one == vacant) { others = one; } else { last_one.next = one; } last_one = one; }
+            else check (kind == A_PART) { part = joined(math.way, part, number, has_part); has_part = true; }
+            else { pixels = joined(math.way, pixels, number, has_pixels); has_pixels = true; }
+            one = after;
+        }
+        from = from.next;
+    }
+    check (math.way == MATH_SUM && has_pixels && pixels == 0 && (has_part || others != vacant)) { has_pixels = false; }
+    check (has_pixels) {
+        queen<CssMath> one = new_math(m, MATH_VALUE, length_value(0, pixels), vacant);
+        check (one == vacant) { checkmate vacant; }
+        one.next = others;
+        others = one;
+    }
+    check (has_part) {
+        queen<CssMath> one = new_math(m, MATH_VALUE, number_value(A_PART, part), vacant);
+        check (one == vacant) { checkmate vacant; }
+        one.next = others;
+        others = one;
+    }
+    check (others.next == vacant) { checkmate others; }
+    checkmate new_math(m, math.way, 0, others);
+}
+
+play joined(black pawn way, white rook before, white rook number, king has_before) -> white rook {
+    check (!has_before) { checkmate number; }
+    check (way == MATH_SUM) { checkmate limited(before + number); }
+    check (way == MATH_MIN && number < before || way == MATH_MAX && number > before) { checkmate number; }
+    checkmate before;
+}
+
+play settled_times(queen<CssMemory> m, queen<CssMath> one, white rook factor) -> queen<CssMath> {
+    check (one.way == MATH_VALUE) { one.value = scaled_value(one.value, factor); checkmate one; }
+    check (one.way == MATH_SUM) {
+        queen<CssMath> part = one.first;
+        queen<CssMath> before = vacant;
+        perpetual (part != vacant) {
+            queen<CssMath> after = part.next;
+            queen<CssMath> new = settled_times(m, part, factor);
+            check (new == vacant) { checkmate vacant; }
+            new.next = after;
+            check (before == vacant) { one.first = new; } else { before.next = new; }
+            before = new;
+            part = after;
+        }
+        checkmate one;
+    }
+    checkmate new_math(m, MATH_TIMES, number_value(A_NUMBER, factor), one);
+}
+
+// The pixels of a calculation, if 100% are so many.
+play math_pixels(queen<CssMath> math, white rook whole) -> white rook {
+    check (math.way == MATH_VALUE) {
+        check (value_kind(math.value) == A_PART) { checkmate css_times(whole, value_number(math.value)) / 100; }
+        checkmate value_number(math.value);
+    }
+    white rook result = math_pixels(math.first, whole);
+    check (math.way == MATH_TIMES) { checkmate css_times(result, value_number(math.value)); }
+    queen<CssMath> one = math.first.next;
+    perpetual (one != vacant) { result = joined(math.way, result, math_pixels(one, whole), true); one = one.next; }
+    checkmate result;
+}
+
+// The pixels, in millionths, of a length in a finished style. Words such as `auto` are 0.
+play pixels_of(black rook value, white rook whole) -> white rook {
+    black rook kind = value_kind(value);
+    check (kind == A_LENGTH) { checkmate value_number(value); }
+    check (kind == A_PART) { checkmate css_times(whole, value_number(value)) / 100; }
+    check (kind == A_SUM) { checkmate math_pixels(underpromote value_bits(value) to queen<CssMath>, whole); }
+    checkmate 0;
+}

@@ -34,6 +34,7 @@ piece HtmlNode {
     queen<HtmlNode> before;
     queen<HtmlNode> next;
     queen<HtmlAttribute> attributes;
+    black rook look;                             // for css.pwny, which decides how it looks. 0 until then
 }
 
 book black bishop SVG_SPACE = 256;

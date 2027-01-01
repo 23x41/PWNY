@@ -1,0 +1,883 @@
+// What the properties of CSS can be. `css_read_property` reads the value of each, and takes those for several apart, such as `border: 1px solid red`.
+import "css_colors.pwny";
+
+// What came of one property: one value, or several
+piece CssSet {
+    white rook amount;
+    black pawn[16] properties;
+    black rook[16] values;
+}
+
+piece CssText {                                  // a part of a sheet
+    black rook at;
+    black rook end;
+    white rook property;
+}
+
+// What `content` adds to a page
+book black bishop CONTENT_TEXT = 0;
+book black bishop CONTENT_ATTRIBUTE = 1;         // the value of the attribute with the name `text`
+book black bishop CONTENT_OPEN = 2;              // a quote
+book black bishop CONTENT_CLOSE = 3;
+book black bishop CONTENT_NO_OPEN = 4;           // no quote, but the next one inside is another
+book black bishop CONTENT_NO_CLOSE = 5;
+book black bishop CONTENT_COUNTER = 6;           // the number of the counter `text`
+book black bishop CONTENT_PICTURE = 7;           // at the address `text`
+
+piece CssContent {
+    black bishop kind;
+    queen<black pawn> text;
+    queen<CssContent> next;
+}
+
+// Letters
+book white rook SANS_LETTERS = 0;
+book white rook SERIF_LETTERS = 1;
+book white rook MONO_LETTERS = 2;                // all of the same width
+book white rook PLAIN_MONO = 3;                  // just `monospace`, whose usual size is smaller, as in other browsers
+
+// Lines at a text, as bits
+book black rook LINE_UNDER = 1;
+book black rook LINE_OVER = 2;
+book black rook LINE_THROUGH = 4;
+
+// `inherit` and the like, in an A_WIDE
+book black rook WIDE_INHERIT = 1;
+book black rook WIDE_INITIAL = 2;
+book black rook WIDE_UNSET = 3;
+book black rook WIDE_REVERT = 4;
+book black rook WIDE_REVERT_LAYER = 5;
+
+play set_value(queen<CssSet> set, white rook property, black rook value) {
+    check (set.amount == 16) { resign "a property for too many"; }
+    set.properties[set.amount] = underpromote property to black pawn;
+    set.values[set.amount] = value;
+    set.amount = set.amount + 1;
+}
+
+// The number of the property whose name is the token, or -1.
+play css_property(queen<CssReader> r) -> white rook {
+    white rook at = css_find_word(r, PROPERTY_NAMES, &PROPERTY_NAMES_AT[0], PROPERTY_NAMES_COUNT);
+    check (at < 0) { checkmate -1; }
+    checkmate promote PROPERTY_NUMBERS[at] to white rook;
+}
+
+play wide_word(queen<CssReader> r) -> black rook {
+    check (r.kind != CSS_IDENT) { checkmate 0; }
+    check (css_name_is(r, "inherit")) { checkmate WIDE_INHERIT; }
+    check (css_name_is(r, "initial")) { checkmate WIDE_INITIAL; }
+    check (css_name_is(r, "unset")) { checkmate WIDE_UNSET; }
+    check (css_name_is(r, "revert")) { checkmate WIDE_REVERT; }
+    check (css_name_is(r, "revert-layer")) { checkmate WIDE_REVERT_LAYER; }
+    checkmate 0;
+}
+
+play css_word_number(queen<CssReader> r) -> black rook {
+    check (r.kind != CSS_IDENT) { checkmate 0; }
+    checkmate underpromote css_find_word(r, CSS_WORD_NAMES, &CSS_WORD_NAMES_AT[0], CSS_WORDS) + 1 to black rook;
+}
+
+play takes_word(white rook property, black rook word) -> king {
+    black knight i = PROPERTY_WORDS_AT[property];
+    perpetual (word != 0 && i < PROPERTY_WORDS_AT[property + 1]) {
+        check (promote PROPERTY_WORDS[i] to black rook == word) { checkmate true; }
+        i = i + 1;
+    }
+    checkmate false;
+}
+
+// Reads what is left of a value, which has to be nothing.
+play css_is_over(queen<CssReader> r) -> king { css_next_word(r); checkmate r.kind == CSS_END; }
+
+// The next token that isn't a space, without leaving the current place. A copy of the reader has it then.
+play css_peek(queen<CssReader> r, queen<CssReader> ahead) -> black rook {
+    *ahead = *r;
+    css_next_word(ahead);
+    checkmate ahead.kind;
+}
+
+// ---- One value ----
+
+// A word, number or color, by what the tables say about the property. Like all of these functions, it begins with the first token of the value, and ends
+// with `r.at` behind its last one. NO_VALUE if it makes no sense.
+play css_read_simple(queen<CssReader> r, white rook property, king old) -> black rook {
+    black bishop kinds = PROPERTY_KINDS[property];
+    black rook word = css_word_number(r);
+    check (takes_word(property, word)) { checkmate word_value(word); }
+    check (kinds & TAKES_COLOR != 0) {
+        black rook color = css_read_color(r);
+        check (color == NO_VALUE && old && kinds & TAKES_HASHLESS != 0) { checkmate read_bare_color(r); }
+        checkmate color;
+    }
+    king function = r.kind == CSS_FUNCTION;
+    black rook value = css_read_amount(r);
+    black rook kind = value_kind(value);
+    king below = !function && value_number(value) < 0 && kinds & TAKES_NOTHING_BELOW != 0;
+    check (kind == NO_VALUE || below) { checkmate NO_VALUE; }
+    check (kind == A_NUMBER) {
+        white rook number = value_number(value);
+        check (kinds & TAKES_NOTHING_BELOW != 0 && number < 0) { value = number_value(A_NUMBER, 0); }
+        check (kinds & TAKES_NUMBER != 0) { checkmate value; }
+        check (kinds & TAKES_WHOLE != 0) {
+            check (function) { checkmate new_value(A_WHOLE, underpromote (number + 100000000 * ONE + ONE / 2) / ONE - 100000000 to black rook); }
+            check (!r.is_whole) { checkmate NO_VALUE; }
+            checkmate new_value(A_WHOLE, underpromote r.whole to black rook);
+        }
+        // 0 needs no unit.
+        check (kinds & TAKES_LENGTH != 0 && !function && (number == 0 || old && kinds & TAKES_BARE != 0)) { checkmate length_value(IN_PIXELS, number); }
+        checkmate NO_VALUE;
+    }
+    black pawn types = IS_PART;
+    check (kind == A_LENGTH) { types = IS_LENGTH; }
+    check (kind == A_SUM) { queen<CssMath> math = underpromote value_bits(value) to queen<CssMath>; types = math.types; }
+    check (types & IS_LENGTH != 0 && kinds & TAKES_LENGTH == 0 || types & IS_PART != 0 && kinds & TAKES_PERCENT == 0) { checkmate NO_VALUE; }
+    checkmate value;
+}
+
+play name_has(queen<black pawn> name, queen<black pawn> part) -> king {
+    white rook i = 0;
+    perpetual (name[i] != 0) { check (begins(&name[i], part)) { checkmate true; } i = i + 1; }
+    checkmate false;
+}
+
+// Which of our letters fit to the first family that we know. Others aren't installed.
+play css_read_family(queen<CssReader> r) -> black rook {
+    white rook found = -1;
+    white rook amount = 0;
+    perpetual (true) {
+        black pawn[64] name = [0; 64];
+        black rook to = underpromote &name[0] to black rook;
+        black rook used = 0;
+        king quoted = r.kind == CSS_STRING;
+        check (!quoted && (r.kind != CSS_IDENT || wide_word(r) != 0 || css_name_is(r, "default"))) { checkmate NO_VALUE; }
+        perpetual (true) {
+            black rook i = 0;
+            perpetual (i < r.bytes && used < 62) { set8(to + used, lower_case(get8(r.name + i))); used = used + 1; i = i + 1; }
+            CssReader ahead = *r;
+            check (quoted || css_peek(r, &ahead) != CSS_IDENT) { draw; }
+            *r = ahead;
+            check (used < 62) { set8(to + used, 32); used = used + 1; }
+        }
+        amount = amount + 1;
+        queen<black pawn> text = &name[0];
+        check (found < 0) {
+            check (name_has(text, "mono") || name_has(text, "courier") || name_has(text, "consol") || name_has(text, "menlo") || name_has(text, " code")) { found = MONO_LETTERS; }
+            check (!quoted && (same(text, "sans-serif") || same(text, "system-ui") || same(text, "ui-sans-serif") || same(text, "cursive") || same(text, "fantasy") || same(text, "math"))) {
+                found = SANS_LETTERS;
+            }
+            check (same(text, "arial") || same(text, "helvetica") || same(text, "verdana") || same(text, "dejavu sans")) { found = SANS_LETTERS; }
+            check (!quoted && (same(text, "serif") || same(text, "ui-serif")) || same(text, "times") || same(text, "times new roman") || same(text, "georgia")) { found = SERIF_LETTERS; }
+        }
+        king plain = !quoted && same(text, "monospace") && amount == 1;
+        CssReader ahead = *r;
+        check (css_peek(r, &ahead) != A_COMMA) { check (plain) { found = PLAIN_MONO; } draw; }
+        css_next(&ahead);
+        check (ahead.kind == CSS_SPACE) { css_next(&ahead); }
+        *r = ahead;
+    }
+    check (found < 0) { found = SANS_LETTERS; }
+    checkmate new_value(A_WHOLE, underpromote found to black rook);
+}
+
+play css_read_weight(queen<CssReader> r) -> black rook {
+    black rook word = css_word_number(r);
+    check (word == WORD_NORMAL) { checkmate number_value(A_NUMBER, 400 * ONE); }
+    check (word == WORD_BOLD) { checkmate number_value(A_NUMBER, 700 * ONE); }
+    check (word == WORD_BOLDER || word == WORD_LIGHTER) { checkmate word_value(word); }
+    king function = r.kind == CSS_FUNCTION;
+    black rook value = css_read_amount(r);
+    check (value_kind(value) != A_NUMBER) { checkmate NO_VALUE; }
+    white rook number = value_number(value);
+    check (!function && (number < ONE || number > 1000 * ONE)) { checkmate NO_VALUE; }
+    checkmate number_value(A_NUMBER, between(number, ONE, 1000 * ONE));
+}
+
+play css_read_slant(queen<CssReader> r) -> black rook {
+    black rook word = css_word_number(r);
+    check (!takes_word(CSS_FONT_STYLE, word)) { checkmate NO_VALUE; }
+    CssReader ahead = *r;
+    check (word == WORD_OBLIQUE && css_peek(r, &ahead) == CSS_DIMENSION && css_name_is(&ahead, "deg")) { *r = ahead; }
+    checkmate word_value(word);
+}
+
+play css_kept_text(queen<CssReader> r) -> black rook { checkmate underpromote css_keep(r.memory, r.name, r.bytes) to black rook; }
+
+play css_read_marker(queen<CssReader> r) -> black rook {
+    check (r.kind == CSS_STRING) { checkmate new_value(A_TEXT, css_kept_text(r)); }
+    black rook word = css_word_number(r);
+    check (takes_word(CSS_LIST_STYLE_TYPE, word)) { checkmate word_value(word); }
+    // Somebody else's way of counting, or one that we don't know
+    check (r.kind == CSS_IDENT && wide_word(r) == 0 && !css_name_is(r, "inside") && !css_name_is(r, "outside")) { checkmate word_value(WORD_DECIMAL); }
+    checkmate NO_VALUE;
+}
+
+play css_read_display(queen<CssReader> r) -> black rook {
+    check (r.kind != CSS_IDENT) { checkmate NO_VALUE; }
+    check (css_name_is(r, "-webkit-box") || css_name_is(r, "-webkit-flex")) { checkmate word_value(WORD_FLEX); }
+    check (css_name_is(r, "-webkit-inline-box") || css_name_is(r, "-webkit-inline-flex")) { checkmate word_value(WORD_INLINE_FLEX); }
+    // Two words: how it is to others, and how its inside is. `inline flow-root` is the same as `inline-block`.
+    king block = false;
+    king inline = false;
+    king item = false;
+    black rook inside = 0;
+    white rook amount = 0;
+    black rook word = 0;
+    perpetual (true) {
+        word = css_word_number(r);
+        amount = amount + 1;
+        check (word == WORD_BLOCK && !block && !inline) { block = true; }
+        else check (word == WORD_INLINE && !block && !inline) { inline = true; }
+        else check (word == WORD_LIST_ITEM && !item) { item = true; }
+        else check (inside == 0 && (word == WORD_FLOW_ROOT || word == WORD_FLEX || word == WORD_TABLE)) { inside = word; }
+        else check (inside == 0 && css_name_is(r, "flow")) { inside = WORD_NORMAL; }
+        else check (amount == 1 && takes_word(CSS_DISPLAY, word)) { checkmate word_value(word); }
+        else { checkmate NO_VALUE; }
+        CssReader ahead = *r;
+        check (css_peek(r, &ahead) != CSS_IDENT) { draw; }
+        *r = ahead;
+    }
+    check (item) { check (inside == WORD_FLEX || inside == WORD_TABLE) { checkmate NO_VALUE; } checkmate word_value(WORD_LIST_ITEM); }
+    check (inline) {
+        check (inside == WORD_FLOW_ROOT) { checkmate word_value(WORD_INLINE_BLOCK); }
+        check (inside == WORD_FLEX) { checkmate word_value(WORD_INLINE_FLEX); }
+        check (inside == WORD_TABLE) { checkmate word_value(WORD_INLINE_TABLE); }
+        checkmate word_value(WORD_INLINE);
+    }
+    check (inside == 0 || inside == WORD_NORMAL) { checkmate word_value(WORD_BLOCK); }
+    checkmate word_value(inside);
+}
+
+// Widths and heights also have older names for what depends on the inside.
+play css_read_size(queen<CssReader> r, white rook property, king old) -> black rook {
+    check (r.kind == CSS_IDENT) {
+        check (css_name_is(r, "-webkit-fill-available")) { checkmate word_value(WORD_STRETCH); }
+        check (css_name_is(r, "-webkit-fit-content")) { checkmate word_value(WORD_FIT_CONTENT); }
+        check (css_name_is(r, "-webkit-max-content")) { checkmate word_value(WORD_MAX_CONTENT); }
+        check (css_name_is(r, "-webkit-min-content")) { checkmate word_value(WORD_MIN_CONTENT); }
+    }
+    checkmate css_read_simple(r, property, old);
+}
+
+// A corner can be wider than high, but only the first number counts here.
+play css_read_corner(queen<CssReader> r) -> black rook {
+    black rook value = css_read_simple(r, CSS_BORDER_TOP_LEFT_RADIUS, false);
+    CssReader ahead = *r;
+    check (value == NO_VALUE || css_peek(r, &ahead) == CSS_END) { checkmate value; }
+    check (css_read_simple(&ahead, CSS_BORDER_TOP_LEFT_RADIUS, false) == NO_VALUE) { checkmate NO_VALUE; }
+    *r = ahead;
+    checkmate value;
+}
+
+play css_name_ends(queen<CssReader> r, queen<black pawn> with) -> king {
+    black rook bytes = 0;
+    perpetual (with[bytes] != 0) { bytes = bytes + 1; }
+    check (r.bytes < bytes) { checkmate false; }
+    CssReader rest = *r;
+    rest.name = r.name + r.bytes - bytes;
+    rest.bytes = bytes;
+    checkmate css_name_is(&rest, with);
+}
+
+// The address of `url(...)`, with or without quotes.
+play css_read_url(queen<CssReader> r) -> black rook {
+    check (r.kind == CSS_URL) { checkmate css_kept_text(r); }
+    check (r.kind != CSS_FUNCTION || !css_name_is(r, "url")) { checkmate 0; }
+    css_next_word(r);
+    check (r.kind != CSS_STRING) { checkmate 0; }
+    black rook text = css_kept_text(r);
+    css_next_word(r);
+    check (r.kind != A_CLOSING && r.kind != CSS_END) { checkmate 0; }
+    checkmate text;
+}
+
+play css_read_image(queen<CssReader> r) -> black rook {
+    check (r.kind == CSS_IDENT && css_name_is(r, "none")) { checkmate word_value(WORD_NONE); }
+    check (r.kind == CSS_FUNCTION && (css_name_ends(r, "-gradient") || css_name_ends(r, "image-set"))) {
+        black rook from = r.start;
+        css_skip_inside(r);
+        checkmate new_value(A_PAINT, underpromote css_keep(r.memory, from, r.at - from) to black rook);
+    }
+    black rook address = css_read_url(r);
+    check (address == 0) { checkmate NO_VALUE; }
+    checkmate new_value(A_PICTURE, address);
+}
+
+play css_read_repeat(queen<CssReader> r) -> black rook {
+    black rook one = css_word_number(r);
+    check (!takes_word(CSS_BACKGROUND_REPEAT, one)) { checkmate NO_VALUE; }
+    CssReader ahead = *r;
+    css_peek(r, &ahead);
+    black rook two = css_word_number(&ahead);
+    king single = one == WORD_REPEAT_X || one == WORD_REPEAT_Y;
+    check (single || two == WORD_REPEAT_X || two == WORD_REPEAT_Y || !takes_word(CSS_BACKGROUND_REPEAT, two)) { checkmate word_value(one); }
+    *r = ahead;
+    check (one == WORD_NO_REPEAT && two != WORD_NO_REPEAT) { checkmate word_value(WORD_REPEAT_Y); }
+    check (two == WORD_NO_REPEAT && one != WORD_NO_REPEAT) { checkmate word_value(WORD_REPEAT_X); }
+    checkmate word_value(one);
+}
+
+play css_read_lines(queen<CssReader> r) -> black rook {
+    check (r.kind == CSS_IDENT && css_name_is(r, "none")) { checkmate new_value(A_WHOLE, 0); }
+    black rook lines = 0;
+    perpetual (r.kind == CSS_IDENT) {
+        black rook line = 0;
+        check (css_name_is(r, "underline")) { line = LINE_UNDER; }
+        check (css_name_is(r, "overline")) { line = LINE_OVER; }
+        check (css_name_is(r, "line-through")) { line = LINE_THROUGH; }
+        check (css_name_is(r, "blink")) { line = 8; }
+        check (line == 0 || lines & line != 0) { checkmate NO_VALUE; }
+        lines = lines | line;
+        CssReader ahead = *r;
+        css_peek(r, &ahead);
+        check (!is_line_word(&ahead)) { draw; }
+        *r = ahead;
+    }
+    check (lines == 0) { checkmate NO_VALUE; }
+    checkmate new_value(A_WHOLE, lines & 7);
+}
+play is_line_word(queen<CssReader> r) -> king {
+    checkmate r.kind == CSS_IDENT && (css_name_is(r, "underline") || css_name_is(r, "overline") || css_name_is(r, "line-through") || css_name_is(r, "blink"));
+}
+
+play css_read_content(queen<CssReader> r) -> black rook {
+    check (r.kind == CSS_IDENT && css_name_is(r, "none")) { checkmate word_value(WORD_NONE); }
+    check (r.kind == CSS_IDENT && css_name_is(r, "normal")) { checkmate word_value(WORD_NORMAL); }
+    queen<CssContent> list = vacant;
+    queen<CssContent> last_one = vacant;
+    perpetual (true) {
+        black bishop kind = CONTENT_TEXT;
+        black rook text = 0;
+        check (r.kind == CSS_STRING) { text = css_kept_text(r); }
+        else check (r.kind == CSS_IDENT) {
+            check (css_name_is(r, "open-quote")) { kind = CONTENT_OPEN; }
+            else check (css_name_is(r, "close-quote")) { kind = CONTENT_CLOSE; }
+            else check (css_name_is(r, "no-open-quote")) { kind = CONTENT_NO_OPEN; }
+            else check (css_name_is(r, "no-close-quote")) { kind = CONTENT_NO_CLOSE; }
+            else { checkmate NO_VALUE; }
+        }
+        else check (r.kind == CSS_FUNCTION && (css_name_is(r, "attr") || css_name_is(r, "counter") || css_name_is(r, "counters"))) {
+            kind = CONTENT_COUNTER;
+            check (css_name_is(r, "attr")) { kind = CONTENT_ATTRIBUTE; }
+            css_next_word(r);
+            check (r.kind != CSS_IDENT) { checkmate NO_VALUE; }
+            text = css_kept_text(r);
+            black rook i = 0;
+            perpetual (kind == CONTENT_ATTRIBUTE && get8(text + i) != 0 && !r.memory.full) { set8(text + i, lower_case(get8(text + i))); i = i + 1; }
+            black rook end = css_find_end(r, A_CLOSING, A_CLOSING, false);
+            check (end == r.end) { r.at = r.end; }
+        }
+        else { kind = CONTENT_PICTURE; text = css_read_url(r); check (text == 0) { checkmate NO_VALUE; } }
+        queen<CssContent> one = underpromote css_take(r.memory, 24) to queen<CssContent>;
+        check (r.memory.full) { checkmate NO_VALUE; }
+        one.kind = kind;
+        one.text = underpromote text to queen<black pawn>;
+        check (last_one == vacant) { list = one; } else { last_one.next = one; }
+        last_one = one;
+        CssReader ahead = *r;
+        css_peek(r, &ahead);
+        check (ahead.kind == A_SLASH) {
+            // Behind it is a text for those who can't see it.
+            css_next_word(&ahead);
+            check (ahead.kind == CSS_END) { checkmate NO_VALUE; }
+            r.at = r.end;
+            draw;
+        }
+        check (ahead.kind == CSS_END) { draw; }
+        *r = ahead;
+    }
+    checkmate new_value(A_LIST, underpromote list to black rook);
+}
+
+play css_read_place(queen<CssReader> r, white rook property) -> black rook {
+    check (r.kind != CSS_IDENT) { checkmate NO_VALUE; }
+    king last_line = css_name_is(r, "last");
+    check (last_line || css_name_is(r, "first")) {
+        css_next_word(r);
+        check (css_word_number(r) != WORD_BASELINE || !takes_word(property, WORD_BASELINE)) { checkmate NO_VALUE; }
+        check (last_line) { checkmate word_value(WORD_LAST_BASELINE); }
+        checkmate word_value(WORD_BASELINE);
+    }
+    king careful = css_name_is(r, "safe") || css_name_is(r, "unsafe");
+    check (careful) { css_next_word(r); }
+    black rook word = css_word_number(r);
+    check (!takes_word(property, word) || word == WORD_LAST_BASELINE) { checkmate NO_VALUE; }
+    check (careful && (word == WORD_NORMAL || word == WORD_STRETCH || word == WORD_BASELINE || word == WORD_AUTO || word == WORD_SPACE_BETWEEN || word == WORD_SPACE_AROUND ||
+            word == WORD_SPACE_EVENLY)) { checkmate NO_VALUE; }
+    checkmate word_value(word);
+}
+
+play part_value(white rook percent) -> black rook { checkmate number_value(A_PART, percent * ONE); }
+
+// 100% - `value`, for a place that is counted from the other side.
+play from_other_side(queen<CssReader> r, black rook value) -> black rook {
+    queen<CssMath> whole = new_math(r.memory, MATH_VALUE, part_value(100), vacant);
+    queen<CssMath> less = vacant;
+    check (value_kind(value) == A_SUM) { less = new_math(r.memory, MATH_TIMES, number_value(A_NUMBER, -ONE), underpromote value_bits(value) to queen<CssMath>); }
+    else { less = new_math(r.memory, MATH_VALUE, scaled_value(value, -ONE), vacant); }
+    check (whole == vacant || less == vacant) { checkmate part_value(100); }
+    whole.next = less;
+    queen<CssMath> sum = math_of(r, MATH_SUM, whole);
+    check (sum == vacant) { checkmate part_value(100); }
+    checkmate new_value(A_SUM, underpromote sum to black rook);
+}
+
+// Where a picture is: one to four words and numbers.
+play css_read_position(queen<CssReader> r, queen<black rook> x, queen<black rook> y) -> king {
+    black rook[4] words = [0; 4];
+    black rook[4] values = [0; 4];
+    white rook amount = 0;
+    CssReader ahead = *r;
+    perpetual (amount < 4) {
+        black rook word = css_word_number(&ahead);
+        check (word == WORD_LEFT || word == WORD_RIGHT || word == WORD_TOP || word == WORD_BOTTOM || word == WORD_CENTER) { words[amount] = word; }
+        else {
+            check (ahead.kind == CSS_IDENT) { draw; }
+            values[amount] = css_read_simple(&ahead, CSS_BACKGROUND_POSITION_X, false);
+            check (values[amount] == NO_VALUE) { draw; }
+        }
+        amount = amount + 1;
+        *r = ahead;
+        css_next_word(&ahead);
+    }
+    check (amount == 0) { checkmate false; }
+    *x = part_value(50);
+    *y = part_value(50);
+    check (amount < 3) {
+        // The first is for x, unless the words say something else.
+        king swapped = words[0] == WORD_TOP || words[0] == WORD_BOTTOM || words[1] == WORD_LEFT || words[1] == WORD_RIGHT;
+        check (swapped && (amount == 2 && (values[0] != 0 || values[1] != 0))) { checkmate false; }
+        white rook i = 0;
+        perpetual (i < amount) {
+            black rook word = words[i];
+            black rook value = values[i];
+            check (word == WORD_LEFT || word == WORD_TOP) { value = part_value(0); }
+            check (word == WORD_RIGHT || word == WORD_BOTTOM) { value = part_value(100); }
+            check (word == WORD_CENTER) { value = part_value(50); }
+            king upright = (i == 1) != swapped;
+            check ((word == WORD_TOP || word == WORD_BOTTOM) && !upright || (word == WORD_LEFT || word == WORD_RIGHT) && upright) { checkmate false; }
+            check (upright) { *y = value; } else { *x = value; }
+            i = i + 1;
+        }
+        checkmate true;
+    }
+    // `right 10px bottom 20%`: how far from which side
+    white rook i = 0;
+    king has_x = false;
+    king has_y = false;
+    white rook centers = 0;
+    perpetual (i < amount) {
+        black rook word = words[i];
+        check (word == 0) { checkmate false; }
+        black rook value = part_value(0);
+        king given = i + 1 < amount && values[i + 1] != 0;
+        check (given) { value = values[i + 1]; }
+        i = i + 1;
+        check (given) { i = i + 1; }
+        check (word == WORD_CENTER) { check (given) { checkmate false; } centers = centers + 1; tempo; }
+        check (word == WORD_RIGHT || word == WORD_BOTTOM) { value = from_other_side(r, value); check (!given) { value = part_value(100); } }
+        check (word == WORD_LEFT || word == WORD_RIGHT) { check (has_x) { checkmate false; } has_x = true; *x = value; }
+        else { check (has_y) { checkmate false; } has_y = true; *y = value; }
+    }
+    checkmate centers < 2;
+}
+
+// Goes over all others in a list with commas. Only the first picture counts here.
+play css_skip_layers(queen<CssReader> r, white rook property) -> king {
+    perpetual (true) {
+        css_next_word(r);
+        check (r.kind == CSS_END) { checkmate true; }
+        check (r.kind != A_COMMA) { checkmate false; }
+        css_next_word(r);
+        check (css_read_own(r, property, false) == NO_VALUE) { checkmate false; }
+    }
+}
+
+// A value of any property that only has one.
+play css_read_own(queen<CssReader> r, white rook property, king old) -> black rook {
+    check (PROPERTY_KINDS[property] & TAKES_OWN == 0) { checkmate css_read_simple(r, property, old); }
+    check (property == CSS_FONT_FAMILY) { checkmate css_read_family(r); }
+    check (property == CSS_FONT_WEIGHT) { checkmate css_read_weight(r); }
+    check (property == CSS_FONT_STYLE) { checkmate css_read_slant(r); }
+    check (property == CSS_LIST_STYLE_TYPE) { checkmate css_read_marker(r); }
+    check (property == CSS_DISPLAY) { checkmate css_read_display(r); }
+    check (property >= CSS_BORDER_TOP_LEFT_RADIUS && property <= CSS_BORDER_BOTTOM_LEFT_RADIUS) { checkmate css_read_corner(r); }
+    check (property == CSS_BACKGROUND_IMAGE) { checkmate css_read_image(r); }
+    check (property == CSS_BACKGROUND_REPEAT) { checkmate css_read_repeat(r); }
+    check (property == CSS_BACKGROUND_POSITION_X || property == CSS_BACKGROUND_POSITION_Y) {
+        black rook word = css_word_number(r);
+        check (word == 0) { checkmate css_read_simple(r, property, false); }
+        check (!takes_word(property, word)) { checkmate NO_VALUE; }
+        check (word == WORD_CENTER) { checkmate part_value(50); }
+        check (word == WORD_RIGHT || word == WORD_BOTTOM) { checkmate part_value(100); }
+        checkmate part_value(0);
+    }
+    check (property == CSS_TEXT_DECORATION_LINE) { checkmate css_read_lines(r); }
+    check (property == CSS_CONTENT) { checkmate css_read_content(r); }
+    check (property == CSS_JUSTIFY_CONTENT || property >= CSS_ALIGN_CONTENT && property <= CSS_ALIGN_SELF) { checkmate css_read_place(r, property); }
+    checkmate css_read_size(r, property, old);
+}
+
+// ---- Several at once ----
+
+// The number of the first property that `short` sets, or of the one behind its last.
+play short_part(white rook short, white rook i) -> white rook { checkmate promote SHORT_PARTS[promote SHORT_PARTS_AT[short - PROPERTIES] to white rook + i] to white rook; }
+play short_parts(white rook short) -> white rook { checkmate promote SHORT_PARTS_AT[short - PROPERTIES + 1] - SHORT_PARTS_AT[short - PROPERTIES] to white rook; }
+
+// One value for each side, or fewer, which count for the opposite sides, too.
+play css_read_sides(queen<CssReader> r, white rook short, king old, queen<CssSet> set) -> king {
+    black rook[4] values = [0; 4];
+    white rook amount = 0;
+    white rook parts = short_parts(short);
+    king round = short == CSS_BORDER_RADIUS;
+    perpetual (r.kind != CSS_END && !(round && r.kind == A_SLASH)) {
+        check (amount == parts) { checkmate false; }
+        check (round) { values[amount] = css_read_simple(r, CSS_BORDER_TOP_LEFT_RADIUS, false); }
+        else { values[amount] = css_read_own(r, short_part(short, amount), old && (parts == 4 || short == CSS_BORDER_SPACING)); }
+        check (values[amount] == NO_VALUE) { checkmate false; }
+        amount = amount + 1;
+        css_next_word(r);
+    }
+    check (amount == 0) { checkmate false; }
+    // `justify-content` has no lines of text that it could look at.
+    check (short == CSS_PLACE_CONTENT && amount == 1 && (is_word_value(values[0], WORD_BASELINE) || is_word_value(values[0], WORD_LAST_BASELINE))) {
+        values[1] = word_value(WORD_START);
+        amount = 2;
+    }
+    check (r.kind == A_SLASH) {
+        // How high the corners are
+        white rook others = 0;
+        css_next_word(r);
+        perpetual (r.kind != CSS_END) {
+            check (others == 4 || css_read_simple(r, CSS_BORDER_TOP_LEFT_RADIUS, false) == NO_VALUE) { checkmate false; }
+            others = others + 1;
+            css_next_word(r);
+        }
+        check (others == 0) { checkmate false; }
+    }
+    check (amount == 1) { values[1] = values[0]; }
+    check (amount < 3) { values[2] = values[0]; }
+    check (amount < 4) { values[3] = values[1]; }
+    white rook i = 0;
+    perpetual (i < parts) { set_value(set, short_part(short, i), values[i]); i = i + 1; }
+    checkmate true;
+}
+
+// The color, line and width of a border, in any order.
+play css_read_border(queen<CssReader> r, white rook short, queen<CssSet> set) -> king {
+    black rook[3] values = [0; 3];
+    white rook sides = short_parts(short) / 3;
+    perpetual (r.kind != CSS_END) {
+        white rook i = 0;
+        CssReader before = *r;
+        perpetual (i < 3) {
+            check (values[i] == NO_VALUE) {
+                *r = before;
+                values[i] = css_read_own(r, short_part(short, sides * i), false);
+                check (values[i] != NO_VALUE) { draw; }
+            }
+            i = i + 1;
+        }
+        check (i == 3) { checkmate false; }
+        css_next_word(r);
+    }
+    check (values[0] == NO_VALUE && values[1] == NO_VALUE && values[2] == NO_VALUE) { checkmate false; }
+    white rook i = 0;
+    perpetual (i < sides * 3) {
+        black rook value = values[i / sides];
+        check (value == NO_VALUE) { value = FIRST_VALUES[short_part(short, i)]; }
+        set_value(set, short_part(short, i), value);
+        i = i + 1;
+    }
+    checkmate true;
+}
+
+play css_read_background(queen<CssReader> r, king old, queen<CssSet> set) -> king {
+    black rook color = NO_VALUE;
+    black rook first_image = NO_VALUE;
+    black rook first_repeat = NO_VALUE;
+    black rook x = part_value(0);
+    black rook y = part_value(0);
+    white rook layer = 0;
+    perpetual (true) {
+        black rook image = NO_VALUE;
+        black rook repeat = NO_VALUE;
+        king placed = false;
+        white rook boxes = 0;
+        king attached = false;
+        white rook amount = 0;
+        perpetual (r.kind != CSS_END && r.kind != A_COMMA) {
+            CssReader before = *r;
+            amount = amount + 1;
+            check (color != NO_VALUE && amount == 1) { checkmate false; }
+            check (image == NO_VALUE) { image = css_read_image(r); check (image != NO_VALUE) { css_next_word(r); tempo; } *r = before; }
+            check (repeat == NO_VALUE) { repeat = css_read_repeat(r); check (repeat != NO_VALUE) { css_next_word(r); tempo; } *r = before; }
+            check (r.kind == CSS_IDENT) {
+                check (css_name_is(r, "scroll") || css_name_is(r, "fixed") || css_name_is(r, "local")) { check (attached) { checkmate false; } attached = true; css_next_word(r); tempo; }
+                check (css_name_ends(r, "-box") && css_word_number(r) == 0 || css_name_is(r, "content-box") || css_name_is(r, "border-box")) {
+                    check (boxes == 2 || !css_name_is(r, "content-box") && !css_name_is(r, "border-box") && !css_name_is(r, "padding-box")) { checkmate false; }
+                    boxes = boxes + 1;
+                    css_next_word(r);
+                    tempo;
+                }
+            }
+            check (!placed) {
+                black rook left = 0;
+                black rook top = 0;
+                check (css_read_position(r, &left, &top)) {
+                    placed = true;
+                    check (layer == 0) { x = left; y = top; }
+                    css_next_word(r);
+                    // The size isn't kept yet.
+                    check (r.kind == A_SLASH) {
+                        css_next_word(r);
+                        white rook sizes = 0;
+                        perpetual (sizes < 2) {
+                            CssReader size = *r;
+                            king whole = r.kind == CSS_IDENT && (css_name_is(r, "cover") || css_name_is(r, "contain"));
+                            check (whole && sizes == 0) { sizes = 2; css_next_word(r); draw; }
+                            check (whole || css_read_simple(r, CSS_WIDTH, false) == NO_VALUE || value_kind(css_read_simple(&size, CSS_WIDTH, false)) == A_WORD &&
+                                   !css_name_is(&size, "auto")) { *r = size; draw; }
+                            sizes = sizes + 1;
+                            css_next_word(r);
+                        }
+                        check (sizes == 0) { checkmate false; }
+                    }
+                    tempo;
+                }
+                *r = before;
+            }
+            check (color != NO_VALUE) { checkmate false; }
+            color = css_read_simple(r, CSS_BACKGROUND_COLOR, old);
+            check (color == NO_VALUE) { checkmate false; }
+            css_next_word(r);
+        }
+        check (amount == 0) { checkmate false; }
+        check (layer == 0) { first_image = image; first_repeat = repeat; }
+        layer = layer + 1;
+        check (r.kind == CSS_END) { draw; }
+        // Only the last one may have a color.
+        check (color != NO_VALUE) { checkmate false; }
+        css_next_word(r);
+    }
+    check (color == NO_VALUE) { color = FIRST_VALUES[CSS_BACKGROUND_COLOR]; }
+    check (first_image == NO_VALUE) { first_image = word_value(WORD_NONE); }
+    check (first_repeat == NO_VALUE) { first_repeat = word_value(WORD_REPEAT); }
+    set_value(set, CSS_BACKGROUND_COLOR, color);
+    set_value(set, CSS_BACKGROUND_IMAGE, first_image);
+    set_value(set, CSS_BACKGROUND_REPEAT, first_repeat);
+    set_value(set, CSS_BACKGROUND_POSITION_X, x);
+    set_value(set, CSS_BACKGROUND_POSITION_Y, y);
+    checkmate true;
+}
+
+play css_read_font(queen<CssReader> r, king old, queen<CssSet> set) -> king {
+    black rook family = FIRST_VALUES[CSS_FONT_FAMILY];
+    black rook size = NO_VALUE;
+    black rook weight = NO_VALUE;
+    black rook slant = NO_VALUE;
+    black rook line = FIRST_VALUES[CSS_LINE_HEIGHT];
+    king system = r.kind == CSS_IDENT && (css_name_is(r, "caption") || css_name_is(r, "icon") || css_name_is(r, "menu") || css_name_is(r, "message-box") ||
+        css_name_is(r, "small-caption") || css_name_is(r, "status-bar"));
+    check (system) { size = length_value(IN_PIXELS, 16 * ONE); check (!css_is_over(r)) { checkmate false; } }
+    else {
+        white rook amount = 0;
+        king narrow = false;
+        king small = false;
+        perpetual (true) {
+            CssReader before = *r;
+            check (amount < 4) {
+                amount = amount + 1;
+                check (r.kind == CSS_IDENT && css_name_is(r, "normal")) { css_next_word(r); tempo; }
+                check (r.kind == CSS_IDENT && css_name_is(r, "small-caps") && !small) { small = true; css_next_word(r); tempo; }
+                check (r.kind == CSS_IDENT && !narrow && (css_name_ends(r, "condensed") || css_name_ends(r, "expanded"))) { narrow = true; css_next_word(r); tempo; }
+                check (weight == NO_VALUE) { weight = css_read_weight(r); check (weight != NO_VALUE) { css_next_word(r); tempo; } *r = before; }
+                check (slant == NO_VALUE) { slant = css_read_slant(r); check (slant != NO_VALUE) { css_next_word(r); tempo; } *r = before; }
+            }
+            size = css_read_simple(r, CSS_FONT_SIZE, false);
+            check (size == NO_VALUE) { checkmate false; }
+            css_next_word(r);
+            draw;
+        }
+        check (r.kind == A_SLASH) {
+            css_next_word(r);
+            line = css_read_simple(r, CSS_LINE_HEIGHT, false);
+            check (line == NO_VALUE) { checkmate false; }
+            css_next_word(r);
+        }
+        family = css_read_family(r);
+        check (family == NO_VALUE || !css_is_over(r)) { checkmate false; }
+    }
+    check (weight == NO_VALUE) { weight = FIRST_VALUES[CSS_FONT_WEIGHT]; }
+    check (slant == NO_VALUE) { slant = FIRST_VALUES[CSS_FONT_STYLE]; }
+    set_value(set, CSS_FONT_FAMILY, family);
+    set_value(set, CSS_FONT_SIZE, size);
+    set_value(set, CSS_FONT_WEIGHT, weight);
+    set_value(set, CSS_FONT_STYLE, slant);
+    set_value(set, CSS_LINE_HEIGHT, line);
+    checkmate true;
+}
+
+play css_read_list_style(queen<CssReader> r, queen<CssSet> set) -> king {
+    black rook marker = NO_VALUE;
+    black rook place = NO_VALUE;
+    king image = false;
+    white rook nones = 0;
+    perpetual (r.kind != CSS_END) {
+        CssReader before = *r;
+        king found = false;
+        check (r.kind == CSS_IDENT && css_name_is(r, "none")) { nones = nones + 1; found = true; }
+        check (!found && place == NO_VALUE) { place = css_read_simple(r, CSS_LIST_STYLE_POSITION, false); found = place != NO_VALUE; }
+        check (!found && !image) { *r = before; image = css_read_image(r) != NO_VALUE; found = image; }
+        check (!found && marker == NO_VALUE) { *r = before; marker = css_read_marker(r); found = marker != NO_VALUE; }
+        check (!found) { checkmate false; }
+        css_next_word(r);
+    }
+    // A `none` can be for the picture or for the other marker.
+    check (marker != NO_VALUE) { nones = nones + 1; }
+    check (image) { nones = nones + 1; }
+    check (nones > 2) { checkmate false; }
+    check (marker == NO_VALUE) { marker = word_value(WORD_DISC); check (nones == 2 || nones == 1 && !image) { marker = word_value(WORD_NONE); } }
+    check (place == NO_VALUE) { place = word_value(WORD_OUTSIDE); }
+    set_value(set, CSS_LIST_STYLE_TYPE, marker);
+    set_value(set, CSS_LIST_STYLE_POSITION, place);
+    checkmate true;
+}
+
+play css_read_decoration(queen<CssReader> r, queen<CssSet> set) -> king {
+    black rook line = NO_VALUE;
+    black rook way = NO_VALUE;
+    black rook color = NO_VALUE;
+    king thick = false;
+    perpetual (r.kind != CSS_END) {
+        CssReader before = *r;
+        king found = false;
+        check (line == NO_VALUE) { line = css_read_lines(r); found = line != NO_VALUE; }
+        check (!found && way == NO_VALUE) { *r = before; way = css_read_simple(r, CSS_TEXT_DECORATION_STYLE, false); found = way != NO_VALUE; }
+        check (!found && color == NO_VALUE) { *r = before; color = css_read_color(r); found = color != NO_VALUE; }
+        check (!found && !thick) {
+            *r = before;
+            thick = r.kind == CSS_IDENT && (css_name_is(r, "auto") || css_name_is(r, "from-font")) || css_read_simple(r, CSS_TEXT_INDENT, false) != NO_VALUE;
+            found = thick;
+        }
+        check (!found) { checkmate false; }
+        css_next_word(r);
+    }
+    check (line == NO_VALUE) { line = new_value(A_WHOLE, 0); }
+    check (way == NO_VALUE) { way = word_value(WORD_SOLID); }
+    check (color == NO_VALUE) { color = CURRENT_COLOR; }
+    set_value(set, CSS_TEXT_DECORATION_LINE, line);
+    set_value(set, CSS_TEXT_DECORATION_STYLE, way);
+    set_value(set, CSS_TEXT_DECORATION_COLOR, color);
+    checkmate true;
+}
+
+play css_read_flex(queen<CssReader> r, queen<CssSet> set) -> king {
+    black rook grow = NO_VALUE;
+    black rook shrink = NO_VALUE;
+    black rook basis = NO_VALUE;
+    CssReader none = *r;
+    check (r.kind == CSS_IDENT && css_name_is(r, "none")) {
+        check (!css_is_over(r)) { checkmate false; }
+        grow = number_value(A_NUMBER, 0);
+        shrink = grow;
+        basis = word_value(WORD_AUTO);
+    }
+    perpetual (r.kind != CSS_END) {
+        CssReader before = *r;
+        king found = false;
+        check (grow == NO_VALUE) {
+            grow = css_read_simple(r, CSS_FLEX_GROW, false);
+            check (grow != NO_VALUE) {
+                found = true;
+                CssReader ahead = *r;
+                css_peek(r, &ahead);
+                shrink = css_read_simple(&ahead, CSS_FLEX_SHRINK, false);
+                check (shrink != NO_VALUE) { *r = ahead; }
+            }
+        }
+        check (!found && basis == NO_VALUE) { *r = before; basis = css_read_size(r, CSS_FLEX_BASIS, false); found = basis != NO_VALUE; }
+        check (!found) { checkmate false; }
+        css_next_word(r);
+    }
+    check (none.kind == CSS_END) { checkmate false; }
+    check (grow == NO_VALUE) { grow = number_value(A_NUMBER, ONE); }
+    check (shrink == NO_VALUE) { shrink = number_value(A_NUMBER, ONE); }
+    check (basis == NO_VALUE) { basis = part_value(0); }
+    set_value(set, CSS_FLEX_GROW, grow);
+    set_value(set, CSS_FLEX_SHRINK, shrink);
+    set_value(set, CSS_FLEX_BASIS, basis);
+    checkmate true;
+}
+
+play css_read_flow(queen<CssReader> r, queen<CssSet> set) -> king {
+    black rook way = NO_VALUE;
+    black rook wrap = NO_VALUE;
+    perpetual (r.kind != CSS_END) {
+        black rook word = css_word_number(r);
+        check (way == NO_VALUE && takes_word(CSS_FLEX_DIRECTION, word)) { way = word_value(word); }
+        else check (wrap == NO_VALUE && takes_word(CSS_FLEX_WRAP, word)) { wrap = word_value(word); }
+        else { checkmate false; }
+        css_next_word(r);
+    }
+    check (way == NO_VALUE && wrap == NO_VALUE) { checkmate false; }
+    check (way == NO_VALUE) { way = word_value(WORD_ROW); }
+    check (wrap == NO_VALUE) { wrap = word_value(WORD_NOWRAP); }
+    set_value(set, CSS_FLEX_DIRECTION, way);
+    set_value(set, CSS_FLEX_WRAP, wrap);
+    checkmate true;
+}
+
+// Sets all that belong to a property to the same value.
+play set_all_parts(queen<CssSet> set, white rook property, black rook value) {
+    check (property < PROPERTIES || property == CSS_ALL) { set_value(set, property, value); checkmate; }
+    white rook i = 0;
+    perpetual (i < short_parts(property)) { set_value(set, short_part(property, i), value); i = i + 1; }
+}
+
+// Reads the whole value of a property, from `r.at` to `r.end`. False if it makes no sense, and then nothing counts of it. `old` is for pages without a
+// modern document type.
+// `text-wrap` is a part of `white-space`. Only `nowrap` does something: the others want prettier lines than ours.
+play css_read_wrap(queen<CssReader> r, queen<CssSet> set) -> king {
+    check (r.kind != CSS_IDENT) { checkmate false; }
+    check (css_name_is(r, "nowrap")) { set_value(set, CSS_WHITE_SPACE, word_value(WORD_NOWRAP)); }
+    checkmate set.amount > 0 || wide_word(r) != 0 || css_name_is(r, "wrap") || css_name_is(r, "balance") || css_name_is(r, "pretty") || css_name_is(r, "stable");
+}
+
+play css_read_property(queen<CssReader> r, white rook property, king old, queen<CssSet> set) -> king {
+    set.amount = 0;
+    css_next_word(r);
+    check (r.kind == CSS_END) { checkmate false; }
+    black rook wide = wide_word(r);
+    check (property == CSS_TEXT_WRAP) { checkmate css_read_wrap(r, set) && css_is_over(r); }
+    check (wide != 0) { set_all_parts(set, property, new_value(A_WIDE, wide)); checkmate css_is_over(r); }
+    check (property == CSS_ALL) { checkmate false; }
+    check (property < PROPERTIES) {
+        check (property == CSS_WEBKIT_BORDER_HORIZONTAL_SPACING || property == CSS_WEBKIT_BORDER_VERTICAL_SPACING) { old = false; }
+        black rook value = css_read_own(r, property, old);
+        check (value == NO_VALUE) { checkmate false; }
+        set_value(set, property, value);
+        check (property >= CSS_BACKGROUND_IMAGE && property <= CSS_BACKGROUND_POSITION_Y) { checkmate css_skip_layers(r, property); }
+        checkmate css_is_over(r);
+    }
+    check (property < CSS_BORDER || property == CSS_BORDER_RADIUS) { checkmate css_read_sides(r, property, old, set); }
+    check (property <= CSS_BORDER_BLOCK) { checkmate css_read_border(r, property, set); }
+    check (property == CSS_BACKGROUND) { checkmate css_read_background(r, old, set); }
+    check (property == CSS_BACKGROUND_POSITION) {
+        black rook x = 0;
+        black rook y = 0;
+        check (!css_read_position(r, &x, &y)) { checkmate false; }
+        set_value(set, CSS_BACKGROUND_POSITION_X, x);
+        set_value(set, CSS_BACKGROUND_POSITION_Y, y);
+        perpetual (!css_is_over(r)) {
+            check (r.kind != A_COMMA) { checkmate false; }
+            css_next_word(r);
+            check (!css_read_position(r, &x, &y)) { checkmate false; }
+        }
+        checkmate true;
+    }
+    check (property == CSS_FONT) { checkmate css_read_font(r, old, set); }
+    check (property == CSS_LIST_STYLE) { checkmate css_read_list_style(r, set); }
+    check (property == CSS_TEXT_DECORATION) { checkmate css_read_decoration(r, set); }
+    check (property == CSS_FLEX) { checkmate css_read_flex(r, set); }
+    checkmate css_read_flow(r, set);
+}

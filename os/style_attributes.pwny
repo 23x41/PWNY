@@ -1,0 +1,379 @@
+// Attributes of HTML that say how something looks, such as `bgcolor` or `align`. Pages from before CSS are full of them. They count like rules that are
+// weaker than all others of the page. https://html.spec.whatwg.org/multipage/rendering.html says what each one does.
+import "css.pwny";
+
+piece Hints {
+    white rook amount;
+    black pawn[32] properties;
+    black rook[32] values;
+}
+
+play add_hint(queen<Hints> hints, white rook property, black rook value) {
+    check (value == NO_VALUE || hints.amount == 32) { checkmate; }
+    hints.properties[hints.amount] = underpromote property to black pawn;
+    hints.values[hints.amount] = value;
+    hints.amount = hints.amount + 1;
+}
+
+play add_hint_word(queen<Hints> hints, white rook property, black rook word) { add_hint(hints, property, word_value(word)); }
+
+// `10`, `10.5` or `50%`, whatever follows. NO_VALUE if it doesn't begin with a number.
+play attribute_size(queen<black pawn> text) -> black rook {
+    check (text == vacant) { checkmate NO_VALUE; }
+    white rook i = 0;
+    perpetual (is_space(promote text[i] to black rook)) { i = i + 1; }
+    check (text[i] == '+') { i = i + 1; }
+    check (!is_css_digit(promote text[i] to black rook)) { checkmate NO_VALUE; }
+    white rook number = 0;
+    perpetual (is_css_digit(promote text[i] to black rook)) { number = limited(number * 10 + promote text[i] - '0' to white rook * ONE); i = i + 1; }
+    white rook part = ONE / 10;
+    check (text[i] == '.') {
+        i = i + 1;
+        perpetual (is_css_digit(promote text[i] to black rook)) { number = number + promote text[i] - '0' to white rook * part; part = part / 10; i = i + 1; }
+    }
+    check (text[i] == '%') { checkmate number_value(A_PART, number); }
+    checkmate length_value(IN_PIXELS, number);
+}
+
+// A whole number of pixels, without percents.
+play attribute_pixels(queen<black pawn> text) -> black rook {
+    black rook value = attribute_size(text);
+    check (value_kind(value) == A_PART) { value = number_value(A_LENGTH, value_number(value)); }
+    check (value == NO_VALUE) { checkmate NO_VALUE; }
+    checkmate length_value(IN_PIXELS, value_number(value) / ONE * ONE);
+}
+
+play attribute_word(queen<HtmlNode> node, queen<black pawn> name, queen<black pawn> want) -> king {
+    queen<black pawn> value = attribute_of(node, name);
+    checkmate value != vacant && same_word(value, want);
+}
+
+// Colors are read in a strange way here, which makes something of every text. https://html.spec.whatwg.org/multipage/common-microsyntaxes.html has the steps.
+play attribute_color(queen<CssPage> c, queen<black pawn> text) -> black rook {
+    check (text == vacant) { checkmate NO_VALUE; }
+    black rook at = underpromote text to black rook;
+    black rook end = at + css_text_bytes(text);
+    perpetual (at < end && is_space(get8(at))) { at = at + 1; }
+    perpetual (at < end && is_space(get8(end - 1))) { end = end - 1; }
+    check (at == end) { checkmate NO_VALUE; }
+    CssReader r = NEW_READER;
+    start_reader(&r, &c.memory, at, end);
+    css_next(&r);
+    check (r.kind == CSS_IDENT && r.at == end) {
+        check (css_name_is(&r, "transparent")) { checkmate NO_VALUE; }
+        white rook number = css_find_word(&r, COLOR_NAMES, &COLOR_NAMES_AT[0], COLOR_NAMES_COUNT);
+        check (number >= 0) { checkmate new_value(A_COLOR, promote COLOR_VALUES[number] to black rook); }
+    }
+    check (get8(at) == A_NUMBER_SIGN) {
+        check (end - at == 4 && read_hex_color(at + 1, 3) != NO_VALUE) { checkmate read_hex_color(at + 1, 3); }
+        at = at + 1;
+    }
+    // What isn't a digit counts as 0. Then it's cut into three parts, and of each, the first two digits count that matter.
+    black pawn[136] digits = [0; 136];
+    white rook amount = 0;
+    perpetual (at < end && amount < 128) {
+        black rook letter = get8(at);
+        black rook digit = hex_digit(letter) & 15;
+        // Signs above U+FFFF count twice, and the other bytes of a sign don't count.
+        check (letter < 128 || letter >= 192) { digits[amount] = underpromote digit to black pawn; amount = amount + 1; }
+        check (letter >= 240 && amount < 128) { digits[amount] = 0; amount = amount + 1; }
+        at = at + 1;
+    }
+    perpetual (amount == 0 || amount % 3 != 0) { digits[amount] = 0; amount = amount + 1; }
+    white rook length = amount / 3;
+    white rook from = 0;
+    white rook left = length;
+    check (left > 8) { from = left - 8; left = 8; }
+    perpetual (left > 2 && digits[from] == 0 && digits[length + from] == 0 && digits[length * 2 + from] == 0) { from = from + 1; left = left - 1; }
+    black rook bits = 0;
+    white rook i = 0;
+    perpetual (i < 3) {
+        white rook place = length * i + from;
+        check (left > 1) { bits = bits << 8 | promote digits[place] to black rook << 4 | promote digits[place + 1] to black rook; }
+        else { bits = bits << 8 | promote digits[place] to black rook; }
+        i = i + 1;
+    }
+    checkmate new_value(A_COLOR, bits << 8 | 255);
+}
+
+play hint_color(queen<CssPage> c, queen<Hints> hints, queen<HtmlNode> node, queen<black pawn> name, white rook property) {
+    add_hint(hints, property, attribute_color(c, attribute_of(node, name)));
+}
+play hint_size(queen<Hints> hints, queen<HtmlNode> node, queen<black pawn> name, white rook property) { add_hint(hints, property, attribute_size(attribute_of(node, name))); }
+
+// The same value for all four of something, such as the margins.
+play hint_sides(queen<Hints> hints, white rook short, black rook value) {
+    white rook i = 0;
+    perpetual (i < 4) { add_hint(hints, short_part(short, i), value); i = i + 1; }
+}
+
+play hint_picture(queen<CssPage> c, queen<Hints> hints, queen<HtmlNode> node) {
+    queen<black pawn> address = attribute_of(node, "background");
+    check (address != vacant && address[0] != 0) { add_hint(hints, CSS_BACKGROUND_IMAGE, new_value(A_PICTURE, underpromote address to black rook)); }
+}
+
+// `align` for what is inside. In tables and paragraphs, it also moves whole blocks, unlike `text-align`.
+play hint_align(queen<Hints> hints, queen<HtmlNode> node, king blocks) {
+    king center = attribute_word(node, "align", "center") || attribute_word(node, "align", "middle");
+    king left = attribute_word(node, "align", "left");
+    king right = attribute_word(node, "align", "right");
+    check (center && blocks) { add_hint_word(hints, CSS_TEXT_ALIGN, WORD_WEBKIT_CENTER); }
+    check (center && !blocks) { add_hint_word(hints, CSS_TEXT_ALIGN, WORD_CENTER); }
+    check (left && blocks) { add_hint_word(hints, CSS_TEXT_ALIGN, WORD_WEBKIT_LEFT); }
+    check (left && !blocks) { add_hint_word(hints, CSS_TEXT_ALIGN, WORD_LEFT); }
+    check (right && blocks) { add_hint_word(hints, CSS_TEXT_ALIGN, WORD_WEBKIT_RIGHT); }
+    check (right && !blocks) { add_hint_word(hints, CSS_TEXT_ALIGN, WORD_RIGHT); }
+    check (attribute_word(node, "align", "justify")) { add_hint_word(hints, CSS_TEXT_ALIGN, WORD_JUSTIFY); }
+}
+
+play hint_valign(queen<Hints> hints, queen<HtmlNode> node) {
+    check (attribute_word(node, "valign", "top")) { add_hint_word(hints, CSS_VERTICAL_ALIGN, WORD_TOP); }
+    check (attribute_word(node, "valign", "middle")) { add_hint_word(hints, CSS_VERTICAL_ALIGN, WORD_MIDDLE); }
+    check (attribute_word(node, "valign", "bottom")) { add_hint_word(hints, CSS_VERTICAL_ALIGN, WORD_BOTTOM); }
+    check (attribute_word(node, "valign", "baseline")) { add_hint_word(hints, CSS_VERTICAL_ALIGN, WORD_BASELINE); }
+}
+
+// `align` of a picture: text goes around it, or stands beside it at some height.
+play hint_picture_align(queen<Hints> hints, queen<HtmlNode> node) {
+    queen<black pawn> align = attribute_of(node, "align");
+    check (align == vacant) { checkmate; }
+    check (same_word(align, "left")) { add_hint_word(hints, CSS_FLOAT, WORD_LEFT); add_hint_word(hints, CSS_VERTICAL_ALIGN, WORD_TOP); }
+    check (same_word(align, "right")) { add_hint_word(hints, CSS_FLOAT, WORD_RIGHT); add_hint_word(hints, CSS_VERTICAL_ALIGN, WORD_TOP); }
+    check (same_word(align, "top")) { add_hint_word(hints, CSS_VERTICAL_ALIGN, WORD_TOP); }
+    check (same_word(align, "texttop")) { add_hint_word(hints, CSS_VERTICAL_ALIGN, WORD_TEXT_TOP); }
+    check (same_word(align, "middle")) { add_hint_word(hints, CSS_VERTICAL_ALIGN, WORD_WEBKIT_BASELINE_MIDDLE); }
+    check (same_word(align, "center") || same_word(align, "absmiddle") || same_word(align, "abscenter")) { add_hint_word(hints, CSS_VERTICAL_ALIGN, WORD_MIDDLE); }
+    check (same_word(align, "absbottom") || same_word(align, "bottom")) {
+        check (same_word(align, "bottom")) { add_hint_word(hints, CSS_VERTICAL_ALIGN, WORD_BASELINE); } else { add_hint_word(hints, CSS_VERTICAL_ALIGN, WORD_BOTTOM); }
+    }
+}
+
+// `<font size=5>`, or `+1` and `-1` from 3
+play hint_font_size(queen<Hints> hints, queen<black pawn> text) {
+    check (text == vacant) { checkmate; }
+    white rook i = 0;
+    perpetual (is_space(promote text[i] to black rook)) { i = i + 1; }
+    black pawn sign = text[i];
+    check (sign == '+' || sign == '-') { i = i + 1; }
+    check (!is_css_digit(promote text[i] to black rook)) { checkmate; }
+    white rook number = 0;
+    perpetual (is_css_digit(promote text[i] to black rook)) { number = smaller(number * 10 + promote text[i] - '0' to white rook, 1000); i = i + 1; }
+    check (sign == '+') { number = 3 + number; }
+    check (sign == '-') { number = 3 - number; }
+    black rook word = WORD_X_SMALL;
+    check (number == 2) { word = WORD_SMALL; }
+    check (number == 3) { word = WORD_MEDIUM; }
+    check (number == 4) { word = WORD_LARGE; }
+    check (number == 5) { word = WORD_X_LARGE; }
+    check (number == 6) { word = WORD_XX_LARGE; }
+    check (number >= 7) { word = WORD_XXX_LARGE; }
+    add_hint_word(hints, CSS_FONT_SIZE, word);
+}
+
+play hint_marker(queen<Hints> hints, queen<black pawn> type, black bishop tag) {
+    check (type == vacant) { checkmate; }
+    black rook word = 0;
+    check (same(type, "a")) { word = WORD_LOWER_ALPHA; }
+    check (same(type, "A")) { word = WORD_UPPER_ALPHA; }
+    check (same(type, "i")) { word = WORD_LOWER_ROMAN; }
+    check (same(type, "I")) { word = WORD_UPPER_ROMAN; }
+    check (same(type, "1")) { word = WORD_DECIMAL; }
+    check (same_word(type, "disc")) { word = WORD_DISC; }
+    check (same_word(type, "circle")) { word = WORD_CIRCLE; }
+    check (same_word(type, "square")) { word = WORD_SQUARE; }
+    check (same_word(type, "none")) { word = WORD_NONE; }
+    // A letter only works for a list with numbers, and a word for one without.
+    king short = type[0] != 0 && type[1] == 0;
+    check (tag == TAG_UL && short || tag == TAG_OL && !short) { word = 0; }
+    check (word != 0) { add_hint_word(hints, CSS_LIST_STYLE_TYPE, word); }
+}
+
+// How wide the lines around a table are: 1 for `<table border>`, 0 for none.
+play table_border(queen<HtmlNode> table) -> white rook {
+    queen<black pawn> text = attribute_of(table, "border");
+    check (text == vacant) { checkmate 0; }
+    black rook value = attribute_pixels(text);
+    check (value == NO_VALUE) { checkmate 1; }
+    checkmate value_number(value) / ONE;
+}
+
+// In tables, a size of 0 doesn't count.
+play hint_table_size(queen<Hints> hints, queen<HtmlNode> node, queen<black pawn> name, white rook property) {
+    black rook value = attribute_size(attribute_of(node, name));
+    check (value != NO_VALUE && value_number(value) > 0) { add_hint(hints, property, value); }
+}
+
+play hint_table(queen<CssPage> c, queen<Hints> hints, queen<HtmlNode> node) {
+    hint_valign(hints, node);
+    hint_table_size(hints, node, "width", CSS_WIDTH);
+    hint_table_size(hints, node, "height", CSS_HEIGHT);
+    black rook gap = attribute_pixels(attribute_of(node, "cellspacing"));
+    add_hint(hints, CSS_WEBKIT_BORDER_HORIZONTAL_SPACING, gap);
+    add_hint(hints, CSS_WEBKIT_BORDER_VERTICAL_SPACING, gap);
+    check (attribute_word(node, "align", "left")) { add_hint_word(hints, CSS_FLOAT, WORD_LEFT); }
+    check (attribute_word(node, "align", "right")) { add_hint_word(hints, CSS_FLOAT, WORD_RIGHT); }
+    check (attribute_word(node, "align", "center")) { add_hint_word(hints, CSS_MARGIN_LEFT, WORD_AUTO); add_hint_word(hints, CSS_MARGIN_RIGHT, WORD_AUTO); }
+    check (attribute_of(node, "border") != vacant) {
+        white rook width = table_border(node);
+        hint_sides(hints, CSS_BORDER_WIDTH, length_value(IN_PIXELS, width * ONE));
+        check (width > 0) { hint_sides(hints, CSS_BORDER_STYLE, word_value(WORD_OUTSET)); }
+    }
+    black rook color = attribute_color(c, attribute_of(node, "bordercolor"));
+    check (color != NO_VALUE) { hint_sides(hints, CSS_BORDER_COLOR, color); check (attribute_of(node, "border") != vacant) { hint_sides(hints, CSS_BORDER_STYLE, word_value(WORD_SOLID)); } }
+}
+
+// A cell also does what its table says.
+play hint_cell(queen<CssPage> c, queen<Hints> hints, queen<HtmlNode> node) {
+    hint_table_size(hints, node, "width", CSS_WIDTH);
+    hint_table_size(hints, node, "height", CSS_HEIGHT);
+    check (attribute_of(node, "nowrap") != vacant) { add_hint_word(hints, CSS_WHITE_SPACE, WORD_NOWRAP); }
+    queen<HtmlNode> table = node.parent;
+    perpetual (table != vacant && table.tag != TAG_TABLE) { table = table.parent; }
+    check (table == vacant) { checkmate; }
+    hint_sides(hints, CSS_PADDING, attribute_pixels(attribute_of(table, "cellpadding")));
+    black rook color = attribute_color(c, attribute_of(table, "bordercolor"));
+    hint_sides(hints, CSS_BORDER_COLOR, color);
+    check (table_border(table) > 0) {
+        hint_sides(hints, CSS_BORDER_WIDTH, length_value(IN_PIXELS, ONE));
+        black rook way = WORD_INSET;
+        check (color != NO_VALUE) { way = WORD_SOLID; }
+        hint_sides(hints, CSS_BORDER_STYLE, word_value(way));
+    }
+}
+
+play hint_line(queen<CssPage> c, queen<Hints> hints, queen<HtmlNode> node) {
+    check (attribute_word(node, "align", "left")) { add_hint(hints, CSS_MARGIN_LEFT, length_value(IN_PIXELS, 0)); add_hint_word(hints, CSS_MARGIN_RIGHT, WORD_AUTO); }
+    check (attribute_word(node, "align", "right")) { add_hint_word(hints, CSS_MARGIN_LEFT, WORD_AUTO); add_hint(hints, CSS_MARGIN_RIGHT, length_value(IN_PIXELS, 0)); }
+    check (attribute_word(node, "align", "center")) { add_hint_word(hints, CSS_MARGIN_LEFT, WORD_AUTO); add_hint_word(hints, CSS_MARGIN_RIGHT, WORD_AUTO); }
+    hint_size(hints, node, "width", CSS_WIDTH);
+    black rook color = attribute_color(c, attribute_of(node, "color"));
+    king solid = color != NO_VALUE || attribute_of(node, "noshade") != vacant;
+    check (color != NO_VALUE) { hint_sides(hints, CSS_BORDER_COLOR, color); add_hint(hints, CSS_BACKGROUND_COLOR, color); }
+    check (solid) { hint_sides(hints, CSS_BORDER_STYLE, word_value(WORD_SOLID)); }
+    check (color == NO_VALUE && solid) {
+        hint_sides(hints, CSS_BORDER_COLOR, color_value(128, 128, 128, 255));
+        add_hint(hints, CSS_BACKGROUND_COLOR, color_value(128, 128, 128, 255));
+    }
+    queen<black pawn> thick = attribute_of(node, "size");
+    check (thick != vacant) {
+        black rook size = attribute_pixels(thick);
+        check (size == NO_VALUE) { size = length_value(IN_PIXELS, 0); }
+        check (value_number(size) <= ONE) { add_hint(hints, CSS_BORDER_BOTTOM_WIDTH, length_value(IN_PIXELS, 0)); }
+        else { add_hint(hints, CSS_HEIGHT, length_value(IN_PIXELS, value_number(size) - 2 * ONE)); }
+    }
+}
+
+play hint_body(queen<CssPage> c, queen<Hints> hints, queen<HtmlNode> node) {
+    hint_color(c, hints, node, "bgcolor", CSS_BACKGROUND_COLOR);
+    hint_color(c, hints, node, "text", CSS_COLOR);
+    hint_picture(c, hints, node);
+    black rook beside = attribute_pixels(attribute_of(node, "marginwidth"));
+    check (beside == NO_VALUE) { beside = attribute_pixels(attribute_of(node, "leftmargin")); }
+    add_hint(hints, CSS_MARGIN_LEFT, beside);
+    beside = attribute_pixels(attribute_of(node, "marginwidth"));
+    check (beside == NO_VALUE) { beside = attribute_pixels(attribute_of(node, "rightmargin")); }
+    add_hint(hints, CSS_MARGIN_RIGHT, beside);
+    black rook above = attribute_pixels(attribute_of(node, "marginheight"));
+    check (above == NO_VALUE) { above = attribute_pixels(attribute_of(node, "topmargin")); }
+    add_hint(hints, CSS_MARGIN_TOP, above);
+    above = attribute_pixels(attribute_of(node, "marginheight"));
+    check (above == NO_VALUE) { above = attribute_pixels(attribute_of(node, "bottommargin")); }
+    add_hint(hints, CSS_MARGIN_BOTTOM, above);
+}
+
+// Writes down what the attributes of an element say about its looks.
+// Attributes of drawings have the values of CSS, such as `1em`.
+play hint_value(queen<CssPage> c, queen<Hints> hints, queen<HtmlNode> node, queen<black pawn> name, white rook property) {
+    queen<black pawn> text = attribute_of(node, name);
+    check (text == vacant) { checkmate; }
+    CssReader r = NEW_READER;
+    CssSet set = CssSet { amount: 0, properties: [0; 16], values: [0; 16] };
+    black rook at = underpromote text to black rook;
+    start_reader(&r, &c.memory, at, at + css_text_bytes(text));
+    check (css_read_property(&r, property, true, &set) && value_kind(set.values[0]) != A_WIDE) { add_hint(hints, property, set.values[0]); }
+}
+
+play body_around(queen<HtmlNode> node) -> queen<HtmlNode> {
+    perpetual (node != vacant && !is_element(node, TAG_BODY)) { node = node.parent; }
+    checkmate node;
+}
+
+play find_hints(queen<CssPage> c, queen<HtmlNode> node, queen<Hints> hints) {
+    hints.amount = 0;
+    black bishop tag = node.tag;
+    // In old pages, a table doesn't inherit the color of what it is in, but that of the whole page.
+    check (c.old && tag == TAG_TABLE) {
+        queen<HtmlNode> page = body_around(node);
+        check (page != vacant) { add_hint(hints, CSS_COLOR, look_of(page).style.values[CSS_COLOR]); }
+    }
+    // The text of a `<th>` is in the middle, unless something around it says where it should be.
+    check (tag == TAG_TH && parent_element(node) != vacant) {
+        black rook align = look_of(parent_element(node)).style.values[CSS_TEXT_ALIGN];
+        check (!is_word_value(align, WORD_START)) { add_hint(hints, CSS_TEXT_ALIGN, align); }
+    }
+    check (tag == SVG_SPACE + TAG_SVG) { hint_value(c, hints, node, "width", CSS_WIDTH); hint_value(c, hints, node, "height", CSS_HEIGHT); }
+    check (node.attributes == vacant && tag != TAG_TD && tag != TAG_TH || tag >= SVG_SPACE) { checkmate; }
+    check (attribute_word(node, "dir", "rtl")) { add_hint_word(hints, CSS_DIRECTION, WORD_RTL); }
+    check (attribute_word(node, "dir", "ltr")) { add_hint_word(hints, CSS_DIRECTION, WORD_LTR); }
+    king rows = tag == TAG_TR || tag == TAG_TBODY || tag == TAG_THEAD || tag == TAG_TFOOT;
+    king cell = tag == TAG_TD || tag == TAG_TH;
+    check (rows || cell || tag == TAG_TABLE) { hint_color(c, hints, node, "bgcolor", CSS_BACKGROUND_COLOR); hint_picture(c, hints, node); }
+    check (rows || cell) { hint_valign(hints, node); }
+    check (rows) { hint_size(hints, node, "height", CSS_HEIGHT); }
+    check (cell) { hint_cell(c, hints, node); }
+    check (tag == TAG_TABLE) { hint_table(c, hints, node); }
+    check (tag == TAG_COL || tag == TAG_COLGROUP) { hint_size(hints, node, "width", CSS_WIDTH); }
+    check (tag == TAG_CAPTION && attribute_word(node, "align", "bottom")) { add_hint_word(hints, CSS_CAPTION_SIDE, WORD_BOTTOM); }
+    check (tag == TAG_BODY) { hint_body(c, hints, node); }
+    check (tag == TAG_FONT) {
+        hint_color(c, hints, node, "color", CSS_COLOR);
+        hint_font_size(hints, attribute_of(node, "size"));
+        queen<black pawn> face = attribute_of(node, "face");
+        check (face != vacant) {
+            CssReader r = NEW_READER;
+            black rook at = underpromote face to black rook;
+            start_reader(&r, &c.memory, at, at + css_text_bytes(face));
+            css_next_word(&r);
+            add_hint(hints, CSS_FONT_FAMILY, css_read_family(&r));
+        }
+    }
+    king picture = tag == TAG_IMG || tag == TAG_EMBED || tag == TAG_OBJECT || tag == TAG_IFRAME || tag == TAG_INPUT && attribute_word(node, "type", "image");
+    king own_align = tag == TAG_TABLE || tag == TAG_HR || tag == TAG_CAPTION || tag == TAG_LEGEND || tag == TAG_COL || tag == TAG_COLGROUP || tag == TAG_INPUT || tag == TAG_BUTTON;
+    check (!own_align && !picture) { hint_align(hints, node, rows || cell || tag == TAG_P || tag == TAG_DIV); }
+    check (tag == TAG_HR) { hint_line(c, hints, node); }
+    check (tag == TAG_LI || tag == TAG_OL || tag == TAG_UL) { hint_marker(hints, attribute_of(node, "type"), tag); }
+    check (tag == TAG_BR) {
+        check (attribute_word(node, "clear", "left")) { add_hint_word(hints, CSS_CLEAR, WORD_LEFT); }
+        check (attribute_word(node, "clear", "right")) { add_hint_word(hints, CSS_CLEAR, WORD_RIGHT); }
+        check (attribute_word(node, "clear", "all") || attribute_word(node, "clear", "both")) { add_hint_word(hints, CSS_CLEAR, WORD_BOTH); }
+    }
+    check (tag == TAG_PRE && attribute_of(node, "wrap") != vacant) { add_hint_word(hints, CSS_WHITE_SPACE, WORD_PRE_WRAP); }
+    check (tag == TAG_TEXTAREA && attribute_word(node, "wrap", "off")) { add_hint_word(hints, CSS_WHITE_SPACE, WORD_PRE); }
+    check (picture || tag == TAG_VIDEO) { hint_size(hints, node, "width", CSS_WIDTH); hint_size(hints, node, "height", CSS_HEIGHT); }
+    check (picture && tag != TAG_IFRAME || tag == TAG_INPUT) {
+        black rook beside = attribute_size(attribute_of(node, "hspace"));
+        add_hint(hints, CSS_MARGIN_LEFT, beside);
+        add_hint(hints, CSS_MARGIN_RIGHT, beside);
+        black rook above = attribute_size(attribute_of(node, "vspace"));
+        add_hint(hints, CSS_MARGIN_TOP, above);
+        add_hint(hints, CSS_MARGIN_BOTTOM, above);
+    }
+    check (picture) {
+        hint_picture_align(hints, node);
+        check (tag == TAG_IMG) { hint_valign(hints, node); }
+        check ((tag == TAG_IMG || tag == TAG_OBJECT || tag == TAG_INPUT) && attribute_of(node, "border") != vacant) {
+            black rook width = attribute_pixels(attribute_of(node, "border"));
+            check (width == NO_VALUE) { width = length_value(IN_PIXELS, 0); }
+            hint_sides(hints, CSS_BORDER_WIDTH, width);
+            hint_sides(hints, CSS_BORDER_STYLE, word_value(WORD_SOLID));
+        }
+        check (tag == TAG_IFRAME && (attribute_word(node, "frameborder", "0") || attribute_word(node, "frameborder", "no"))) {
+            hint_sides(hints, CSS_BORDER_WIDTH, length_value(IN_PIXELS, 0));
+        }
+    }
+    // The body can have a color for all links.
+    check (tag == TAG_A && attribute_of(node, "href") != vacant) {
+        queen<HtmlNode> body = body_around(node);
+        check (body != vacant) { hint_color(c, hints, body, "link", CSS_COLOR); }
+    }
+}

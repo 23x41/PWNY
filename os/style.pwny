@@ -1,0 +1,1142 @@
+// What an element looks like in the end. For each one, this finds the rules that are about it, lets the strongest win for each property, takes what is
+// missing from its parent, and turns everything into pixels. See https://drafts.csswg.org/css-cascade/.
+import "css.pwny";
+import "style_attributes.pwny";
+
+// A finished style. Elements with the same rules in the same place share one.
+piece Style {
+    black rook[91] values;                       // by the number of the property, such as CSS_WIDTH. Percents are still there, all other lengths are in pixels
+    queen<OwnValue> own;                         // variables such as `--color`, also those of the parent
+    // How the size of the letters came about. `monospace` alone has smaller letters, unless somebody asked for a number of pixels.
+    black rook size_word;
+    king size_fixed;
+}
+
+piece OwnValue {
+    queen<CssAtom> name;
+    queen<OwnValue> next;
+    black rook at;                               // the text. 0 if it has none, although a parent may have one
+    black rook end;
+    white rook state;
+    white rook depth;                            // while it is OWN_BUSY
+    queen<Style> style;                          // where it was set
+}
+book white rook OWN_DONE = 0;
+book white rook OWN_WAITS = 1;                   // has variables itself
+book white rook OWN_BUSY = 2;
+
+// What this keeps about each element. `node.look` is its address.
+piece Look {
+    queen<Style> style;
+    queen<Style> before;                         // vacant if there is nothing in front of what it has inside
+    queen<Style> after;
+    queen<CssAtom> tag;
+    queen<CssAtom> id;
+    queen<queen<CssAtom>> classes;
+    white rook class_count;
+    white rook place;                            // among the elements of its parent, from 1 on
+}
+
+piece KnownStyle {
+    queen<KnownStyle> next;
+    black rook hash;
+    queen<Style> parent;
+    black rook flags;
+    white rook amount;
+    queen<black rook> parts;                     // the rules, and values from attributes
+    queen<Style> style;
+}
+
+book black rook KNOWN_LISTS = 2048;
+book black rook MOST_STEPS = 2000000;            // for one element. A page that needs more wants to do harm
+book white rook MOST_MATCHED = 4096;             // rules for one element
+book white rook DEEPEST_MATCH = 2048;
+book black rook MOST_CLASSES = 4096;
+
+play look_of(queen<HtmlNode> node) -> queen<Look> { checkmate underpromote node.look to queen<Look>; }
+
+// The style of an element, or of whatever a text is in.
+play style_of(queen<HtmlNode> node) -> queen<Style> {
+    check (node.kind != ELEMENT_NODE) { node = node.parent; }
+    queen<Look> look = look_of(node);
+    checkmate look.style;
+}
+
+// ---- Does a selector fit? ----
+
+book black rook FITS = 0;
+book black rook FITS_NOT = 1;
+book black rook NO_NEIGHBOR_FITS = 2;            // so there is no need to look at the others
+book black rook NOBODY_FITS = 3;                 // and none further up either
+
+play element_before(queen<HtmlNode> node) -> queen<HtmlNode> {
+    node = node.before;
+    perpetual (node != vacant && node.kind != ELEMENT_NODE) { node = node.before; }
+    checkmate node;
+}
+play element_behind(queen<HtmlNode> node) -> queen<HtmlNode> {
+    node = node.next;
+    perpetual (node != vacant && node.kind != ELEMENT_NODE) { node = node.next; }
+    checkmate node;
+}
+play parent_element(queen<HtmlNode> node) -> queen<HtmlNode> {
+    node = node.parent;
+    check (node == vacant || node.kind != ELEMENT_NODE) { checkmate vacant; }
+    checkmate node;
+}
+
+play same_letter(black pawn a, black pawn b, king any_case) -> king {
+    checkmate a == b || any_case && lower_case(promote a to black rook) == lower_case(promote b to black rook);
+}
+
+play text_begins(queen<black pawn> text, queen<black pawn> with, king any_case) -> white rook {
+    white rook i = 0;
+    perpetual (with[i] != 0) { check (!same_letter(text[i], with[i], any_case)) { checkmate -1; } i = i + 1; }
+    checkmate i;
+}
+
+play value_fits(queen<CssPage> c, queen<black pawn> value, queen<CssPart> part, king any_case) -> king {
+    queen<black pawn> want = part.value;
+    white rook end = text_begins(value, want, any_case);
+    check (part.way == HAS_EXACTLY) { checkmate end >= 0 && value[end] == 0; }
+    check (part.way == HAS_BEGINNING_OR_DASH) { checkmate end >= 0 && (value[end] == 0 || value[end] == '-'); }
+    check (want[0] == 0) { checkmate false; }
+    check (part.way == HAS_BEGINNING) { checkmate end >= 0; }
+    white rook i = 0;
+    perpetual (value[i] != 0 && c.steps > 0) {
+        end = text_begins(&value[i], want, any_case);
+        check (part.way == HAS_PART && end >= 0 || part.way == HAS_END && end >= 0 && value[i + end] == 0) { checkmate true; }
+        check (part.way == HAS_WORD && end >= 0 && (i == 0 || is_space(promote value[i - 1] to black rook)) &&
+               (value[i + end] == 0 || is_space(promote value[i + end] to black rook))) { checkmate !name_has(want, " "); }
+        i = i + 1;
+        c.steps = c.steps - 1;
+    }
+    checkmate false;
+}
+
+play attribute_part_fits(queen<CssPage> c, queen<HtmlNode> node, queen<CssPart> part) -> king {
+    queen<HtmlAttribute> a = node.attributes;
+    perpetual (a != vacant) {
+        check (same(a.name, part.name.text)) { checkmate part.way == HAS_ANY || value_fits(c, a.value, part, part.any_case || part.any_case_in_html && node.tag < SVG_SPACE); }
+        a = a.next;
+    }
+    checkmate false;
+}
+
+play is_of(queen<HtmlNode> node, queen<black pawn> tags) -> king {
+    check (node.tag == 0 || node.tag >= SVG_SPACE) { checkmate false; }
+    checkmate is_listed(tags, underpromote node.text to black rook, css_text_bytes(node.text));
+}
+
+play is_disabled(queen<HtmlNode> node) -> king {
+    check (!is_of(node, " button input select textarea fieldset optgroup option ")) { checkmate false; }
+    check (attribute_of(node, "disabled") != vacant) { checkmate true; }
+    queen<HtmlNode> up = node.parent;
+    check (node.tag == TAG_OPTION) { checkmate up.tag == TAG_OPTGROUP && attribute_of(up, "disabled") != vacant; }
+    check (node.tag == TAG_OPTGROUP) { checkmate false; }
+    // A fieldset switches off everything inside, apart from its first legend.
+    queen<HtmlNode> below = node;
+    perpetual (up != vacant) {
+        check (up.tag == TAG_FIELDSET && attribute_of(up, "disabled") != vacant) {
+            queen<HtmlNode> legend = up.first;
+            perpetual (legend != vacant && legend.tag != TAG_LEGEND) { legend = legend.next; }
+            check (legend == vacant || legend != below) { checkmate true; }
+        }
+        below = up;
+        up = up.parent;
+    }
+    checkmate false;
+}
+
+play is_type(queen<HtmlNode> node, queen<black pawn> types) -> king {
+    queen<black pawn> type = attribute_of(node, "type");
+    check (type == vacant) { checkmate false; }
+    checkmate is_listed(types, underpromote type to black rook, css_text_bytes(type));
+}
+
+// Can somebody type here?
+play is_writable(queen<HtmlNode> node) -> king {
+    check (node.tag == TAG_TEXTAREA || node.tag == TAG_INPUT && !is_type(node, " hidden range color checkbox radio file submit image reset button ")) {
+        checkmate attribute_of(node, "readonly") == vacant && !is_disabled(node);
+    }
+    perpetual (node != vacant) {
+        queen<black pawn> edit = attribute_of(node, "contenteditable");
+        check (edit != vacant) { checkmate edit[0] == 0 || same_word(edit, "true") || same_word(edit, "plaintext-only"); }
+        node = node.parent;
+    }
+    checkmate false;
+}
+
+play language_fits(queen<HtmlNode> node, queen<black pawn> want) -> king {
+    perpetual (node != vacant) {
+        queen<black pawn> language = attribute_of(node, "lang");
+        check (language != vacant) {
+            white rook end = text_begins(language, want, true);
+            checkmate end > 0 && (language[end] == 0 || language[end] == '-');
+        }
+        node = node.parent;
+    }
+    checkmate false;
+}
+
+play direction_fits(queen<HtmlNode> node, queen<black pawn> want) -> king {
+    perpetual (node != vacant) {
+        queen<black pawn> direction = attribute_of(node, "dir");
+        check (direction != vacant && (same_word(direction, "ltr") || same_word(direction, "rtl"))) { checkmate same_word(direction, want); }
+        node = node.parent;
+    }
+    checkmate same_word(want, "ltr");
+}
+
+play place_fits(queen<CssPage> c, queen<HtmlNode> node, queen<CssPart> part) -> king {
+    queen<Look> look = look_of(node);
+    king from_end = part.way & COUNT_FROM_END != 0;
+    check (part.way == COUNT_ONLY) { checkmate element_before(node) == vacant && element_behind(node) == vacant; }
+    white rook place = look.place;
+    check (part.way & COUNT_SAME_TAG != 0 || part.inner != vacant || from_end) {
+        check (part.inner != vacant && !one_fits(c, part.inner, node)) { checkmate false; }
+        place = 1;
+        queen<HtmlNode> other = node;
+        perpetual (c.steps > 0) {
+            check (from_end) { other = element_behind(other); } else { other = element_before(other); }
+            check (other == vacant) { draw; }
+            c.steps = c.steps - 1;
+            queen<Look> others = look_of(other);
+            check (part.way & COUNT_SAME_TAG != 0 && (others.tag != look.tag || other.tag / 256 != node.tag / 256)) { tempo; }
+            check (part.inner != vacant && !one_fits(c, part.inner, other)) { tempo; }
+            place = place + 1;
+            check (part.step == 0 && place > part.begin) { checkmate false; }
+        }
+    }
+    white rook distance = place - part.begin;
+    check (part.step == 0) { checkmate distance == 0; }
+    checkmate distance % part.step == 0 && distance / part.step >= 0;
+}
+
+play is_alone_of_type(queen<CssPage> c, queen<HtmlNode> node, queen<CssPart> part) -> king {
+    CssPart one = *part;
+    one.way = COUNT_SAME_TAG;
+    check (!place_fits(c, node, &one)) { checkmate false; }
+    one.way = COUNT_SAME_TAG | COUNT_FROM_END;
+    checkmate place_fits(c, node, &one);
+}
+
+// `:has(> b)`: is there an element somewhere inside or behind that fits, seen from this one?
+play inside_fits(queen<CssPage> c, queen<HtmlNode> node, queen<CssSelector> list) -> king {
+    queen<HtmlNode> before = c.anchor;
+    c.anchor = node;
+    king found = false;
+    perpetual (list != vacant && !found) {
+        // How the first part is connected with this element says where to look.
+        queen<CssCompound> part = list.last_one;
+        black rook join = 0;
+        perpetual (part != vacant && part.left != vacant) { join = part.join; part = part.left; }
+        queen<HtmlNode> top = node;
+        queen<HtmlNode> other = vacant;
+        king beside = join == JOIN_BEFORE || join == JOIN_EARLIER;
+        check (beside) { top = element_behind(node); other = top; } else { other = next_node(node, node, true); }
+        perpetual (other != vacant && !found && c.steps > 0) {
+            c.steps = c.steps - 1;
+            check (other.kind == ELEMENT_NODE) { found = selector_fits(c, list.last_one, other) == FITS; }
+            queen<HtmlNode> after = next_node(other, top, true);
+            check (after == vacant && beside) { top = element_behind(top); after = top; }
+            other = after;
+        }
+        list = list.next;
+    }
+    c.anchor = before;
+    checkmate found;
+}
+
+play one_fits(queen<CssPage> c, queen<CssSelector> list, queen<HtmlNode> node) -> king {
+    perpetual (list != vacant) {
+        check (list.pseudo == ALL_OF_IT && selector_fits(c, list.last_one, node) == FITS) { checkmate true; }
+        list = list.next;
+    }
+    checkmate false;
+}
+
+play part_fits(queen<CssPage> c, queen<CssPart> part, queen<HtmlNode> node) -> king {
+    black rook kind = part.kind;
+    queen<Look> look = look_of(node);
+    check (kind == WANTS_TAG) { checkmate look.tag == part.name; }
+    check (kind == WANTS_CLASS) {
+        white rook i = 0;
+        perpetual (i < look.class_count) { check (look.classes[i] == part.name) { checkmate true; } i = i + 1; }
+        checkmate false;
+    }
+    check (kind == WANTS_ID) { checkmate look.id == part.name; }
+    check (kind == WANTS_ATTRIBUTE) { checkmate attribute_part_fits(c, node, part); }
+    check (kind == WANTS_ONE_OF) { checkmate one_fits(c, part.inner, node); }
+    check (kind == WANTS_NONE_OF) { checkmate !one_fits(c, part.inner, node); }
+    check (kind == WANTS_INSIDE) { checkmate inside_fits(c, node, part.inner); }
+    check (kind == WANTS_PLACE) {
+        check (part.way == COUNT_SAME_TAG | COUNT_ONLY) { checkmate is_alone_of_type(c, node, part); }
+        checkmate place_fits(c, node, part);
+    }
+    check (kind == WANTS_ROOT) { checkmate parent_element(node) == vacant; }
+    check (kind == WANTS_EMPTY) {
+        queen<HtmlNode> inner = node.first;
+        perpetual (inner != vacant && inner.kind != ELEMENT_NODE && inner.kind != TEXT_NODE) { inner = inner.next; }
+        checkmate inner == vacant || node.tag == TAG_TEMPLATE;
+    }
+    check (kind == WANTS_LINK) {
+        checkmate (is_of(node, " a area ") || node.tag == SVG_SPACE + TAG_A) && (attribute_of(node, "href") != vacant || node.tag > SVG_SPACE && attribute_of(node, "xlink:href") != vacant);
+    }
+    check (kind == WANTS_CHECKED) {
+        check (node.tag == TAG_OPTION) { checkmate attribute_of(node, "selected") != vacant; }
+        checkmate node.tag == TAG_INPUT && is_type(node, " checkbox radio ") && attribute_of(node, "checked") != vacant;
+    }
+    check (kind == WANTS_DISABLED) { checkmate is_disabled(node); }
+    check (kind == WANTS_ENABLED) { checkmate is_of(node, " button input select textarea fieldset optgroup option ") && !is_disabled(node); }
+    check (kind == WANTS_REQUIRED || kind == WANTS_OPTIONAL) {
+        king required = attribute_of(node, "required") != vacant && !(node.tag == TAG_INPUT && is_type(node, " hidden range color submit image reset button "));
+        checkmate is_of(node, " input select textarea ") && required == (kind == WANTS_REQUIRED);
+    }
+    check (kind == WANTS_WRITABLE) { checkmate is_writable(node); }
+    check (kind == WANTS_READ_ONLY) { checkmate !is_writable(node); }
+    check (kind == WANTS_HINT) {
+        checkmate is_of(node, " input textarea ") && attribute_of(node, "placeholder") != vacant && node.first == vacant && (attribute_of(node, "value") == vacant || attribute_of(node, "value")[0] == 0);
+    }
+    check (kind == WANTS_LANGUAGE) { checkmate language_fits(node, part.value); }
+    check (kind == WANTS_DIRECTION) { checkmate direction_fits(node, part.value); }
+    check (kind == WANTS_ANCHOR) { checkmate node == c.anchor; }
+    checkmate kind == WANTS_ANYTHING;
+}
+
+// Does the element fit to the last part of a selector, and do others fit to the parts on its left? If not, the answer says which others needn't be tried.
+// Without that, a long selector on a deep page could take forever.
+play selector_fits(queen<CssPage> c, queen<CssCompound> last_one, queen<HtmlNode> node) -> black rook {
+    check (c.steps == 0 || c.deep > DEEPEST_MATCH) { checkmate NOBODY_FITS; }
+    c.steps = c.steps - 1;
+    c.deep = c.deep + 1;
+    black rook result = fits_from(c, last_one, node);
+    c.deep = c.deep - 1;
+    checkmate result;
+}
+
+play fits_from(queen<CssPage> c, queen<CssCompound> last_one, queen<HtmlNode> node) -> black rook {
+    queen<CssPart> part = last_one.parts;
+    perpetual (part != vacant) { check (!part_fits(c, part, node)) { checkmate FITS_NOT; } part = part.next; }
+    queen<CssCompound> left = last_one.left;
+    check (left == vacant) { checkmate FITS; }
+    black rook result = NOBODY_FITS;
+    check (last_one.join == JOIN_AROUND) {
+        perpetual (true) {
+            node = parent_element(node);
+            check (node == vacant) { checkmate NOBODY_FITS; }
+            result = selector_fits(c, left, node);
+            check (result == FITS || result == NOBODY_FITS) { checkmate result; }
+        }
+    }
+    check (last_one.join == JOIN_PARENT) {
+        node = parent_element(node);
+        check (node == vacant) { checkmate NOBODY_FITS; }
+        result = selector_fits(c, left, node);
+        check (result == FITS || result == NOBODY_FITS) { checkmate result; }
+        checkmate NO_NEIGHBOR_FITS;
+    }
+    perpetual (true) {
+        node = element_before(node);
+        check (node == vacant) { checkmate NO_NEIGHBOR_FITS; }
+        result = selector_fits(c, left, node);
+        check (last_one.join == JOIN_BEFORE || result != FITS_NOT) { checkmate result; }
+    }
+}
+
+// ---- Which rules are about an element ----
+
+// What is needed while one element is looked at
+piece StyleWork {
+    king ticked;                                 // `<input type=checkbox>` or `radio`
+    king scrolls;                                // `<textarea>`
+    king table;                                  // a `<table>`
+    white rook[3] amounts;                       // rules for the element, for what is in front of its inside, and for what is behind it
+    queen<CssRule>[3][4096] rules;
+    Hints hints;
+    queen<CssAtom> own_attribute;                // the text of the attribute `style`
+    queen<CssDeclaration> own_declarations;
+    white rook pseudo;                           // which of the three it is now
+    // The winner for each property, and how strong it is
+    black rook[91] values;
+    black rook[91] ranks;
+    queen<OwnWinner> own;
+    black rook turn;                             // counts styles
+    queen<Style> parent;
+    queen<Style> style;
+    CssSizes sizes;
+    // The last property with variables for several, such as `border: var(--a)`
+    queen<CssText> text;
+    black rook text_turn;
+    king text_good;
+    CssSet set;
+}
+
+piece OwnWinner {
+    queen<OwnWinner> next;
+    queen<CssAtom> name;
+    black rook rank;
+    black rook value;
+}
+
+play add_match(queen<CssPage> c, queen<CssRule> rule, queen<HtmlNode> node) {
+    queen<StyleWork> w = c.work;
+    perpetual (rule != vacant) {
+        black rook pseudo = rule.selector.pseudo;
+        // Our own sheet is only about HTML, apart from `svg` itself.
+        king foreign = node.tag >= SVG_SPACE && node.tag != SVG_SPACE + TAG_SVG && rule.priority >> 61 == FROM_BROWSER;
+        check (!foreign && pseudo != ELSEWHERE && selector_fits(c, rule.selector.last_one, node) == FITS) {
+            white rook amount = w.amounts[pseudo];
+            check (amount < MOST_MATCHED) { w.rules[pseudo][amount] = rule; w.amounts[pseudo] = amount + 1; }
+        }
+        rule = rule.next_here;
+    }
+}
+
+play find_rules(queen<CssPage> c, queen<HtmlNode> node) {
+    queen<StyleWork> w = c.work;
+    w.amounts[0] = 0;
+    w.amounts[1] = 0;
+    w.amounts[2] = 0;
+    c.steps = MOST_STEPS;
+    queen<Look> look = look_of(node);
+    add_match(c, c.for_all, node);
+    check (look.tag != vacant) { add_match(c, look.tag.for_tag, node); }
+    white rook i = 0;
+    perpetual (i < look.class_count) { add_match(c, look.classes[i].for_class, node); i = i + 1; }
+    check (look.id != vacant) { add_match(c, look.id.for_id, node); }
+}
+
+// ---- Who wins ----
+
+// Takes a value if it is stronger than what is there, or as strong and later.
+play propose(queen<CssPage> c, white rook property, queen<CssAtom> name, black rook value, black rook rank) {
+    queen<StyleWork> w = c.work;
+    check (property == CSS_OWN_NAME) {
+        // What has won so far is kept at the name itself, which is quicker than any list.
+        queen<OwnWinner> winner = name.winner;
+        check (name.turn != w.turn) {
+            winner = underpromote css_take(&c.memory, 32) to queen<OwnWinner>;
+            check (c.memory.full) { checkmate; }
+            winner.name = name;
+            winner.next = w.own;
+            w.own = winner;
+            name.winner = winner;
+            name.turn = w.turn;
+        }
+        check (rank >= winner.rank) { winner.rank = rank; winner.value = value; }
+        checkmate;
+    }
+    check (property == CSS_ALL) {
+        white rook i = 0;
+        perpetual (i < PROPERTIES) { check (i != CSS_DIRECTION) { propose(c, i, vacant, value, rank); } i = i + 1; }
+        checkmate;
+    }
+    check (rank >= w.ranks[property]) { w.ranks[property] = rank; w.values[property] = value; }
+}
+
+// With `!important`, the order of who is stronger turns around. The weight and the place of a rule still
+// count as always.
+play rank_of(black rook priority, king important) -> black rook {
+    check (!important) { checkmate priority; }
+    black rook from = priority >> 61;
+    black rook turned = 1;
+    check (from == FROM_ELEMENT) { turned = 2; }
+    check (from == FROM_BROWSER) { turned = 3; }
+    black rook layer = 2047 - (priority >> 50 & 2047);
+    checkmate 1 << 63 | turned << 61 | layer << 50 | priority & 0x3ffffffffffff;
+}
+
+play propose_all(queen<CssPage> c, queen<CssDeclaration> one, black rook priority) {
+    perpetual (one != vacant) { propose(c, promote one.property to white rook, one.name, one.value, rank_of(priority, one.important)); one = one.next; }
+}
+
+book black rook ELEMENT_PRIORITY = 0x6000000000000000;
+book black rook HINT_PRIORITY = 0x2000000000000000;
+
+// The strongest value of a property that is weaker than `limit`. For `revert`, which wants what would be there without the page.
+play weaker_value(queen<CssPage> c, white rook property, black rook limit, queen<black rook> rank) -> black rook {
+    queen<StyleWork> w = c.work;
+    black rook best = NO_VALUE;
+    *rank = 0;
+    white rook i = 0;
+    perpetual (i < w.amounts[w.pseudo]) {
+        queen<CssRule> rule = w.rules[w.pseudo][i];
+        queen<CssDeclaration> one = rule.declarations;
+        perpetual (one != vacant && rule.priority < limit) {
+            king about = promote one.property to white rook == property || promote one.property to white rook == CSS_ALL && property != CSS_DIRECTION;
+            check (about && rule.priority >= *rank) { *rank = rule.priority; best = one.value; }
+            one = one.next;
+        }
+        i = i + 1;
+    }
+    i = 0;
+    perpetual (w.pseudo == 0 && HINT_PRIORITY < limit && *rank <= HINT_PRIORITY && i < w.hints.amount) {
+        check (promote w.hints.properties[i] to white rook == property) { *rank = HINT_PRIORITY; best = w.hints.values[i]; }
+        i = i + 1;
+    }
+    checkmate best;
+}
+
+// ---- Variables ----
+
+play own_value(queen<Style> style, queen<CssAtom> name) -> queen<OwnValue> {
+    queen<OwnValue> one = style.own;
+    perpetual (one != vacant) { check (one.name == name) { checkmate one; } one = one.next; }
+    checkmate vacant;
+}
+
+// The text of a variable as the element sees it, from `at` to `end`. False if it has none.
+play own_text(queen<Style> style, queen<CssAtom> name, queen<black rook> at, queen<black rook> end) -> king {
+    queen<OwnValue> own = own_value(style, name);
+    check (own != vacant && own.at != 0 && (!name.alone || own.style == style)) { *at = own.at; *end = own.end; checkmate true; }
+    *at = name.first_at;
+    *end = name.first_end;
+    checkmate name.first_at != 0;
+}
+
+book black rook LONGEST_VALUE = 262144;
+book white rook DEEPEST_VALUE = 128;
+
+// Makes sure that the variables in a text are there, which may have variables themselves. Gives back how far up in the chain one of them leads back to,
+// or a large number. Those that lead back to themselves have no value.
+play settle_names(queen<CssPage> c, black rook at, black rook end, white rook depth) -> white rook {
+    CssReader r = NEW_READER;
+    start_reader(&r, &c.memory, at, end);
+    white rook lowest = 1000000;
+    perpetual (true) {
+        css_next(&r);
+        check (r.kind == CSS_END) { checkmate lowest; }
+        check (r.kind != CSS_FUNCTION || !css_name_is(&r, "var")) { tempo; }
+        css_next_word(&r);
+        check (r.kind != CSS_IDENT) { tempo; }
+        queen<CssAtom> name = css_atom_of_token(&c.names, &r, false);
+        check (name == vacant) { checkmate lowest; }
+        queen<OwnValue> own = own_value(c.work.style, name);
+        check (own != vacant && own.state == OWN_BUSY) { lowest = smaller(lowest, own.depth); }
+        check (own != vacant && own.state == OWN_WAITS) { lowest = smaller(lowest, settle_own(c, own, depth + 1)); }
+    }
+}
+
+play settle_own(queen<CssPage> c, queen<OwnValue> own, white rook depth) -> white rook {
+    own.state = OWN_BUSY;
+    own.depth = depth;
+    white rook lowest = depth;
+    check (depth < DEEPEST_VALUE) { lowest = settle_names(c, own.at, own.end, depth); }
+    CssText text = CssText { at: 0, end: 0, property: 0 };
+    check (lowest > depth && filled(c, own.at, own.end, &text)) { own.at = text.at; own.end = text.end; } else { own.at = 0; }
+    own.state = OWN_DONE;
+    check (lowest >= depth) { checkmate 1000000; }
+    checkmate lowest;
+}
+
+// Copies a text with the values of its variables. They have to be settled.
+play filled(queen<CssPage> c, black rook at, black rook end, queen<CssText> result) -> king {
+    queen<CssMemory> m = &c.memory;
+    check (m.full || m.at + LONGEST_VALUE > m.end) { m.full = true; checkmate false; }
+    // The tokens may need memory for words with a backslash, so the text goes behind a gap for those.
+    black rook begin = m.at;
+    black rook room = (end - at) * 2 + 64;
+    check (room > LONGEST_VALUE / 2) { checkmate false; }
+    black rook to = begin + room;
+    black rook limit = begin + LONGEST_VALUE;
+    black rook from = to;
+    check (!fill_in(c, at, end, &to, limit, 0)) { m.at = begin; checkmate false; }
+    copy(begin, from, to - from);
+    m.at = begin + (to - from);
+    result.at = begin;
+    result.end = m.at;
+    checkmate true;
+}
+
+play add_bytes(queen<black rook> to, black rook limit, black rook from, black rook bytes) -> king {
+    check (bytes > limit - *to) { checkmate false; }
+    copy(*to, from, bytes);
+    *to = *to + bytes;
+    checkmate true;
+}
+
+// Two words next to each other don't become one.
+play add_gap(queen<black rook> to, black rook limit) -> king { checkmate add_bytes(to, limit, underpromote "/**/" to black rook, 4); }
+
+play fill_in(queen<CssPage> c, black rook at, black rook end, queen<black rook> to, black rook limit, white rook depth) -> king {
+    CssReader r = NEW_READER;
+    start_reader(&r, &c.memory, at, end);
+    black rook before = c.memory.at;
+    perpetual (true) {
+        black rook from = r.at;
+        css_next(&r);
+        check (r.kind == CSS_END) { checkmate true; }
+        king env = r.kind == CSS_FUNCTION && css_name_is(&r, "env");
+        check (!env && (r.kind != CSS_FUNCTION || !css_name_is(&r, "var"))) { check (!add_bytes(to, limit, from, r.at - from)) { checkmate false; } c.memory.at = before; tempo; }
+        css_next_word(&r);
+        check (r.kind != CSS_IDENT || depth == 64) { checkmate false; }
+        black rook value = 0;
+        black rook value_end = 0;
+        king found = false;
+        check (env) {
+            // The window has no corners or holes that anything could hide behind.
+            check (name_begins(&r, "safe-area-inset-")) { value = underpromote "0px" to black rook; value_end = value + 3; found = true; }
+        }
+        else {
+            check (!name_begins(&r, "--")) { checkmate false; }
+            queen<CssAtom> name = css_atom_of_token(&c.names, &r, false);
+            check (name == vacant) { checkmate false; }
+            before = c.memory.at;
+            found = own_text(c.work.style, name, &value, &value_end);
+        }
+        CssReader rest = r;
+        black rook stop = css_find_end(&r, A_CLOSING, A_CLOSING, false);
+        css_next_word(&rest);
+        king other = rest.kind == A_COMMA;
+        check (!other && rest.kind != A_CLOSING && rest.kind != CSS_END) { checkmate false; }
+        check (!add_gap(to, limit)) { checkmate false; }
+        check (found) { check (!add_bytes(to, limit, value, value_end - value)) { checkmate false; } }
+        else check (!other || !fill_in(c, rest.at, stop, to, limit, depth + 1)) { checkmate false; }
+        check (!add_gap(to, limit)) { checkmate false; }
+    }
+}
+
+// Puts the variables of the element in front of those of its parent.
+play make_own(queen<CssPage> c) {
+    queen<StyleWork> w = c.work;
+    queen<Style> style = w.style;
+    style.own = w.parent.own;
+    queen<OwnWinner> winner = w.own;
+    perpetual (winner != vacant) {
+        black rook kind = value_kind(winner.value);
+        black rook wide = value_bits(winner.value);
+        king same = winner.name.alone && kind != A_LATER && wide == WIDE_INHERIT;
+        check (kind == A_LATER || wide == WIDE_INITIAL || same) {
+            queen<OwnValue> own = underpromote css_take(&c.memory, 56) to queen<OwnValue>;
+            check (c.memory.full) { checkmate; }
+            own.name = winner.name;
+            own.next = style.own;
+            own.style = style;
+            check (same) { own_text(w.parent, winner.name, &own.at, &own.end); }
+            style.own = own;
+            check (kind == A_LATER) {
+                queen<CssText> text = underpromote wide to queen<CssText>;
+                own.at = text.at;
+                own.end = text.end;
+                own.state = OWN_WAITS;
+            }
+        }
+        winner = winner.next;
+    }
+    queen<OwnValue> own = style.own;
+    perpetual (own != vacant && own != w.parent.own) {
+        check (own.state == OWN_WAITS) {
+            CssReader r = NEW_READER;
+            start_reader(&r, &c.memory, own.at, own.end);
+            perpetual (!r.saw_var && r.kind != CSS_END || r.at == own.at && r.at < own.end) { css_next(&r); }
+            check (r.saw_var) { settle_own(c, own, 0); } else { own.state = OWN_DONE; }
+        }
+        own = own.next;
+    }
+}
+
+// The value of a property whose text has variables, or NO_VALUE if nothing good comes of it.
+play later_value(queen<CssPage> c, white rook property, queen<CssText> text) -> black rook {
+    queen<StyleWork> w = c.work;
+    check (w.text != text || w.text_turn != w.turn) {
+        w.text = text;
+        w.text_turn = w.turn;
+        w.text_good = false;
+        CssText full = CssText { at: 0, end: 0, property: 0 };
+        settle_names(c, text.at, text.end, 0);
+        check (filled(c, text.at, text.end, &full)) {
+            CssReader r = NEW_READER;
+            start_reader(&r, &c.memory, full.at, full.end);
+            w.text_good = css_read_property(&r, text.property, false, &w.set);
+        }
+    }
+    white rook i = 0;
+    perpetual (w.text_good && i < w.set.amount) {
+        check (promote w.set.properties[i] to white rook == property || promote w.set.properties[i] to white rook == CSS_ALL) { checkmate w.set.values[i]; }
+        i = i + 1;
+    }
+    checkmate NO_VALUE;
+}
+
+// ---- Values ----
+
+play inherits(white rook property) -> king { checkmate PROPERTY_KINDS[property] & TAKES_INHERITS != 0; }
+
+// What the page wants for a property, without `inherit`, variables and so on. NO_VALUE if it takes that of its parent.
+play wanted_value(queen<CssPage> c, white rook property) -> black rook {
+    queen<StyleWork> w = c.work;
+    black rook value = w.values[property];
+    black rook rank = w.ranks[property];
+    white rook tries = 0;
+    perpetual (tries < 16) {
+        check (value_kind(value) == A_LATER) { value = later_value(c, property, underpromote value_bits(value) to queen<CssText>); }
+        check (value_kind(value) != A_WIDE) { draw; }
+        black rook wide = value_bits(value);
+        check (wide == WIDE_INHERIT) { checkmate NO_VALUE; }
+        check (wide == WIDE_INITIAL) { checkmate FIRST_VALUES[property]; }
+        check (wide == WIDE_UNSET) { value = NO_VALUE; draw; }
+        black rook limit = HINT_PRIORITY;
+        check (wide == WIDE_REVERT_LAYER) { limit = rank >> 50 << 50; check (rank >> 63 != 0) { limit = FROM_PAGE << 61 | (2047 - (rank >> 50 & 2047)) << 50; } }
+        check (rank >> 61 == FROM_BROWSER) { value = NO_VALUE; draw; }
+        value = weaker_value(c, property, limit, &rank);
+        tries = tries + 1;
+    }
+    check (value == NO_VALUE && !inherits(property)) { checkmate FIRST_VALUES[property]; }
+    checkmate value;
+}
+
+// A value with all lengths in pixels
+play finished_value(queen<CssPage> c, white rook property, black rook value) -> black rook {
+    black rook kind = value_kind(value);
+    check (kind == A_LENGTH) { checkmate in_pixels(value, &c.work.sizes); }
+    check (kind != A_SUM) { checkmate value; }
+    queen<CssMath> math = settled(&c.memory, underpromote value_bits(value) to queen<CssMath>, &c.work.sizes);
+    check (math == vacant) { checkmate FIRST_VALUES[property]; }
+    check (math.way != MATH_VALUE) { checkmate new_value(A_SUM, underpromote math to black rook); }
+    check (PROPERTY_KINDS[property] & TAKES_NOTHING_BELOW != 0 && value_number(math.value) < 0) { checkmate number_value(value_kind(math.value), 0); }
+    checkmate math.value;
+}
+
+// The size of letters for words such as `large`. In the second row, for `monospace` alone, and in the third, for that in old pages.
+book white rook[3][8] WORD_SIZES = [[9, 10, 13, 16, 18, 24, 32, 48], [9, 10, 12, 13, 16, 20, 26, 39], [9, 9, 10, 13, 16, 20, 26, 40]];
+
+play word_size(black rook word, king mono, king old) -> white rook {
+    white rook row = 0;
+    check (mono) { row = 1; check (old) { row = 2; } }
+    white rook i = 3;
+    check (word == WORD_XX_SMALL) { i = 0; }
+    check (word == WORD_X_SMALL) { i = 1; }
+    check (word == WORD_SMALL) { i = 2; }
+    check (word == WORD_LARGE) { i = 4; }
+    check (word == WORD_X_LARGE) { i = 5; }
+    check (word == WORD_XX_LARGE) { i = 6; }
+    check (word == WORD_XXX_LARGE) { i = 7; }
+    checkmate WORD_SIZES[row][i] * ONE;
+}
+
+play is_plain_mono(queen<Style> style) -> king { checkmate value_bits(style.values[CSS_FONT_FAMILY]) == underpromote PLAIN_MONO to black rook; }
+
+play finish_size(queen<CssPage> c) {
+    queen<StyleWork> w = c.work;
+    queen<Style> style = w.style;
+    queen<Style> parent = w.parent;
+    white rook before = value_number(parent.values[CSS_FONT_SIZE]);
+    king mono = is_plain_mono(style);
+    black rook value = wanted_value(c, CSS_FONT_SIZE);
+    black rook kind = value_kind(value);
+    white rook size = before;
+    style.size_word = 0;
+    style.size_fixed = parent.size_fixed;
+    check (kind == NO_VALUE) { style.size_word = parent.size_word; }
+    else check (is_word_value(value, WORD_LARGER)) { size = before * 6 / 5; }
+    else check (is_word_value(value, WORD_SMALLER)) { size = before * 5 / 6; }
+    else check (kind == A_WORD) { style.size_word = value_bits(value); style.size_fixed = false; }
+    else {
+        black rook unit = value_unit(value);
+        check (kind == A_SUM || kind == A_LENGTH && unit != IN_EM && unit != IN_EX && unit != IN_CH) { style.size_fixed = true; }
+        value = finished_value(c, CSS_FONT_SIZE, value);
+        size = larger(pixels_of(value, before), 0);
+    }
+    check (style.size_word != 0) { size = word_size(style.size_word, mono, c.old); }
+    else check (!style.size_fixed && mono != is_plain_mono(parent)) { check (mono) { size = size * 13 / 16; } else { size = size * 16 / 13; } }
+    style.values[CSS_FONT_SIZE] = length_value(IN_PIXELS, size);
+}
+
+play finish_weight(queen<CssPage> c, black rook value) -> black rook {
+    white rook before = value_number(c.work.parent.values[CSS_FONT_WEIGHT]) / ONE;
+    white rook weight = before;
+    check (is_word_value(value, WORD_BOLDER)) {
+        check (before < 900) { weight = 900; }
+        check (before < 550) { weight = 700; }
+        check (before < 350) { weight = 400; }
+    }
+    else check (is_word_value(value, WORD_LIGHTER)) {
+        check (before >= 100) { weight = 100; }
+        check (before >= 550) { weight = 400; }
+        check (before >= 750) { weight = 700; }
+    }
+    else { checkmate value; }
+    checkmate number_value(A_NUMBER, weight * ONE);
+}
+
+// How high a line is, in millionths of a pixel.
+play line_pixels(queen<Style> style) -> white rook {
+    black rook value = style.values[CSS_LINE_HEIGHT];
+    white rook size = value_number(style.values[CSS_FONT_SIZE]);
+    check (value_kind(value) == A_NUMBER) { checkmate css_times(size, value_number(value)); }
+    check (value_kind(value) == A_LENGTH) { checkmate value_number(value); }
+    checkmate css_times(size, 1164063);              // our letters need so much
+}
+
+play set_sizes(queen<CssPage> c, queen<Style> style, queen<Style> line_from) {
+    queen<CssSizes> sizes = &c.work.sizes;
+    white rook size = value_number(style.values[CSS_FONT_SIZE]);
+    queen<Style> root = c.root_style;
+    check (root == vacant) { root = style; }
+    sizes.of[IN_PIXELS] = ONE;
+    sizes.of[IN_EM] = size;
+    sizes.of[IN_REM] = value_number(root.values[CSS_FONT_SIZE]);
+    sizes.of[IN_EX] = css_times(size, 546875);
+    sizes.of[IN_CH] = css_times(size, 636230);
+    check (value_bits(style.values[CSS_FONT_FAMILY]) >= underpromote MONO_LETTERS to black rook) { sizes.of[IN_CH] = css_times(size, 602051); }
+    sizes.of[IN_LH] = line_pixels(line_from);
+    sizes.of[IN_RLH] = line_pixels(root);
+    sizes.of[IN_VW] = c.width * 10000;
+    sizes.of[IN_VH] = c.height * 10000;
+    sizes.of[IN_VMIN] = smaller(c.width, c.height) * 10000;
+    sizes.of[IN_VMAX] = larger(c.width, c.height) * 10000;
+}
+
+// The color that a property has in the end.
+play color_of(queen<Style> style, white rook property) -> black rook {
+    black rook color = style.values[property];
+    check (color == CURRENT_COLOR) { color = style.values[CSS_COLOR]; }
+    checkmate value_bits(color);
+}
+
+// How wide a border is, in pixels: 0 is the one at the top, and the others follow clockwise.
+play border_width(queen<Style> style, white rook side) -> white rook {
+    black rook line = style.values[CSS_BORDER_TOP_STYLE + side];
+    check (is_word_value(line, WORD_NONE) || is_word_value(line, WORD_HIDDEN)) { checkmate 0; }
+    checkmate value_number(style.values[CSS_BORDER_TOP_WIDTH + side]) / ONE;
+}
+
+play as_block(black rook value, king root) -> black rook {
+    black rook word = value_bits(value);
+    check (word == WORD_INLINE_FLEX) { checkmate word_value(WORD_FLEX); }
+    check (word == WORD_INLINE_TABLE) { checkmate word_value(WORD_TABLE); }
+    check (word == WORD_INLINE || word == WORD_INLINE_BLOCK || root && word == WORD_CONTENTS || word >= WORD_TABLE_CAPTION && word <= WORD_TABLE_ROW_GROUP) { checkmate word_value(WORD_BLOCK); }
+    checkmate value;
+}
+
+// What depends on several properties.
+play finish_together(queen<CssPage> c, king root) {
+    queen<Style> style = c.work.style;
+    queen<Style> parent = c.work.parent;
+    queen<black rook> values = &style.values[0];
+    king away = is_word_value(values[CSS_POSITION], WORD_ABSOLUTE) || is_word_value(values[CSS_POSITION], WORD_FIXED);
+    check (away) { values[CSS_FLOAT] = word_value(WORD_NONE); }
+    black rook around = parent.values[CSS_DISPLAY];
+    king in_flex = !root && (is_word_value(around, WORD_FLEX) || is_word_value(around, WORD_INLINE_FLEX));
+    check (away || root || in_flex || !is_word_value(values[CSS_FLOAT], WORD_NONE)) { values[CSS_DISPLAY] = as_block(values[CSS_DISPLAY], root); }
+    white rook i = 0;
+    perpetual (i < 4) {
+        white rook width = value_number(values[CSS_BORDER_TOP_WIDTH + i]);
+        // Whole pixels, and at least one. It stays, even if there is no line: `border_width` looks at that.
+        check (width > 0 && width < ONE) { width = ONE; }
+        // 2em of 15.999999 pixels are meant to be 32.
+        values[CSS_BORDER_TOP_WIDTH + i] = length_value(IN_PIXELS, (width + 50) / ONE * ONE);
+        i = i + 1;
+    }
+    // `<center>` puts a table into the middle, but not what is in the table.
+    black rook align = values[CSS_TEXT_ALIGN];
+    check (c.work.pseudo == 0 && c.work.table) {
+        check (is_word_value(align, WORD_WEBKIT_CENTER) || is_word_value(align, WORD_WEBKIT_LEFT) || is_word_value(align, WORD_WEBKIT_RIGHT)) { values[CSS_TEXT_ALIGN] = word_value(WORD_START); }
+    }
+    // A large text always scrolls in its box.
+    check (c.work.pseudo == 0 && c.work.scrolls) {
+        i = 0;
+        perpetual (i < 2) { check (is_word_value(values[CSS_OVERFLOW_X + i], WORD_VISIBLE)) { values[CSS_OVERFLOW_X + i] = word_value(WORD_AUTO); } i = i + 1; }
+    }
+    // Tables never scroll.
+    check (is_word_value(values[CSS_DISPLAY], WORD_TABLE) || is_word_value(values[CSS_DISPLAY], WORD_INLINE_TABLE)) {
+        king cut = is_word_value(values[CSS_OVERFLOW_X], WORD_HIDDEN) || is_word_value(values[CSS_OVERFLOW_X], WORD_CLIP);
+        check (!cut || values[CSS_OVERFLOW_X] != values[CSS_OVERFLOW_Y]) { values[CSS_OVERFLOW_X] = word_value(WORD_VISIBLE); values[CSS_OVERFLOW_Y] = word_value(WORD_VISIBLE); }
+    }
+    // If one way scrolls, the other can't be visible.
+    king open_x = is_word_value(values[CSS_OVERFLOW_X], WORD_VISIBLE) || is_word_value(values[CSS_OVERFLOW_X], WORD_CLIP);
+    king open_y = is_word_value(values[CSS_OVERFLOW_Y], WORD_VISIBLE) || is_word_value(values[CSS_OVERFLOW_Y], WORD_CLIP);
+    check (open_x && !open_y) { values[CSS_OVERFLOW_X] = scrolled(values[CSS_OVERFLOW_X]); }
+    check (open_y && !open_x) { values[CSS_OVERFLOW_Y] = scrolled(values[CSS_OVERFLOW_Y]); }
+    king natural = c.work.pseudo == 0 && !is_word_value(values[CSS_APPEARANCE], WORD_NONE);
+    // A box to tick looks as always, unless the page says that it makes its own.
+    check (natural && c.work.ticked) {
+        i = 0;
+        perpetual (i < 4) {
+            values[CSS_BORDER_TOP_STYLE + i] = word_value(WORD_NONE);
+            values[CSS_BORDER_TOP_COLOR + i] = CURRENT_COLOR;
+            values[CSS_BORDER_TOP_WIDTH + i] = length_value(IN_PIXELS, 3 * ONE);
+            values[CSS_PADDING_TOP + i] = length_value(IN_PIXELS, 0);
+            i = i + 1;
+        }
+    }
+    // What looks like a control is a box of its own, and never flows like text.
+    check (natural) {
+        black rook show = value_bits(values[CSS_DISPLAY]);
+        check (show == WORD_INLINE || show == WORD_INLINE_TABLE || show >= WORD_TABLE_CAPTION && show <= WORD_TABLE_ROW_GROUP) { values[CSS_DISPLAY] = word_value(WORD_INLINE_BLOCK); }
+        check (show == WORD_TABLE || show == WORD_LIST_ITEM) { values[CSS_DISPLAY] = word_value(WORD_BLOCK); }
+    }
+}
+play scrolled(black rook value) -> black rook { check (is_word_value(value, WORD_CLIP)) { checkmate word_value(WORD_HIDDEN); } checkmate word_value(WORD_AUTO); }
+
+// Makes the style from the winners.
+play finish_style(queen<CssPage> c, king root) {
+    queen<StyleWork> w = c.work;
+    queen<Style> style = w.style;
+    queen<Style> parent = w.parent;
+    make_own(c);
+    black rook family = wanted_value(c, CSS_FONT_FAMILY);
+    check (family == NO_VALUE) { family = parent.values[CSS_FONT_FAMILY]; }
+    style.values[CSS_FONT_FAMILY] = family;
+    // An `em` in the size of the letters is that of the parent, and so is an `lh` there and in the height of a line.
+    set_sizes(c, parent, parent);
+    finish_size(c);
+    white rook i = CSS_FONT_SIZE + 1;
+    set_sizes(c, style, parent);
+    perpetual (i < PROPERTIES) {
+        black rook value = wanted_value(c, i);
+        check (value == NO_VALUE) { value = parent.values[i]; }
+        else {
+            check (i == CSS_FONT_WEIGHT) { value = finish_weight(c, value); }
+            else { value = finished_value(c, i, value); }
+            // Tables only have whole pixels between their cells.
+            check (i == CSS_WEBKIT_BORDER_HORIZONTAL_SPACING || i == CSS_WEBKIT_BORDER_VERTICAL_SPACING) { value = length_value(IN_PIXELS, value_number(value) / ONE * ONE); }
+            check (i == CSS_CONTENT && c.work.pseudo == 0 && is_word_value(value, WORD_NONE)) { value = word_value(WORD_NORMAL); }
+            check (i == CSS_COLOR && value == CURRENT_COLOR) { value = parent.values[i]; }
+            check (i == CSS_LINE_HEIGHT) {
+                check (value_kind(value) == A_PART || value_kind(value) == A_SUM) { value = length_value(IN_PIXELS, larger(pixels_of(value, value_number(style.values[CSS_FONT_SIZE])), 0)); }
+            }
+            check ((i == CSS_LETTER_SPACING || i == CSS_WORD_SPACING) && is_word_value(value, WORD_NORMAL)) { value = length_value(IN_PIXELS, 0); }
+            check (i == CSS_OPACITY) {
+                white rook cover = value_number(value);
+                check (value_kind(value) == A_PART) { cover = cover / 100; }
+                value = number_value(A_NUMBER, between(cover, 0, ONE));
+            }
+            check (i == CSS_TEXT_ALIGN && is_word_value(value, WORD_MATCH_PARENT)) {
+                value = parent.values[i];
+                king right = is_word_value(parent.values[CSS_DIRECTION], WORD_RTL);
+                check (is_word_value(value, WORD_START)) { value = word_value(WORD_LEFT); check (right) { value = word_value(WORD_RIGHT); } }
+                check (is_word_value(value, WORD_END)) { value = word_value(WORD_RIGHT); check (right) { value = word_value(WORD_LEFT); } }
+            }
+            check (i >= CSS_BORDER_TOP_WIDTH && i <= CSS_BORDER_LEFT_WIDTH) {
+                check (is_word_value(value, WORD_THIN)) { value = length_value(IN_PIXELS, ONE); }
+                check (is_word_value(value, WORD_MEDIUM)) { value = length_value(IN_PIXELS, 3 * ONE); }
+                check (is_word_value(value, WORD_THICK)) { value = length_value(IN_PIXELS, 5 * ONE); }
+            }
+        }
+        style.values[i] = value;
+        check (i == CSS_LINE_HEIGHT) { set_sizes(c, style, style); }
+        i = i + 1;
+    }
+    finish_together(c, root);
+}
+
+// ---- The same style again ----
+
+play hash_step(black rook hash, black rook value) -> black rook { hash = (hash ^ value) * 0x9e3779b97f4a7c15; checkmate hash ^ hash >> 32; }
+
+// Writes what decides about a style into `to`, and gives back how much it is. `to` can be vacant, to only count it and make a hash.
+play style_key(queen<CssPage> c, queen<black rook> to, queen<black rook> hash) -> white rook {
+    queen<StyleWork> w = c.work;
+    white rook amount = w.amounts[w.pseudo];
+    white rook hints = 0;
+    check (w.pseudo == 0) { hints = w.hints.amount; }
+    white rook i = 0;
+    white rook all = amount + hints * 2 + 1;
+    perpetual (i < all) {
+        black rook value = underpromote w.own_attribute to black rook;
+        check (i < amount) { value = underpromote w.rules[w.pseudo][i] to black rook; }
+        else check (i < all - 1) {
+            white rook k = (i - amount) / 2;
+            value = w.hints.values[k];
+            check ((i - amount) % 2 == 0) { value = promote w.hints.properties[k] to black rook; }
+        }
+        check (to != vacant) { to[i] = value; }
+        *hash = hash_step(*hash, value);
+        i = i + 1;
+    }
+    checkmate all;
+}
+
+play known_style(queen<CssPage> c, queen<Style> parent, king root) -> queen<Style> {
+    queen<StyleWork> w = c.work;
+    black rook hash = underpromote parent to black rook;
+    black rook flags = underpromote w.pseudo to black rook;
+    check (root) { flags = flags + 4; }
+    check (w.pseudo == 0 && w.ticked) { flags = flags + 32; }
+    check (w.pseudo == 0 && w.scrolls) { flags = flags + 64; }
+    check (w.pseudo == 0 && w.table) { flags = flags + 16; }
+    hash = hash_step(hash, flags);
+    white rook amount = style_key(c, vacant, &hash);
+    queen<KnownStyle> known = c.known[hash % KNOWN_LISTS];
+    perpetual (known != vacant) {
+        check (known.hash == hash && known.parent == parent && known.amount == amount && known.flags == flags && same_key(c, known)) { checkmate known.style; }
+        known = known.next;
+    }
+    queen<black rook> parts = underpromote css_take_many(&c.memory, underpromote amount * 8 to black rook) to queen<black rook>;
+    known = underpromote css_take(&c.memory, 64) to queen<KnownStyle>;
+    queen<Style> style = underpromote css_take(&c.memory, STYLE_BYTES) to queen<Style>;
+    // Without memory, the rest of the page is plain.
+    check (c.memory.full) { checkmate c.plain_style; }
+    black rook unused = 0;
+    style_key(c, parts, &unused);
+    w.turn = w.turn + 1;
+    w.own = vacant;
+    w.parent = parent;
+    w.style = style;
+    fill(underpromote &w.values[0] to black rook, 728, 0);
+    fill(underpromote &w.ranks[0] to black rook, 728, 0);
+    white rook i = 0;
+    perpetual (i < w.amounts[w.pseudo]) { propose_all(c, w.rules[w.pseudo][i].declarations, w.rules[w.pseudo][i].priority); i = i + 1; }
+    i = 0;
+    perpetual (w.pseudo == 0 && i < w.hints.amount) { propose(c, promote w.hints.properties[i] to white rook, vacant, w.hints.values[i], HINT_PRIORITY); i = i + 1; }
+    propose_all(c, w.own_declarations, ELEMENT_PRIORITY);
+    finish_style(c, root);
+    check (c.memory.full) { checkmate c.plain_style; }
+    known.hash = hash;
+    known.parent = parent;
+    known.flags = flags;
+    known.amount = amount;
+    known.parts = parts;
+    known.style = style;
+    known.next = c.known[hash % KNOWN_LISTS];
+    c.known[hash % KNOWN_LISTS] = known;
+    checkmate style;
+}
+
+play same_key(queen<CssPage> c, queen<KnownStyle> known) -> king {
+    queen<StyleWork> w = c.work;
+    white rook amount = w.amounts[w.pseudo];
+    white rook i = 0;
+    perpetual (i < amount) { check (known.parts[i] != underpromote w.rules[w.pseudo][i] to black rook) { checkmate false; } i = i + 1; }
+    white rook k = 0;
+    perpetual (w.pseudo == 0 && k < w.hints.amount) {
+        check (known.parts[i] != promote w.hints.properties[k] to black rook || known.parts[i + 1] != w.hints.values[k]) { checkmate false; }
+        i = i + 2;
+        k = k + 1;
+    }
+    checkmate known.parts[i] == underpromote w.own_attribute to black rook;
+}
+
+// ---- All elements ----
+
+book black rook STYLE_BYTES = 752;
+book black rook WORK_BYTES = 102400;
+book black rook LOOK_BYTES = 64;
+
+play start_styles(queen<CssPage> c) {
+    check (KNOWN_LISTS * 8 + WORK_BYTES + 2 * STYLE_BYTES + LOOK_BYTES > STYLE_ROOM) { resign "the room for styles is too small"; }
+    c.known = underpromote c.style_room to queen<queen<KnownStyle>>;
+    c.work = underpromote (c.style_room + KNOWN_LISTS * 8) to queen<StyleWork>;
+    black rook at = c.style_room + KNOWN_LISTS * 8 + WORK_BYTES;
+    c.first_style = underpromote at to queen<Style>;
+    c.plain_style = underpromote (at + STYLE_BYTES) to queen<Style>;
+    c.plain_look = at + 2 * STYLE_BYTES;
+    check (underpromote &c.first_style[1] to black rook - underpromote c.first_style to black rook > STYLE_BYTES) { resign "a style got larger"; }
+    check (underpromote &c.work[1] to black rook - underpromote c.work to black rook > WORK_BYTES) { resign "the work got larger"; }
+    white rook i = 0;
+    perpetual (i < PROPERTIES) {
+        c.first_style.values[i] = FIRST_VALUES[i];
+        i = i + 1;
+    }
+    c.first_style.values[CSS_FONT_SIZE] = length_value(IN_PIXELS, 16 * ONE);
+    i = 0;
+    perpetual (i < 4) { c.first_style.values[CSS_BORDER_TOP_WIDTH + i] = length_value(IN_PIXELS, 3 * ONE); i = i + 1; }
+    c.first_style.size_word = WORD_MEDIUM;
+    *c.plain_style = *c.first_style;
+    queen<Look> plain = underpromote c.plain_look to queen<Look>;
+    plain.style = c.plain_style;
+    c.node = c.root;
+}
+
+// The names of an element, so that they don't have to be looked up again and again.
+play make_look(queen<CssPage> c, queen<HtmlNode> node) {
+    queen<Look> look = underpromote css_take(&c.memory, LOOK_BYTES) to queen<Look>;
+    check (c.memory.full) { node.look = c.plain_look; checkmate; }
+    look.tag = css_atom(&c.names, underpromote node.text to black rook, css_text_bytes(node.text), true);
+    queen<black pawn> id = attribute_of(node, "id");
+    check (id != vacant && id[0] != 0) { look.id = css_atom(&c.names, underpromote id to black rook, css_text_bytes(id), c.old); }
+    queen<black pawn> class = attribute_of(node, "class");
+    queen<HtmlNode> before = element_before(node);
+    look.place = 1;
+    check (before != vacant) { look.place = look_of(before).place + 1; }
+    check (class != vacant) {
+        black rook at = underpromote class to black rook;
+        // At most half of the letters are names.
+        black rook room = css_text_bytes(class) / 2 + 1;
+        check (room > MOST_CLASSES) { room = MOST_CLASSES; }
+        look.classes = underpromote css_take_many(&c.memory, room * 8) to queen<queen<CssAtom>>;
+        perpetual (!c.memory.full && look.class_count < underpromote room to white rook) {
+            perpetual (is_space(get8(at))) { at = at + 1; }
+            check (get8(at) == 0) { draw; }
+            black rook end = at;
+            perpetual (get8(end) != 0 && !is_space(get8(end))) { end = end + 1; }
+            queen<CssAtom> name = css_atom(&c.names, at, end - at, c.old);
+            white rook i = 0;
+            perpetual (i < look.class_count && look.classes[i] != name) { i = i + 1; }
+            check (i == look.class_count && name != vacant) { look.classes[i] = name; look.class_count = i + 1; }
+            at = end;
+        }
+    }
+    check (c.memory.full) { node.look = c.plain_look; checkmate; }
+    node.look = underpromote look to black rook;
+}
+
+// The attribute `style`. Elements with the same text there share what comes of it.
+play read_own_attribute(queen<CssPage> c, queen<HtmlNode> node) {
+    queen<StyleWork> w = c.work;
+    w.own_attribute = vacant;
+    w.own_declarations = vacant;
+    queen<black pawn> text = attribute_of(node, "style");
+    check (text == vacant || text[0] == 0) { checkmate; }
+    black rook at = underpromote text to black rook;
+    queen<CssAtom> atom = css_atom(&c.names, at, css_text_bytes(text), false);
+    check (atom == vacant) { checkmate; }
+    check (!atom.has_declarations) {
+        CssReader r = NEW_READER;
+        black rook from = underpromote atom.text to black rook;
+        start_reader(&r, &c.memory, from, from + css_text_bytes(atom.text));
+        atom.declarations = read_attribute_block(c, &r);
+        atom.has_declarations = true;
+    }
+    w.own_attribute = atom;
+    w.own_declarations = atom.declarations;
+}
+
+play has_content(queen<Style> style) -> king { checkmate value_kind(style.values[CSS_CONTENT]) != A_WORD && !is_word_value(style.values[CSS_DISPLAY], WORD_NONE); }
+
+play style_element(queen<CssPage> c, queen<HtmlNode> node) {
+    queen<StyleWork> w = c.work;
+    queen<Look> look = look_of(node);
+    check (c.memory.full || look == underpromote c.plain_look to queen<Look>) { node.look = c.plain_look; checkmate; }
+    queen<HtmlNode> around = parent_element(node);
+    queen<Style> parent = c.first_style;
+    check (around != vacant) { parent = look_of(around).style; }
+    find_rules(c, node);
+    find_hints(c, node, &w.hints);
+    read_own_attribute(c, node);
+    w.pseudo = 0;
+    w.table = node.tag == TAG_TABLE;
+    w.scrolls = is_element(node, TAG_TEXTAREA);
+    w.ticked = is_element(node, TAG_INPUT) && is_type(node, " checkbox radio ");
+    look.style = known_style(c, parent, around == vacant);
+    check (around == vacant) { c.root_style = look.style; }
+    w.own_attribute = vacant;
+    w.own_declarations = vacant;
+    w.pseudo = 1;
+    perpetual (w.pseudo < 3) {
+        check (w.amounts[w.pseudo] > 0 && !c.memory.full) {
+            queen<Style> style = known_style(c, look.style, false);
+            check (!c.memory.full && has_content(style)) { check (w.pseudo == 1) { look.before = style; } else { look.after = style; } }
+        }
+        w.pseudo = w.pseudo + 1;
+    }
+}
+
+// Gives the next elements their styles, in the order of the page. Call it after `finish_css`, until it gives back false. In between, others can have a
+// turn. Afterwards, `style_of` has the style of every node.
+play style_elements(queen<CssPage> c, white rook amount) -> king {
+    check (c.work == vacant) { start_styles(c); }
+    perpetual (amount > 0 && c.node != vacant) {
+        queen<HtmlNode> node = c.node;
+        check (node.kind == ELEMENT_NODE) {
+            // First, all names are needed: a selector can also look ahead.
+            check (c.named) { style_element(c, node); } else { make_look(c, node); }
+            amount = amount - 1;
+        }
+        c.node = next_node(node, c.root, true);
+        check (c.node == vacant && !c.named) { c.named = true; c.node = c.root; }
+    }
+    checkmate c.node != vacant;
+}

@@ -1,0 +1,256 @@
+// Colors in CSS: `#fc0`, `tomato`, `rgb(255 99 71 / 50%)`, `hsl()`, `hwb()`, `lab()`, `lch()`, `oklab()` and `oklch()`.
+import "css_math.pwny";
+import "css_names.pwny";
+
+play color_value(black rook red, black rook green, black rook blue, black rook cover) -> black rook { checkmate new_value(A_COLOR, red << 24 | green << 16 | blue << 8 | cover); }
+
+// 3, 4, 6 or 8 digits
+play read_hex_color(black rook at, black rook bytes) -> black rook {
+    check (bytes != 3 && bytes != 4 && bytes != 6 && bytes != 8) { checkmate NO_VALUE; }
+    black rook bits = 0;
+    black rook i = 0;
+    perpetual (i < bytes) {
+        black rook digit = hex_digit(get8(at + i));
+        check (digit > 15) { checkmate NO_VALUE; }
+        bits = bits << 4 | digit;
+        check (bytes < 6) { bits = bits << 4 | digit; }
+        i = i + 1;
+    }
+    check (bytes == 3 || bytes == 6) { bits = bits << 8 | 255; }
+    checkmate new_value(A_COLOR, bits);
+}
+
+// Old pages may write `ff0000`, and also `0`, which means 000000. This takes the token for that, whatever it looks like.
+play read_bare_color(queen<CssReader> r) -> black rook {
+    check (r.kind == CSS_IDENT) { check (r.bytes == 3 || r.bytes == 6) { checkmate read_hex_color(r.name, r.bytes); } checkmate NO_VALUE; }
+    check (r.kind != CSS_NUMBER && r.kind != CSS_DIMENSION || !r.is_whole || r.has_sign || r.whole > 999999) { checkmate NO_VALUE; }
+    // The number as the last of 6 digits, and then its unit
+    black pawn[32] text = [0; 32];
+    black rook digits = 0;
+    white rook rest = r.whole;
+    perpetual (rest > 0 || digits == 0) { rest = rest / 10; digits = digits + 1; }
+    black rook unit = 0;
+    check (r.kind == CSS_DIMENSION) { unit = r.bytes; }
+    check (digits + unit > 6) { checkmate NO_VALUE; }
+    black rook to = underpromote &text[0] to black rook;
+    fill(to, 6, '0');
+    copy(to + 6 - unit, r.name, unit);
+    black rook i = 6 - unit;
+    rest = r.whole;
+    perpetual (rest > 0) { i = i - 1; set8(to + i, 48 + underpromote rest % 10 to black rook); rest = rest / 10; }
+    checkmate read_hex_color(to, 6);
+}
+
+// ---- Numbers inside of a color ----
+
+book white rook FULL = 255000000;
+
+play between(white rook number, white rook least, white rook most) -> white rook {
+    check (number < least) { checkmate least; }
+    check (number > most) { checkmate most; }
+    checkmate number;
+}
+
+// 0 to 255 from the same in millionths
+play to_step(white rook number) -> black rook { checkmate underpromote (between(number, 0, FULL) + ONE / 2) / ONE to black rook; }
+
+piece ColorParts {
+    white rook[4] numbers;                       // the last one is how much it covers, 0 to ONE
+    black rook[4] kinds;                         // A_NUMBER, A_PART, or NO_VALUE for `none`
+    king commas;
+}
+
+// Reads `(1 2 3 / 4)` or `(1, 2, 3, 4)`. The first or the last of the three may be an angle, whose result is in degrees.
+play read_color_parts(queen<CssReader> r, queen<ColorParts> parts, white rook angle) -> king {
+    white rook i = 0;
+    parts.commas = false;
+    parts.numbers[3] = ONE;
+    parts.kinds[3] = A_NUMBER;
+    perpetual (true) {
+        css_next_word(r);
+        black rook value = css_read_amount(r);
+        black rook kind = value_kind(value);
+        white rook number = value_number(value);
+        check (r.kind == CSS_IDENT && css_name_is(r, "none")) { kind = NO_VALUE; number = 0; check (parts.commas) { checkmate false; } }
+        else check (i == angle && r.kind == CSS_DIMENSION) {
+            kind = A_NUMBER;
+            number = r.number;
+            check (css_name_is(r, "rad")) { number = css_times(number, 57295780); }
+            else check (css_name_is(r, "grad")) { number = number / 10 * 9; }
+            else check (css_name_is(r, "turn")) { number = css_times(number, 360 * ONE); }
+            else check (!css_name_is(r, "deg")) { checkmate false; }
+        }
+        else check (kind != A_NUMBER && (kind != A_PART || i == angle)) { checkmate false; }
+        parts.numbers[i] = number;
+        parts.kinds[i] = kind;
+        i = i + 1;
+        black rook at = r.at;
+        css_next_word(r);
+        check (r.kind == A_CLOSING || r.kind == CSS_END) { draw; }
+        check (i == 4) { checkmate false; }
+        check (r.kind == A_COMMA) {
+            check (i == 1) { parts.commas = true; }
+            check (!parts.commas) { checkmate false; }
+            tempo;
+        }
+        check (parts.commas) { checkmate false; }
+        check (i == 3) { check (r.kind != A_SLASH) { checkmate false; } tempo; }
+        r.at = at;
+    }
+    check (i < 3) { checkmate false; }
+    check (parts.kinds[3] == A_PART) { parts.numbers[3] = parts.numbers[3] / 100; }
+    parts.numbers[3] = between(parts.numbers[3], 0, ONE);
+    checkmate !(parts.commas && (parts.kinds[0] == NO_VALUE || parts.kinds[1] == NO_VALUE || parts.kinds[2] == NO_VALUE));
+}
+
+// ---- Light and angles ----
+
+play whole_turn(white rook angle) -> white rook { angle = angle % (360 * ONE); check (angle < 0) { angle = angle + 360 * ONE; } checkmate angle; }
+
+play sine(white rook angle) -> white rook {
+    angle = whole_turn(angle);
+    check (angle >= 180 * ONE) { checkmate -sine(angle - 180 * ONE); }
+    check (angle > 90 * ONE) { angle = 180 * ONE - angle; }
+    white rook degree = angle / ONE;
+    checkmate SINES[degree] + (SINES[degree + 1] - SINES[degree]) * (angle % ONE) / ONE;
+}
+
+// The number for an amount of light: the last one in LIGHT_STEPS that isn't larger.
+play light_step(white rook light) -> black rook {
+    white rook from = 0;
+    white rook to = 256;
+    perpetual (from + 1 < to) {
+        white rook middle = (from + to) / 2;
+        check (LIGHT_STEPS[middle] <= light) { from = middle; } else { to = middle; }
+    }
+    checkmate underpromote from to black rook;
+}
+
+play mixed(white rook a, white rook x, white rook b, white rook y, white rook c, white rook z) -> white rook { checkmate css_times(a, x) + css_times(b, y) + css_times(c, z); }
+play cubed(white rook x) -> white rook { checkmate css_times(css_times(x, x), x); }
+
+// Lightness from 0 to ONE, and two numbers for red or green, and yellow or blue.
+play from_oklab(white rook light, white rook a, white rook b, black rook cover) -> black rook {
+    white rook long = cubed(light + mixed(396338, a, 215804, b, 0, 0));
+    white rook middle = cubed(light - mixed(105561, a, 63854, b, 0, 0));
+    white rook short = cubed(light - mixed(89484, a, 1291486, b, 0, 0));
+    checkmate color_value(light_step(mixed(4076742, long, -3307712, middle, 230970, short)), light_step(mixed(-1268438, long, 2609757, middle, -341319, short)),
+                          light_step(mixed(-4196, long, -703419, middle, 1707615, short)), cover);
+}
+
+play unfold_lab(white rook x) -> white rook {
+    check (x > 206897) { checkmate cubed(x); }
+    checkmate divided(css_times(x, 116 * ONE) - 16 * ONE, 903296296);
+}
+
+// Lightness from 0 to 100
+play from_lab(white rook light, white rook a, white rook b, black rook cover) -> black rook {
+    white rook middle = (light + 16 * ONE) / 116;
+    white rook x = unfold_lab(middle + a / 500);
+    white rook y = unfold_lab(middle);
+    white rook z = unfold_lab(middle - b / 200);
+    checkmate color_value(light_step(mixed(3022234, x, -1617386, y, -404848, z)), light_step(mixed(-943848, x, 1916254, y, 27594, z)),
+                          light_step(mixed(69386, x, -228983, y, 1159597, z)), cover);
+}
+
+// One of red, green and blue, from 0 to ONE, by the formula in https://drafts.csswg.org/css-color-4/#hsl-to-rgb
+play from_hue(white rook hue, white rook full, white rook light, white rook shift) -> white rook {
+    white rook k = (shift * ONE + hue / 30) % (12 * ONE);
+    white rook most = light;
+    check (ONE - light < most) { most = ONE - light; }
+    white rook part = k - 3 * ONE;
+    check (9 * ONE - k < part) { part = 9 * ONE - k; }
+    checkmate light - css_times(css_times(full, most), between(part, -ONE, ONE));
+}
+
+// ---- All of them ----
+
+// Percents of something, or the number itself
+play part_of(queen<ColorParts> parts, white rook i, white rook whole) -> white rook {
+    check (parts.kinds[i] == A_PART) { checkmate css_times(parts.numbers[i], whole) / 100; }
+    checkmate parts.numbers[i];
+}
+
+// The token is a word or function, or a `#`. NO_VALUE if it isn't a color.
+play css_read_color(queen<CssReader> r) -> black rook { checkmate css_read_color_in(r, 8); }
+
+play css_read_color_in(queen<CssReader> r, white rook depth) -> black rook {
+    check (r.kind == CSS_HASH) { checkmate read_hex_color(r.name, r.bytes); }
+    check (r.kind == CSS_IDENT) {
+        check (css_name_is(r, "currentcolor")) { checkmate CURRENT_COLOR; }
+        white rook number = css_find_word(r, COLOR_NAMES, &COLOR_NAMES_AT[0], COLOR_NAMES_COUNT);
+        check (number < 0) { checkmate NO_VALUE; }
+        checkmate new_value(A_COLOR, promote COLOR_VALUES[number] to black rook);
+    }
+    check (r.kind != CSS_FUNCTION) { checkmate NO_VALUE; }
+    check (css_name_is(r, "light-dark") && depth > 0) {
+        // Pages are always light here.
+        css_next_word(r);
+        black rook light = css_read_color_in(r, depth - 1);
+        css_next_word(r);
+        check (light == NO_VALUE || r.kind != A_COMMA) { checkmate NO_VALUE; }
+        css_next_word(r);
+        check (css_read_color_in(r, depth - 1) == NO_VALUE) { checkmate NO_VALUE; }
+        css_next_word(r);
+        check (r.kind != A_CLOSING && r.kind != CSS_END) { checkmate NO_VALUE; }
+        checkmate light;
+    }
+    king rgb = css_name_is(r, "rgb") || css_name_is(r, "rgba");
+    king hsl = css_name_is(r, "hsl") || css_name_is(r, "hsla");
+    king hwb = css_name_is(r, "hwb");
+    king oklab = css_name_is(r, "oklab");
+    king oklch = css_name_is(r, "oklch");
+    king lab = css_name_is(r, "lab");
+    king lch = css_name_is(r, "lch");
+    white rook angle = -1;
+    check (hsl || hwb) { angle = 0; }
+    check (lch || oklch) { angle = 2; }
+    check (!rgb && !oklab && !lab && angle < 0) { checkmate NO_VALUE; }
+    ColorParts parts = ColorParts { numbers: [0; 4], kinds: [0; 4], commas: false };
+    check (!read_color_parts(r, &parts, angle)) { checkmate NO_VALUE; }
+    check (parts.commas && !rgb && !hsl) { checkmate NO_VALUE; }
+    black rook cover = to_step(parts.numbers[3] * 255);
+    white rook one = parts.numbers[0];
+    white rook two = parts.numbers[1];
+    white rook three = parts.numbers[2];
+    check (rgb) {
+        // In the old way, all three have to be of the same kind.
+        check (parts.commas && (parts.kinds[0] != parts.kinds[1] || parts.kinds[1] != parts.kinds[2])) { checkmate NO_VALUE; }
+        checkmate color_value(to_step(part_of(&parts, 0, FULL)), to_step(part_of(&parts, 1, FULL)), to_step(part_of(&parts, 2, FULL)), cover);
+    }
+    check (hsl || hwb) {
+        check (parts.commas && (parts.kinds[1] != A_PART || parts.kinds[2] != A_PART)) { checkmate NO_VALUE; }
+        one = whole_turn(one);
+        two = between(two / 100, 0, ONE);
+        three = between(three / 100, 0, ONE);
+        white rook red = 0;
+        white rook green = 0;
+        white rook blue = 0;
+        check (hsl) { red = from_hue(one, two, three, 0); green = from_hue(one, two, three, 8); blue = from_hue(one, two, three, 4); }
+        else {
+            // White and black, and the pure color for the rest
+            white rook rest = ONE - two - three;
+            check (rest < 0) { two = divided(two, two + three); rest = 0; }
+            red = css_times(from_hue(one, ONE, ONE / 2, 0), rest) + two;
+            green = css_times(from_hue(one, ONE, ONE / 2, 8), rest) + two;
+            blue = css_times(from_hue(one, ONE, ONE / 2, 4), rest) + two;
+        }
+        checkmate color_value(to_step(red * 255), to_step(green * 255), to_step(blue * 255), cover);
+    }
+    white rook lightest = ONE;
+    white rook strongest = 400000;
+    check (lab || lch) { lightest = 100 * ONE; strongest = 125 * ONE; }
+    check (lch) { strongest = 150 * ONE; }
+    one = between(part_of(&parts, 0, lightest), 0, lightest);
+    two = between(part_of(&parts, 1, strongest), -1000 * ONE, 1000 * ONE);
+    check (lch || oklch) {
+        check (two < 0) { two = 0; }
+        three = whole_turn(three);
+        white rook strength = two;
+        two = css_times(strength, sine(three + 90 * ONE));
+        three = css_times(strength, sine(three));
+    }
+    else { three = between(part_of(&parts, 2, strongest), -1000 * ONE, 1000 * ONE); }
+    check (lab || lch) { checkmate from_lab(one, two, three, cover); }
+    checkmate from_oklab(one, two, three, cover);
+}

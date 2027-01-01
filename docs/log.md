@@ -974,3 +974,21 @@ Most servers send pages packed with gzip if they are asked to, and some do it wi
 - Pages in other encodings than UTF-8 aren't converted. Almost all are in UTF-8 today.
 - `html` cuts long lines. It's for seeing how a page is built, and for finding mistakes in the next steps.
 - `same_word` was in `records.pwny`, and moved to `bytes.pwny`, since this needs it, too.
+
+## Online, step 37: CSS
+
+`css.pwny` reads the sheets of a page, `style.pwny` gives each element its style, and the command `style` shows it. Nothing is drawn yet: that needs the layout of step 38.
+
+- The tests that browsers share mostly need scripts. But Chromium can say what every property of every element is, so I compared that, for more than 10,000 random pages. At first 4 of 10 differed. In the last 700, one did: Chromium treats the old `display: -webkit-box` in a special way.
+- The browser's own sheet is a file, `standard.css`. The standard has one, but pages are made for what browsers really do, so it follows Chromium where both differ. Every element and every kind of input is compared alone.
+- Random pages find mistakes in what is there, but only real ones show what is missing. Ten of them led to `@property`, which every page made with Tailwind needs for its borders, `popover`, without which hidden menus would be open, `appearance`, `text-wrap: nowrap`, drawings with a width of `1em`, and the color of tables in old pages.
+- On these ten pages, I looked at the differences that are left, though not at every single one. They come from what is left out on purpose, from pictures that weren't there, from scripts, and from other fonts. Hacker News has no difference at all.
+- There are still no numbers with a point in Pwny, so values are in millionths. 13.3333 pixels times 1.2 times 2 should be 32, and was 31.9999. Borders need whole pixels, so they forgive that little.
+- `display: grid` is a mistake on purpose. If it were known but not done, pages would rely on it and fall apart. Without it, they show what they have for older browsers.
+- Chromium doesn't do all that the standard says. It knows neither `:lang("de")` nor `[type=a s]`, and after some mistakes in a page it forgets to look at `:only-child` again. We follow the standard there, and the random pages leave it out. `::before:hover` is the other way around: the standard allows it, Chromium refuses it, and so do we.
+- Most elements look like another one. Sharing their styles makes Wikipedia's article about chess with its 12,000 elements fit into 5 MB, where the styles alone would need 9 MB.
+- The worst mistake appeared with too little memory: a name with a backslash needs a copy, and without room for it, the same name was read again forever. Now the text ends there. Also, the room for the first styles is taken before anything else, so that even then there is a plain page.
+- The test had a mistake like that, too. When the program ended early, Python waited forever for a thread that still wanted to send something.
+- To test the tests, I put 17 mistakes into the code. Three weren't noticed, and have pages of their own now.
+- Names are shared by the whole system, and seven were taken, such as `read_block`. Most new ones begin with `css_`.
+- The system's image is 3.0 MB now, of 4 at most. It starts at 9 MiB, above the stack, so a PC with 12 MiB has no room for it anymore, and PwnSlopSy needs 14. Hardly anything was free with 12 before, either. The test with a small PC uses 14 now.

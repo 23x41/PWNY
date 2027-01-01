@@ -189,6 +189,7 @@ PwnSlopSy says `Files: 63 of 64 MiB free` while it starts. Without such a disk, 
 | `cd docs`, `cd ..` | goes to another folder, or to the one around it |
 | `cat note.txt` | shows a file, at most its first 64 KiB |
 | `html page` | shows how a saved web page is built |
+| `style page h1` | shows how the first `<h1>` of a saved page should look |
 | `edit note.txt` | opens a file in the editor, or a new one |
 | `write note.txt some words` | makes a file with one line |
 | `mkdir docs` | makes a folder |
@@ -386,6 +387,39 @@ While it reads, PwnSlopSy keeps a list of the elements that are open. This funct
 Tables are the strangest part. Words between two cells have no place there, so they move in front of the table. And what `&amp;` means is in a list of 2231 names, from `&AElig;` to `&zwnj;`. `&lt;` is the one for `<`, which would begin a tag otherwise.
 
 If a page needs more memory than `html` has for it, its end is missing, and `html` says so.
+
+### How a page looks
+
+{ix:CSS}{ix:style, command}{ix:sheet, of a page}The tags only say what something is. How it looks is written in *sheets*, in a language with the name CSS. A sheet has rules, and each rule says for which elements it is, and what it wants from them. `style` collects everything that the sheets of a saved page say about an element:
+
+```sh norun
+pwny> write page '<link rel=stylesheet href=look.css><h1 class=top>Hi</h1>'
+pwny> write look.css 'h1 { color: red } .top { margin: 2px 4px }'
+pwny> style page .top
+<h1 class="top">
+  font-size: 32px
+  font-weight: 700
+  color: rgb(255 0 0)
+  display: block
+  margin-top: 2px
+  margin-right: 4px
+  margin-bottom: 2px
+  margin-left: 4px
+the only element that fits
+```
+
+{ix:selector}What stands behind the page is a *selector*, as in front of a rule. `h1` means all elements with this name, `.top` those with this class, and `.menu a` all links somewhere inside of a menu. If several elements fit, you see the first one. `style` only shows what isn't as usual. Nobody asked for large and bold letters here: that is in a sheet of PwnSlopSy's own, which says how pages look that say nothing about it.
+
+{ix:cascade, in CSS}Rules often want different things. Then the more exact one wins: a class counts more than a name, and an id counts more than any number of classes. Between equal ones, the last one wins. But what is marked with `!important` is stronger than all of that, and there the order of who wrote it turns around, so that a page can't take away what you need:
+
+```pwny file=os/style.pwny take=rank_of
+```
+
+The whole answer is one number. Of two rules, the one with the larger number wins, and no other question is needed.
+
+{ix:inheritance, in CSS}Some things go from an element to everything inside, such as the color and the letters. Others don't, such as margins and borders, or every word in a box would have a box of its own.
+
+A page can link to sheets that aren't there. `style` looks for them where the link says, seen from the page, and tells you how many are missing. It also ignores some newer parts of CSS, such as `display: grid`. Pages usually have something for older browsers, and PwnSlopSy takes that.
 
 ### Your own pages
 
@@ -1113,7 +1147,7 @@ The timer stops every guest 1000 times a second, even one that has turned interr
 ## What it doesn't have
 
 - Sound.
-- A web browser. `get` shows a page as the text that the server sends. Letters for one, and reading pages into a tree, are there already.
+- A web browser. `get` shows a page as the text that the server sends. Letters for one are there already. PwnSlopSy can also read a page, and knows how each part should look, but it can't draw it yet.
 - Text from right to left, and Chinese, Japanese or Korean letters.
 - More than one processor core.
 - Starting through UEFI, the newer replacement for BIOS.

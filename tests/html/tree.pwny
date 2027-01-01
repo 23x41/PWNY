@@ -2,28 +2,7 @@
 // letters with the element that it is a piece of, a seed, the size of the memory, the number of bytes, and the bytes. They and the memory lie right
 // before memory that nobody may touch.
 import "../../os/html.pwny";
-import "../crypto/linux.pwny";
-
-black rook luck = 1;
-play random(black rook below) -> black rook {
-    luck = luck * 0x5851f42d4c957f2d + 0x14057b7ef767814f;
-    checkmate (luck >> 33) % below;
-}
-
-play guarded(black rook bytes) -> black rook {
-    black rook at = linux(9, 0, bytes + 4096, 3);
-    check (linux(10, at + bytes, 4096, 0) != 0) { resign "no forbidden page"; }
-    checkmate at;
-}
-
-play write(black rook at, black rook bytes) {
-    perpetual (bytes > 0) {
-        black rook put = linux(1, 1, at, bytes);
-        check (put == 0 || put > bytes) { resign "nobody listens"; }
-        at = at + put;
-        bytes = bytes - put;
-    }
-}
+import "guarded.pwny";
 
 // ---- The tree as text ----
 

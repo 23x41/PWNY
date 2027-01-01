@@ -1,0 +1,423 @@
+// Cuts a style sheet (CSS) into words, numbers and signs, by the rules of https://drafts.csswg.org/css-syntax/. Also keeps the memory for everything
+// that is made of style sheets. Nothing here waits, and whoever wrote the sheet may be an enemy.
+import "bytes.pwny";
+import "html.pwny";
+
+// ---- Memory ----
+
+// All of it is given back at once, with the page.
+piece CssMemory {
+    black rook at;
+    black rook end;
+    black rook spare;                            // if nothing is left, everybody gets this, and it doesn't count any more
+    king full;
+}
+
+book black rook SPARE_BYTES = 4096;
+
+play start_css_memory(queen<CssMemory> m, black rook at, black rook bytes) {
+    check (bytes < SPARE_BYTES * 2) { resign "styles need more room"; }
+    m.spare = (at + 7) / 8 * 8;
+    m.at = m.spare + SPARE_BYTES;
+    m.end = at + bytes;
+    m.full = false;
+}
+
+// Memory full of zeros, for something of at most 4 KB.
+play css_take(queen<CssMemory> m, black rook bytes) -> black rook {
+    black rook at = (m.at + 7) / 8 * 8;
+    check (bytes > SPARE_BYTES) { resign "too much at once"; }
+    check (m.full || at + bytes > m.end) { m.full = true; fill(m.spare, SPARE_BYTES, 0); checkmate m.spare; }
+    m.at = at + bytes;
+    fill(at, bytes, 0);
+    checkmate at;
+}
+
+// The same for any size, but it gives 0 if there isn't enough.
+play css_take_many(queen<CssMemory> m, black rook bytes) -> black rook {
+    black rook at = (m.at + 7) / 8 * 8;
+    check (m.full || at > m.end || bytes > m.end - at) { m.full = true; checkmate 0; }
+    m.at = at + bytes;
+    fill(at, bytes, 0);
+    checkmate at;
+}
+
+// A copy of a text, with a 0 behind it.
+play css_keep(queen<CssMemory> m, black rook at, black rook bytes) -> queen<black pawn> {
+    check (m.full || m.at > m.end || bytes >= m.end - m.at) { m.full = true; checkmate ""; }
+    black rook to = m.at;
+    copy(to, at, bytes);
+    set8(to + bytes, 0);
+    m.at = to + bytes + 1;
+    checkmate underpromote to to queen<black pawn>;
+}
+
+// ---- Tokens ----
+
+// Signs such as `{` or `:` are tokens with the number of their letter, and these are all others.
+book black rook CSS_END = 0;
+book black rook CSS_IDENT = 256;
+book black rook CSS_FUNCTION = 257;              // a word with a `(` behind it
+book black rook CSS_AT = 258;                    // `@media`
+book black rook CSS_HASH = 259;                  // `#top`, or a color
+book black rook CSS_STRING = 260;
+book black rook CSS_BROKEN = 261;                // a string or an address without an end
+book black rook CSS_URL = 262;
+book black rook CSS_NUMBER = 263;
+book black rook CSS_PERCENT = 264;
+book black rook CSS_DIMENSION = 265;             // a number with a unit
+book black rook CSS_SPACE = 266;
+book black rook CSS_COMMENT_SIGN = 267;          // `<!--` and `-->` around a whole sheet, which once hid it from older browsers
+
+// Numbers count millionths, since Pwny has whole numbers only. So 0.1 is exact.
+book white rook ONE = 1000000;
+book white rook MOST_NUMBER = 100000000000000;   // 100 million
+
+piece CssReader {
+    queen<CssMemory> memory;
+    black rook at;
+    black rook end;
+    // The token
+    black rook kind;
+    black rook start;                            // where it begins. It ends at `at`
+    black rook name;                             // the address of its word, which has no 0 behind it. Also the unit of a number
+    black rook bytes;
+    white rook number;
+    white rook whole;                            // the same without millionths, if `is_whole`
+    king is_whole;
+    king has_sign;                               // `+1` or `-1`
+    king is_name;                                // a CSS_HASH that could also be the name of an element
+    // Whether any token so far was one of these
+    king saw_var;                                // `var()` or `env()`
+    king saw_broken;
+    king saw_end;                                // a `}` behind the value
+}
+
+book CssReader NEW_READER = CssReader { memory: vacant, at: 0, end: 0, kind: 0, start: 0, name: 0, bytes: 0, number: 0, whole: 0, is_whole: false, has_sign: false,
+                                         is_name: false, saw_var: false, saw_broken: false, saw_end: false };
+
+play start_reader(queen<CssReader> r, queen<CssMemory> memory, black rook at, black rook end) {
+    fill(underpromote r to black rook, underpromote &r[1] to black rook - underpromote r to black rook, 0);
+    r.memory = memory;
+    r.at = at;
+    r.end = end;
+}
+
+book black rook A_BACKSLASH = 92;
+book black rook AN_OPENING = 40;                 // (
+book black rook A_CLOSING = 41;                  // )
+book black rook A_COLON = 58;
+book black rook A_COMMA = 44;
+book black rook A_DOT = 46;
+book black rook A_PLUS = 43;
+book black rook A_STAR = 42;
+book black rook A_CURLY = 123;
+book black rook A_CURLY_END = 125;
+book black rook A_SQUARE = 91;
+book black rook AN_AT = 64;
+book black rook A_PERCENT = 37;
+book black rook A_LINE = 10;
+
+play css_letter(queen<CssReader> r, black rook at) -> black rook {
+    check (at >= r.end) { checkmate 0; }
+    checkmate get8(at);
+}
+
+play is_css_digit(black rook letter) -> king { checkmate letter >= 48 && letter <= 57; }
+play begins_name(black rook letter) -> king { checkmate is_word_letter(letter) || letter == AN_UNDERSCORE || letter >= 128; }
+play is_name_letter(black rook letter) -> king { checkmate begins_name(letter) || is_css_digit(letter) || letter == A_MINUS; }
+play is_line_end(black rook letter) -> king { checkmate letter == 10 || letter == 12 || letter == 13; }
+
+play is_escape(queen<CssReader> r, black rook at) -> king { checkmate css_letter(r, at) == A_BACKSLASH && at + 1 < r.end && !is_line_end(get8(at + 1)); }
+
+play name_begins_at(queen<CssReader> r, black rook at) -> king {
+    black rook letter = css_letter(r, at);
+    check (letter == A_MINUS) { letter = css_letter(r, at + 1); check (letter == A_MINUS) { checkmate true; } at = at + 1; }
+    checkmate begins_name(letter) || is_escape(r, at);
+}
+
+play number_begins_at(queen<CssReader> r, black rook at) -> king {
+    black rook letter = css_letter(r, at);
+    check (letter == A_PLUS || letter == A_MINUS) { at = at + 1; letter = css_letter(r, at); }
+    checkmate is_css_digit(letter) || letter == A_DOT && is_css_digit(css_letter(r, at + 1));
+}
+
+play hex_digit(black rook letter) -> black rook {
+    letter = lower_case(letter);
+    check (is_css_digit(letter)) { checkmate letter - 48; }
+    check (letter >= 97 && letter <= 102) { checkmate letter - 87; }
+    checkmate 16;
+}
+
+// Writes the letter that something like `\41 ` stands for. `r.at` is at the backslash. Never writes more bytes than it reads, apart from 2 for U+FFFD.
+play read_escape(queen<CssReader> r, black rook to) -> black rook {
+    r.at = r.at + 1;
+    black rook sign = 0;
+    black rook digits = 0;
+    perpetual (digits < 6 && hex_digit(css_letter(r, r.at)) < 16) { sign = sign * 16 + hex_digit(get8(r.at)); r.at = r.at + 1; digits = digits + 1; }
+    check (digits == 0) {
+        check (r.at >= r.end) { checkmate write_sign(to, 0xfffd); }
+        set8(to, get8(r.at));
+        r.at = r.at + 1;
+        checkmate 1;
+    }
+    check (css_letter(r, r.at) == 13 && css_letter(r, r.at + 1) == 10) { r.at = r.at + 1; }
+    check (is_space(css_letter(r, r.at))) { r.at = r.at + 1; }
+    check (sign == 0 || sign > 0x10ffff || sign >= 0xd800 && sign < 0xe000) { sign = 0xfffd; }
+    checkmate write_sign(to, sign);
+}
+
+// Reads on until the end of a name, or of a string if `quote` isn't 0. Most have no backslash, so they can stay where they are. False for a string that
+// the end of a line breaks.
+play read_word(queen<CssReader> r, black rook quote) -> king {
+    r.name = r.at;
+    black rook at = r.at;
+    check (quote == 0) { perpetual (is_name_letter(css_letter(r, at))) { at = at + 1; } }
+    else { perpetual (at < r.end && get8(at) != quote && get8(at) != A_BACKSLASH && !is_line_end(get8(at))) { at = at + 1; } }
+    r.at = at;
+    r.bytes = at - r.name;
+    check (quote != 0 && at < r.end && is_line_end(get8(at))) { checkmate false; }
+    check (css_letter(r, at) != A_BACKSLASH || quote == 0 && !is_escape(r, at)) { checkmate true; }
+    queen<CssMemory> m = r.memory;
+    // Without memory, the text ends here. Otherwise, somebody could read the same word forever.
+    check (m.full || r.bytes + 16 > m.end - m.at) { m.full = true; r.at = r.end; checkmate true; }
+    black rook to = m.at;
+    copy(to, r.name, r.bytes);
+    r.name = to;
+    to = to + r.bytes;
+    king good = true;
+    perpetual (r.at < r.end) {
+        check (to + 16 > m.end) { m.full = true; r.at = r.end; draw; }
+        black rook letter = get8(r.at);
+        check (letter == A_BACKSLASH) {
+            check (is_escape(r, r.at)) { to = to + read_escape(r, to); tempo; }
+            check (quote == 0) { draw; }
+            // A string may go on in the next line.
+            r.at = r.at + 1;
+            check (css_letter(r, r.at) == 13 && css_letter(r, r.at + 1) == 10) { r.at = r.at + 1; }
+            check (r.at < r.end) { r.at = r.at + 1; }
+            tempo;
+        }
+        check (quote == 0 && !is_name_letter(letter) || letter == quote) { draw; }
+        check (quote != 0 && is_line_end(letter)) { good = false; draw; }
+        set8(to, letter);
+        to = to + 1;
+        r.at = r.at + 1;
+    }
+    r.bytes = to - r.name;
+    m.at = to;
+    checkmate good;
+}
+
+play css_read_number(queen<CssReader> r) {
+    king negative = css_letter(r, r.at) == A_MINUS;
+    r.has_sign = negative || css_letter(r, r.at) == A_PLUS;
+    check (r.has_sign) { r.at = r.at + 1; }
+    r.is_whole = true;
+    // The first 18 digits, and where the point belongs, counted from behind them
+    white rook digits = 0;
+    white rook shift = 0;
+    king point = false;
+    perpetual (true) {
+        black rook letter = css_letter(r, r.at);
+        check (letter == A_DOT && !point && is_css_digit(css_letter(r, r.at + 1))) { point = true; r.is_whole = false; r.at = r.at + 1; tempo; }
+        check (!is_css_digit(letter)) { draw; }
+        check (digits < 100000000000000000) { digits = digits * 10 + underpromote letter - 48 to white rook; check (point) { shift = shift - 1; } }
+        else check (!point) { shift = shift + 1; }
+        r.at = r.at + 1;
+    }
+    black rook at = r.at;
+    check (lower_case(css_letter(r, at)) == 101) {
+        black rook sign = css_letter(r, at + 1);
+        check (sign == A_PLUS || sign == A_MINUS) { at = at + 1; }
+        check (is_css_digit(css_letter(r, at + 1))) {
+            at = at + 1;
+            white rook power = 0;
+            perpetual (is_css_digit(css_letter(r, at))) { check (power < 10000) { power = power * 10 + underpromote get8(at) - 48 to white rook; } at = at + 1; }
+            check (sign == A_MINUS) { power = -power; }
+            shift = shift + power;
+            r.is_whole = false;
+            r.at = at;
+        }
+    }
+    shift = shift + 6;
+    perpetual (shift > 0 && digits != 0 && digits < MOST_NUMBER * 10) { digits = digits * 10; shift = shift - 1; }
+    check (shift < -19) { digits = 0; }
+    perpetual (shift < 0 && digits != 0) { shift = shift + 1; check (shift == 0) { digits = digits + 5; } digits = digits / 10; }
+    // Whole numbers may be larger: people write `z-index: 2147483647`.
+    r.whole = digits / ONE;
+    check (shift > 0 && digits != 0) { r.whole = 2147483647; }
+    check (r.whole > 2147483647) { r.whole = 2147483647; }
+    check (digits > MOST_NUMBER) { digits = MOST_NUMBER; }
+    r.number = digits;
+    check (negative) { r.number = -digits; r.whole = -r.whole; }
+}
+
+// An address without quotes, behind `url(`
+play css_read_address(queen<CssReader> r) {
+    r.kind = CSS_URL;
+    perpetual (is_space(css_letter(r, r.at))) { r.at = r.at + 1; }
+    r.name = r.at;
+    king escaped = false;
+    black rook at = r.at;
+    perpetual (at < r.end) {
+        black rook letter = get8(at);
+        check (letter == A_CLOSING || is_space(letter)) { draw; }
+        check (letter == A_QUOTE || letter == AN_APOSTROPHE || letter == AN_OPENING || letter < 32 || letter == 127) { r.kind = CSS_BROKEN; draw; }
+        check (letter == A_BACKSLASH) { check (!is_escape(r, at)) { r.kind = CSS_BROKEN; draw; } escaped = true; at = at + 1; }
+        at = at + 1;
+    }
+    check (at > r.end) { at = r.end; }
+    r.bytes = at - r.name;
+    check (escaped && r.kind == CSS_URL) {
+        // Copied once more, without the backslashes
+        queen<CssMemory> m = r.memory;
+        check (m.full || r.bytes + 16 > m.end - m.at) { m.full = true; }
+        else {
+            black rook to = m.at;
+            perpetual (r.at < at && to + 16 < m.end) { check (get8(r.at) == A_BACKSLASH) { to = to + read_escape(r, to); } else { set8(to, get8(r.at)); to = to + 1; r.at = r.at + 1; } }
+            r.name = m.at;
+            r.bytes = to - m.at;
+            m.at = to;
+        }
+    }
+    r.at = at;
+    perpetual (is_space(css_letter(r, r.at))) { r.at = r.at + 1; }
+    check (r.at < r.end && get8(r.at) != A_CLOSING) { r.kind = CSS_BROKEN; }
+    // What makes no sense ends at the next `)`.
+    perpetual (r.at < r.end && get8(r.at) != A_CLOSING) { check (is_escape(r, r.at)) { r.at = r.at + 1; } r.at = r.at + 1; }
+    check (r.at < r.end) { r.at = r.at + 1; }
+}
+
+play css_name_is(queen<CssReader> r, queen<black pawn> word) -> king {
+    black rook i = 0;
+    perpetual (i < r.bytes) {
+        check (word[i] == 0 || lower_case(get8(r.name + i)) != promote word[i] to black rook) { checkmate false; }
+        i = i + 1;
+    }
+    checkmate word[i] == 0;
+}
+
+play skip_comments(queen<CssReader> r) {
+    perpetual (css_letter(r, r.at) == A_SLASH && css_letter(r, r.at + 1) == A_STAR) {
+        black rook at = r.at + 2;
+        perpetual (at < r.end && !(get8(at) == A_STAR && css_letter(r, at + 1) == A_SLASH)) { at = at + 1; }
+        r.at = at + 2;
+        check (r.at > r.end) { r.at = r.end; }
+    }
+}
+
+// Reads the next token into `r`. Comments are between tokens. Alone, they aren't spaces, but between spaces they belong to them.
+play css_next(queen<CssReader> r) {
+    skip_comments(r);
+    r.start = r.at;
+    r.bytes = 0;
+    check (r.at >= r.end) { r.kind = CSS_END; checkmate; }
+    black rook letter = get8(r.at);
+    r.kind = letter;
+    check (is_space(letter)) {
+        perpetual (is_space(css_letter(r, r.at))) { r.at = r.at + 1; skip_comments(r); }
+        r.kind = CSS_SPACE;
+        checkmate;
+    }
+    check (name_begins_at(r, r.at)) {
+        check (letter == A_MINUS && css_letter(r, r.at + 1) == A_MINUS && css_letter(r, r.at + 2) == A_GREATER) { r.at = r.at + 3; r.kind = CSS_COMMENT_SIGN; checkmate; }
+        read_word(r, 0);
+        r.kind = CSS_IDENT;
+        check (css_letter(r, r.at) != AN_OPENING) { checkmate; }
+        r.at = r.at + 1;
+        r.kind = CSS_FUNCTION;
+        check (css_name_is(r, "var") || css_name_is(r, "env")) { r.saw_var = true; }
+        check (!css_name_is(r, "url")) { checkmate; }
+        black rook at = r.at;
+        perpetual (is_space(css_letter(r, at))) { at = at + 1; }
+        check (css_letter(r, at) != A_QUOTE && css_letter(r, at) != AN_APOSTROPHE) { css_read_address(r); check (r.kind == CSS_BROKEN) { r.saw_broken = true; } }
+        checkmate;
+    }
+    check (number_begins_at(r, r.at)) {
+        css_read_number(r);
+        r.kind = CSS_NUMBER;
+        check (css_letter(r, r.at) == A_PERCENT) { r.at = r.at + 1; r.kind = CSS_PERCENT; checkmate; }
+        check (name_begins_at(r, r.at)) { read_word(r, 0); r.kind = CSS_DIMENSION; }
+        checkmate;
+    }
+    r.at = r.at + 1;
+    check (letter == A_QUOTE || letter == AN_APOSTROPHE) {
+        king good = read_word(r, letter);
+        check (good) { r.kind = CSS_STRING; check (r.at < r.end) { r.at = r.at + 1; } } else { r.kind = CSS_BROKEN; r.saw_broken = true; }
+        checkmate;
+    }
+    check (letter == A_NUMBER_SIGN && (is_name_letter(css_letter(r, r.at)) || is_escape(r, r.at))) {
+        r.is_name = name_begins_at(r, r.at);
+        read_word(r, 0);
+        r.kind = CSS_HASH;
+        checkmate;
+    }
+    check (letter == AN_AT && name_begins_at(r, r.at)) { read_word(r, 0); r.kind = CSS_AT; checkmate; }
+    check (letter == A_LESS && css_letter(r, r.at) == AN_EXCLAMATION && css_letter(r, r.at + 1) == A_MINUS && css_letter(r, r.at + 2) == A_MINUS) {
+        r.at = r.at + 3;
+        r.kind = CSS_COMMENT_SIGN;
+    }
+    // A 0 in a sheet would look like its end.
+    check (letter == 0) { r.kind = 1; }
+}
+
+// The next token that isn't a space.
+play css_next_word(queen<CssReader> r) {
+    css_next(r);
+    check (r.kind == CSS_SPACE) { css_next(r); }
+}
+
+play css_skip_spaces(queen<CssReader> r) {
+    black rook at = r.at;
+    css_next(r);
+    check (r.kind != CSS_SPACE) { r.at = at; }
+}
+
+// ---- Brackets ----
+
+book white rook MOST_BRACKETS = 512;
+
+// Goes to the end of what began with the token in `r`, if that is an opening bracket. Inside of `(...)`, a `}` means nothing. Brackets that are deeper
+// than MOST_BRACKETS count as one, which ends with any of the same kind.
+play css_skip_inside(queen<CssReader> r) {
+    check (r.kind != AN_OPENING && r.kind != CSS_FUNCTION && r.kind != A_CURLY && r.kind != A_SQUARE) { checkmate; }
+    black pawn[512] ends = [0; 512];
+    white rook depth = 0;
+    perpetual (true) {
+        black rook end = 0;
+        check (r.kind == AN_OPENING || r.kind == CSS_FUNCTION) { end = A_CLOSING; }
+        check (r.kind == A_CURLY) { end = A_CURLY_END; }
+        check (r.kind == A_SQUARE) { end = A_BRACKET; }
+        check (end != 0) { check (depth < MOST_BRACKETS) { ends[depth] = underpromote end to black pawn; depth = depth + 1; } }
+        else check (depth > 0 && r.kind == promote ends[depth - 1] to black rook) { depth = depth - 1; }
+        check (depth == 0 || r.kind == CSS_END) { checkmate; }
+        css_next(r);
+    }
+}
+
+// Goes on to the first `stop`, `other` or end that isn't in brackets, and gives back where that begins. It is the token then. A `}` always stops it if `inside`.
+play css_find_end(queen<CssReader> r, black rook stop, black rook other, king inside) -> black rook {
+    perpetual (true) {
+        css_next(r);
+        check (r.kind == CSS_END || r.kind == stop || r.kind == other || inside && r.kind == A_CURLY_END) { checkmate r.start; }
+        css_skip_inside(r);
+    }
+}
+
+// ---- Lists of words ----
+
+// The place of a word in a list in the order of the alphabet, as in css_names.pwny, or -1.
+play css_find_word(queen<CssReader> r, queen<black pawn> names, queen<black knight> places, white rook amount) -> white rook {
+    white rook from = 0;
+    white rook to = amount;
+    perpetual (from < to) {
+        white rook middle = (from + to) / 2;
+        queen<black pawn> other = &names[places[middle]];
+        black rook i = 0;
+        perpetual (i < r.bytes && other[i] != 0 && lower_case(get8(r.name + i)) == promote other[i] to black rook) { i = i + 1; }
+        check (i == r.bytes && other[i] == 0) { checkmate middle; }
+        check (i < r.bytes && (other[i] == 0 || lower_case(get8(r.name + i)) > promote other[i] to black rook)) { from = middle + 1; } else { to = middle; }
+    }
+    checkmate -1;
+}

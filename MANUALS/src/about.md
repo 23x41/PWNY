@@ -86,6 +86,7 @@ Please report it at `https://github.com/23x41/PWNY/issues`. The page number and 
 | 62 | December 2026 | Letters of any size, bold and italic, for most alphabets, and the command `fonts` ({ref:pwnslopsy}) |
 | 63 | December 2026 | `get` asks for packed pages, and unpacks them ({ref:pwnslopsy}) |
 | 64 | January 2027 | Reading HTML, and the command `html` ({ref:pwnslopsy}) |
+| 65 | January 2027 | How pages look: CSS, and the command `style` ({ref:pwnslopsy}) |
 
 ## Type and tools
 

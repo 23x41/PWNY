@@ -1,0 +1,645 @@
+// The part of a style sheet that says which elements are meant, such as `ul > li.new:first-child`. See https://drafts.csswg.org/selectors/.
+import "css_values.pwny";
+
+// ---- Names ----
+
+// Each name of a class, an element and so on is only kept once. So two of them are the same if their addresses are.
+piece CssAtom {
+    queen<CssAtom> next;
+    black rook hash;
+    queen<black pawn> text;
+    // The rules whose last part has this name. Looking there is much quicker than trying all rules.
+    queen<CssRule> for_id;
+    queen<CssRule> for_class;
+    queen<CssRule> for_tag;
+    // For style.pwny: what the text does as an attribute `style`, and as the name of a variable which value has won in the style number `turn`
+    king has_declarations;
+    queen<CssDeclaration> declarations;
+    queen<OwnWinner> winner;
+    black rook turn;
+    // What `@property` says about the variable: its value where nobody sets it, or 0, and whether it's only for the element itself
+    black rook first_at;
+    black rook first_end;
+    king alone;
+}
+
+book black rook ATOM_LISTS = 4096;
+
+// ---- Selectors ----
+
+// What one part wants
+book black rook WANTS_TAG = 1;
+book black rook WANTS_ID = 2;
+book black rook WANTS_CLASS = 3;
+book black rook WANTS_ATTRIBUTE = 4;             // `way` says how its value has to be
+book black rook WANTS_ONE_OF = 5;                // `:is()`, `:where()` and `&`: one of `inner`
+book black rook WANTS_NONE_OF = 6;               // `:not()`
+book black rook WANTS_INSIDE = 7;                // `:has()`
+book black rook WANTS_PLACE = 8;                 // `:nth-child()` and others that count. `way` has the COUNT_... bits
+book black rook WANTS_ROOT = 9;
+book black rook WANTS_EMPTY = 10;
+book black rook WANTS_LINK = 11;
+book black rook WANTS_CHECKED = 12;
+book black rook WANTS_DISABLED = 13;
+book black rook WANTS_ENABLED = 14;
+book black rook WANTS_REQUIRED = 15;
+book black rook WANTS_OPTIONAL = 16;
+book black rook WANTS_LANGUAGE = 17;
+book black rook WANTS_ANCHOR = 18;               // where a `:has()` begins
+book black rook WANTS_MIRACLE = 19;              // never true here, such as `:hover`
+book black rook WANTS_ANYTHING = 20;
+book black rook WANTS_WRITABLE = 21;
+book black rook WANTS_READ_ONLY = 22;
+book black rook WANTS_HINT = 23;                 // `:placeholder-shown`
+book black rook WANTS_DIRECTION = 24;
+
+book black rook COUNT_FROM_END = 1;
+book black rook COUNT_SAME_TAG = 2;
+book black rook COUNT_ONLY = 4;                  // it has to be alone
+
+// How the value of an attribute has to be
+book black rook HAS_ANY = 0;
+book black rook HAS_EXACTLY = 1;
+book black rook HAS_WORD = 2;
+book black rook HAS_BEGINNING_OR_DASH = 3;
+book black rook HAS_BEGINNING = 4;
+book black rook HAS_END = 5;
+book black rook HAS_PART = 6;
+
+piece CssPart {
+    black rook kind;
+    black rook way;
+    king any_case;                               // capital letters don't matter
+    king any_case_in_html;
+    queen<CssAtom> name;
+    queen<black pawn> value;
+    white rook step;                             // `2n+1` is 2 and 1
+    white rook begin;
+    queen<CssSelector> inner;
+    queen<CssPart> next;
+}
+
+// Everything that one element has to be. `left` is another element, and `join` says where: somewhere around it, right around it, right before it, or
+// somewhere before it. Selectors are read from left to right, but matched from right to left.
+piece CssCompound {
+    queen<CssPart> parts;
+    queen<CssPart> last_part;
+    black rook join;
+    queen<CssCompound> left;
+}
+
+book black rook JOIN_AROUND = 1;
+book black rook JOIN_PARENT = 2;
+book black rook JOIN_BEFORE = 3;
+book black rook JOIN_EARLIER = 4;
+
+// Which part of the element is meant
+book black rook ALL_OF_IT = 0;
+book black rook BEFORE_IT = 1;
+book black rook AFTER_IT = 2;
+book black rook ELSEWHERE = 3;                   // something that we don't draw on its own, such as `::selection`
+
+piece CssSelector {
+    queen<CssCompound> last_one;
+    black rook weight;                           // ids, classes and tags, 10 bits each: the larger one wins
+    black rook pseudo;
+    queen<CssSelector> next;
+}
+
+// What a rule does, which its selectors share
+piece CssDeclaration {
+    black rook value;
+    queen<CssAtom> name;                         // of something like `--color`
+    queen<CssDeclaration> next;
+    black pawn property;
+    king important;
+}
+
+book white rook CSS_OWN_NAME = 255;              // the property of such a declaration
+
+piece CssRule {
+    queen<CssSelector> selector;
+    queen<CssDeclaration> declarations;
+    queen<CssRule> next;                         // in the list of the sheet
+    queen<CssRule> next_here;                    // for the same name
+    queen<CssLayer> layer;
+    black rook order;
+    black rook priority;
+}
+
+piece CssLayer {                                 // `@layer`: whole groups of rules that lose against others
+    queen<CssAtom> name;
+    queen<CssLayer> parent;
+    queen<CssLayer> first;
+    queen<CssLayer> next;
+    king seen;
+    black rook order;                            // among those in the same parent
+    black rook number;                           // among all
+}
+
+// What reading a selector needs to know
+piece CssNames {
+    queen<CssMemory> memory;
+    queen<queen<CssAtom>> lists;
+    black rook seed;
+    king old;                                    // an old page, where capital letters in classes don't matter
+}
+
+play new_css_names(queen<CssNames> names, queen<CssMemory> m, black rook seed, king old) {
+    names.memory = m;
+    names.seed = seed;
+    names.old = old;
+    names.lists = underpromote css_take_many(m, ATOM_LISTS * 8) to queen<queen<CssAtom>>;
+}
+
+// The atom for a name. Vacant only if there is no memory left.
+play css_atom(queen<CssNames> names, black rook at, black rook bytes, king small) -> queen<CssAtom> {
+    check (names.memory.full) { checkmate vacant; }
+    black rook hash = names.seed;
+    black rook i = 0;
+    perpetual (i < bytes) {
+        black rook letter = get8(at + i);
+        check (small) { letter = lower_case(letter); }
+        hash = (hash ^ letter) * 0x100000001b3;
+        hash = hash ^ hash >> 29;
+        i = i + 1;
+    }
+    queen<CssAtom> atom = names.lists[hash % ATOM_LISTS];
+    perpetual (atom != vacant) {
+        check (atom.hash == hash) {
+            i = 0;
+            perpetual (i < bytes) {
+                black rook letter = get8(at + i);
+                check (small) { letter = lower_case(letter); }
+                check (promote atom.text[i] to black rook != letter) { draw; }
+                i = i + 1;
+            }
+            check (i == bytes && atom.text[i] == 0) { checkmate atom; }
+        }
+        atom = atom.next;
+    }
+    queen<black pawn> text = css_keep(names.memory, at, bytes);
+    queen<CssAtom> new = underpromote css_take(names.memory, 104) to queen<CssAtom>;
+    check (names.memory.full) { checkmate vacant; }
+    i = 0;
+    black rook own = underpromote text to black rook;
+    perpetual (small && i < bytes) { set8(own + i, lower_case(get8(own + i))); i = i + 1; }
+    new.text = text;
+    new.hash = hash;
+    new.next = names.lists[hash % ATOM_LISTS];
+    names.lists[hash % ATOM_LISTS] = new;
+    checkmate new;
+}
+
+play css_atom_of_token(queen<CssNames> names, queen<CssReader> r, king small) -> queen<CssAtom> { checkmate css_atom(names, r.name, r.bytes, small); }
+
+// ---- Weights ----
+
+book black rook ID_WEIGHT = 0x100000;
+book black rook CLASS_WEIGHT = 0x400;
+book black rook TAG_WEIGHT = 1;
+
+play add_weight(black rook a, black rook b) -> black rook {
+    black rook sum = 0;
+    black rook shift = 0;
+    perpetual (shift < 30) {
+        black rook part = (a >> shift & 1023) + (b >> shift & 1023);
+        check (part > 1023) { part = 1023; }
+        sum = sum | part << shift;
+        shift = shift + 10;
+    }
+    checkmate sum;
+}
+
+play largest_weight(queen<CssSelector> list) -> black rook {
+    black rook most = 0;
+    perpetual (list != vacant) { check (list.weight > most) { most = list.weight; } list = list.next; }
+    checkmate most;
+}
+
+// ---- Reading ----
+
+// How a list of selectors is read
+piece CssManner {
+    queen<CssSelector> parent;                   // what `&` stands for
+    king nested;                                 // in the block of another rule
+    king forgiving;                              // leaves out what makes no sense, instead of giving up
+    king relative;                               // in `:has()`
+    king simple;                                 // no `::before` here
+    king single;                                 // only about one element
+    white rook depth;                            // so many more brackets may follow
+}
+
+book white rook MOST_COMPOUNDS = 256;
+book white rook DEEPEST_SELECTOR = 16;
+
+play new_part(queen<CssMemory> m, queen<CssCompound> to, black rook kind) -> queen<CssPart> {
+    queen<CssPart> part = underpromote css_take(m, 72) to queen<CssPart>;
+    part.kind = kind;
+    check (m.full) { checkmate part; }
+    check (to.parts == vacant) { to.parts = part; } else { to.last_part.next = part; }
+    to.last_part = part;
+    checkmate part;
+}
+
+// `2n+1`, `even` and so on, from `r.at` to `end`. Its tokens would be strange ones, so this looks at the letters.
+play read_nth(queen<CssReader> r, black rook end, queen<CssPart> part) -> king {
+    CssReader t = *r;
+    t.end = end;
+    css_next_word(&t);
+    check (t.kind == CSS_IDENT && css_name_is(&t, "odd")) { part.step = 2; part.begin = 1; checkmate css_is_over(&t); }
+    check (t.kind == CSS_IDENT && css_name_is(&t, "even")) { part.step = 2; part.begin = 0; checkmate css_is_over(&t); }
+    black rook at = t.start;
+    white rook sign = 1;
+    check (css_letter(&t, at) == A_MINUS) { sign = -1; at = at + 1; }
+    else check (css_letter(&t, at) == A_PLUS) { at = at + 1; }
+    white rook number = 0;
+    king digits = false;
+    perpetual (is_css_digit(css_letter(&t, at))) { check (number < 100000000) { number = number * 10 + underpromote get8(at) - 48 to white rook; } digits = true; at = at + 1; }
+    check (lower_case(css_letter(&t, at)) == 110) {
+        check (!digits) { number = 1; }
+        part.step = sign * number;
+        at = at + 1;
+        perpetual (is_space(css_letter(&t, at))) { at = at + 1; }
+        black rook letter = css_letter(&t, at);
+        check (letter == 0) { checkmate true; }
+        check (letter != A_PLUS && letter != A_MINUS) { checkmate false; }
+        sign = 1;
+        check (letter == A_MINUS) { sign = -1; }
+        at = at + 1;
+        perpetual (is_space(css_letter(&t, at))) { at = at + 1; }
+        digits = false;
+        number = 0;
+        perpetual (is_css_digit(css_letter(&t, at))) { check (number < 100000000) { number = number * 10 + underpromote get8(at) - 48 to white rook; } digits = true; at = at + 1; }
+    }
+    check (!digits) { checkmate false; }
+    part.begin = sign * number;
+    perpetual (is_space(css_letter(&t, at))) { at = at + 1; }
+    checkmate at >= end;
+}
+
+// Attributes whose values are the same in capital letters, if the element is from HTML. Each has a space on both sides.
+book queen<black pawn> CASELESS = " accept accept-charset align alink axis bgcolor charset checked clear codetype color compact declare defer dir direction disabled enctype face frame hreflang http-equiv lang language link media method multiple nohref noresize noshade nowrap readonly rel rev rules scope scrolling selected shape target text type valign valuetype vlink ";
+
+// Is the word in such a list?
+play is_listed(queen<black pawn> list, black rook word, black rook bytes) -> king {
+    white rook i = 0;
+    perpetual (list[i + 1] != 0) {
+        check (list[i] == ' ') {
+            white rook k = 0;
+            white rook length = underpromote bytes to white rook;
+            perpetual (k < length && lower_case(get8(word + underpromote k to black rook)) == promote list[i + 1 + k] to black rook) { k = k + 1; }
+            check (k == length && list[i + 1 + k] == ' ') { checkmate true; }
+        }
+        i = i + 1;
+    }
+    checkmate false;
+}
+
+// Behind a `[`
+play read_attribute_part(queen<CssNames> names, queen<CssReader> r, queen<CssCompound> to) -> king {
+    queen<CssPart> part = new_part(names.memory, to, WANTS_ATTRIBUTE);
+    css_next_word(r);
+    check (r.kind == A_STAR) { css_next(r); check (r.kind != 124) { checkmate false; } css_next(r); }
+    check (r.kind != CSS_IDENT) { checkmate false; }
+    part.name = css_atom_of_token(names, r, true);
+    part.any_case_in_html = is_listed(CASELESS, r.name, r.bytes);
+    check (part.name == vacant) { checkmate false; }
+    css_next_word(r);
+    check (r.kind == A_BRACKET || r.kind == CSS_END) { checkmate true; }
+    part.way = HAS_EXACTLY;
+    check (r.kind == 126) { part.way = HAS_WORD; }
+    check (r.kind == 124) { part.way = HAS_BEGINNING_OR_DASH; }
+    check (r.kind == 94) { part.way = HAS_BEGINNING; }
+    check (r.kind == 36) { part.way = HAS_END; }
+    check (r.kind == A_STAR) { part.way = HAS_PART; }
+    check (part.way != HAS_EXACTLY) { css_next(r); }
+    check (r.kind != AN_EQUALS) { checkmate false; }
+    css_next_word(r);
+    check (r.kind != CSS_IDENT && r.kind != CSS_STRING) { checkmate false; }
+    part.value = css_keep(names.memory, r.name, r.bytes);
+    css_next_word(r);
+    check (r.kind == CSS_IDENT) {
+        check (css_name_is(r, "i")) { part.any_case = true; }
+        else check (css_name_is(r, "s")) { part.any_case_in_html = false; }
+        else { checkmate false; }
+        css_next_word(r);
+    }
+    checkmate r.kind == A_BRACKET || r.kind == CSS_END;
+}
+
+// Names of states that no page is ever in here, since nothing of it changes, moves or has a pointer on it
+book queen<black pawn> MIRACLES = " hover active focus focus-visible focus-within visited target target-within fullscreen modal popover-open autofill picture-in-picture user-valid user-invalid indeterminate default in-range out-of-range valid invalid playing paused seeking buffering stalled muted volume-locked past current future active-view-transition host left right first blank ";
+
+play name_begins(queen<CssReader> r, queen<black pawn> with) -> king {
+    black rook i = 0;
+    perpetual (with[i] != 0) {
+        check (i >= r.bytes || lower_case(get8(r.name + i)) != promote with[i] to black rook) { checkmate false; }
+        i = i + 1;
+    }
+    checkmate true;
+}
+
+// `:first-child`, without brackets
+play read_state(queen<CssNames> names, queen<CssReader> r, queen<CssCompound> to) -> king {
+    black rook kind = 0;
+    black rook way = 0;
+    check (css_name_is(r, "first-child")) { kind = WANTS_PLACE; }
+    check (css_name_is(r, "last-child")) { kind = WANTS_PLACE; way = COUNT_FROM_END; }
+    check (css_name_is(r, "only-child")) { kind = WANTS_PLACE; way = COUNT_ONLY; }
+    check (css_name_is(r, "first-of-type")) { kind = WANTS_PLACE; way = COUNT_SAME_TAG; }
+    check (css_name_is(r, "last-of-type")) { kind = WANTS_PLACE; way = COUNT_SAME_TAG | COUNT_FROM_END; }
+    check (css_name_is(r, "only-of-type")) { kind = WANTS_PLACE; way = COUNT_SAME_TAG | COUNT_ONLY; }
+    check (css_name_is(r, "root") || css_name_is(r, "scope")) { kind = WANTS_ROOT; }
+    check (css_name_is(r, "empty")) { kind = WANTS_EMPTY; }
+    check (css_name_is(r, "link") || css_name_is(r, "any-link") || css_name_is(r, "-webkit-any-link")) { kind = WANTS_LINK; }
+    check (css_name_is(r, "checked")) { kind = WANTS_CHECKED; }
+    check (css_name_is(r, "disabled")) { kind = WANTS_DISABLED; }
+    check (css_name_is(r, "enabled")) { kind = WANTS_ENABLED; }
+    check (css_name_is(r, "required")) { kind = WANTS_REQUIRED; }
+    check (css_name_is(r, "optional")) { kind = WANTS_OPTIONAL; }
+    check (css_name_is(r, "read-write")) { kind = WANTS_WRITABLE; }
+    check (css_name_is(r, "read-only")) { kind = WANTS_READ_ONLY; }
+    check (css_name_is(r, "placeholder-shown")) { kind = WANTS_HINT; }
+    check (css_name_is(r, "defined")) { kind = WANTS_ANYTHING; }
+    check (kind == 0 && (is_listed(MIRACLES, r.name, r.bytes) || name_begins(r, "-webkit-"))) { kind = WANTS_MIRACLE; }
+    check (kind == 0) { checkmate false; }
+    queen<CssPart> part = new_part(names.memory, to, kind);
+    part.way = way;
+    part.begin = 1;
+    checkmate true;
+}
+
+play new_manner(queen<CssManner> from, queen<CssManner> to) {
+    *to = *from;
+    to.nested = false;
+    to.simple = true;
+    to.forgiving = false;
+    to.relative = false;
+    to.single = false;
+    to.depth = from.depth - 1;
+}
+
+// `:not(...)` and others with brackets. Adds to the weight of the selector.
+play read_function_part(queen<CssNames> names, queen<CssReader> r, queen<CssCompound> to, queen<CssManner> manner, queen<black rook> weight) -> king {
+    CssReader name = *r;
+    black rook begin = r.at;
+    black rook end = css_find_end(r, A_CLOSING, A_CLOSING, false);
+    check (r.kind == CSS_END) { end = r.end; }
+    CssReader t = *r;
+    t.at = begin;
+    t.end = end;
+    check (manner.depth == 0) { checkmate false; }
+    CssManner inside = *manner;
+    new_manner(manner, &inside);
+    king where = css_name_is(&name, "where");
+    king not = css_name_is(&name, "not");
+    king has = css_name_is(&name, "has");
+    check (where || not || has || css_name_is(&name, "is") || css_name_is(&name, "-webkit-any")) {
+        inside.forgiving = !not && !has && !css_name_is(&name, "-webkit-any");
+        inside.relative = has;
+        inside.single = css_name_is(&name, "-webkit-any");
+        check (has && manner.relative) { checkmate false; }
+        king good = true;
+        queen<CssSelector> list = read_selectors(names, &t, &inside, &good);
+        check (!good) { checkmate false; }
+        black rook kind = WANTS_ONE_OF;
+        check (not) { kind = WANTS_NONE_OF; }
+        check (has) { kind = WANTS_INSIDE; }
+        queen<CssPart> part = new_part(names.memory, to, kind);
+        part.inner = list;
+        check (!where) { *weight = add_weight(*weight, largest_weight(list)); }
+        checkmate true;
+    }
+    *weight = add_weight(*weight, CLASS_WEIGHT);
+    check (css_name_is(&name, "lang") || css_name_is(&name, "dir")) {
+        black rook kind = WANTS_LANGUAGE;
+        check (css_name_is(&name, "dir")) { kind = WANTS_DIRECTION; }
+        css_next_word(&t);
+        check (t.kind != CSS_IDENT && (t.kind != CSS_STRING || kind == WANTS_DIRECTION)) { checkmate false; }
+        queen<CssPart> part = new_part(names.memory, to, kind);
+        part.value = css_keep(names.memory, t.name, t.bytes);
+        // Of a list of languages, only the first one counts here.
+        checkmate css_is_over(&t) || kind == WANTS_LANGUAGE && t.kind == A_COMMA;
+    }
+    check (css_name_is(&name, "host") || css_name_is(&name, "host-context") || css_name_is(&name, "state") || css_name_is(&name, "active-view-transition-type")) {
+        new_part(names.memory, to, WANTS_MIRACLE);
+        checkmate true;
+    }
+    check (!name_begins(&name, "nth-")) { checkmate false; }
+    black rook way = 0;
+    check (css_name_is(&name, "nth-last-child")) { way = COUNT_FROM_END; }
+    else check (css_name_is(&name, "nth-of-type")) { way = COUNT_SAME_TAG; }
+    else check (css_name_is(&name, "nth-last-of-type")) { way = COUNT_FROM_END | COUNT_SAME_TAG; }
+    else check (!css_name_is(&name, "nth-child")) { checkmate false; }
+    queen<CssPart> part = new_part(names.memory, to, WANTS_PLACE);
+    part.way = way;
+    // `2n of .new` only counts some of them.
+    CssReader find = t;
+    black rook of = end;
+    perpetual (true) {
+        css_next(&find);
+        check (find.kind == CSS_END) { draw; }
+        check (find.kind == CSS_IDENT && css_name_is(&find, "of")) { of = find.start; draw; }
+    }
+    check (!read_nth(&t, of, part)) { checkmate false; }
+    check (of == end) { checkmate true; }
+    check (way & COUNT_SAME_TAG != 0) { checkmate false; }
+    king good = true;
+    part.inner = read_selectors(names, &find, &inside, &good);
+    *weight = add_weight(*weight, largest_weight(part.inner));
+    checkmate good;
+}
+
+// What comes behind `::`, or behind one `:` for the oldest four. False if that doesn't exist.
+play read_pseudo_element(queen<CssReader> r, queen<CssSelector> selector, king old_way) -> king {
+    // `::before::marker` exists, but isn't shown.
+    check (selector.pseudo == BEFORE_IT || selector.pseudo == AFTER_IT) { selector.pseudo = ELSEWHERE; checkmate css_name_is(r, "marker"); }
+    check (selector.pseudo != ALL_OF_IT) { checkmate false; }
+    selector.pseudo = ELSEWHERE;
+    check (css_name_is(r, "before")) { selector.pseudo = BEFORE_IT; checkmate true; }
+    check (css_name_is(r, "after")) { selector.pseudo = AFTER_IT; checkmate true; }
+    check (css_name_is(r, "first-line") || css_name_is(r, "first-letter")) { checkmate true; }
+    check (old_way) { checkmate false; }
+    checkmate css_name_is(r, "marker") || css_name_is(r, "selection") || css_name_is(r, "placeholder") || css_name_is(r, "backdrop") || css_name_is(r, "file-selector-button") ||
+        css_name_is(r, "details-content") || css_name_is(r, "cue") || css_name_is(r, "target-text") || css_name_is(r, "spelling-error") || css_name_is(r, "grammar-error") ||
+        css_name_is(r, "view-transition") || css_name_is(r, "search-text") || css_name_is(r, "checkmark") || css_name_is(r, "picker-icon") || css_name_is(r, "scroll-marker") ||
+        css_name_is(r, "scroll-marker-group") || css_name_is(r, "column") || css_name_is(r, "slotted") || css_name_is(r, "part") || css_name_is(r, "highlight") ||
+        css_name_is(r, "picker") || css_name_is(r, "scroll-button") || name_begins(r, "view-transition-") || name_begins(r, "-webkit-") && !css_name_is(r, "-webkit-");
+}
+
+// The parts for one element. Stops in front of a space, a comma or a sign between elements.
+play read_compound(queen<CssNames> names, queen<CssReader> r, queen<CssCompound> to, queen<CssSelector> selector, queen<CssManner> manner) -> king {
+    king begun = false;
+    perpetual (true) {
+        black rook before = r.at;
+        css_next(r);
+        check (r.kind == CSS_IDENT || r.kind == A_STAR) {
+            check (begun) { checkmate false; }
+            king star = r.kind == A_STAR;
+            CssReader name = *r;
+            CssReader ahead = *r;
+            css_next(&ahead);
+            check (ahead.kind == 124) {
+                // `*|name` is a name in any namespace. Others can't be declared here.
+                check (!star) { checkmate false; }
+                css_next(&ahead);
+                check (ahead.kind != CSS_IDENT && ahead.kind != A_STAR) { checkmate false; }
+                name = ahead;
+                star = ahead.kind == A_STAR;
+                *r = ahead;
+            }
+            check (!star) {
+                queen<CssPart> part = new_part(names.memory, to, WANTS_TAG);
+                part.name = css_atom_of_token(names, &name, true);
+                selector.weight = add_weight(selector.weight, TAG_WEIGHT);
+            }
+        }
+        // `|name` is a name without any namespace, and here every element has one.
+        else check (r.kind == 124 && !begun) {
+            css_next(r);
+            check (r.kind != CSS_IDENT && r.kind != A_STAR) { checkmate false; }
+            check (r.kind == CSS_IDENT) { selector.weight = add_weight(selector.weight, TAG_WEIGHT); }
+            new_part(names.memory, to, WANTS_MIRACLE);
+        }
+        // Behind something like `::before`, nothing may follow but `::marker`, and states behind some of the others.
+        else check (selector.pseudo != ALL_OF_IT && r.kind != A_COLON && r.kind != CSS_SPACE && r.kind != A_COMMA && r.kind != CSS_END) { checkmate false; }
+        else check (r.kind == CSS_HASH) {
+            check (!r.is_name) { checkmate false; }
+            queen<CssPart> part = new_part(names.memory, to, WANTS_ID);
+            part.name = css_atom_of_token(names, r, names.old);
+            selector.weight = add_weight(selector.weight, ID_WEIGHT);
+        }
+        else check (r.kind == A_DOT) {
+            css_next(r);
+            check (r.kind != CSS_IDENT) { checkmate false; }
+            queen<CssPart> part = new_part(names.memory, to, WANTS_CLASS);
+            part.name = css_atom_of_token(names, r, names.old);
+            selector.weight = add_weight(selector.weight, CLASS_WEIGHT);
+        }
+        else check (r.kind == A_SQUARE) {
+            check (!read_attribute_part(names, r, to)) { checkmate false; }
+            selector.weight = add_weight(selector.weight, CLASS_WEIGHT);
+        }
+        else check (r.kind == AN_AMPERSAND) {
+            check (manner.parent == vacant) { new_part(names.memory, to, WANTS_ROOT); }
+            else {
+                queen<CssPart> part = new_part(names.memory, to, WANTS_ONE_OF);
+                part.inner = manner.parent;
+                selector.weight = add_weight(selector.weight, largest_weight(manner.parent));
+            }
+        }
+        else check (r.kind == A_COLON) {
+            css_next(r);
+            check (r.kind == A_COLON) {
+                css_next(r);
+                check (manner.simple || r.kind != CSS_IDENT && r.kind != CSS_FUNCTION || !read_pseudo_element(r, selector, false)) { checkmate false; }
+                check (r.kind == CSS_FUNCTION) { css_find_end(r, A_CLOSING, A_CLOSING, false); }
+                selector.weight = add_weight(selector.weight, TAG_WEIGHT);
+            }
+            else check (r.kind == CSS_IDENT) {
+                check (!manner.simple && (css_name_is(r, "before") || css_name_is(r, "after") || css_name_is(r, "first-line") || css_name_is(r, "first-letter"))) {
+                    check (!read_pseudo_element(r, selector, true)) { checkmate false; }
+                    selector.weight = add_weight(selector.weight, TAG_WEIGHT);
+                }
+                else {
+                    check (selector.pseudo == BEFORE_IT || selector.pseudo == AFTER_IT || !read_state(names, r, to)) { checkmate false; }
+                    selector.weight = add_weight(selector.weight, CLASS_WEIGHT);
+                }
+            }
+            else check (r.kind != CSS_FUNCTION || selector.pseudo != ALL_OF_IT || !read_function_part(names, r, to, manner, &selector.weight)) { checkmate false; }
+        }
+        else { r.at = before; checkmate begun; }
+        begun = true;
+    }
+}
+
+// One selector, up to a comma or the end. Vacant if it makes no sense, and then `r` is anywhere.
+play read_selector(queen<CssNames> names, queen<CssReader> r, queen<CssManner> manner) -> queen<CssSelector> {
+    queen<CssMemory> m = names.memory;
+    queen<CssSelector> selector = underpromote css_take(m, 32) to queen<CssSelector>;
+    queen<CssCompound> before = vacant;
+    black rook join = 0;
+    white rook amount = 0;
+    black rook begin = r.at;
+    css_skip_spaces(r);
+    perpetual (true) {
+        // Between two elements, or in front of the first
+        black rook at = r.at;
+        css_next_word(r);
+        check (r.kind == A_GREATER) { join = JOIN_PARENT; }
+        else check (r.kind == A_PLUS) { join = JOIN_BEFORE; }
+        else check (r.kind == 126) { join = JOIN_EARLIER; }
+        else { r.at = at; }
+        check (r.at != at) { css_skip_spaces(r); }
+        check (before == vacant && join != 0 && !manner.relative && !manner.nested) { checkmate vacant; }
+        check (before == vacant && (manner.relative || manner.nested && (join != 0 || !mentions_parent(r, begin)))) {
+            // `> b` in the block of `a` means `a > b`, and so does `b` mean `a b`.
+            before = underpromote css_take(m, 32) to queen<CssCompound>;
+            check (m.full) { checkmate vacant; }
+            check (manner.relative) { new_part(m, before, WANTS_ANCHOR); }
+            else check (manner.parent == vacant) { new_part(m, before, WANTS_ROOT); }
+            else {
+                queen<CssPart> part = new_part(m, before, WANTS_ONE_OF);
+                part.inner = manner.parent;
+                selector.weight = add_weight(selector.weight, largest_weight(manner.parent));
+            }
+            check (join == 0) { join = JOIN_AROUND; }
+        }
+        queen<CssCompound> new = underpromote css_take(m, 32) to queen<CssCompound>;
+        check (m.full || amount == MOST_COMPOUNDS) { checkmate vacant; }
+        check (!read_compound(names, r, new, selector, manner) || m.full) { checkmate vacant; }
+        new.left = before;
+        new.join = join;
+        before = new;
+        amount = amount + 1;
+        at = r.at;
+        css_next(r);
+        join = 0;
+        check (r.kind == CSS_SPACE) { join = JOIN_AROUND; at = r.at; css_next(r); }
+        check (r.kind == A_COMMA || r.kind == CSS_END) { r.at = r.start; draw; }
+        // Nothing is inside of `::before`.
+        check (selector.pseudo != ALL_OF_IT || manner.single) { checkmate vacant; }
+        check (join == 0 && r.kind != A_GREATER && r.kind != A_PLUS && r.kind != 126) { checkmate vacant; }
+        r.at = at;
+    }
+    selector.last_one = before;
+    checkmate selector;
+}
+
+// Is there a `&` in this selector, also in brackets? Then it says itself where the parent belongs.
+play mentions_parent(queen<CssReader> r, black rook begin) -> king {
+    CssReader t = *r;
+    t.at = begin;
+    white rook depth = 0;
+    perpetual (true) {
+        css_next(&t);
+        check (t.kind == AN_AMPERSAND) { checkmate true; }
+        check (t.kind == CSS_FUNCTION || t.kind == AN_OPENING) { depth = depth + 1; }
+        check (t.kind == A_CLOSING) { depth = depth - 1; }
+        check (t.kind == CSS_END || t.kind == A_COMMA && depth <= 0) { checkmate false; }
+    }
+}
+
+// Several with commas, from `r.at` to `r.end`. `good` turns false if they make no sense.
+play read_selectors(queen<CssNames> names, queen<CssReader> r, queen<CssManner> manner, queen<king> good) -> queen<CssSelector> {
+    queen<CssSelector> list = vacant;
+    queen<CssSelector> last_one = vacant;
+    check (manner.forgiving) { css_skip_spaces(r); check (r.at >= r.end) { checkmate vacant; } }
+    perpetual (true) {
+        black rook begin = r.at;
+        queen<CssSelector> new = read_selector(names, r, manner);
+        check (names.memory.full) { *good = false; checkmate vacant; }
+        check (new == vacant) {
+            check (!manner.forgiving) { *good = false; checkmate vacant; }
+            r.at = begin;
+            css_find_end(r, A_COMMA, A_COMMA, false);
+        }
+        else {
+            check (last_one == vacant) { list = new; } else { last_one.next = new; }
+            last_one = new;
+            css_next_word(r);
+        }
+        check (r.kind != A_COMMA) { checkmate list; }
+    }
+}

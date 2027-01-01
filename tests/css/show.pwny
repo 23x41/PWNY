@@ -1,0 +1,82 @@
+// Reads the pages that `css.py` sends, and answers with the style of each element. For each page, it gets a seed, the size of the memory for styles, the width
+// and height of the window, and the number of bytes of the page and of its other sheets, which are all the same. Then the page and the sheet, whose texts lie
+// right before memory that nobody may touch, like the memory for styles.
+import "../../os/style.pwny";
+import "../../os/show_style.pwny";
+import "../html/guarded.pwny";
+
+book black rook MOST_SHOWN = 16777216;
+
+play say_number(black rook number) { write(underpromote &number to black rook, 8); }
+
+// One style: 2 bytes for each property with the length of its value, and the value
+play say_style(queen<StyleText> out, queen<Style> style) {
+    white rook i = 0;
+    perpetual (i < PROPERTIES) {
+        black rook begin = out.at;
+        out.at = begin + 2;
+        check (out.at + 4096 > out.end) { resign "too much to show"; }
+        black rook value = style.values[i];
+        check (value == CURRENT_COLOR) { value = new_value(A_COLOR, color_of(style, i)); }
+        write_style_value(out, i, value);
+        set16(begin, out.at - begin - 2);
+        i = i + 1;
+    }
+}
+
+opening {
+    black rook page_memory = 268435456;
+    black rook css_memory_bytes = 536870912;
+    black rook text_bytes = 33554432;
+    black rook html_end = guarded(page_memory) + page_memory;
+    black rook memory_end = guarded(css_memory_bytes) + css_memory_bytes;
+    black rook text_end = guarded(text_bytes) + text_bytes;
+    black rook sheet_end = guarded(text_bytes) + text_bytes;
+    black rook shown = guarded(MOST_SHOWN);
+    perpetual (true) {
+        black rook[6] asked = [0; 6];
+        read(underpromote &asked[0] to black rook, 48);
+        check (asked[1] == 0) { draw; }
+        luck = asked[0];
+        check (asked[1] > css_memory_bytes || asked[4] > text_bytes || asked[5] > text_bytes) { resign "too much"; }
+        read(text_end - asked[4], asked[4]);
+        read(sheet_end - asked[5], asked[5]);
+        black rook tree = asked[4] * 32 + 1048576;
+        check (tree > page_memory) { tree = page_memory; }
+        queen<HtmlPage> p = start_html(html_end - tree, tree, text_end - asked[4], asked[4]);
+        perpetual (read_html(p, 1000)) { }
+        black rook dirty = asked[1];
+        check (dirty > 1048576) { dirty = 1048576; }
+        fill(memory_end - asked[1], dirty, 0xaa);
+        queen<CssPage> c = start_css(memory_end - asked[1], asked[1], p, underpromote asked[2] to white rook, underpromote asked[3] to white rook, asked[0]);
+        perpetual (true) {
+            queen<CssSheet> sheet = next_sheet(c);
+            check (sheet == vacant) { draw; }
+            give_sheet(sheet, sheet_end - asked[5], asked[5]);
+        }
+        finish_css(c);
+        perpetual (style_elements(c, 1 + underpromote random(50) to white rook)) { }
+        // 1 if the memory was too small
+        check (c.memory.full) { say_number(1); } else { say_number(0); }
+        queen<HtmlNode> node = p.root;
+        StyleText out = StyleText { at: shown, end: shown + MOST_SHOWN };
+        check (asked[0] == 0) { node = vacant; }
+        perpetual (node != vacant) {
+            check (node.kind == ELEMENT_NODE) {
+                queen<Look> look = look_of(node);
+                check (look == vacant || look.style == vacant) { resign "an element without a style"; }
+                set8(out.at, 1);
+                check (look.before != vacant) { set8(out.at, 3); }
+                check (look.after != vacant) { set8(out.at, get8(out.at) | 4); }
+                out.at = out.at + 1;
+                say_style(&out, look.style);
+                check (look.before != vacant) { say_style(&out, look.before); }
+                check (look.after != vacant) { say_style(&out, look.after); }
+            }
+            node = next_node(node, p.root, !is_element(node, TAG_TEMPLATE));
+        }
+        say_number(c.memory.at - (memory_end - asked[1]));
+        say_number(out.at - shown);
+        write(shown, out.at - shown);
+    }
+}
