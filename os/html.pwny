@@ -1,0 +1,1870 @@
+// Reads a web page (HTML) into a tree, and understands every mistake in the same way as other browsers.
+//
+// No page is wrong. The standard says what comes of each missing or surplus tag, and this follows it step by step:
+// https://html.spec.whatwg.org/multipage/parsing.html. First, `next_html_token` cuts the text into tags, texts and comments. Then the tree grows with each of them, and what one means
+// depends on the mode: in the head, in a table, and so on. Nothing here waits or knows where a page comes from, and whoever wrote it may be an enemy.
+import "bytes.pwny";
+import "html_names.pwny";
+
+// ---- The tree ----
+
+piece HtmlAttribute {
+    queen<black pawn> name;                      // small letters, with a 0 at the end, like everything here
+    queen<black pawn> value;
+    queen<HtmlAttribute> next;
+}
+
+// What a place in the tree is
+book black bishop PAGE_NODE = 1;                 // the root of it all
+book black bishop ELEMENT_NODE = 2;
+book black bishop TEXT_NODE = 3;
+book black bishop COMMENT_NODE = 4;
+book black bishop DOCTYPE_NODE = 5;              // its attributes are `public` and `system`, if it says so
+book black bishop INSTRUCTION_NODE = 6;          // `<?name text>`. The name is an attribute
+
+piece HtmlNode {
+    black bishop kind;
+    black bishop tag;                            // one of those in html_names.pwny, or 0. Plus SVG_SPACE or MATH_SPACE inside of such pictures and formulas
+    black bishop bytes;                          // of the text
+    black bishop room;                           // for a longer text. For an element, 1 if it has HTML inside although it isn't HTML itself
+    queen<black pawn> text;                      // of an element, its name
+    queen<HtmlNode> parent;
+    queen<HtmlNode> first;
+    queen<HtmlNode> last;
+    queen<HtmlNode> before;
+    queen<HtmlNode> next;
+    queen<HtmlAttribute> attributes;
+}
+
+book black bishop SVG_SPACE = 256;
+book black bishop MATH_SPACE = 512;
+book white rook MOST_OPEN = 512;                   // open elements. What is inside of more than that ends up next to each other, as in other browsers
+book black rook MOST_ATTRIBUTES = 256;
+
+// How to read what comes next. A script isn't HTML, for example, whatever is in it.
+book black rook READ_HTML = 0;
+book black rook READ_TITLE = 1;                  // no tags, but characters such as `&amp;`
+book black rook READ_RAW = 2;
+book black rook READ_SCRIPT = 3;
+book black rook READ_TO_END = 4;                 // nothing ends it
+book black rook READ_CDATA = 5;
+
+// Tokens
+book black rook START_TAG = 1;
+book black rook END_TAG = 2;
+book black rook SOME_TEXT = 3;
+book black rook A_COMMENT = 4;
+book black rook A_DOCTYPE = 5;
+book black rook AN_INSTRUCTION = 6;
+book black rook THE_END = 7;
+
+// Modes
+book black rook AT_START = 0;
+book black rook BEFORE_HTML = 1;
+book black rook BEFORE_HEAD = 2;
+book black rook IN_HEAD = 3;
+book black rook IN_HEAD_NOSCRIPT = 4;
+book black rook AFTER_HEAD = 5;
+book black rook IN_BODY = 6;
+book black rook IN_TEXT = 7;
+book black rook IN_TABLE = 8;
+book black rook IN_TABLE_TEXT = 9;
+book black rook IN_CAPTION = 10;
+book black rook IN_COLUMNS = 11;
+book black rook IN_TABLE_BODY = 12;
+book black rook IN_ROW = 13;
+book black rook IN_CELL = 14;
+book black rook IN_TEMPLATE = 15;
+book black rook AFTER_BODY = 16;
+book black rook IN_FRAMES = 17;
+book black rook AFTER_FRAMES = 18;
+book black rook AFTER_ALL = 19;
+book black rook AFTER_ALL_FRAMES = 20;
+
+piece HtmlPage {
+    queen<HtmlNode> root;
+    king quirks;                                 // an old page, which wants to look as in old browsers
+    king full;                                   // the memory was too small, so the end of the page is missing
+    king done;
+    // Memory: texts grow up from `low`, and nodes down from `high`.
+    black rook low;
+    black rook high;
+    queen<HtmlNode> spare;
+    // Reading
+    black rook at;
+    black rook end;
+    black rook raw;                              // READ_HTML and so on
+    black rook raw_end;                          // where that ends, or 0 if nobody has looked yet
+    queen<black pawn> raw_name;                  // the element that it ends with
+    king skip_line;                              // a new line right behind `<pre>` doesn't count
+    // The token
+    black rook kind;
+    black bishop tag;
+    queen<black pawn> name;
+    queen<HtmlAttribute> attributes;
+    king closes_itself;                          // `<name/>`
+    black rook text;
+    black rook bytes;
+    black rook rest;                             // the same text goes on here
+    black rook rest_bytes;
+    queen<HtmlAttribute> last_attribute;
+    king force_quirks;
+    black pawn[16] sign;                         // the characters that something like `&eacute;` stands for
+    // Building
+    black rook mode;
+    black rook mode_before;                      // IN_TEXT and IN_TABLE_TEXT go back to this one
+    queen<HtmlNode> head;
+    queen<HtmlNode> form;
+    queen<HtmlNode> context;                     // the element that a piece of a page is for, otherwise vacant
+    king frames_allowed;                         // `<frameset>` only works as long as nothing visible was there
+    king foster;                                 // what has no place in a table goes in front of it
+    queen<HtmlNode> place;                       // where `find_gap` wants something to go
+    queen<HtmlNode> place_before;
+    black rook table_text;
+    black rook table_text_bytes;
+    white rook depth;                            // how many elements are open
+    white rook formats;
+    white rook templates;
+    queen<HtmlNode>[512] open;
+    queen<HtmlNode>[512] format;                 // bold and so on, which opens again in the next paragraph. Vacant is a border that it doesn't cross
+    black pawn[512] template_modes;
+}
+
+// ---- Letters ----
+
+book black rook NO_LETTER = 256;
+// Signs that mean something in HTML
+book black rook A_LESS = 60;
+book black rook A_GREATER = 62;
+book black rook AN_AMPERSAND = 38;
+book black rook A_QUOTE = 34;
+book black rook AN_APOSTROPHE = 39;
+book black rook A_SLASH = 47;
+book black rook AN_EQUALS = 61;
+book black rook A_SEMICOLON = 59;
+book black rook A_NUMBER_SIGN = 35;
+book black rook AN_EXCLAMATION = 33;
+book black rook A_QUESTION = 63;
+book black rook A_MINUS = 45;
+book black rook AN_UNDERSCORE = 95;
+book black rook A_BRACKET = 93;
+book black rook AN_X = 120;
+
+play is_space(black rook letter) -> king { checkmate letter == 32 || letter == 9 || letter == 10 || letter == 12 || letter == 13; }
+play is_word_letter(black rook letter) -> king { checkmate lower_case(letter) >= 97 && lower_case(letter) <= 122; }
+play is_word_sign(black rook letter) -> king { checkmate is_word_letter(letter) || letter >= 48 && letter <= 57; }
+
+play html_letter(queen<HtmlPage> p, black rook at) -> black rook {
+    check (at >= p.end) { checkmate NO_LETTER; }
+    checkmate get8(at);
+}
+
+// Does the page go on with this word? It has to be in small letters.
+play goes_on_with(queen<HtmlPage> p, black rook at, queen<black pawn> word) -> king {
+    white rook i = 0;
+    perpetual (word[i] != 0) {
+        check (lower_case(html_letter(p, at)) != promote word[i] to black rook) { checkmate false; }
+        at = at + 1;
+        i = i + 1;
+    }
+    checkmate true;
+}
+
+play all_spaces(black rook at, black rook bytes) -> king {
+    black rook end = at + bytes;
+    perpetual (at < end) { check (!is_space(get8(at))) { checkmate false; } at = at + 1; }
+    checkmate true;
+}
+
+// ---- Memory ----
+
+// 64 bytes always stay free between texts and nodes, so that there is room for a 0 and for a character.
+play html_room(queen<HtmlPage> p, black rook bytes) -> king {
+    check (bytes >= p.high - p.low || p.high - p.low - bytes < 64) { p.full = true; }
+    checkmate !p.full;
+}
+
+play put_letter(queen<HtmlPage> p, black rook letter) {
+    check (!html_room(p, 1)) { checkmate; }
+    set8(p.low, letter);
+    p.low = p.low + 1;
+}
+
+play end_word(queen<HtmlPage> p) {
+    set8(p.low, 0);
+    check (!p.full) { p.low = p.low + 1; }
+}
+
+// The sign for bytes that make no sense, and for a 0, which has no place in a text
+play put_unknown(queen<HtmlPage> p) { put_letter(p, 0xef); put_letter(p, 0xbf); put_letter(p, 0xbd); }
+
+play new_html_node(queen<HtmlPage> p, black bishop kind) -> queen<HtmlNode> {
+    // If nothing is left, it's always the same one, which never gets into the tree.
+    queen<HtmlNode> node = p.spare;
+    black rook bytes = underpromote &p.spare[1] to black rook - underpromote p.spare to black rook;
+    check (html_room(p, bytes)) { p.high = p.high - bytes; node = underpromote p.high to queen<HtmlNode>; }
+    fill(underpromote node to black rook, bytes, 0);
+    node.kind = kind;
+    node.text = "";
+    checkmate node;
+}
+
+// ---- Characters with names ----
+
+// Writes a character as UTF-8, and gives back how many bytes it has.
+play write_sign(black rook at, black rook sign) -> black rook {
+    check (sign < 0x80) { set8(at, sign); checkmate 1; }
+    check (sign < 0x800) { set8(at, 0xc0 | sign >> 6); set8(at + 1, 0x80 | sign & 63); checkmate 2; }
+    check (sign < 0x10000) { set8(at, 0xe0 | sign >> 12); set8(at + 1, 0x80 | sign >> 6 & 63); set8(at + 2, 0x80 | sign & 63); checkmate 3; }
+    set8(at, 0xf0 | sign >> 18);
+    set8(at + 1, 0x80 | sign >> 12 & 63);
+    set8(at + 2, 0x80 | sign >> 6 & 63);
+    set8(at + 3, 0x80 | sign & 63);
+    checkmate 4;
+}
+
+// Somebody who writes `&#150;` means the 150th character of Windows, which isn't the one in Unicode.
+book black knight[32] WINDOWS_SIGNS = [
+    0x20ac, 0x81, 0x201a, 0x192, 0x201e, 0x2026, 0x2020, 0x2021, 0x2c6, 0x2030, 0x160, 0x2039, 0x152, 0x8d, 0x17d, 0x8f,
+    0x90, 0x2018, 0x2019, 0x201c, 0x201d, 0x2022, 0x2013, 0x2014, 0x2dc, 0x2122, 0x161, 0x203a, 0x153, 0x9d, 0x17e, 0x178,
+];
+
+// The letter of a name in the table, or 0 behind its end.
+play sign_name_letter(white rook number, black rook at) -> black rook {
+    black rook place = promote SIGN_NAMES_AT[number] to black rook + at;
+    check (place >= promote SIGN_NAMES_AT[number + 1] to black rook) { checkmate 0; }
+    checkmate promote SIGN_NAMES[place] to black rook;
+}
+
+// The first name between `from` and `to` whose letter at this place isn't smaller than `letter`.
+play first_sign_name(white rook from, white rook to, black rook at, black rook letter) -> white rook {
+    perpetual (from < to) {
+        white rook middle = (from + to) / 2;
+        check (sign_name_letter(middle, at) < letter) { from = middle + 1; } else { to = middle; }
+    }
+    checkmate from;
+}
+
+// Reads `&amp;`, `&#38;` or `&#x26;` into `p.sign`. Gives back how many bytes it has there, or 0 if it's only a `&`, and then nothing was read.
+play read_sign(queen<HtmlPage> p, king in_attribute) -> black rook {
+    black rook at = p.at + 1;
+    black rook place = underpromote &p.sign[0] to black rook;
+    check (html_letter(p, at) == A_NUMBER_SIGN) {
+        at = at + 1;
+        black rook base = 10;
+        check (lower_case(html_letter(p, at)) == AN_X) { base = 16; at = at + 1; }
+        black rook sign = 0;
+        black rook start = at;
+        perpetual (true) {
+            black rook letter = lower_case(html_letter(p, at));
+            black rook digit = 99;
+            check (letter >= 48 && letter <= 57) { digit = letter - 48; }
+            check (letter >= 97 && letter <= 102) { digit = letter - 87; }
+            check (digit >= base) { draw; }
+            sign = sign * base + digit;
+            check (sign > 0x110000) { sign = 0x110000; }
+            at = at + 1;
+        }
+        check (at == start) { checkmate 0; }
+        check (html_letter(p, at) == A_SEMICOLON) { at = at + 1; }
+        check (sign >= 0x80 && sign < 0xa0) { sign = promote WINDOWS_SIGNS[sign - 0x80] to black rook; }
+        check (sign == 0 || sign > 0x10ffff || sign >= 0xd800 && sign < 0xe000) { sign = 0xfffd; }
+        p.at = at;
+        checkmate write_sign(place, sign);
+    }
+    // The longest name that fits. With each letter, fewer names are left.
+    white rook from = 0;
+    white rook to = SIGN_NAMES_COUNT;
+    white rook found = -1;
+    black rook found_end = 0;
+    black rook length = 0;
+    perpetual (true) {
+        black rook letter = html_letter(p, at + length);
+        check (!is_word_sign(letter) && letter != A_SEMICOLON) { draw; }
+        from = first_sign_name(from, to, length, letter);
+        to = first_sign_name(from, to, length, letter + 1);
+        check (from == to) { draw; }
+        length = length + 1;
+        check (sign_name_letter(from, length) == 0) { found = from; found_end = at + length; }
+    }
+    check (found < 0) { checkmate 0; }
+    // In an address such as `?a=1&copy=2`, nobody means the sign for copyright.
+    black rook next = html_letter(p, found_end);
+    check (in_attribute && get8(found_end - 1) != A_SEMICOLON && (next == AN_EQUALS || is_word_sign(next))) { checkmate 0; }
+    p.at = found_end;
+    black rook signs = SIGNS_FOR_NAMES[found];
+    black rook bytes = 0;
+    check (signs >> 21 != 0) { bytes = write_sign(place, signs >> 21); }
+    checkmate bytes + write_sign(place + bytes, signs & 0x1fffff);
+}
+
+// ---- Tags ----
+
+// The number of an element's name, or 0 if it's an unknown one. Divides the list in halves until it's found.
+play tag_number(queen<black pawn> name) -> black bishop {
+    white rook from = 0;
+    white rook to = TAGS;
+    perpetual (from < to) {
+        white rook middle = (from + to) / 2;
+        queen<black pawn> other = &TAG_NAMES[TAG_NAMES_AT[middle]];
+        white rook i = 0;
+        perpetual (name[i] == other[i] && name[i] != 0) { i = i + 1; }
+        check (name[i] == other[i]) { checkmate underpromote middle + 1 to black bishop; }
+        check (name[i] < other[i]) { to = middle; } else { from = middle + 1; }
+    }
+    checkmate 0;
+}
+
+play tag_name(black bishop tag) -> queen<black pawn> { checkmate &TAG_NAMES[TAG_NAMES_AT[tag - 1]]; }
+
+play has_attribute(queen<HtmlAttribute> list, queen<black pawn> name) -> queen<HtmlAttribute> {
+    perpetual (list != vacant) {
+        check (same(list.name, name)) { checkmate list; }
+        list = list.next;
+    }
+    checkmate vacant;
+}
+
+// The value of an attribute, or vacant if it isn't there.
+play attribute_of(queen<HtmlNode> node, queen<black pawn> name) -> queen<black pawn> {
+    queen<HtmlAttribute> found = has_attribute(node.attributes, name);
+    check (found == vacant) { checkmate vacant; }
+    checkmate found.value;
+}
+
+play add_attribute(queen<HtmlPage> p, queen<black pawn> name, queen<black pawn> value) {
+    check (!html_room(p, 24)) { checkmate; }
+    p.high = p.high - 24;
+    queen<HtmlAttribute> new = underpromote p.high to queen<HtmlAttribute>;
+    new.name = name;
+    new.value = value;
+    new.next = vacant;
+    check (p.attributes == vacant) { p.attributes = new; } else { p.last_attribute.next = new; }
+    p.last_attribute = new;
+}
+
+// Copies letters into a new text until one of the ends is there, which are bits: 1 for a space, 2 for `>`, 4 for `/`, 8 for `=`, 16 for `"`, 32 for `'`.
+play copy_word(queen<HtmlPage> p, black rook ends, king small, king with_signs) -> queen<black pawn> {
+    queen<black pawn> word = underpromote p.low to queen<black pawn>;
+    perpetual (!p.full) {
+        // Most letters are only copied, many at once.
+        black rook start = p.at;
+        black rook at = start;
+        check (!small) { perpetual (at < p.end && get8(at) > A_GREATER) { at = at + 1; } }
+        else { perpetual (at < p.end && get8(at) >= 97) { at = at + 1; } }
+        check (at > start) {
+            check (html_room(p, at - start)) { copy(p.low, start, at - start); p.low = p.low + at - start; }
+            p.at = at;
+        }
+        black rook letter = html_letter(p, at);
+        check (letter == NO_LETTER) { draw; }
+        check (letter <= A_GREATER) {
+            check (ends & 1 != 0 && is_space(letter)) { draw; }
+            check (ends & 2 != 0 && letter == A_GREATER || ends & 4 != 0 && letter == A_SLASH || ends & 8 != 0 && letter == AN_EQUALS) { draw; }
+            check (ends & 16 != 0 && letter == A_QUOTE || ends & 32 != 0 && letter == AN_APOSTROPHE) { draw; }
+            check (letter == AN_AMPERSAND && with_signs) {
+                black rook bytes = read_sign(p, true);
+                black rook i = 0;
+                perpetual (i < bytes) { put_letter(p, promote p.sign[i] to black rook); i = i + 1; }
+                check (bytes > 0) { tempo; }
+            }
+        }
+        check (letter == 0) { put_unknown(p); }
+        else { check (small) { letter = lower_case(letter); } put_letter(p, letter); }
+        p.at = p.at + 1;
+    }
+    end_word(p);
+    checkmate word;
+}
+
+play skip_spaces(queen<HtmlPage> p) { perpetual (is_space(html_letter(p, p.at))) { p.at = p.at + 1; } }
+
+// Reads a tag from its name on. If the page ends in it, it doesn't count at all.
+play read_tag(queen<HtmlPage> p, black rook kind) {
+    p.kind = kind;
+    black rook before = p.low;
+    p.name = copy_word(p, 7, true, false);
+    p.tag = tag_number(p.name);
+    check (p.tag != 0) { p.low = before; p.name = tag_name(p.tag); }
+    black rook amount = 0;
+    perpetual (!p.full) {
+        skip_spaces(p);
+        black rook letter = html_letter(p, p.at);
+        check (letter == NO_LETTER) { p.kind = THE_END; checkmate; }
+        check (letter == A_GREATER) { p.at = p.at + 1; checkmate; }
+        check (letter == A_SLASH) {
+            p.at = p.at + 1;
+            check (html_letter(p, p.at) == A_GREATER) { p.at = p.at + 1; p.closes_itself = true; checkmate; }
+            tempo;
+        }
+        before = p.low;
+        // A `=` in front belongs to the name.
+        check (letter == AN_EQUALS) { put_letter(p, letter); p.at = p.at + 1; }
+        queen<black pawn> name = copy_word(p, 15, true, false);
+        check (before < p.low) { name = underpromote before to queen<black pawn>; }
+        queen<black pawn> value = "";
+        skip_spaces(p);
+        check (html_letter(p, p.at) == AN_EQUALS) {
+            p.at = p.at + 1;
+            skip_spaces(p);
+            letter = html_letter(p, p.at);
+            check (letter == A_QUOTE || letter == AN_APOSTROPHE) {
+                p.at = p.at + 1;
+                check (letter == A_QUOTE) { value = copy_word(p, 16, false, true); } else { value = copy_word(p, 32, false, true); }
+                check (html_letter(p, p.at) == NO_LETTER) { p.kind = THE_END; checkmate; }
+                p.at = p.at + 1;
+            }
+            else check (letter != A_GREATER) { value = copy_word(p, 3, false, true); }
+        }
+        // If a name is there twice, the first one counts.
+        check (kind == END_TAG || amount == MOST_ATTRIBUTES || has_attribute(p.attributes, name) != vacant) { p.low = before; }
+        else { add_attribute(p, name, value); amount = amount + 1; }
+    }
+}
+
+// ---- Comments and the like ----
+
+// Makes a token from a part of the page.
+play take_part(queen<HtmlPage> p, black rook kind, black rook from, black rook to) {
+    p.kind = kind;
+    p.text = p.low;
+    perpetual (from < to && !p.full) {
+        check (get8(from) == 0) { put_unknown(p); } else { put_letter(p, get8(from)); }
+        from = from + 1;
+    }
+    p.bytes = p.low - p.text;
+    end_word(p);
+}
+
+// Something strange that begins with `<!`, `<?` or `</`. It ends at the next `>`.
+play read_strange(queen<HtmlPage> p, black rook from) {
+    black rook at = from;
+    perpetual (at < p.end && get8(at) != A_GREATER) { at = at + 1; }
+    take_part(p, A_COMMENT, from, at);
+    p.at = at;
+    check (at < p.end) { p.at = at + 1; }
+}
+
+// Behind `<!--`
+play read_comment(queen<HtmlPage> p, black rook from) {
+    check (goes_on_with(p, from, ">")) { take_part(p, A_COMMENT, from, from); p.at = from + 1; checkmate; }
+    check (goes_on_with(p, from, "->")) { take_part(p, A_COMMENT, from, from); p.at = from + 2; checkmate; }
+    black rook at = from;
+    perpetual (at < p.end) {
+        check (get8(at) == A_MINUS && goes_on_with(p, at, "--")) {
+            black rook behind = at + 2;
+            check (html_letter(p, behind) == AN_EXCLAMATION) { behind = behind + 1; }
+            check (html_letter(p, behind) == A_GREATER) { take_part(p, A_COMMENT, from, at); p.at = behind + 1; checkmate; }
+        }
+        at = at + 1;
+    }
+    // It never ended. What looks like the beginning of an end isn't part of it.
+    black rook to = p.end;
+    check (to >= from + 3 && goes_on_with(p, to - 3, "--!")) { to = to - 3; }
+    else check (to >= from + 2 && goes_on_with(p, to - 2, "--")) { to = to - 2; }
+    else check (to >= from + 1 && get8(to - 1) == A_MINUS) { to = to - 1; }
+    take_part(p, A_COMMENT, from, to);
+    p.at = p.end;
+}
+
+// `<?name text>`. True if there is a token now.
+play read_instruction(queen<HtmlPage> p) -> king {
+    black rook at = p.at + 2;
+    black rook start = at;
+    black rook letter = html_letter(p, at);
+    check (letter == NO_LETTER) { p.at = p.end; checkmate false; }
+    check (!is_word_letter(letter) && letter != AN_UNDERSCORE) { read_strange(p, p.at + 1); checkmate true; }
+    perpetual (is_word_sign(letter) || letter == A_MINUS || letter == AN_UNDERSCORE) { at = at + 1; letter = html_letter(p, at); }
+    check (letter == NO_LETTER) { p.at = p.end; checkmate false; }
+    take_part(p, AN_INSTRUCTION, start, at);
+    queen<black pawn> name = underpromote p.text to queen<black pawn>;
+    check (!is_space(letter) && letter != A_QUESTION && letter != A_GREATER || same_word(name, "xml") || same_word(name, "xml-stylesheet")) {
+        read_strange(p, p.at + 1);
+        checkmate true;
+    }
+    add_attribute(p, "name", name);
+    p.at = at;
+    skip_spaces(p);
+    at = p.at;
+    perpetual (at < p.end && get8(at) != A_GREATER) { at = at + 1; }
+    check (at == p.end) { p.at = p.end; checkmate false; }
+    black rook to = at;
+    check (to > p.at && get8(to - 1) == A_QUESTION) { to = to - 1; }
+    take_part(p, AN_INSTRUCTION, p.at, to);
+    p.at = at + 1;
+    checkmate true;
+}
+
+// The address of a document type. False if that was its end.
+play read_type_address(queen<HtmlPage> p, queen<black pawn> name) -> king {
+    black rook quote = html_letter(p, p.at);
+    check (quote != A_QUOTE && quote != AN_APOSTROPHE) {
+        p.force_quirks = true;
+        check (quote == A_GREATER) { p.at = p.at + 1; checkmate false; }
+        checkmate true;
+    }
+    p.at = p.at + 1;
+    black rook ends = 2 + 16;
+    check (quote == AN_APOSTROPHE) { ends = 2 + 32; }
+    add_attribute(p, name, copy_word(p, ends, false, false));
+    black rook letter = html_letter(p, p.at);
+    check (letter == NO_LETTER || letter == A_GREATER) {
+        p.force_quirks = true;
+        check (letter == A_GREATER) { p.at = p.at + 1; }
+        checkmate false;
+    }
+    p.at = p.at + 1;
+    skip_spaces(p);
+    letter = html_letter(p, p.at);
+    check (letter == NO_LETTER) { p.force_quirks = true; }
+    check (letter == A_GREATER) { p.at = p.at + 1; checkmate false; }
+    checkmate letter != NO_LETTER;
+}
+
+// Behind `<!doctype`
+play read_doctype(queen<HtmlPage> p) {
+    p.kind = A_DOCTYPE;
+    p.force_quirks = false;
+    skip_spaces(p);
+    p.name = copy_word(p, 3, true, false);
+    check (p.name[0] == 0) { p.force_quirks = true; }
+    skip_spaces(p);
+    black rook letter = html_letter(p, p.at);
+    check (letter == A_GREATER) { p.at = p.at + 1; checkmate; }
+    check (letter == NO_LETTER) { p.force_quirks = true; checkmate; }
+    check (goes_on_with(p, p.at, "public")) {
+        p.at = p.at + 6;
+        skip_spaces(p);
+        check (!read_type_address(p, "public")) { checkmate; }
+        letter = html_letter(p, p.at);
+        // Without a second address, something else is there.
+        check (p.attributes != vacant && !read_type_address(p, "system")) { checkmate; }
+    } else check (goes_on_with(p, p.at, "system")) {
+        p.at = p.at + 6;
+        skip_spaces(p);
+        check (!read_type_address(p, "system")) { checkmate; }
+    } else { p.force_quirks = true; }
+    perpetual (p.at < p.end && get8(p.at) != A_GREATER) { p.at = p.at + 1; }
+    check (p.at < p.end) { p.at = p.at + 1; }
+}
+
+// ---- Texts that aren't HTML ----
+
+// Is this the end tag of the element with this name?
+play ends_raw(queen<HtmlPage> p, black rook at, queen<black pawn> name) -> king {
+    check (html_letter(p, at + 1) != A_SLASH || !goes_on_with(p, at + 2, name)) { checkmate false; }
+    perpetual (name[0] != 0) { name = &name[1]; at = at + 1; }
+    black rook letter = html_letter(p, at + 2);
+    checkmate is_space(letter) || letter == A_SLASH || letter == A_GREATER;
+}
+
+// Where a title, style or script ends. Long ago, scripts stood in comments to hide them from older browsers. In such a comment, `<script>` and
+// `</script>` can come in pairs, and only one without a partner ends it.
+play find_raw_end(queen<HtmlPage> p) -> black rook {
+    black rook at = p.at;
+    king hidden = false;
+    king inside = false;                         // in a second script, in that comment
+    check (p.raw == READ_TO_END || p.raw != READ_CDATA && p.raw_name == vacant) { checkmate p.end; }
+    perpetual (at < p.end) {
+        black rook letter = get8(at);
+        check (p.raw == READ_CDATA) { check (letter == A_BRACKET && goes_on_with(p, at, "]]>")) { checkmate at; } }
+        else check (letter == A_LESS) {
+            check (ends_raw(p, at, p.raw_name)) { check (!inside) { checkmate at; } inside = false; }
+            else check (p.raw == READ_SCRIPT) {
+                // These two lines may also be the beginning of the end.
+                check (!hidden && goes_on_with(p, at, "<!--")) { hidden = true; at = at + 2; tempo; }
+                check (hidden && goes_on_with(p, at, "<script")) {
+                    letter = html_letter(p, at + 7);
+                    check (is_space(letter) || letter == A_SLASH || letter == A_GREATER) { inside = true; }
+                }
+            }
+        }
+        else check (hidden && letter == A_MINUS && goes_on_with(p, at, "-->")) { hidden = false; inside = false; }
+        at = at + 1;
+    }
+    checkmate p.end;
+}
+
+// ---- The next token ----
+
+// Text up to `stop`, or to something special. True if it's a token.
+play read_some_text(queen<HtmlPage> p, black rook stop) {
+    black rook at = p.at;
+    black rook raw = p.raw;
+    p.kind = SOME_TEXT;
+    perpetual (at < stop) {
+        black rook letter = get8(at);
+        check (letter <= A_LESS && (letter == 0 || letter == A_LESS && raw == READ_HTML || letter == AN_AMPERSAND && raw <= READ_TITLE)) { draw; }
+        at = at + 1;
+    }
+    p.text = p.at;
+    p.bytes = at - p.at;
+    check (at > p.at) { p.at = at; checkmate; }
+    // Right at something special
+    p.bytes = 1;
+    check (get8(at) == AN_AMPERSAND) {
+        black rook bytes = read_sign(p, false);
+        check (bytes > 0) { p.text = underpromote &p.sign[0] to black rook; p.bytes = bytes; checkmate; }
+    }
+    else check (get8(at) == 0 && raw != READ_HTML && raw != READ_CDATA) {
+        p.text = underpromote &p.sign[0] to black rook;
+        p.bytes = write_sign(p.text, 0xfffd);
+    }
+    p.at = at + 1;
+}
+
+// At a `<`. True if there is a token now.
+play read_markup(queen<HtmlPage> p) -> king {
+    black rook letter = html_letter(p, p.at + 1);
+    check (is_word_letter(letter)) { p.at = p.at + 1; read_tag(p, START_TAG); checkmate true; }
+    check (letter == A_SLASH) {
+        letter = html_letter(p, p.at + 2);
+        check (is_word_letter(letter)) { p.at = p.at + 2; read_tag(p, END_TAG); checkmate true; }
+        check (letter == A_GREATER) { p.at = p.at + 3; checkmate false; }
+        check (letter != NO_LETTER) { read_strange(p, p.at + 2); checkmate true; }
+        p.kind = SOME_TEXT;
+        p.text = p.at;
+        p.bytes = 2;
+        p.at = p.end;
+        checkmate true;
+    }
+    check (letter == A_QUESTION) { checkmate read_instruction(p); }
+    check (letter == AN_EXCLAMATION) {
+        check (goes_on_with(p, p.at + 2, "--")) { read_comment(p, p.at + 4); checkmate true; }
+        check (goes_on_with(p, p.at + 2, "doctype")) { p.at = p.at + 9; read_doctype(p); checkmate true; }
+        queen<HtmlNode> node = adjusted_node(p);
+        check (node != vacant && node.tag >= SVG_SPACE && p.end - p.at >= 9 && same_bytes(p.at + 2, "[CDATA[")) {
+            p.at = p.at + 9;
+            p.raw = READ_CDATA;
+            checkmate false;
+        }
+        read_strange(p, p.at + 2);
+        checkmate true;
+    }
+    p.kind = SOME_TEXT;
+    p.text = p.at;
+    p.bytes = 1;
+    p.at = p.at + 1;
+    checkmate true;
+}
+
+play same_bytes(black rook at, queen<black pawn> text) -> king {
+    white rook i = 0;
+    perpetual (text[i] != 0) { check (get8(at) != promote text[i] to black rook) { checkmate false; } at = at + 1; i = i + 1; }
+    checkmate true;
+}
+
+play next_html_token(queen<HtmlPage> p) {
+    p.attributes = vacant;
+    p.closes_itself = false;
+    check (p.rest_bytes > 0) {
+        p.kind = SOME_TEXT;
+        p.text = p.rest;
+        p.bytes = p.rest_bytes;
+        p.rest_bytes = 0;
+        checkmate;
+    }
+    king skip = p.skip_line;
+    p.skip_line = false;
+    perpetual (true) {
+        check (p.raw != READ_HTML) {
+            check (p.raw_end == 0) { p.raw_end = find_raw_end(p); }
+            check (p.at < p.raw_end) { read_some_text(p, p.raw_end); }
+            else {
+                check (p.raw == READ_CDATA && p.at < p.end) { p.at = p.at + 3; }
+                p.raw = READ_HTML;
+                p.raw_end = 0;
+                tempo;
+            }
+        }
+        else check (p.at >= p.end) { p.kind = THE_END; checkmate; }
+        else check (get8(p.at) == A_LESS) { check (!read_markup(p)) { tempo; } }
+        else { read_some_text(p, p.end); }
+        check (skip && p.kind == SOME_TEXT && get8(p.text) == 10) {
+            skip = false;
+            p.text = p.text + 1;
+            p.bytes = p.bytes - 1;
+            check (p.bytes == 0) { tempo; }
+        }
+        checkmate;
+    }
+}
+
+// ---- Open elements ----
+
+play tag_kinds(black bishop tag) -> black bishop {
+    check (tag < SVG_SPACE) { checkmate TAG_KINDS[tag]; }
+    check (holds_html(tag) || holds_words(tag) || tag == MATH_SPACE + TAG_ANNOTATION_XML) { checkmate SPECIAL_TAG | SCOPE_TAG; }
+    checkmate 0;
+}
+play is_kind(queen<HtmlNode> node, black bishop kind) -> king { checkmate tag_kinds(node.tag) & kind != 0; }
+
+// Parts of a picture that have HTML inside, and parts of a formula that have words
+play holds_html(black bishop tag) -> king { checkmate tag == SVG_SPACE + TAG_FOREIGNOBJECT || tag == SVG_SPACE + TAG_DESC || tag == SVG_SPACE + TAG_TITLE; }
+play holds_words(black bishop tag) -> king {
+    checkmate tag == MATH_SPACE + TAG_MI || tag == MATH_SPACE + TAG_MO || tag == MATH_SPACE + TAG_MN || tag == MATH_SPACE + TAG_MS
+        || tag == MATH_SPACE + TAG_MTEXT;
+}
+
+play current_node(queen<HtmlPage> p) -> queen<HtmlNode> { checkmate p.open[p.depth - 1]; }
+
+play adjusted_node(queen<HtmlPage> p) -> queen<HtmlNode> {
+    check (p.depth == 0) { checkmate vacant; }
+    check (p.depth == 1 && p.context != vacant) { checkmate p.context; }
+    checkmate current_node(p);
+}
+
+// The <html> at the bottom always stays.
+play close_node(queen<HtmlPage> p) { check (p.depth > 1) { p.depth = p.depth - 1; } }
+
+play close_until(queen<HtmlPage> p, black bishop tag) {
+    perpetual (p.depth > 1) { black bishop closed = current_node(p).tag; close_node(p); check (closed == tag) { draw; } }
+}
+play close_until_kind(queen<HtmlPage> p, black bishop kind) {
+    perpetual (p.depth > 1) { king last = is_kind(current_node(p), kind); close_node(p); check (last) { draw; } }
+}
+
+play place_of_open(queen<HtmlPage> p, queen<HtmlNode> node) -> white rook {
+    white rook i = p.depth - 1;
+    perpetual (i >= 0 && p.open[i] != node) { i = i - 1; }
+    checkmate i;
+}
+
+play is_open(queen<HtmlPage> p, black bishop tag) -> king {
+    white rook i = p.depth - 1;
+    perpetual (i >= 0) { check (p.open[i].tag == tag) { checkmate true; } i = i - 1; }
+    checkmate false;
+}
+
+// Is such an element open, and not hidden behind the border of a table cell or the like? `border` can be one more element that hides it.
+play in_scope_behind(queen<HtmlPage> p, black bishop tag, black bishop border, black bishop other_border) -> king {
+    white rook i = p.depth - 1;
+    perpetual (i >= 0) {
+        black bishop here = p.open[i].tag;
+        check (here == tag) { checkmate true; }
+        check (here == border || here == other_border || tag_kinds(here) & SCOPE_TAG != 0) { checkmate false; }
+        i = i - 1;
+    }
+    checkmate false;
+}
+play in_scope(queen<HtmlPage> p, black bishop tag) -> king { checkmate in_scope_behind(p, tag, TAG_HTML, TAG_HTML); }
+
+play in_table_scope(queen<HtmlPage> p, black bishop tag) -> king {
+    white rook i = p.depth - 1;
+    perpetual (i >= 0) {
+        black bishop here = p.open[i].tag;
+        check (here == tag) { checkmate true; }
+        check (here == TAG_HTML || here == TAG_TABLE || here == TAG_TEMPLATE) { checkmate false; }
+        i = i - 1;
+    }
+    checkmate false;
+}
+
+// Closes what nobody has to close, such as a paragraph or an item of a list.
+play close_implied(queen<HtmlPage> p, black bishop without) {
+    perpetual (is_kind(current_node(p), IMPLIED_END_TAG) && current_node(p).tag != without) {
+        close_node(p);
+    }
+}
+
+play close_paragraph(queen<HtmlPage> p) {
+    check (in_scope_behind(p, TAG_P, TAG_BUTTON, TAG_BUTTON)) { close_implied(p, TAG_P); close_until(p, TAG_P); }
+}
+
+play close_to_table(queen<HtmlPage> p, black bishop kind) {
+    perpetual (p.depth > 1) {
+        black bishop tag = current_node(p).tag;
+        check (tag == TAG_TEMPLATE || tag == TAG_HTML || tag == kind || kind == TAG_TBODY && (tag == TAG_THEAD || tag == TAG_TFOOT)) { draw; }
+        close_node(p);
+    }
+}
+
+// ---- Growing the tree ----
+
+play take_out(queen<HtmlNode> node) {
+    queen<HtmlNode> parent = node.parent;
+    check (parent == vacant) { checkmate; }
+    check (node.before != vacant) { node.before.next = node.next; } else { parent.first = node.next; }
+    check (node.next != vacant) { node.next.before = node.before; } else { parent.last = node.before; }
+    node.parent = vacant;
+    node.before = vacant;
+    node.next = vacant;
+}
+
+// Puts a node into the tree, in front of `next`, or at the end if that is vacant.
+play put_node(queen<HtmlPage> p, queen<HtmlNode> node, queen<HtmlNode> parent, queen<HtmlNode> next) {
+    check (p.full) { checkmate; }
+    node.parent = parent;
+    node.next = next;
+    check (next != vacant) { node.before = next.before; next.before = node; } else { node.before = parent.last; parent.last = node; }
+    check (node.before != vacant) { node.before.next = node; } else { parent.first = node; }
+}
+
+play is_table_part(black bishop tag) -> king { checkmate tag == TAG_TABLE || tag == TAG_TR || tag == TAG_TBODY || tag == TAG_THEAD || tag == TAG_TFOOT; }
+
+// Where a new node goes: into `parent`. But what has no place in a table goes in front of it.
+play find_gap(queen<HtmlPage> p, queen<HtmlNode> parent) {
+    p.place = parent;
+    p.place_before = vacant;
+    check (!p.foster || !is_table_part(parent.tag)) { checkmate; }
+    white rook i = p.depth - 1;
+    perpetual (i > 0 && p.open[i].tag != TAG_TABLE && p.open[i].tag != TAG_TEMPLATE) { i = i - 1; }
+    queen<HtmlNode> table = p.open[i];
+    p.place = table;
+    check (table.tag != TAG_TABLE) { checkmate; }
+    check (table.parent != vacant) { p.place = table.parent; p.place_before = table; }
+    else check (i > 0) { p.place = p.open[i - 1]; }
+}
+
+play new_element(queen<HtmlPage> p, black bishop tag, queen<black pawn> name, queen<HtmlAttribute> attributes) -> queen<HtmlNode> {
+    queen<HtmlNode> node = new_html_node(p, ELEMENT_NODE);
+    node.tag = tag;
+    node.text = name;
+    node.attributes = attributes;
+    checkmate node;
+}
+
+play open_node(queen<HtmlPage> p, queen<HtmlNode> node) {
+    check (p.depth == MOST_OPEN) { p.depth = p.depth - 1; }
+    find_gap(p, current_node(p));
+    put_node(p, node, p.place, p.place_before);
+    p.open[p.depth] = node;
+    p.depth = p.depth + 1;
+}
+
+// An element for the tag that was read, for one that nobody wrote, or for one that is open only for a moment
+play open_element(queen<HtmlPage> p) -> queen<HtmlNode> {
+    queen<HtmlNode> node = new_element(p, p.tag, p.name, p.attributes);
+    open_node(p, node);
+    checkmate node;
+}
+play open_tag(queen<HtmlPage> p, black bishop tag) -> queen<HtmlNode> {
+    queen<HtmlNode> node = new_element(p, tag, tag_name(tag), vacant);
+    open_node(p, node);
+    checkmate node;
+}
+play add_element(queen<HtmlPage> p) { open_element(p); close_node(p); }
+
+play add_note(queen<HtmlPage> p, queen<HtmlNode> parent, queen<HtmlNode> next) {
+    black bishop kind = COMMENT_NODE;
+    check (p.kind == AN_INSTRUCTION) { kind = INSTRUCTION_NODE; }
+    queen<HtmlNode> node = new_html_node(p, kind);
+    node.text = underpromote p.text to queen<black pawn>;
+    node.bytes = underpromote p.bytes to black bishop;
+    node.attributes = p.attributes;
+    put_node(p, node, parent, next);
+}
+play add_note_here(queen<HtmlPage> p) { find_gap(p, current_node(p)); add_note(p, p.place, p.place_before); }
+
+// Adds text. If there is one right in front of it, that gets longer. It can have to move then, and gets twice the room, so this doesn't happen often.
+play add_text(queen<HtmlPage> p, black rook at, black rook bytes) {
+    find_gap(p, current_node(p));
+    check (bytes == 0 || p.place.kind == PAGE_NODE) { checkmate; }
+    queen<HtmlNode> node = p.place.last;
+    check (p.place_before != vacant) { node = p.place_before.before; }
+    black rook old = 0;
+    check (node != vacant && node.kind == TEXT_NODE) {
+        old = promote node.bytes to black rook;
+        black rook end = underpromote node.text to black rook + old;
+        check (old + bytes <= promote node.room to black rook || end + 1 == p.low && html_room(p, bytes)) {
+            copy(end, at, bytes);
+            set8(end + bytes, 0);
+            check (end + 1 == p.low) { p.low = p.low + bytes; node.room = underpromote old + bytes to black bishop; }
+            node.bytes = underpromote old + bytes to black bishop;
+            checkmate;
+        }
+    }
+    black rook room = old + bytes;
+    check (old > 0) { room = room * 2; }
+    check (!html_room(p, room + 1)) { checkmate; }
+    black rook place = p.low;
+    check (old > 0) { copy(place, underpromote node.text to black rook, old); }
+    else {
+        node = new_html_node(p, TEXT_NODE);
+        check (p.full) { checkmate; }
+        put_node(p, node, p.place, p.place_before);
+    }
+    copy(place + old, at, bytes);
+    set8(place + old + bytes, 0);
+    p.low = place + room + 1;
+    node.text = underpromote place to queen<black pawn>;
+    node.bytes = underpromote old + bytes to black bishop;
+    node.room = underpromote room to black bishop;
+}
+
+// ---- Bold, links and so on ----
+
+play forget_format(queen<HtmlPage> p, white rook i) {
+    p.formats = p.formats - 1;
+    perpetual (i < p.formats) { p.format[i] = p.format[i + 1]; i = i + 1; }
+}
+
+play place_of_format(queen<HtmlPage> p, queen<HtmlNode> node) -> white rook {
+    white rook i = p.formats - 1;
+    perpetual (i >= 0 && p.format[i] != node) { i = i - 1; }
+    checkmate i;
+}
+
+play add_format(queen<HtmlPage> p, queen<HtmlNode> node) {
+    check (p.formats == MOST_OPEN) { forget_format(p, 0); }
+    p.format[p.formats] = node;
+    p.formats = p.formats + 1;
+}
+play add_border(queen<HtmlPage> p) { add_format(p, vacant); }
+
+play forget_to_border(queen<HtmlPage> p) {
+    perpetual (p.formats > 0) { p.formats = p.formats - 1; check (p.format[p.formats] == vacant) { draw; } }
+}
+
+play same_attributes(queen<HtmlAttribute> a, queen<HtmlAttribute> b) -> king {
+    queen<HtmlAttribute> x = a;
+    queen<HtmlAttribute> y = b;
+    perpetual (x != vacant && y != vacant) { x = x.next; y = y.next; }
+    check (x != vacant || y != vacant) { checkmate false; }
+    y = b;
+    perpetual (a != vacant) {
+        // Mostly, they are in the same order.
+        queen<HtmlAttribute> other = y;
+        check (!same(other.name, a.name)) { other = has_attribute(b, a.name); }
+        check (other == vacant || !same(other.value, a.value)) { checkmate false; }
+        a = a.next;
+        y = y.next;
+    }
+    checkmate true;
+}
+
+// Remembers an element, but at most three that are the same.
+play open_format(queen<HtmlPage> p) {
+    queen<HtmlNode> node = open_element(p);
+    white rook times = 0;
+    white rook earliest = 0;
+    white rook i = p.formats - 1;
+    perpetual (i >= 0 && p.format[i] != vacant) {
+        check (p.format[i].tag == node.tag && same_attributes(p.format[i].attributes, node.attributes)) { times = times + 1; earliest = i; }
+        i = i - 1;
+    }
+    check (times >= 3) { forget_format(p, earliest); }
+    add_format(p, node);
+}
+
+// Opens again what was closed by the end of a paragraph, but not by the page.
+play open_formats(queen<HtmlPage> p) {
+    white rook i = p.formats;
+    perpetual (i > 0 && p.format[i - 1] != vacant && place_of_open(p, p.format[i - 1]) < 0) { i = i - 1; }
+    perpetual (i < p.formats && !p.full) {
+        queen<HtmlNode> old = p.format[i];
+        queen<HtmlNode> new = new_element(p, old.tag, old.text, old.attributes);
+        open_node(p, new);
+        p.format[i] = new;
+        i = i + 1;
+    }
+}
+
+// `</b>`. If something like a paragraph began inside of the <b> and is still open, it gets a <b> of its own, and then moves out of the old one:
+// `<b>1<p>2</b>3` becomes `<b>1</b><p><b>2</b>3</p>`. The standard calls this the adoption agency. True if the tag has to be handled like any other.
+play end_format(queen<HtmlPage> p) -> king {
+    black bishop tag = p.tag;
+    check (current_node(p).tag == tag && place_of_format(p, current_node(p)) < 0) { close_node(p); checkmate false; }
+    white rook round = 0;
+    perpetual (round < 8) {
+        round = round + 1;
+        // Nothing may run out in the middle.
+        check (!html_room(p, 1024)) { checkmate false; }
+        white rook place = p.formats - 1;
+        perpetual (place >= 0 && p.format[place] != vacant && p.format[place].tag != tag) { place = place - 1; }
+        check (place < 0 || p.format[place] == vacant) { checkmate true; }
+        queen<HtmlNode> old = p.format[place];
+        white rook open_place = place_of_open(p, old);
+        check (open_place < 0) { forget_format(p, place); checkmate false; }
+        white rook i = p.depth - 1;
+        perpetual (i > open_place) { check (is_kind(p.open[i], SCOPE_TAG)) { checkmate false; } i = i - 1; }
+        // The first large thing inside of it
+        white rook block_place = open_place + 1;
+        perpetual (block_place < p.depth && !is_kind(p.open[block_place], SPECIAL_TAG)) { block_place = block_place + 1; }
+        check (block_place == p.depth || open_place == 0) {
+            check (open_place > 0) { p.depth = open_place; }
+            forget_format(p, place);
+            checkmate false;
+        }
+        queen<HtmlNode> block = p.open[block_place];
+        queen<HtmlNode> last = block;
+        white rook steps = 0;
+        i = block_place - 1;
+        // Everything between the two is copied as well, as long as it's about the looks.
+        perpetual (p.open[i] != old) {
+            steps = steps + 1;
+            queen<HtmlNode> node = p.open[i];
+            white rook format_place = place_of_format(p, node);
+            check (steps > 3 && format_place >= 0) {
+                forget_format(p, format_place);
+                check (format_place < place) { place = place - 1; }
+                format_place = -1;
+            }
+            check (format_place < 0) { remove_open(p, i); }
+            else {
+                queen<HtmlNode> new = new_element(p, node.tag, node.text, node.attributes);
+                p.format[format_place] = new;
+                p.open[i] = new;
+                check (last == block) { place = format_place + 1; }
+                take_out(last);
+                put_node(p, last, new, vacant);
+                last = new;
+            }
+            i = i - 1;
+        }
+        find_gap(p, p.open[open_place - 1]);
+        take_out(last);
+        put_node(p, last, p.place, p.place_before);
+        // The new one gets everything in the block.
+        queen<HtmlNode> inside = new_element(p, old.tag, old.text, old.attributes);
+        inside.first = block.first;
+        inside.last = block.last;
+        queen<HtmlNode> child = block.first;
+        perpetual (child != vacant) { child.parent = inside; child = child.next; }
+        block.first = vacant;
+        block.last = vacant;
+        put_node(p, inside, block, vacant);
+        white rook old_place = place_of_format(p, old);
+        check (old_place < place) { place = place - 1; }
+        forget_format(p, old_place);
+        i = p.formats;
+        perpetual (i > place) { p.format[i] = p.format[i - 1]; i = i - 1; }
+        p.format[place] = inside;
+        p.formats = p.formats + 1;
+        remove_open(p, open_place);
+        i = p.depth;
+        perpetual (p.open[i - 1] != block) { p.open[i] = p.open[i - 1]; i = i - 1; }
+        p.open[i] = inside;
+        p.depth = p.depth + 1;
+    }
+    checkmate false;
+}
+
+play remove_open(queen<HtmlPage> p, white rook i) {
+    p.depth = p.depth - 1;
+    perpetual (i < p.depth) { p.open[i] = p.open[i + 1]; i = i + 1; }
+}
+
+// ---- Modes ----
+
+play read_raw(queen<HtmlPage> p, black rook raw) {
+    open_element(p);
+    p.raw = raw;
+    p.raw_end = 0;
+    p.raw_name = p.name;
+    p.mode_before = p.mode;
+    p.mode = IN_TEXT;
+}
+
+play enter_template(queen<HtmlPage> p, black rook mode) {
+    check (p.templates == MOST_OPEN) { p.templates = p.templates - 1; }
+    p.template_modes[p.templates] = underpromote mode to black pawn;
+    p.templates = p.templates + 1;
+    p.mode = mode;
+}
+
+play leave_template(queen<HtmlPage> p) {
+    close_until(p, TAG_TEMPLATE);
+    forget_to_border(p);
+    check (p.templates > 0) { p.templates = p.templates - 1; }
+    find_mode(p);
+}
+
+// Works out the mode from what is open.
+play find_mode(queen<HtmlPage> p) {
+    white rook i = p.depth - 1;
+    perpetual (i >= 0) {
+        black bishop tag = p.open[i].tag;
+        king last = i == 0;
+        check (last && p.context != vacant) { tag = p.context.tag; }
+        black rook mode = AT_START;
+        check ((tag == TAG_TD || tag == TAG_TH) && !last) { mode = IN_CELL; }
+        check (tag == TAG_TR) { mode = IN_ROW; }
+        check (tag < SVG_SPACE && tag_kinds(tag) & TABLE_ROWS_TAG != 0) { mode = IN_TABLE_BODY; }
+        check (tag == TAG_CAPTION) { mode = IN_CAPTION; }
+        check (tag == TAG_COLGROUP) { mode = IN_COLUMNS; }
+        check (tag == TAG_TABLE) { mode = IN_TABLE; }
+        check (tag == TAG_TEMPLATE && p.templates > 0) { mode = promote p.template_modes[p.templates - 1] to black rook; }
+        check (tag == TAG_HEAD && !last) { mode = IN_HEAD; }
+        check (tag == TAG_BODY) { mode = IN_BODY; }
+        check (tag == TAG_FRAMESET) { mode = IN_FRAMES; }
+        check (tag == TAG_HTML) { mode = AFTER_HEAD; check (p.head == vacant) { mode = BEFORE_HEAD; } }
+        check (last && mode == AT_START) { mode = IN_BODY; }
+        check (mode != AT_START) { p.mode = mode; checkmate; }
+        i = i - 1;
+    }
+}
+
+play is_start(queen<HtmlPage> p, black bishop tag) -> king { checkmate p.kind == START_TAG && p.tag == tag; }
+play is_end(queen<HtmlPage> p, black bishop tag) -> king { checkmate p.kind == END_TAG && p.tag == tag; }
+play is_start_kind(queen<HtmlPage> p, black bishop kind) -> king { checkmate p.kind == START_TAG && tag_kinds(p.tag) & kind != 0; }
+play is_end_kind(queen<HtmlPage> p, black bishop kind) -> king { checkmate p.kind == END_TAG && tag_kinds(p.tag) & kind != 0; }
+play is_note(queen<HtmlPage> p) -> king { checkmate p.kind == A_COMMENT || p.kind == AN_INSTRUCTION; }
+// In modes where it matters, a text token has only spaces or none.
+play is_gap(queen<HtmlPage> p) -> king { checkmate p.kind == SOME_TEXT && is_space(get8(p.text)); }
+// </head>, </body>, </html> and </br> can stand for something that is missing in front of them.
+play is_late_end(queen<HtmlPage> p) -> king { checkmate is_end(p, TAG_BODY) || is_end(p, TAG_HTML) || is_end(p, TAG_BR); }
+
+// Old document types, for which pages look as in the browsers of their time. Each begins like this.
+book queen<black pawn> QUIRKS = "+//silmaril//dtd html pro v0r11 19970101//|-//as//dtd html 3.0 aswedit + extensions//|-//advasoft ltd//dtd html 3.0 aswedit + extensions//|-//ietf//dtd html 2.0 level 1//|-//ietf//dtd html 2.0 level 2//|-//ietf//dtd html 2.0 strict level 1//|-//ietf//dtd html 2.0 strict level 2//|-//ietf//dtd html 2.0 strict//|-//ietf//dtd html 2.0//|-//ietf//dtd html 2.1e//|-//ietf//dtd html 3.0//|-//ietf//dtd html 3.2 final//|-//ietf//dtd html 3.2//|-//ietf//dtd html 3//|-//ietf//dtd html level 0//|-//ietf//dtd html level 1//|-//ietf//dtd html level 2//|-//ietf//dtd html level 3//|-//ietf//dtd html strict level 0//|-//ietf//dtd html strict level 1//|-//ietf//dtd html strict level 2//|-//ietf//dtd html strict level 3//|-//ietf//dtd html strict//|-//ietf//dtd html//|-//metrius//dtd metrius presentational//|-//microsoft//dtd internet explorer 2.0 html strict//|-//microsoft//dtd internet explorer 2.0 html//|-//microsoft//dtd internet explorer 2.0 tables//|-//microsoft//dtd internet explorer 3.0 html strict//|-//microsoft//dtd internet explorer 3.0 html//|-//microsoft//dtd internet explorer 3.0 tables//|-//netscape comm. corp.//dtd html//|-//netscape comm. corp.//dtd strict html//|-//o'reilly and associates//dtd html 2.0//|-//o'reilly and associates//dtd html extended 1.0//|-//o'reilly and associates//dtd html extended relaxed 1.0//|-//sq//dtd html 2.0 hotmetal + extensions//|-//softquad software//dtd hotmetal pro 6.0::19990601::extensions to html 4.0//|-//softquad//dtd hotmetal pro 4.0::19971010::extensions to html 4.0//|-//spyglass//dtd html 2.0 extended//|-//sun microsystems corp.//dtd hotjava html//|-//sun microsystems corp.//dtd hotjava strict html//|-//w3c//dtd html 3 1995-03-24//|-//w3c//dtd html 3.2 draft//|-//w3c//dtd html 3.2 final//|-//w3c//dtd html 3.2//|-//w3c//dtd html 3.2s draft//|-//w3c//dtd html 4.0 frameset//|-//w3c//dtd html 4.0 transitional//|-//w3c//dtd html experimental 19960712//|-//w3c//dtd html experimental 970421//|-//w3c//dtd w3 html//|-//w3o//dtd w3 html 3.0//|-//webtechs//dtd mozilla html 2.0//|-//webtechs//dtd mozilla html//";
+// These only count as old if there is no second address.
+book queen<black pawn> HALF_QUIRKS = "-//w3c//dtd html 4.01 frameset//|-//w3c//dtd html 4.01 transitional//";
+
+// Does `text` begin with one of the words in the list?
+play begins_with_one(queen<black pawn> text, queen<black pawn> list) -> king {
+    white rook at = 0;
+    perpetual (true) {
+        white rook i = 0;
+        perpetual (lower_case(promote text[i] to black rook) == promote list[at] to black rook && text[i] != 0) { i = i + 1; at = at + 1; }
+        check (list[at] == '|' || list[at] == 0) { checkmate true; }
+        perpetual (list[at] != '|') { check (list[at] == 0) { checkmate false; } at = at + 1; }
+        at = at + 1;
+    }
+}
+
+play wants_quirks(queen<HtmlPage> p) -> king {
+    check (p.force_quirks || !same(p.name, "html")) { checkmate true; }
+    queen<HtmlAttribute> public_one = has_attribute(p.attributes, "public");
+    queen<HtmlAttribute> system_one = has_attribute(p.attributes, "system");
+    check (system_one != vacant && same_word(system_one.value, "http://www.ibm.com/data/dtd/v11/ibmxhtml1-transitional.dtd")) { checkmate true; }
+    check (public_one == vacant) { checkmate false; }
+    queen<black pawn> name = public_one.value;
+    check (same_word(name, "-//W3O//DTD W3 HTML Strict 3.0//EN//") || same_word(name, "-/W3C/DTD HTML 4.0 Transitional/EN") || same_word(name, "HTML")) { checkmate true; }
+    checkmate begins_with_one(name, QUIRKS) || (system_one == vacant || system_one.value[0] == 0) && begins_with_one(name, HALF_QUIRKS);
+}
+
+// Up to <head>. All modes give back true if the same token has to be handled again, in another mode.
+play before_head(queen<HtmlPage> p) -> king {
+    check (is_gap(p)) { checkmate false; }
+    check (p.mode == AT_START) {
+        check (is_note(p)) { add_note(p, p.root, vacant); checkmate false; }
+        p.mode = BEFORE_HTML;
+        check (p.kind != A_DOCTYPE) { p.quirks = true; checkmate true; }
+        queen<HtmlNode> node = new_html_node(p, DOCTYPE_NODE);
+        node.text = p.name;
+        node.attributes = p.attributes;
+        put_node(p, node, p.root, vacant);
+        p.quirks = wants_quirks(p);
+        checkmate false;
+    }
+    check (p.kind == A_DOCTYPE || p.kind == END_TAG && p.tag != TAG_HEAD && !is_late_end(p)) { checkmate false; }
+    check (p.mode == BEFORE_HTML) {
+        check (is_note(p)) { add_note(p, p.root, vacant); checkmate false; }
+        king written = is_start(p, TAG_HTML);
+        queen<HtmlNode> node = new_element(p, TAG_HTML, tag_name(TAG_HTML), vacant);
+        check (written) { node.attributes = p.attributes; }
+        put_node(p, node, p.root, vacant);
+        p.open[0] = node;
+        p.depth = 1;
+        p.mode = BEFORE_HEAD;
+        checkmate !written;
+    }
+    check (is_note(p)) { add_note_here(p); checkmate false; }
+    check (is_start(p, TAG_HTML)) { checkmate in_body(p); }
+    p.mode = IN_HEAD;
+    check (is_start(p, TAG_HEAD)) { p.head = open_element(p); checkmate false; }
+    p.head = open_tag(p, TAG_HEAD);
+    checkmate true;
+}
+
+play in_head(queen<HtmlPage> p) -> king {
+    check (is_gap(p)) { add_text(p, p.text, p.bytes); checkmate false; }
+    check (is_note(p)) { add_note_here(p); checkmate false; }
+    check (p.kind == A_DOCTYPE || is_start(p, TAG_HEAD)) { checkmate false; }
+    check (is_start(p, TAG_HTML)) { checkmate in_body(p); }
+    check (is_end(p, TAG_HEAD)) { close_node(p); p.mode = AFTER_HEAD; checkmate false; }
+    check (is_end(p, TAG_TEMPLATE)) {
+        check (!is_open(p, TAG_TEMPLATE)) { checkmate false; }
+        leave_template(p);
+        checkmate false;
+    }
+    check (p.kind == END_TAG && !is_late_end(p)) { checkmate false; }
+    check (p.kind == START_TAG) {
+        check (p.tag == TAG_TITLE) { read_raw(p, READ_TITLE); checkmate false; }
+        check (p.tag == TAG_STYLE || p.tag == TAG_NOFRAMES) { read_raw(p, READ_RAW); checkmate false; }
+        check (p.tag == TAG_SCRIPT) { read_raw(p, READ_SCRIPT); checkmate false; }
+        // There are no scripts yet, so what is for browsers without them is for us.
+        check (p.tag == TAG_NOSCRIPT) { open_element(p); p.mode = IN_HEAD_NOSCRIPT; checkmate false; }
+        check (p.tag == TAG_TEMPLATE) {
+            open_element(p);
+            add_border(p);
+            p.frames_allowed = false;
+            enter_template(p, IN_TEMPLATE);
+            checkmate false;
+        }
+        check (tag_kinds(p.tag) & IN_HEAD_TAG != 0) { add_element(p); checkmate false; }
+    }
+    close_node(p);
+    p.mode = AFTER_HEAD;
+    checkmate true;
+}
+
+play in_head_noscript(queen<HtmlPage> p) -> king {
+    check (p.kind == A_DOCTYPE || is_start(p, TAG_HEAD) || is_start(p, TAG_NOSCRIPT)) { checkmate false; }
+    check (is_start(p, TAG_HTML)) { checkmate in_body(p); }
+    check (is_gap(p) || is_note(p) || is_start_kind(p, IN_HEAD_TAG) && p.tag != TAG_BASE && p.tag != TAG_SCRIPT && p.tag != TAG_TEMPLATE && p.tag != TAG_TITLE) {
+        checkmate in_head(p);
+    }
+    check (p.kind == END_TAG && p.tag != TAG_NOSCRIPT && p.tag != TAG_BR) { checkmate false; }
+    close_node(p);
+    p.mode = IN_HEAD;
+    checkmate !is_end(p, TAG_NOSCRIPT);
+}
+
+play after_head(queen<HtmlPage> p) -> king {
+    check (is_gap(p)) { add_text(p, p.text, p.bytes); checkmate false; }
+    check (is_note(p)) { add_note_here(p); checkmate false; }
+    check (p.kind == A_DOCTYPE || is_start(p, TAG_HEAD)) { checkmate false; }
+    check (is_start(p, TAG_HTML)) { checkmate in_body(p); }
+    check (is_end(p, TAG_TEMPLATE)) { checkmate in_head(p); }
+    check (p.kind == END_TAG && !is_late_end(p)) { checkmate false; }
+    check (is_start_kind(p, IN_HEAD_TAG)) {
+        // It was forgotten, so the head opens once more.
+        p.open[p.depth] = p.head;
+        p.depth = p.depth + 1;
+        in_head(p);
+        white rook place = place_of_open(p, p.head);
+        check (place > 0) { remove_open(p, place); }
+        checkmate false;
+    }
+    check (is_start(p, TAG_FRAMESET)) { open_element(p); p.mode = IN_FRAMES; checkmate false; }
+    p.mode = IN_BODY;
+    check (is_start(p, TAG_BODY)) { open_element(p); p.frames_allowed = false; checkmate false; }
+    open_tag(p, TAG_BODY);
+    p.frames_allowed = true;
+    checkmate true;
+}
+
+// `<html>` and `<body>` a second time only bring new attributes.
+play more_attributes(queen<HtmlPage> p, queen<HtmlNode> node) {
+    queen<HtmlAttribute> new = p.attributes;
+    perpetual (new != vacant) {
+        queen<HtmlAttribute> after = new.next;
+        queen<HtmlAttribute> end = node.attributes;
+        king known = false;
+        black rook amount = 1;
+        perpetual (end != vacant) {
+            check (same(end.name, new.name) || amount == MOST_ATTRIBUTES) { known = true; draw; }
+            check (end.next == vacant) { draw; }
+            end = end.next;
+            amount = amount + 1;
+        }
+        check (!known) {
+            new.next = vacant;
+            check (end == vacant) { node.attributes = new; } else { end.next = new; }
+        }
+        new = after;
+    }
+}
+
+play is_hidden_input(queen<HtmlPage> p) -> king {
+    queen<HtmlAttribute> type = has_attribute(p.attributes, "type");
+    checkmate type != vacant && same_word(type.value, "hidden");
+}
+
+play in_body(queen<HtmlPage> p) -> king {
+    black rook kind = p.kind;
+    check (kind == SOME_TEXT) {
+        check (get8(p.text) == 0) { checkmate false; }
+        open_formats(p);
+        add_text(p, p.text, p.bytes);
+        check (p.frames_allowed && !all_spaces(p.text, p.bytes)) { p.frames_allowed = false; }
+        checkmate false;
+    }
+    check (kind == START_TAG) { start_in_body(p); checkmate false; }
+    check (kind == END_TAG) { checkmate end_in_body(p); }
+    check (is_note(p)) { add_note_here(p); checkmate false; }
+    check (kind == THE_END && p.templates > 0) { checkmate in_template(p); }
+    checkmate false;
+}
+
+play start_in_body(queen<HtmlPage> p) {
+    check (p.tag == TAG_IMAGE) { p.tag = TAG_IMG; p.name = tag_name(TAG_IMG); }
+    black bishop tag = p.tag;
+    black bishop kinds = tag_kinds(tag);
+    check (kinds & BLOCK_TAG != 0) { close_paragraph(p); open_element(p); checkmate; }
+    check (kinds & FORMATTING_TAG != 0) {
+        check (tag == TAG_A) {
+            white rook i = p.formats - 1;
+            perpetual (i >= 0 && p.format[i] != vacant && p.format[i].tag != TAG_A) { i = i - 1; }
+            check (i >= 0 && p.format[i] != vacant) {
+                // No links inside of links
+                queen<HtmlNode> old = p.format[i];
+                check (end_format(p)) { end_other(p); }
+                i = place_of_format(p, old);
+                check (i >= 0) { forget_format(p, i); }
+                i = place_of_open(p, old);
+                check (i > 0) { remove_open(p, i); }
+            }
+        }
+        open_formats(p);
+        check (tag == TAG_NOBR && in_scope(p, TAG_NOBR)) {
+            check (end_format(p)) { end_other(p); }
+            open_formats(p);
+        }
+        open_format(p);
+        checkmate;
+    }
+    check (kinds & IN_HEAD_TAG != 0) { in_head(p); checkmate; }
+    check (kinds & HEADING_TAG != 0) {
+        close_paragraph(p);
+        check (is_kind(current_node(p), HEADING_TAG)) { close_node(p); }
+        open_element(p);
+        checkmate;
+    }
+    check (kinds & TABLE_PART_TAG != 0 || tag == TAG_HEAD || tag == TAG_FRAME) { checkmate; }
+    check (tag == TAG_LI || tag == TAG_DD || tag == TAG_DT) {
+        p.frames_allowed = false;
+        white rook i = p.depth - 1;
+        perpetual (i > 0) {
+            black bishop here = p.open[i].tag;
+            check (here == tag || tag != TAG_LI && (here == TAG_DD || here == TAG_DT)) { close_implied(p, here); close_until(p, here); draw; }
+            check (is_kind(p.open[i], SPECIAL_TAG) && here != TAG_ADDRESS && here != TAG_DIV && here != TAG_P) { draw; }
+            i = i - 1;
+        }
+        close_paragraph(p);
+        open_element(p);
+        checkmate;
+    }
+    check (tag == TAG_PRE || tag == TAG_LISTING) {
+        close_paragraph(p);
+        open_element(p);
+        p.skip_line = true;
+        p.frames_allowed = false;
+        checkmate;
+    }
+    check (tag == TAG_BR || tag == TAG_IMG || tag == TAG_WBR || tag == TAG_AREA || tag == TAG_EMBED || tag == TAG_KEYGEN) {
+        open_formats(p);
+        add_element(p);
+        p.frames_allowed = false;
+        checkmate;
+    }
+    check (tag == TAG_INPUT) {
+        check (p.context != vacant && p.context.tag == TAG_SELECT) { checkmate; }
+        check (in_scope(p, TAG_SELECT)) { close_until(p, TAG_SELECT); }
+        open_formats(p);
+        add_element(p);
+        check (!is_hidden_input(p)) { p.frames_allowed = false; }
+        checkmate;
+    }
+    check (tag == TAG_TABLE) {
+        check (!p.quirks) { close_paragraph(p); }
+        open_element(p);
+        p.frames_allowed = false;
+        p.mode = IN_TABLE;
+        checkmate;
+    }
+    check (tag == TAG_HR) {
+        close_paragraph(p);
+        check (in_scope(p, TAG_SELECT)) { close_implied(p, 0); }
+        add_element(p);
+        p.frames_allowed = false;
+        checkmate;
+    }
+    check (tag == TAG_BUTTON) {
+        check (in_scope(p, TAG_BUTTON)) { close_implied(p, 0); close_until(p, TAG_BUTTON); }
+        open_formats(p);
+        open_element(p);
+        p.frames_allowed = false;
+        checkmate;
+    }
+    check (tag == TAG_FORM) {
+        king in_template_now = is_open(p, TAG_TEMPLATE) || p.context != vacant && p.context.tag == TAG_TEMPLATE;
+        check (p.form != vacant && !in_template_now) { checkmate; }
+        close_paragraph(p);
+        queen<HtmlNode> form = open_element(p);
+        check (!in_template_now) { p.form = form; }
+        checkmate;
+    }
+    check (tag == TAG_TEXTAREA) { read_raw(p, READ_TITLE); p.skip_line = true; p.frames_allowed = false; checkmate; }
+    check (tag == TAG_SELECT) {
+        check (p.context != vacant && p.context.tag == TAG_SELECT) { checkmate; }
+        check (in_scope(p, TAG_SELECT)) { close_until(p, TAG_SELECT); checkmate; }
+        open_formats(p);
+        open_element(p);
+        p.frames_allowed = false;
+        checkmate;
+    }
+    check (tag == TAG_OPTION || tag == TAG_OPTGROUP) {
+        check (in_scope(p, TAG_SELECT)) { check (tag == TAG_OPTION) { close_implied(p, TAG_OPTGROUP); } else { close_implied(p, 0); } }
+        else check (current_node(p).tag == TAG_OPTION) { close_node(p); }
+        open_formats(p);
+        open_element(p);
+        checkmate;
+    }
+    check (tag == TAG_RB || tag == TAG_RTC || tag == TAG_RP || tag == TAG_RT) {
+        check (in_scope(p, TAG_RUBY)) { check (tag == TAG_RB || tag == TAG_RTC) { close_implied(p, 0); } else { close_implied(p, TAG_RTC); } }
+        open_element(p);
+        checkmate;
+    }
+    check (tag == TAG_SVG || tag == TAG_MATH) {
+        open_formats(p);
+        black bishop space = SVG_SPACE;
+        check (tag == TAG_MATH) { space = MATH_SPACE; }
+        open_node(p, new_element(p, tag + space, p.name, p.attributes));
+        check (p.closes_itself) { close_node(p); }
+        checkmate;
+    }
+    check (tag == TAG_HTML) {
+        check (!is_open(p, TAG_TEMPLATE)) { more_attributes(p, p.open[0]); }
+        checkmate;
+    }
+    check (tag == TAG_BODY || tag == TAG_FRAMESET) {
+        check (p.depth < 2 || p.open[1].tag != TAG_BODY || is_open(p, TAG_TEMPLATE)) { checkmate; }
+        check (tag == TAG_BODY) { p.frames_allowed = false; more_attributes(p, p.open[1]); checkmate; }
+        check (!p.frames_allowed) { checkmate; }
+        take_out(p.open[1]);
+        p.depth = 1;
+        open_element(p);
+        p.mode = IN_FRAMES;
+        checkmate;
+    }
+    check (tag == TAG_APPLET || tag == TAG_MARQUEE || tag == TAG_OBJECT) {
+        open_formats(p);
+        open_element(p);
+        add_border(p);
+        p.frames_allowed = false;
+        checkmate;
+    }
+    check (tag == TAG_PARAM || tag == TAG_SOURCE || tag == TAG_TRACK) { add_element(p); checkmate; }
+    check (tag == TAG_XMP) { close_paragraph(p); open_formats(p); p.frames_allowed = false; read_raw(p, READ_RAW); checkmate; }
+    check (tag == TAG_IFRAME) { p.frames_allowed = false; read_raw(p, READ_RAW); checkmate; }
+    check (tag == TAG_NOEMBED) { read_raw(p, READ_RAW); checkmate; }
+    check (tag == TAG_PLAINTEXT) { close_paragraph(p); open_element(p); p.raw = READ_TO_END; p.raw_end = 0; checkmate; }
+    open_formats(p);
+    open_element(p);
+}
+
+// Closes an element if it's open, and everything inside of it. Large elements don't let others end around them.
+play end_other(queen<HtmlPage> p) {
+    white rook i = p.depth - 1;
+    perpetual (i > 0) {
+        queen<HtmlNode> node = p.open[i];
+        check (node.tag == p.tag && (p.tag != 0 || same(node.text, p.name))) {
+            check (p.tag != 0) { close_implied(p, p.tag); } else { close_implied(p, 0); }
+            check (p.depth > i) { p.depth = i; }
+            checkmate;
+        }
+        check (is_kind(node, SPECIAL_TAG)) { checkmate; }
+        i = i - 1;
+    }
+}
+
+play end_in_body(queen<HtmlPage> p) -> king {
+    black bishop tag = p.tag;
+    black bishop kinds = tag_kinds(tag);
+    check (kinds & BLOCK_END_TAG != 0 || tag == TAG_APPLET || tag == TAG_MARQUEE || tag == TAG_OBJECT || tag == TAG_DD || tag == TAG_DT) {
+        check (!in_scope(p, tag)) { checkmate false; }
+        check (tag == TAG_DD || tag == TAG_DT) { close_implied(p, tag); } else { close_implied(p, 0); }
+        close_until(p, tag);
+        check (tag == TAG_APPLET || tag == TAG_MARQUEE || tag == TAG_OBJECT) { forget_to_border(p); }
+        checkmate false;
+    }
+    check (kinds & FORMATTING_TAG != 0) { check (end_format(p)) { end_other(p); } checkmate false; }
+    check (tag == TAG_P) {
+        check (!in_scope_behind(p, TAG_P, TAG_BUTTON, TAG_BUTTON)) { open_tag(p, TAG_P); }
+        close_paragraph(p);
+        checkmate false;
+    }
+    check (tag == TAG_LI) {
+        check (in_scope_behind(p, TAG_LI, TAG_OL, TAG_UL)) { close_implied(p, TAG_LI); close_until(p, TAG_LI); }
+        checkmate false;
+    }
+    check (kinds & HEADING_TAG != 0) {
+        white rook i = p.depth - 1;
+        perpetual (i >= 0 && !is_kind(p.open[i], HEADING_TAG)) { check (is_kind(p.open[i], SCOPE_TAG)) { checkmate false; } i = i - 1; }
+        close_implied(p, 0);
+        close_until_kind(p, HEADING_TAG);
+        checkmate false;
+    }
+    check (tag == TAG_BODY || tag == TAG_HTML) {
+        check (!in_scope(p, TAG_BODY)) { checkmate false; }
+        p.mode = AFTER_BODY;
+        checkmate tag == TAG_HTML;
+    }
+    check (tag == TAG_FORM) {
+        check (is_open(p, TAG_TEMPLATE) || p.context != vacant && p.context.tag == TAG_TEMPLATE) {
+            check (in_scope(p, TAG_FORM)) { close_implied(p, 0); close_until(p, TAG_FORM); }
+            checkmate false;
+        }
+        queen<HtmlNode> form = p.form;
+        p.form = vacant;
+        white rook place = -1;
+        check (form != vacant) { place = place_of_open(p, form); }
+        check (place <= 0) { checkmate false; }
+        white rook i = p.depth - 1;
+        perpetual (i > place) { check (is_kind(p.open[i], SCOPE_TAG)) { checkmate false; } i = i - 1; }
+        close_implied(p, 0);
+        // Only the form itself ends, and what is open inside of it stays open.
+        place = place_of_open(p, form);
+        check (place > 0) { remove_open(p, place); }
+        checkmate false;
+    }
+    check (tag == TAG_BR) {
+        p.kind = START_TAG;
+        p.attributes = vacant;
+        start_in_body(p);
+        checkmate false;
+    }
+    check (tag == TAG_TEMPLATE) { checkmate in_head(p); }
+    end_other(p);
+    checkmate false;
+}
+
+play in_text(queen<HtmlPage> p) -> king {
+    check (p.kind == SOME_TEXT) { add_text(p, p.text, p.bytes); checkmate false; }
+    close_node(p);
+    p.mode = p.mode_before;
+    checkmate p.kind == THE_END;
+}
+
+play in_table(queen<HtmlPage> p) -> king {
+    black bishop tag = p.tag;
+    check (p.kind == SOME_TEXT && (is_table_part(current_node(p).tag) || current_node(p).tag == TAG_TEMPLATE)) {
+        p.mode_before = p.mode;
+        p.mode = IN_TABLE_TEXT;
+        p.table_text = p.low;
+        p.table_text_bytes = 0;
+        checkmate true;
+    }
+    check (is_note(p)) { add_note_here(p); checkmate false; }
+    check (p.kind == A_DOCTYPE) { checkmate false; }
+    check (p.kind == THE_END) { checkmate in_body(p); }
+    check (is_start_kind(p, TABLE_PART_TAG)) {
+        close_to_table(p, TAG_TABLE);
+        check (tag == TAG_CAPTION) { add_border(p); open_element(p); p.mode = IN_CAPTION; checkmate false; }
+        check (tag == TAG_COLGROUP) { open_element(p); p.mode = IN_COLUMNS; checkmate false; }
+        check (tag == TAG_COL) { open_tag(p, TAG_COLGROUP); p.mode = IN_COLUMNS; checkmate true; }
+        p.mode = IN_TABLE_BODY;
+        check (tag_kinds(tag) & TABLE_ROWS_TAG != 0) { open_element(p); checkmate false; }
+        open_tag(p, TAG_TBODY);
+        checkmate true;
+    }
+    check (is_start(p, TAG_TABLE) || is_end(p, TAG_TABLE)) {
+        check (!in_table_scope(p, TAG_TABLE)) { checkmate false; }
+        close_until(p, TAG_TABLE);
+        find_mode(p);
+        checkmate p.kind == START_TAG;
+    }
+    check (is_end_kind(p, TABLE_PART_TAG) || is_end(p, TAG_BODY) || is_end(p, TAG_HTML)) { checkmate false; }
+    check (is_start(p, TAG_STYLE) || is_start(p, TAG_SCRIPT) || is_start(p, TAG_TEMPLATE) || is_end(p, TAG_TEMPLATE)) { checkmate in_head(p); }
+    check (is_start(p, TAG_INPUT) && is_hidden_input(p)) { add_element(p); checkmate false; }
+    check (is_start(p, TAG_FORM)) {
+        king in_template_now = is_open(p, TAG_TEMPLATE) || p.context != vacant && p.context.tag == TAG_TEMPLATE;
+        check (p.form != vacant && !in_template_now) { checkmate false; }
+        queen<HtmlNode> form = open_element(p);
+        check (!in_template_now) { p.form = form; }
+        close_node(p);
+        checkmate false;
+    }
+    p.foster = true;
+    king again = in_body(p);
+    p.foster = false;
+    checkmate again;
+}
+
+// Spaces between cells stay where they are, but words have no place there.
+play in_table_text(queen<HtmlPage> p) -> king {
+    check (p.kind == SOME_TEXT) {
+        check (get8(p.text) != 0 && html_room(p, p.bytes)) {
+            copy(p.low, p.text, p.bytes);
+            p.low = p.low + p.bytes;
+            p.table_text_bytes = p.table_text_bytes + p.bytes;
+        }
+        checkmate false;
+    }
+    p.mode = p.mode_before;
+    check (p.table_text_bytes == 0) { checkmate true; }
+    check (!all_spaces(p.table_text, p.table_text_bytes)) {
+        p.foster = true;
+        open_formats(p);
+        p.frames_allowed = false;
+    }
+    add_text(p, p.table_text, p.table_text_bytes);
+    p.foster = false;
+    checkmate true;
+}
+
+play in_caption(queen<HtmlPage> p) -> king {
+    king ends = is_end(p, TAG_CAPTION);
+    check (ends || is_start_kind(p, TABLE_PART_TAG) || is_end(p, TAG_TABLE)) {
+        check (!in_table_scope(p, TAG_CAPTION)) { checkmate false; }
+        close_implied(p, 0);
+        close_until(p, TAG_CAPTION);
+        forget_to_border(p);
+        p.mode = IN_TABLE;
+        checkmate !ends;
+    }
+    check (is_end_kind(p, TABLE_PART_TAG) || is_end(p, TAG_BODY) || is_end(p, TAG_HTML)) { checkmate false; }
+    checkmate in_body(p);
+}
+
+play in_columns(queen<HtmlPage> p) -> king {
+    check (is_gap(p)) { add_text(p, p.text, p.bytes); checkmate false; }
+    check (is_note(p)) { add_note_here(p); checkmate false; }
+    check (p.kind == A_DOCTYPE || is_end(p, TAG_COL)) { checkmate false; }
+    check (is_start(p, TAG_HTML) || p.kind == THE_END) { checkmate in_body(p); }
+    check (is_start(p, TAG_COL)) { add_element(p); checkmate false; }
+    check (is_start(p, TAG_TEMPLATE) || is_end(p, TAG_TEMPLATE)) { checkmate in_head(p); }
+    check (current_node(p).tag != TAG_COLGROUP) { checkmate false; }
+    close_node(p);
+    p.mode = IN_TABLE;
+    checkmate !is_end(p, TAG_COLGROUP);
+}
+
+play in_table_body(queen<HtmlPage> p) -> king {
+    black bishop tag = p.tag;
+    check (is_start(p, TAG_TR)) { close_to_table(p, TAG_TBODY); open_element(p); p.mode = IN_ROW; checkmate false; }
+    check (is_start(p, TAG_TH) || is_start(p, TAG_TD)) { close_to_table(p, TAG_TBODY); open_tag(p, TAG_TR); p.mode = IN_ROW; checkmate true; }
+    king ends = is_end_kind(p, TABLE_ROWS_TAG);
+    check (ends && !in_table_scope(p, tag)) { checkmate false; }
+    check (ends || is_start_kind(p, TABLE_PART_TAG) || is_end(p, TAG_TABLE)) {
+        check (!in_table_scope(p, TAG_TBODY) && !in_table_scope(p, TAG_THEAD) && !in_table_scope(p, TAG_TFOOT)) { checkmate false; }
+        close_to_table(p, TAG_TBODY);
+        close_node(p);
+        p.mode = IN_TABLE;
+        checkmate !ends;
+    }
+    check (is_end_kind(p, TABLE_PART_TAG) || is_end(p, TAG_BODY) || is_end(p, TAG_HTML)) { checkmate false; }
+    checkmate in_table(p);
+}
+
+play in_row(queen<HtmlPage> p) -> king {
+    check (is_start(p, TAG_TH) || is_start(p, TAG_TD)) {
+        close_to_table(p, TAG_TR);
+        open_element(p);
+        p.mode = IN_CELL;
+        add_border(p);
+        checkmate false;
+    }
+    king ends = is_end(p, TAG_TR);
+    check (is_end_kind(p, TABLE_ROWS_TAG) && !in_table_scope(p, p.tag)) { checkmate false; }
+    check (ends || is_start_kind(p, TABLE_PART_TAG) || is_end(p, TAG_TABLE) || is_end_kind(p, TABLE_ROWS_TAG)) {
+        check (!in_table_scope(p, TAG_TR)) { checkmate false; }
+        close_to_table(p, TAG_TR);
+        close_node(p);
+        p.mode = IN_TABLE_BODY;
+        checkmate !ends;
+    }
+    check (is_end_kind(p, TABLE_PART_TAG) || is_end(p, TAG_BODY) || is_end(p, TAG_HTML)) { checkmate false; }
+    checkmate in_table(p);
+}
+
+play in_cell(queen<HtmlPage> p) -> king {
+    king ends = is_end(p, TAG_TD) || is_end(p, TAG_TH);
+    king row_ends = is_end(p, TAG_TABLE) || is_end(p, TAG_TR) || is_end_kind(p, TABLE_ROWS_TAG);
+    check ((ends || row_ends) && !in_table_scope(p, p.tag)) { checkmate false; }
+    check (ends || row_ends || is_start_kind(p, TABLE_PART_TAG)) {
+        close_implied(p, 0);
+        check (ends) { close_until(p, p.tag); }
+        else { perpetual (p.depth > 1) { black bishop closed = current_node(p).tag; close_node(p); check (closed == TAG_TD || closed == TAG_TH) { draw; } } }
+        forget_to_border(p);
+        p.mode = IN_ROW;
+        checkmate !ends;
+    }
+    check (is_end_kind(p, TABLE_PART_TAG) || is_end(p, TAG_BODY) || is_end(p, TAG_HTML)) { checkmate false; }
+    checkmate in_body(p);
+}
+
+play in_template(queen<HtmlPage> p) -> king {
+    check (p.kind == THE_END) {
+        check (!is_open(p, TAG_TEMPLATE)) { checkmate false; }
+        leave_template(p);
+        checkmate true;
+    }
+    check (is_end(p, TAG_TEMPLATE) || is_start_kind(p, IN_HEAD_TAG)) { checkmate in_head(p); }
+    check (p.kind == END_TAG) { checkmate false; }
+    check (p.kind != START_TAG) { checkmate in_body(p); }
+    // The first tag decides what the template is a part of.
+    black rook mode = IN_BODY;
+    black bishop kinds = tag_kinds(p.tag);
+    check (kinds & TABLE_PART_TAG != 0) { mode = IN_TABLE; }
+    check (p.tag == TAG_COL) { mode = IN_COLUMNS; }
+    check (p.tag == TAG_TR) { mode = IN_TABLE_BODY; }
+    check (p.tag == TAG_TD || p.tag == TAG_TH) { mode = IN_ROW; }
+    check (p.templates > 0) { p.templates = p.templates - 1; }
+    enter_template(p, mode);
+    checkmate true;
+}
+
+play after_body(queen<HtmlPage> p) -> king {
+    check (is_note(p)) {
+        check (p.mode == AFTER_ALL) { add_note(p, p.root, vacant); } else { add_note(p, p.open[0], vacant); }
+        checkmate false;
+    }
+    check (p.kind == A_DOCTYPE || p.kind == THE_END) { checkmate false; }
+    check (is_gap(p) || is_start(p, TAG_HTML)) { checkmate in_body(p); }
+    check (is_end(p, TAG_HTML) && p.mode == AFTER_BODY) {
+        check (p.context == vacant) { p.mode = AFTER_ALL; }
+        checkmate false;
+    }
+    p.mode = IN_BODY;
+    checkmate true;
+}
+
+play in_frames(queen<HtmlPage> p) -> king {
+    black rook mode = p.mode;
+    check (is_note(p)) { check (mode == AFTER_ALL_FRAMES) { add_note(p, p.root, vacant); } else { add_note_here(p); } checkmate false; }
+    check (is_gap(p)) { check (mode == AFTER_ALL_FRAMES) { checkmate in_body(p); } add_text(p, p.text, p.bytes); checkmate false; }
+    check (is_start(p, TAG_HTML)) { checkmate in_body(p); }
+    check (is_start(p, TAG_NOFRAMES)) { checkmate in_head(p); }
+    check (mode == AFTER_FRAMES && is_end(p, TAG_HTML)) { p.mode = AFTER_ALL_FRAMES; }
+    check (mode != IN_FRAMES) { checkmate false; }
+    check (is_start(p, TAG_FRAMESET)) { open_element(p); }
+    check (is_start(p, TAG_FRAME)) { add_element(p); }
+    check (is_end(p, TAG_FRAMESET) && p.depth > 1) {
+        close_node(p);
+        check (p.context == vacant && current_node(p).tag != TAG_FRAMESET) { p.mode = AFTER_FRAMES; }
+    }
+    checkmate false;
+}
+
+// Inside of an SVG picture or a formula
+play in_foreign(queen<HtmlPage> p) -> king {
+    check (p.kind == SOME_TEXT) {
+        check (get8(p.text) == 0) {
+            p.text = underpromote &p.sign[0] to black rook;
+            p.bytes = write_sign(p.text, 0xfffd);
+        }
+        else check (p.frames_allowed && !all_spaces(p.text, p.bytes)) { p.frames_allowed = false; }
+        add_text(p, p.text, p.bytes);
+        checkmate false;
+    }
+    check (is_note(p)) { add_note_here(p); checkmate false; }
+    check (p.kind == A_DOCTYPE) { checkmate false; }
+    king sized_font = is_start(p, TAG_FONT)
+        && (has_attribute(p.attributes, "color") != vacant || has_attribute(p.attributes, "face") != vacant || has_attribute(p.attributes, "size") != vacant);
+    check (is_start_kind(p, NEVER_FOREIGN_TAG) || sized_font || is_end(p, TAG_BR) || is_end(p, TAG_P)) {
+        // Somebody forgot to end the picture.
+        perpetual (p.depth > 1 && current_node(p).tag >= SVG_SPACE && !holds_html(current_node(p).tag) && !holds_words(current_node(p).tag)
+            && current_node(p).room == 0) { close_node(p); }
+        checkmate in_mode(p);
+    }
+    check (p.kind == START_TAG) {
+        black bishop space = adjusted_node(p).tag / 256 * 256;
+        queen<HtmlNode> node = new_element(p, p.tag + space, p.name, p.attributes);
+        check (node.tag == MATH_SPACE + TAG_ANNOTATION_XML) { check (annotates_html(p.attributes)) { node.room = 1; } }
+        open_node(p, node);
+        check (p.closes_itself) { close_node(p); }
+        checkmate false;
+    }
+    white rook i = p.depth - 1;
+    perpetual (i > 0) {
+        queen<HtmlNode> node = p.open[i];
+        check (node.tag < SVG_SPACE) { checkmate in_mode(p); }
+        check (node.tag % 256 == p.tag && (p.tag != 0 || same(node.text, p.name))) { p.depth = i; checkmate false; }
+        i = i - 1;
+    }
+    checkmate false;
+}
+
+play annotates_html(queen<HtmlAttribute> attributes) -> king {
+    queen<HtmlAttribute> encoding = has_attribute(attributes, "encoding");
+    checkmate encoding != vacant && (same_word(encoding.value, "text/html") || same_word(encoding.value, "application/xhtml+xml"));
+}
+
+play is_foreign(queen<HtmlPage> p) -> king {
+    queen<HtmlNode> node = adjusted_node(p);
+    check (node == vacant || node.tag < SVG_SPACE || p.kind == THE_END) { checkmate false; }
+    king start = p.kind == START_TAG;
+    check (holds_words(node.tag) && (p.kind == SOME_TEXT || start && p.tag != TAG_MGLYPH && p.tag != TAG_MALIGNMARK)) { checkmate false; }
+    check (node.tag == MATH_SPACE + TAG_ANNOTATION_XML && start && p.tag == TAG_SVG) { checkmate false; }
+    checkmate !((holds_html(node.tag) || node.room == 1) && (start || p.kind == SOME_TEXT));
+}
+
+play in_mode(queen<HtmlPage> p) -> king {
+    black rook mode = p.mode;
+    check (mode == IN_BODY) { checkmate in_body(p); }
+    check (mode == IN_TEXT) { checkmate in_text(p); }
+    check (mode == IN_CELL) { checkmate in_cell(p); }
+    check (mode == IN_ROW) { checkmate in_row(p); }
+    check (mode == IN_TABLE_TEXT) { checkmate in_table_text(p); }
+    check (mode == IN_TABLE_BODY) { checkmate in_table_body(p); }
+    check (mode == IN_TABLE) { checkmate in_table(p); }
+    check (mode == IN_HEAD) { checkmate in_head(p); }
+    check (mode < IN_HEAD) { checkmate before_head(p); }
+    check (mode == IN_HEAD_NOSCRIPT) { checkmate in_head_noscript(p); }
+    check (mode == AFTER_HEAD) { checkmate after_head(p); }
+    check (mode == IN_CAPTION) { checkmate in_caption(p); }
+    check (mode == IN_COLUMNS) { checkmate in_columns(p); }
+    check (mode == IN_TEMPLATE) { checkmate in_template(p); }
+    check (mode == AFTER_BODY || mode == AFTER_ALL) { checkmate after_body(p); }
+    checkmate in_frames(p);
+}
+
+// In some modes, spaces are something else than words. There, a text is handled in parts that have only one of them.
+play split_text(queen<HtmlPage> p) {
+    black rook mode = p.mode;
+    check (mode == IN_BODY || mode == IN_TEXT || mode >= IN_TABLE && mode <= IN_TEMPLATE && mode != IN_COLUMNS || is_foreign(p)) { checkmate; }
+    black rook bytes = 1;
+    king spaces = is_space(get8(p.text));
+    perpetual (bytes < p.bytes && is_space(get8(p.text + bytes)) == spaces) { bytes = bytes + 1; }
+    p.rest = p.text + bytes;
+    p.rest_bytes = p.bytes - bytes;
+    p.bytes = bytes;
+}
+
+// ---- Starting, and going on ----
+
+// Begins to read a page, in a piece of memory that also keeps the whole tree. The text has to stay until the end, and lines that end in the way of
+// Windows get shorter in it. `bytes` of memory are for everything: about 3 times as much as the page usually has is enough.
+play start_html(black rook memory, black rook bytes, black rook text, black rook text_bytes) -> queen<HtmlPage> {
+    queen<HtmlPage> p = underpromote memory to queen<HtmlPage>;
+    black rook own = underpromote &p[1] to black rook - memory;
+    check (bytes < own + 4096) { resign "a page needs more room"; }
+    fill(memory, own, 0);
+    p.low = memory + own;
+    p.spare = underpromote (memory + bytes) / 8 * 8 - 128 to queen<HtmlNode>;
+    p.high = underpromote p.spare to black rook;
+    p.raw_name = vacant;
+    p.frames_allowed = true;
+    p.root = new_html_node(p, PAGE_NODE);
+    p.at = text;
+    // Lines end with 10, whether the page says 13, 10 or both. And the sign for the order of bytes isn't text.
+    check (text_bytes >= 3 && get8(text) == 0xef && get8(text + 1) == 0xbb && get8(text + 2) == 0xbf) { p.at = text + 3; }
+    black rook from = p.at;
+    black rook to = from;
+    black rook end = text + text_bytes;
+    perpetual (from < end && get8(from) != 13) { from = from + 1; }
+    to = from;
+    perpetual (from < end) {
+        black rook letter = get8(from);
+        from = from + 1;
+        check (letter == 13) { letter = 10; check (from < end && get8(from) == 10) { from = from + 1; } }
+        set8(to, letter);
+        to = to + 1;
+    }
+    p.end = to;
+    checkmate p;
+}
+
+// Only a piece of a page, for the inside of an element: a tag, and maybe SVG_SPACE or MATH_SPACE. It ends up in an <html> of its own.
+play start_html_piece(queen<HtmlPage> p, black bishop tag) {
+    queen<HtmlNode> html = new_element(p, TAG_HTML, tag_name(TAG_HTML), vacant);
+    put_node(p, html, p.root, vacant);
+    p.open[0] = html;
+    p.depth = 1;
+    p.context = new_element(p, tag, "", vacant);
+    check (tag == TAG_TITLE || tag == TAG_TEXTAREA) { p.raw = READ_TITLE; }
+    check (tag == TAG_STYLE || tag == TAG_XMP || tag == TAG_IFRAME || tag == TAG_NOEMBED || tag == TAG_NOFRAMES) { p.raw = READ_RAW; }
+    check (tag == TAG_SCRIPT) { p.raw = READ_SCRIPT; }
+    check (tag == TAG_PLAINTEXT) { p.raw = READ_TO_END; }
+    check (tag == TAG_TEMPLATE) { enter_template(p, IN_TEMPLATE); }
+    find_mode(p);
+}
+
+// Goes on for so many tokens, so that others can have a turn in between. True if there is more to do. The tree is right after every call.
+play read_html(queen<HtmlPage> p, black rook tokens) -> king {
+    perpetual (tokens > 0 && !p.done) {
+        tokens = tokens - 1;
+        next_html_token(p);
+        check (!p.full && p.kind == SOME_TEXT) { split_text(p); }
+        king again = !p.full;
+        perpetual (again) {
+            check (is_foreign(p)) { again = in_foreign(p); } else { again = in_mode(p); }
+            check (p.full) { draw; }
+        }
+        check (p.kind == THE_END || p.full) { p.done = true; }
+    }
+    checkmate !p.done;
+}

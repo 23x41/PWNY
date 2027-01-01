@@ -79,3 +79,10 @@ play lower_case(black rook letter) -> black rook {
     check (letter >= promote 'A' to black rook && letter <= promote 'Z' to black rook) { checkmate letter + 32; }
     checkmate letter;
 }
+
+// The same word? Large and small letters count as the same.
+play same_word(queen<black pawn> a, queen<black pawn> b) -> king {
+    white rook i = 0;
+    perpetual (lower_case(promote a[i] to black rook) == lower_case(promote b[i] to black rook)) { check (a[i] == 0) { checkmate true; } i = i + 1; }
+    checkmate false;
+}

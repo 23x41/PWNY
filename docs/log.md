@@ -957,3 +957,20 @@ Most servers send pages packed with gzip if they are asked to, and some do it wi
 - `serve` doesn't pack anything. That would be a program of its own, and the pages there are small.
 - A page that unpacks for a long time counted as silence of the server, so `get` could have given up after 30 seconds. Now the time only counts while it waits.
 - The system grew by 50 KB, and a PC with 14 MiB had too little left for the graphics card, so the test for a desktop without enough memory uses 16 MiB now.
+
+## Online, step 36: HTML into a tree
+
+`html.pwny` follows the standard step by step, and the command `html` shows the tree of a saved page.
+
+- Being forgiving isn't enough. Pages are tested in other browsers, so the same mistake has to lead to the same tree. The standard says exactly which, so the functions have the same order and mostly the same steps as its text.
+- The standard changes. By now, a `<select>` can have almost anything inside, and `<?name ...>` isn't a comment any more. I followed the text of 31 December 2026, and not an older library.
+- Browsers share their tests, so I use them: 1955 pages with their trees. They are in the repository, unchanged and with their license. Left out are those that need scripts, and four about `<selectedcontent>`, which shows the chosen option again and isn't a part of reading the page.
+- The first version had 6 of them wrong, from two mistakes: when `<frameset>` may still replace the page, and a 0 inside of a picture.
+- About 80,000 random pages in Chromium showed no further mistake of ours. In less than 1 of 400, the trees differ, and there ours is what the standard says. Most of these have the character 0 or `&#0;`, and some have a `CDATA` part in a formula, a `<foreignObject>` outside of a picture, a tag after `<base>` in a template, or a `<form>` in a `<form>`.
+- To test the tests, I put 410 mistakes into it. The shared tests notice most of them. For the others, 1497 random pages with Chromium's trees and 20 of our own are in the tests now. What is still missed changes nothing that anybody could see, as far as I looked.
+- The names of elements are numbers, so comparing them is quick. SVG and MathML have their own range. A rule for a `<title>` then never works by accident on the one in a picture.
+- The caller gives the memory, and a page that needs more is cut off. Small pages can ask for very large trees: `<font size=1></p>` again and again opens hundreds of elements each time. In a system with little memory, that has to end somewhere.
+- The whole page has to be there first. Showing half of it while the rest arrives would be nicer on a slow line, but then every function would need to stop anywhere, as in `deflate.pwny`. Most pages arrive within a second.
+- Pages in other encodings than UTF-8 aren't converted. Almost all are in UTF-8 today.
+- `html` cuts long lines. It's for seeing how a page is built, and for finding mistakes in the next steps.
+- `same_word` was in `records.pwny`, and moved to `bytes.pwny`, since this needs it, too.

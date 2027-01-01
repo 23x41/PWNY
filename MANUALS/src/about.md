@@ -85,6 +85,7 @@ Please report it at `https://github.com/23x41/PWNY/issues`. The page number and 
 | 61 | December 2026 | Hard tests for TLS: a published connection, and somebody in the middle ({ref:pwnslopsy}) |
 | 62 | December 2026 | Letters of any size, bold and italic, for most alphabets, and the command `fonts` ({ref:pwnslopsy}) |
 | 63 | December 2026 | `get` asks for packed pages, and unpacks them ({ref:pwnslopsy}) |
+| 64 | January 2027 | Reading HTML, and the command `html` ({ref:pwnslopsy}) |
 
 ## Type and tools
 

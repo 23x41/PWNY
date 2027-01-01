@@ -124,6 +124,7 @@ unchanged and online: CATG64 and InvisOS at the same time, with their desktops, 
   - [x] Hard tests for TLS: a published connection byte for byte, OpenSSL, forged certificates, and somebody in the middle who changes every byte once
   - [x] Proportional letters of any size, bold and italic, with about 3000 signs of Unicode. `fonts` shows them, or a file with them
   - [x] Pages packed with gzip, which most servers send. `get` unpacks them, so they arrive several times faster
+  - [x] HTML is read into a tree, with every mistake understood as in other browsers. `html` shows the tree of a saved page
 
 ## Quick start
 
@@ -324,6 +325,15 @@ Most servers can pack a page with gzip, and `get` unpacks it on the way. For a s
 
 If the packed page is damaged or incomplete, nothing is saved. A file whose name ends in `.gz` or `.tgz` stays packed, and there is no command to unpack it yet.
 
+`html` shows how a saved page is built, as a browser understands it. It adds what whoever wrote the page left out, and moves what is in a wrong place:
+
+```
+get example.com page
+html page
+```
+
+Long lines are cut off, and Escape stops it. Pages can have up to 16 MiB, and have to be in UTF-8. This is the first part of the web browser, which can't draw pages yet.
+
 With `https://`, the page is encrypted, and the server has to prove who it is. If it can't, `get` says why and asks for nothing. `tls` shows more about a server:
 
 ```
@@ -402,6 +412,7 @@ It says `Files: 63 of 64 MiB free` while it starts. These commands use the files
 | `ls`, `ls docs` | shows what is in a folder |
 | `cd docs`, `cd ..` | goes to another folder, which the prompt then shows |
 | `cat note.txt` | shows a file |
+| `html page` | shows how a saved web page is built |
 | `edit note.txt` | opens a file in the editor, or a new one |
 | `write note.txt some words` | makes a file with one line |
 | `mkdir docs` | makes a folder |

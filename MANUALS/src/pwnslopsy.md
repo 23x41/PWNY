@@ -188,6 +188,7 @@ PwnSlopSy says `Files: 63 of 64 MiB free` while it starts. Without such a disk, 
 | `ls`, `ls docs` | shows what is in a folder |
 | `cd docs`, `cd ..` | goes to another folder, or to the one around it |
 | `cat note.txt` | shows a file, at most its first 64 KiB |
+| `html page` | shows how a saved web page is built |
 | `edit note.txt` | opens a file in the editor, or a new one |
 | `write note.txt some words` | makes a file with one line |
 | `mkdir docs` | makes a folder |
@@ -349,6 +350,42 @@ Following the first idea is only copying, with one surprise. How can something r
 Whoever made the page may want to harm you. A page could ask for something from before its beginning, where the secrets of another page might still be, so PwnSlopSy refuses that. And 100 KB can unpack to 100 MB. So `get` still listens to Escape while it unpacks, and stops when the disk is full. A checksum at the end shows whether everything is right, and only then is the page saved.
 
 If a name ends in `.gz` or `.tgz`, `get` saves the packed file as it is.
+
+### What a page means
+
+{ix:HTML}{ix:html, command}{ix:tree, of a page}A page is a text with *tags* in it. `<b>` says that bold letters begin, and `</b>` that they end. A browser makes a tree from that: the page has paragraphs inside, and a paragraph has texts and bold parts inside. `html` shows this tree for a saved page:
+
+```sh norun
+pwny> write page '<title>a&amp;b</title><p class=x>1<b>2<p>3<li>4'
+pwny> html page
+<html>
+  <head>
+    <title>
+      "a&b"
+  <body>
+    <p class="x">
+      "1"
+      <b>
+        "2"
+    <p>
+      <b>
+        "3"
+    <li>
+      <b>
+        "4 "
+10 elements, without a modern <!doctype html>
+```
+
+This page is full of mistakes, and still there is no message about them. {ix:mistakes, in pages}Nobody would use a browser that refuses pages, so browsers have always guessed what was meant, each in its own way. Today, a standard says what comes of every possible mistake, and PwnSlopSy follows it. Here it added `<html>`, `<head>` and `<body>`. A paragraph can't be inside another one, so the second `<p>` ended the first. But nobody ended the `<b>`, so bold letters go on in the next paragraph, and that needs a `<b>` of its own.
+
+While it reads, PwnSlopSy keeps a list of the elements that are open. This function closes those that end without being asked, such as a paragraph or an item of a list:
+
+```pwny file=os/html.pwny take=close_implied
+```
+
+Tables are the strangest part. Words between two cells have no place there, so they move in front of the table. And what `&amp;` means is in a list of 2231 names, from `&AElig;` to `&zwnj;`. `&lt;` is the one for `<`, which would begin a tag otherwise.
+
+If a page needs more memory than `html` has for it, its end is missing, and `html` says so.
 
 ### Your own pages
 
@@ -1076,7 +1113,7 @@ The timer stops every guest 1000 times a second, even one that has turned interr
 ## What it doesn't have
 
 - Sound.
-- A web browser. `get` shows a page as the text that the server sends. Letters for one, and unpacking pages, are there already.
+- A web browser. `get` shows a page as the text that the server sends. Letters for one, and reading pages into a tree, are there already.
 - Text from right to left, and Chinese, Japanese or Korean letters.
 - More than one processor core.
 - Starting through UEFI, the newer replacement for BIOS.

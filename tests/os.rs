@@ -321,6 +321,16 @@ fn has_commands_for_files() {
     answers(pc, docs, "cat note.txt", "two words\n");
     answers(pc, docs, "cat ./'my file'", "it's  here\n");
     answers(pc, docs, "cat ../docs/../../old", "kept\n");
+    // The tree of a page, with everything that whoever wrote it forgot
+    answers(pc, docs, "write page '<title>a&amp;b</title><p class=x>1<b>2<p>3<li>4'", "");
+    let tree = [
+        "<html>", "  <head>", "    <title>", "      \"a&b\"", "  <body>", "    <p class=\"x\">", "      \"1\"", "      <b>", "        \"2\"",
+        "    <p>", "      <b>", "        \"3\"", "    <li>", "      <b>", "        \"4 \"", "10 elements, without a modern <!doctype html>\n",
+    ];
+    answers(pc, docs, "html page", &tree.join("\n"));
+    answers(pc, docs, "html .", "/docs: this is a folder, `ls` shows it\n");
+    answers(pc, docs, "html", "it goes like this: html FILE\n");
+    answers(pc, docs, "rm page", "");
     answers(pc, docs, "cat 'my file", "there is no second ' for the first one\n");
     answers(pc, docs, "cat .", "/docs: this is a folder, `ls` shows it\n");
     answers(pc, docs, "cp note.txt note.txt", "/docs/note.txt: that is the same place\n");

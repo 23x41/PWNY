@@ -35,12 +35,6 @@ play record_name(black rook kind) -> queen<black pawn> {
     checkmate vacant;
 }
 
-play same_word(queen<black pawn> a, queen<black pawn> b) -> king {
-    white rook i = 0;
-    perpetual (lower_case(promote a[i] to black rook) == lower_case(promote b[i] to black rook)) { check (a[i] == 0) { checkmate true; } i = i + 1; }
-    checkmate false;
-}
-
 // `mx`, or `type15` for those without a name. 0 if it's neither.
 play record_named(queen<black pawn> text) -> black rook {
     black rook kind = 1;

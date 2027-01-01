@@ -1,0 +1,102 @@
+// `html FILE`: what a browser would understand of a saved page
+import "file_commands.pwny";
+import "html.pwny";
+import "network_commands.pwny";
+
+book black rook LARGEST_PAGE = 16777216;
+book white rook PAGE_LINE = 79;                  // letters. Longer lines are cut off, since this shows how a page is built and not what it says
+book white rook DEEPEST_LINE = 40;               // nothing begins further to the right
+
+white rook line_letters = 0;
+
+play begin_line(white rook depth) {
+    line_letters = 0;
+    perpetual (line_letters < depth * 2 && line_letters < DEEPEST_LINE) { console(' '); line_letters = line_letters + 1; }
+}
+
+// Adds a text to the line, which was written by somebody else. Many spaces or line ends in a row become one space.
+play add_to_line(queen<black pawn> text) {
+    king gap = false;
+    white rook i = 0;
+    perpetual (text[i] != 0 && line_letters < PAGE_LINE) {
+        black pawn letter = text[i];
+        i = i + 1;
+        check (is_space(promote letter to black rook)) { check (gap) { tempo; } gap = true; letter = ' '; } else { gap = false; }
+        // The other bytes of a character that we can't show
+        check (letter >= 128 && letter < 192) { tempo; }
+        check (letter < ' ' || letter >= 127) { letter = '?'; }
+        check (line_letters >= PAGE_LINE - 3) { print("..."); line_letters = PAGE_LINE; draw; }
+        console(letter);
+        line_letters = line_letters + 1;
+    }
+}
+
+play show_html_node(queen<HtmlNode> node, white rook depth) {
+    begin_line(depth);
+    check (node.kind == TEXT_NODE) { add_to_line("\""); add_to_line(node.text); add_to_line("\""); }
+    else check (node.kind == COMMENT_NODE) { add_to_line("<!--"); add_to_line(node.text); add_to_line("-->"); }
+    else check (node.kind == INSTRUCTION_NODE) { add_to_line("<?"); add_to_line(attribute_of(node, "name")); add_to_line(" "); add_to_line(node.text); add_to_line(">"); }
+    else {
+        check (node.kind == DOCTYPE_NODE) { add_to_line("<!doctype "); } else { add_to_line("<"); }
+        add_to_line(node.text);
+        queen<HtmlAttribute> attribute = node.attributes;
+        perpetual (attribute != vacant) {
+            add_to_line(" ");
+            add_to_line(attribute.name);
+            add_to_line("=\"");
+            add_to_line(attribute.value);
+            add_to_line("\"");
+            attribute = attribute.next;
+        }
+        add_to_line(">");
+    }
+    print("\n");
+}
+
+play show_html(queen<black pawn> path) {
+    Place place = Place { folder: 0, node: 0, kind: 0, size: 0, birth: 0, name: [0; 60] };
+    check (!find(path, &place)) { say_why(path); checkmate; }
+    check (place.kind == A_FOLDER) { fail("this is a folder, `ls` shows it"); say_why(path); checkmate; }
+    check (place.size > LARGEST_PAGE) { print("a page can have at most 16 MiB\n"); checkmate; }
+    // The text first, and then the tree
+    black rook room = place.size * 6 + 65536;
+    black rook memory = take_memory(place.size + room);
+    check (memory == 0) { print("not enough memory\n"); checkmate; }
+    black rook got = 0;
+    perpetual (got < place.size) {
+        black rook part = place.size - got;
+        check (part > PIECE) { part = PIECE; }
+        black rook bytes = read_file(place.node, place.birth, got, memory + got, part);
+        check (bytes == NOT_READ || bytes == 0) { say_why(path); give_memory(memory); checkmate; }
+        got = got + bytes;
+        idle();
+    }
+    queen<HtmlPage> page = start_html((memory + got + 7) / 8 * 8, room - 8, memory, got);
+    perpetual (read_html(page, 100)) { idle(); }
+
+    queen<HtmlNode> node = page.root.first;
+    white rook depth = 0;
+    white rook elements = 0;
+    white rook lines = 0;
+    king stopped = false;
+    perpetual (node != vacant && !stopped) {
+        check (node.kind == ELEMENT_NODE) { elements = elements + 1; }
+        // Most texts are only the gaps between the lines of the page.
+        check (node.kind != TEXT_NODE || !all_spaces(underpromote node.text to black rook, promote node.bytes to black rook)) {
+            show_html_node(node, depth);
+            lines = lines + 1;
+            check (lines % 16 == 0) { idle(); stopped = wants_stop(); }
+        }
+        check (node.first != vacant) { node = node.first; depth = depth + 1; tempo; }
+        perpetual (node != vacant && node.next == vacant) { node = node.parent; depth = depth - 1; }
+        check (node != vacant) { node = node.next; }
+    }
+    check (!stopped) {
+        print_int(elements);
+        print(" elements");
+        check (page.quirks) { print(", without a modern <!doctype html>"); }
+        print("\n");
+        check (page.full) { print("the page needs too much memory, so its end is missing\n"); }
+    }
+    give_memory(memory);
+}

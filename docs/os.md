@@ -64,6 +64,9 @@ You can type in the window or in the terminal. Everything it prints appears in b
 | `network_commands.pwny` | the commands for connections |
 | `http.pwny` | HTTP: addresses of pages, questions, and reading answers |
 | `deflate.pwny` | unpacking gzip and zlib |
+| `html.pwny` | reading HTML into a tree |
+| `html_names.pwny` | the names of elements and characters in HTML, written by `html_names.py` |
+| `html_commands.pwny` | the command `html` |
 | `get.pwny` | the command `get` |
 | `ping.pwny` | the commands `ping` and `trace` |
 | `records.pwny` | DNS records of many kinds, as text |
@@ -389,6 +392,28 @@ file itself is wanted: some servers say that such a page is packed, which would 
 
 It makes about 100 MB a second on a PC with 4 GHz.
 
+### Reading HTML
+`html.pwny` makes a tree of `HtmlNode`s from a page, by the rules of the [HTML standard](https://html.spec.whatwg.org/multipage/parsing.html) of December 2026. It never waits
+and only needs `bytes.pwny` and `html_names.pwny`.
+
+- `start_html` begins with a page that is completely in memory. It needs more memory for the tree, about 3 times the size of a usual page. Texts grow in there from the bottom, and
+  nodes from the top. Nothing is given back one by one: with the page, all of it goes at once.
+- `read_html` goes on for so many tokens, and gives back whether there is more. In between, others can have a turn. The tree is right after every call.
+- If the memory is full, `full` is true, and the tree has the page up to there. `quirks` is true for old pages, which want the margins and sizes of old browsers.
+- `start_html_piece` is for the inside of an element, which a script may want to replace one day. So far, only the tests use it.
+- A node has a `kind`. For an element, `tag` is a number such as `TAG_TABLE`, or 0 for an unknown name, and `text` is the name. Parts of SVG pictures have `SVG_SPACE` added to
+  their number, and those of formulas `MATH_SPACE`, so a `<title>` in a picture is never taken for the title of the page. `attribute_of` finds an attribute.
+- All names are in small letters, also those that SVG writes as `viewBox`. All texts end with a 0, and have none inside.
+- What a `<template>` has inside is just inside of it. Whoever draws the page has to leave it out.
+- At most 512 elements are open at once. What is inside of more than that ends up next to each other, as in Chromium. So going through the tree can't go too deep.
+
+`next_html_token` cuts the page into tags, texts and comments. `read_html` hands each to the function for the mode, such as `in_body` or `in_cell`, or to `in_foreign` inside of pictures
+and formulas. If that gives back true, the same token is handled once more, mostly in another mode.
+
+The 1.5 MB of Wikipedia's article about chess take about 0.15 seconds. One token never takes longer than about a millisecond, whatever is open, unless it's a very long text.
+
+There are no scripts yet, so `<noscript>` counts. Pages have to be in UTF-8. In others, letters beyond ASCII are wrong.
+
 ### serve
 `pages.pwny` is the side of a server, and like `http.pwny` it never waits and knows nothing about connections or disks.
 
@@ -680,6 +705,10 @@ gets 10 MB from the other, while 2 MB go the other way, and then saves a file th
 It also asks `pages.pwny` right, wrong and damaged questions, and checks that no path leads out of the folder (`tests/http/questions.pwny`).
 `tests/unpack.rs` compares `deflate.pwny` with zlib (`tests/unpack/cases.py`): everything that zlib can pack, blocks written by hand that it never makes, and 8000 damaged ones, which
 have to be refused exactly when zlib refuses them. The pieces and the memory for unpacking lie right before memory that nobody may touch. More seeds: `PWNY_UNPACK_SEEDS=50 cargo test --test unpack`.
+`tests/html.rs` gives `html.pwny` the pages of the tests that all browsers share (`tests/html/shared`), some of our own, and 1497 random ones with Chromium's trees. `trees.py` compares
+the trees. `trouble.py` sends damaged, endless and very deep pages, and gives too little memory for others. More seeds: `PWNY_HTML_SEEDS=20 cargo test --test html`. With Chromium,
+`python3 tests/html/chromium.py PROGRAM SEED 4000` compares new random pages. `PROGRAM` is made from `tests/html/tree.pwny`. The few differences are cases where
+Chromium doesn't follow the standard, mostly about the character 0.
 `tests/letters.rs` compares `fonts.pwny` with pictures made by FreeType (`tests/letters/freetype.txt`), and its UTF-8 with Rust's. It also draws every sign, with a place behind the memory
 that has to stay as it is. `python3 tests/letters/freetype.py PROGRAM` compares all signs with FreeType, if that and the DejaVu fonts are installed. `PROGRAM` is made from `tests/letters/draw.pwny`.
 `tests/names.rs` gives `names.pwny` right answers, whose result it knows, and damaged ones (`tests/names/answers.pwny`). Each lies right before memory that nobody may read. More

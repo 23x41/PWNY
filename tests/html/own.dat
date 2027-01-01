@@ -1,0 +1,202 @@
+#data
+﻿<!doctype html>x
+#errors
+#document
+| <!DOCTYPE html>
+| <html>
+|   <head>
+|   <body>
+|     "x"
+
+#data
+x﻿
+#errors
+#document
+quirks
+| <html>
+|   <head>
+|   <body>
+|     "x﻿"
+
+#data
+<!doctype html x>
+#errors
+#document
+quirks
+| <!DOCTYPE html>
+| <html>
+|   <head>
+|   <body>
+
+#data
+<!doctype html><div><b><table><caption>1</caption></table></div>2
+#errors
+#document
+| <!DOCTYPE html>
+| <html>
+|   <head>
+|   <body>
+|     <div>
+|       <b>
+|         <table>
+|           <caption>
+|             "1"
+|     <b>
+|       "2"
+
+#data
+<!doctype html><table><tbody><b></tbody><tr>
+#errors
+#document
+| <!DOCTYPE html>
+| <html>
+|   <head>
+|   <body>
+|     <b>
+|     <table>
+|       <tbody>
+|       <tbody>
+|         <tr>
+
+#data
+<form><form></form>
+#errors
+#document-fragment
+template
+#document
+| <form>
+|   <form>
+
+#data
+<table><form><form><tr>
+#errors
+#document-fragment
+template
+#document
+| <table>
+|   <form>
+|   <form>
+|   <tbody>
+|     <tr>
+
+#data
+<form><p></form>x
+#errors
+#document-fragment
+template
+#document
+| <form>
+|   <p>
+| "x"
+
+#data
+<input><select><option>x
+#errors
+#document-fragment
+select
+#document
+| <option>
+|   "x"
+
+#data
+<input><hr>
+#errors
+#document-fragment
+div
+#document
+| <input>
+| <hr>
+
+#data
+<!doctype html>&#x110000;&#0;&#xdfff;&#55296;&#x10ffff;&#x80;&#159;
+#errors
+#document
+| <!DOCTYPE html>
+| <html>
+|   <head>
+|   <body>
+|     "����􏿿€Ÿ"
+
+#data
+<b>x</b>&amp;
+#errors
+#document-fragment
+style
+#document
+| "<b>x</b>&amp;"
+
+#data
+<b>x</b>&amp;
+#errors
+#document-fragment
+xmp
+#document
+| "<b>x</b>&amp;"
+
+#data
+<b>x</b>&amp;
+#errors
+#document-fragment
+iframe
+#document
+| "<b>x</b>&amp;"
+
+#data
+<b>x</b>&amp;
+#errors
+#document-fragment
+noembed
+#document
+| "<b>x</b>&amp;"
+
+#data
+<b>x</b>&amp;
+#errors
+#document-fragment
+noframes
+#document
+| "<b>x</b>&amp;"
+
+#data
+<!doctype html&amp;>x
+#errors
+#document
+quirks
+| <!DOCTYPE html&amp;>
+| <html>
+|   <head>
+|   <body>
+|     "x"
+
+#data
+<!doctype html><p><
+#errors
+#document
+| <!DOCTYPE html>
+| <html>
+|   <head>
+|   <body>
+|     <p>
+|       "<"
+
+#data
+<!doctype html><p></
+#errors
+#document
+| <!DOCTYPE html>
+| <html>
+|   <head>
+|   <body>
+|     <p>
+|       "</"
+
+#data
+<!doctype html><p><3</
+#errors
+#document
+| <!DOCTYPE html>
+| <html>
+|   <head>
+|   <body>
+|     <p>
+|       "<3</"

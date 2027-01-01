@@ -1,0 +1,161 @@
+// Reads the pages that `trees.py` sends, and answers with their trees, in the format of the tests that all browsers share. For each page, it gets 32
+// letters with the element that it is a piece of, a seed, the size of the memory, the number of bytes, and the bytes. They and the memory lie right
+// before memory that nobody may touch.
+import "../../os/html.pwny";
+import "../crypto/linux.pwny";
+
+black rook luck = 1;
+play random(black rook below) -> black rook {
+    luck = luck * 0x5851f42d4c957f2d + 0x14057b7ef767814f;
+    checkmate (luck >> 33) % below;
+}
+
+play guarded(black rook bytes) -> black rook {
+    black rook at = linux(9, 0, bytes + 4096, 3);
+    check (linux(10, at + bytes, 4096, 0) != 0) { resign "no forbidden page"; }
+    checkmate at;
+}
+
+play write(black rook at, black rook bytes) {
+    perpetual (bytes > 0) {
+        black rook put = linux(1, 1, at, bytes);
+        check (put == 0 || put > bytes) { resign "nobody listens"; }
+        at = at + put;
+        bytes = bytes - put;
+    }
+}
+
+// ---- The tree as text ----
+
+book black rook MOST_SHOWN = 1048576;             // more of a tree isn't shown, but still checked
+black rook shown = 0;
+black rook shown_bytes = 0;
+black rook nodes = 0;
+
+play say_bytes(black rook at, black rook bytes) {
+    check (shown_bytes + bytes > MOST_SHOWN) { shown_bytes = MOST_SHOWN; checkmate; }
+    copy(shown + shown_bytes, at, bytes);
+    shown_bytes = shown_bytes + bytes;
+}
+play say(queen<black pawn> text) {
+    black rook bytes = 0;
+    perpetual (text[bytes] != 0) { bytes = bytes + 1; }
+    say_bytes(underpromote text to black rook, bytes);
+}
+
+play say_depth(black rook depth) {
+    check (shown_bytes == MOST_SHOWN) { checkmate; }
+    say("| ");
+    perpetual (depth > 0) { say("  "); depth = depth - 1; }
+}
+
+play say_value(queen<HtmlNode> node, queen<black pawn> name) {
+    queen<black pawn> value = attribute_of(node, name);
+    check (value != vacant) { say(value); }
+}
+
+play say_node(queen<HtmlNode> node, black rook depth) {
+    say_depth(depth);
+    check (node.kind == TEXT_NODE) {
+        check (node.bytes == 0 || node.text[node.bytes] != 0) { resign "a strange text"; }
+        say("\"");
+        say_bytes(underpromote node.text to black rook, promote node.bytes to black rook);
+        say("\"\n");
+    }
+    check (node.kind == COMMENT_NODE) { say("<!-- "); say(node.text); say(" -->\n"); }
+    check (node.kind == INSTRUCTION_NODE) { say("<?"); say_value(node, "name"); say(" "); say(node.text); say("?>\n"); }
+    check (node.kind == DOCTYPE_NODE) {
+        say("<!DOCTYPE ");
+        say(node.text);
+        check (node.attributes != vacant) { say(" \""); say_value(node, "public"); say("\" \""); say_value(node, "system"); say("\""); }
+        say(">\n");
+    }
+    check (node.kind == ELEMENT_NODE) {
+        say("<");
+        check (node.tag / 256 == 1) { say("svg "); }
+        check (node.tag / 256 == 2) { say("math "); }
+        say(node.text);
+        say(">\n");
+        queen<HtmlAttribute> a = node.attributes;
+        perpetual (a != vacant) {
+            say_depth(depth + 1);
+            say(a.name);
+            say("=\"");
+            say(a.value);
+            say("\"\n");
+            a = a.next;
+        }
+        check (node.tag == TAG_TEMPLATE) { say_depth(depth + 1); say("content\n"); }
+    }
+}
+
+// Goes through everything without calling itself, and looks whether all neighbors agree.
+play say_tree(queen<HtmlNode> root) {
+    queen<HtmlNode> node = root.first;
+    black rook depth = 0;
+    check (root.kind == PAGE_NODE && (root.parent != vacant || root.next != vacant)) { resign "the root is somewhere"; }
+    perpetual (node != vacant) {
+        nodes = nodes + 1;
+        check (node.parent == vacant) { resign "a node without a parent"; }
+        check (node.before == vacant) { check (node.parent.first != node) { resign "it isn't the first"; } }
+        else check (node.before.next != node || node.before.parent != node.parent) { resign "the one before disagrees"; }
+        check (node.next == vacant) { check (node.parent.last != node) { resign "it isn't the last"; } }
+        else check (node.next.before != node) { resign "the next one disagrees"; }
+        check (node.kind == TEXT_NODE && node.before != vacant && node.before.kind == TEXT_NODE) { resign "two texts in a row"; }
+        say_node(node, depth);
+        check (node.first != vacant) {
+            depth = depth + 1;
+            check (node.tag == TAG_TEMPLATE) { depth = depth + 1; }
+            node = node.first;
+        } else {
+            perpetual (node != vacant && node != root && node.next == vacant) {
+                node = node.parent;
+                depth = depth - 1;
+                check (node != root && node.tag == TAG_TEMPLATE) { depth = depth - 1; }
+            }
+            check (node == root) { draw; }
+            node = node.next;
+        }
+        check (depth > 2000) { resign "too deep"; }
+    }
+}
+
+// `svg path` or `div`
+play context_tag(queen<black pawn> name) -> black bishop {
+    check (begins(name, "svg ")) { checkmate SVG_SPACE + tag_number(&name[4]); }
+    check (begins(name, "math ")) { checkmate MATH_SPACE + tag_number(&name[5]); }
+    checkmate tag_number(name);
+}
+
+opening {
+    black pawn[32] context = [0; 32];
+    black rook[3] asked = [0; 3];
+    black rook memory_bytes = 134217728;
+    black rook memory_end = guarded(memory_bytes) + memory_bytes;
+    black rook text_bytes = 16777216;
+    black rook text_end = guarded(text_bytes) + text_bytes;
+    shown = guarded(MOST_SHOWN);
+    perpetual (true) {
+        read(underpromote &context[0] to black rook, 32);
+        check (context[0] == '!') { draw; }
+        read(underpromote &asked[0] to black rook, 24);
+        luck = asked[0];
+        check (asked[1] > memory_bytes || asked[2] > text_bytes) { resign "too much"; }
+        black rook text = text_end - asked[2];
+        read(text, asked[2]);
+        black rook memory = memory_end - asked[1];
+        // Whatever was there before may not matter.
+        black rook dirty = asked[1];
+        check (dirty > 65536) { dirty = 65536; }
+        fill(memory, dirty, 0xaa);
+        queen<HtmlPage> p = start_html(memory, asked[1], text, asked[2]);
+        check (context[0] != 0) { start_html_piece(p, context_tag(&context[0])); }
+        perpetual (read_html(p, 1 + random(50))) { }
+        shown_bytes = 0;
+        check (p.quirks) { say("quirks\n"); }
+        check (p.full) { say("full\n"); }
+        check (context[0] != 0) { say_tree(p.root.first); } else { say_tree(p.root); }
+        write(underpromote &shown_bytes to black rook, 8);
+        write(shown, shown_bytes);
+    }
+}
