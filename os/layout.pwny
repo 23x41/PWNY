@@ -1,0 +1,1163 @@
+// Finds the place and the size of everything in a page: blocks below each other, what floats at their sides, and what is somewhere else. lines.pwny does
+// the lines, tables.pwny the tables, and flex.pwny what is `display: flex`. https://www.w3.org/TR/CSS22/visudet.html has most of the rules.
+//
+// Use: `make_boxes`, and then `lay_out`. With another width of the window, `lay_out` can be called again. Each box then has its place inside the box around
+// it, so moving one moves everything inside. Nothing here waits. The time grows with the page and not with what it wants: if a page wants too much, the
+// steps run out, and the rest of it is simpler than it should be.
+import "lines.pwny";
+import "tables.pwny";
+import "flex.pwny";
+
+book black rook MOST_LAYOUT_STEPS = 20000000;
+
+// ---- Borders and margins ----
+
+play margin_of(queen<Box> box, white rook side, white rook whole) -> white rook { checkmate part_size(box.style.values[CSS_MARGIN_TOP + side], whole); }
+
+// Works out the sizes of all four sides. Percents are always of the width around the box, even above and below.
+play set_edges(queen<Box> box, white rook whole) {
+    white rook i = 0;
+    // The parts of a table have no sides of their own.
+    king none = box.kind >= ROWS_BOX;
+    king sharing = box.kind == TABLE_BOX && says(box, CSS_BORDER_COLLAPSE, WORD_COLLAPSE);
+    perpetual (i < 4) {
+        black rook margin = box.style.values[CSS_MARGIN_TOP + i];
+        check (none || has(box, IS_CELL)) { box.margin[i] = 0; box.autos[i] = 0; }
+        else {
+            box.margin[i] = underpromote part_size(margin, whole) to white bishop;
+            box.autos[i] = 0;
+            check (is_word_value(margin, WORD_AUTO)) { box.autos[i] = 1; }
+        }
+        check (!has(box, IS_SHARING)) { box.border[i] = 0; check (!none) { box.border[i] = underpromote border_width(box.style, i) * DOT to white bishop; } }
+        white bishop padding = 0;
+        check (!none && !sharing) { padding = underpromote larger(part_size(box.style.values[CSS_PADDING_TOP + i], whole), 0) to white bishop; }
+        // A part of what is around it: the box can be as wide as before, and yet its inside isn't.
+        check (padding != box.padding[i]) { unmark(box, IS_LAID); box.padding[i] = padding; }
+        i = i + 1;
+    }
+}
+
+// Border and padding of two sides together
+play across(queen<Box> box) -> white rook { checkmate promote box.border[1] + box.border[3] + box.padding[1] + box.padding[3] to white rook; }
+play along(queen<Box> box) -> white rook { checkmate promote box.border[0] + box.border[2] + box.padding[0] + box.padding[2] to white rook; }
+play margins_across(queen<Box> box) -> white rook { checkmate promote box.margin[1] + box.margin[3] to white rook; }
+play margins_along(queen<Box> box) -> white rook { checkmate promote box.margin[0] + box.margin[2] to white rook; }
+play inside_left(queen<Box> box) -> white rook { checkmate promote box.border[3] + box.padding[3] to white rook; }
+play inside_top(queen<Box> box) -> white rook { checkmate promote box.border[0] + box.padding[0] to white rook; }
+play inside_width(queen<Box> box) -> white rook { checkmate larger(box.width - across(box), 0); }
+
+// ---- Widths ----
+
+// A width that the page asks for, with border and padding, or -1 if it asks for nothing. `room` is for the whole box with its margins.
+play wanted_width(queen<Layout> l, queen<Box> box, white rook property, white rook whole, white rook room) -> white rook {
+    black rook value = box.style.values[property];
+    white rook sides = across(box);
+    check (value_kind(value) == A_WORD) {
+        black rook word = value_bits(value);
+        check (word == WORD_AUTO || word == WORD_NONE) { checkmate -1; }
+        check (word == WORD_STRETCH) { checkmate larger(room - margins_across(box), sides); }
+        measure_box(l, box);
+        set_edges(box, whole);
+        check (word == WORD_MIN_CONTENT) { checkmate box.inner_least + sides; }
+        check (word == WORD_MAX_CONTENT) { checkmate box.inner_most + sides; }
+        checkmate smaller(larger(box.inner_least + sides, room - margins_across(box)), box.inner_most + sides);
+    }
+    white rook size = larger(part_size(value, whole), 0);
+    check (says(box, CSS_BOX_SIZING, WORD_BORDER_BOX)) { checkmate larger(size, sides); }
+    checkmate size + sides;
+}
+
+play limited_width(queen<Layout> l, queen<Box> box, white rook width, white rook whole, white rook room) -> white rook {
+    white rook most = wanted_width(l, box, CSS_MAX_WIDTH, whole, room);
+    check (most >= 0) { width = smaller(width, most); }
+    checkmate larger(width, wanted_width(l, box, CSS_MIN_WIDTH, whole, room));
+}
+
+// As wide as what is inside, if there is so much room.
+play fitting_width(queen<Layout> l, queen<Box> box, white rook whole, white rook room) -> white rook {
+    white rook width = wanted_width(l, box, CSS_WIDTH, whole, room);
+    check (width < 0) {
+        measure_box(l, box);
+        set_edges(box, whole);
+        width = smaller(larger(box.inner_least + across(box), room - margins_across(box)), box.inner_most + across(box));
+    }
+    width = limited_width(l, box, width, whole, room);
+    check (box.kind == TABLE_BOX) { measure_box(l, box); set_edges(box, whole); width = larger(width, box.inner_least + across(box)); }
+    checkmate width;
+}
+
+// Is this a size that doesn't depend on anything around it?
+play is_fixed(black rook value) -> king {
+    checkmate value_kind(value) == A_LENGTH || value_kind(value) == A_SUM && math_pixels(underpromote value_bits(value) to queen<CssMath>, 0) == math_pixels(underpromote value_bits(value) to queen<CssMath>, 1000 * ONE);
+}
+play has_part(black rook value) -> king { checkmate value_kind(value) == A_PART || value_kind(value) == A_SUM && !is_fixed(value); }
+
+// Finds out how narrow and how wide a box wants to be. What it says stays true, so it's only done once.
+play measure_box(queen<Layout> l, queen<Box> box) {
+    check (has(box, IS_MEASURED) || l.steps == 0) { checkmate; }
+    l.steps = l.steps - 1;
+    mark(box, IS_MEASURED);
+    set_edges(box, 0);
+    white rook sides = across(box);
+    black rook width = box.style.values[CSS_WIDTH];
+    black rook most = box.style.values[CSS_MAX_WIDTH];
+    check (box.kind == REPLACED_BOX) {
+        white rook wide = 0;
+        white rook high = 0;
+        replaced_size(l, box, 0, -1, true, &wide, &high);
+        box.inner_least = wide - sides;
+        box.inner_most = wide - sides;
+        box.least = wide;
+        box.most = wide;
+        // With percents, it can get as small as it has to be.
+        check (has_part(width) || has_part(most)) { box.least = sides; }
+        checkmate;
+    }
+    check (box.kind == FLEX_BOX) { measure_flex(l, box); }
+    else check (box.kind == TABLE_BOX) { measure_table(l, box); }
+    else { measure_flow(l, box); }
+    set_edges(box, 0);
+    white rook least = box.inner_least + sides;
+    white rook wide = larger(box.inner_most, box.inner_least) + sides;
+    check (is_fixed(width) || value_kind(width) == A_WORD && !is_word_value(width, WORD_AUTO) && !is_word_value(width, WORD_STRETCH) && !is_word_value(width, WORD_FIT_CONTENT)) {
+        check (!has(box, IS_CELL)) { white rook asked = wanted_width(l, box, CSS_WIDTH, 0, 0); least = asked; wide = asked; }
+    }
+    white rook limit = -1;
+    check (!has_part(most)) { limit = wanted_width(l, box, CSS_MAX_WIDTH, 0, NO_LIMIT); }
+    check (limit >= 0) { least = smaller(least, limit); wide = smaller(wide, limit); }
+    check (!has_part(box.style.values[CSS_MIN_WIDTH])) { limit = wanted_width(l, box, CSS_MIN_WIDTH, 0, 0); least = larger(least, limit); wide = larger(wide, limit); }
+    check (box.kind == TABLE_BOX) { least = larger(least, box.inner_least + sides); wide = larger(wide, least); }
+    box.least = least;
+    box.most = wide;
+}
+
+// The widths of the lines from the cursor on, up to the next block or the end.
+play measure_lines(queen<Layout> l, queen<Box> block, queen<Cursor> c, white rook way, queen<Spot> spot, white rook indent) -> white rook {
+    white rook widest = 0;
+    perpetual (true) {
+        Scan s = NEW_SCAN;
+        s.at = *c;
+        s.way = way;
+        check (way == SCAN_MOST) { s.room = NO_LIMIT; }
+        scan_line(l, block, &s, spot);
+        check (s.solid) { check (way == SCAN_LEAST) { spot.floats = 0; } widest = larger(widest, s.width - s.spaces + indent + spot.floats); spot.floats = 0; indent = 0; }
+        *c = s.at;
+        check (s.last || !s.solid && !s.found || c.box != vacant && is_block_here(c)) { checkmate widest; }
+    }
+}
+
+// Is the cursor at a block that ends the lines?
+play is_block_here(queen<Cursor> c) -> king {
+    queen<Box> box = c.box;
+    checkmate !c.closing && c.at == 0 && box.kind >= BLOCK_BOX && !has(box, IS_ATOM) && !has(box, IS_OUT);
+}
+
+play measure_flow(queen<Layout> l, queen<Box> block) {
+    white rook least = 0;
+    white rook most = 0;
+    white rook indent = part_size(block.style.values[CSS_TEXT_INDENT], 0);
+    Spot spot = NEW_SPOT;
+    Cursor c = Cursor { box: block.first, at: 0, closing: false };
+    perpetual (c.box != vacant && l.steps > 0) {
+        check (is_block_here(&c)) {
+            queen<Box> box = c.box;
+            measure_box(l, box);
+            set_edges(box, 0);
+            white rook sides = margins_across(box);
+            least = larger(least, box.least + sides);
+            most = larger(most, spot.floats);
+            // Next to what floats, a flow of its own needs its own room.
+            check (has(box, IS_OWN_FLOW) && is_word_value(box.style.values[CSS_CLEAR], WORD_NONE)) { most = larger(most, spot.floats + box.most + sides); } else { most = larger(most, box.most + sides); }
+            spot.floats = 0;
+            indent = 0;
+            behind(&c, block);
+            tempo;
+        }
+        Cursor again = c;
+        white rook floats = spot.floats;
+        least = larger(least, measure_lines(l, block, &c, SCAN_LEAST, &spot, indent));
+        spot.floats = floats;
+        most = larger(most, measure_lines(l, block, &again, SCAN_MOST, &spot, indent));
+        c = again;
+        indent = 0;
+    }
+    box_widths(block, larger(least, spot.widest), larger(most, spot.floats));
+}
+play box_widths(queen<Box> box, white rook least, white rook most) { box.inner_least = least; box.inner_most = larger(most, least); }
+
+// ---- Heights ----
+
+// A height that the page asks for, with border and padding. -1 if it asks for nothing, or for a part of something that nobody knows.
+play wanted_height(queen<Box> box, white rook property, white rook whole) -> white rook {
+    black rook value = box.style.values[property];
+    check (value_kind(value) == A_WORD) { check (is_word_value(value, WORD_STRETCH) && whole >= 0) { checkmate larger(whole - margins_along(box), along(box)); } checkmate -1; }
+    check (whole < 0 && has_part(value)) { checkmate -1; }
+    white rook size = larger(part_size(value, larger(whole, 0)), 0);
+    check (says(box, CSS_BOX_SIZING, WORD_BORDER_BOX)) { checkmate larger(size, along(box)); }
+    checkmate size + along(box);
+}
+
+play limited_height(queen<Box> box, white rook height, white rook whole) -> white rook {
+    white rook most = wanted_height(box, CSS_MAX_HEIGHT, whole);
+    check (most >= 0) { height = smaller(height, most); }
+    checkmate larger(height, wanted_height(box, CSS_MIN_HEIGHT, whole));
+}
+
+// The height if it is known before anybody looks inside.
+play known_height(queen<Box> box, white rook whole) -> white rook {
+    white rook height = wanted_height(box, CSS_HEIGHT, whole);
+    check (height < 0) { checkmate -1; }
+    checkmate limited_height(box, height, whole);
+}
+
+play set_inner_height(queen<Box> box, white rook height) { box.inner_height = -1; check (height >= 0) { box.inner_height = larger(height - along(box), 0); } }
+
+// ---- Pictures and controls ----
+
+play has_ratio(queen<Box> box) -> king {
+    black bishop tag = box.node.tag;
+    checkmate box.natural_width > 0 && box.natural_height > 0 && (tag == TAG_IMG || tag == TAG_CANVAS || tag == TAG_VIDEO || tag == SVG_SPACE + TAG_SVG || tag == TAG_INPUT && is_type(box.node, " image "));
+}
+
+// The size with border and padding. `free` if only the width counts, and nobody knows what is around it.
+play replaced_size(queen<Layout> l, queen<Box> box, white rook whole, white rook whole_height, king free, queen<white rook> width, queen<white rook> height) {
+    white rook sides = across(box);
+    white rook ends = along(box);
+    white rook wide = -1;
+    check (!free || !has_part(box.style.values[CSS_WIDTH])) { wide = replaced_width(box, CSS_WIDTH, whole); }
+    white rook high = wanted_height(box, CSS_HEIGHT, whole_height);
+    white rook natural = box.natural_width;
+    white rook natural_high = box.natural_height;
+    king ratio = has_ratio(box);
+    white rook most = NO_LIMIT;
+    check (!free || !has_part(box.style.values[CSS_MAX_WIDTH])) { most = replaced_width(box, CSS_MAX_WIDTH, whole); check (most < 0) { most = NO_LIMIT; } }
+    white rook least = 0;
+    check (!free || !has_part(box.style.values[CSS_MIN_WIDTH])) { least = larger(replaced_width(box, CSS_MIN_WIDTH, whole), sides); }
+    white rook most_high = wanted_height(box, CSS_MAX_HEIGHT, whole_height);
+    check (most_high < 0) { most_high = NO_LIMIT; }
+    white rook least_high = larger(wanted_height(box, CSS_MIN_HEIGHT, whole_height), ends);
+    check (wide < 0 && high < 0 && has(box, IS_FILLING) && !free) { wide = larger(whole - margins_across(box), sides); }
+    check (wide < 0 && high < 0) {
+        wide = natural + sides;
+        high = natural_high + ends;
+        // If one side hits a limit, the other one goes along, as far as its own limits let it.
+        check (ratio && wide > most) { wide = larger(most, least); high = larger(scaled(wide - sides, natural_high, natural) + ends, least_high); }
+        check (ratio && high > most_high) { high = larger(most_high, least_high); wide = larger(smaller(wide, scaled(high - ends, natural, natural_high) + sides), least); }
+        check (ratio && wide < least) { wide = least; high = smaller(larger(high, scaled(wide - sides, natural_high, natural) + ends), most_high); }
+        check (ratio && high < least_high) { high = least_high; wide = smaller(larger(wide, scaled(high - ends, natural, natural_high) + sides), larger(most, least)); }
+    }
+    else check (high < 0) {
+        wide = larger(smaller(wide, most), least);
+        high = natural_high + ends;
+        check (ratio) { high = scaled(wide - sides, natural_high, natural) + ends; }
+    }
+    else check (wide < 0) {
+        high = larger(smaller(high, most_high), least_high);
+        wide = natural + sides;
+        check (ratio) { wide = scaled(high - ends, natural, natural_high) + sides; }
+    }
+    *width = larger(smaller(wide, most), least);
+    *height = larger(smaller(high, most_high), least_high);
+}
+play scaled(white rook size, white rook times, white rook over) -> white rook { checkmate smaller(larger(size, 0), 1 << 32) * smaller(times, 1 << 30) / over; }
+
+play replaced_width(queen<Box> box, white rook property, white rook whole) -> white rook {
+    black rook value = box.style.values[property];
+    check (value_kind(value) == A_WORD) { check (is_word_value(value, WORD_STRETCH)) { checkmate larger(whole - margins_across(box), across(box)); } checkmate -1; }
+    white rook size = larger(part_size(value, whole), 0);
+    check (says(box, CSS_BOX_SIZING, WORD_BORDER_BOX)) { checkmate larger(size, across(box)); }
+    checkmate size + across(box);
+}
+
+// Where the text of a control stands. Pictures have none.
+play replaced_base(queen<Box> box) -> white rook {
+    black bishop tag = box.node.tag;
+    check (tag == TAG_SELECT || tag == TAG_INPUT && !is_type(box.node, " checkbox radio range color image ")) {
+        white rook above = letters_above(box.style);
+        white rook inner = box.height - along(box);
+        checkmate inside_top(box) + (inner - above - letters_below(box.style)) / 2 + above;
+    }
+    check (tag == TAG_INPUT || tag == TAG_TEXTAREA || tag == TAG_METER || tag == TAG_PROGRESS) { checkmate box.height; }
+    checkmate NO_BASE;
+}
+
+// ---- What floats ----
+
+// Something at the left or the right that lines and others have to go around
+piece Float {
+    queen<Float> next;
+    king left;
+    white rook x;                                // with its margins, in the flow
+    white rook y;
+    white rook right;
+    white rook bottom;
+}
+
+// A flow: blocks and lines that have to go around the same floats
+piece Flow {
+    queen<Float> floats;
+    white rook top;                              // nothing floats higher than what floated before it
+    white rook left_end;                         // where the lowest one on each side ends
+    white rook right_end;
+}
+book Flow NEW_FLOW = Flow { floats: vacant, top: -1099511627776, left_end: -1099511627776, right_end: -1099511627776 };
+book Spot NEW_SPOT = Spot { flow: vacant, flow_x: 0, flow_y: 0, y: 0, whole: 0, waiting: vacant, floats: 0, widest: 0, round: 0 };
+book Scan NEW_SCAN = Scan {
+    at: Cursor { box: vacant, at: 0, closing: false }, way: 0, room: 0, width: 0, spaces: 0, gaps: 0, started: false, solid: false, first: false, forced: false, last: false, too_wide: false,
+    mark: Cursor { box: vacant, at: 0, closing: false }, mark_width: 0, mark_gaps: 0, mark_open: false, mark_solid: Cursor { box: vacant, at: 0, closing: false },
+    found: false, found_mark: false, end: LinePlace { at: Cursor { box: vacant, at: 0, closing: false }, solid: Cursor { box: vacant, at: 0, closing: false }, width: 0, gaps: 0, hyphen: false },
+    before: LinePlace { at: Cursor { box: vacant, at: 0, closing: false }, solid: Cursor { box: vacant, at: 0, closing: false }, width: 0, gaps: 0, hyphen: false }, has_before: false, solid_end: Cursor { box: vacant, at: 0, closing: false }, earlier: 0, sign: 0, kept: 0, wraps: false, clear: vacant,
+};
+
+play forget_floats(queen<Layout> l, queen<Flow> flow) {
+    perpetual (flow.floats != vacant) { queen<Float> next = flow.floats.next; flow.floats.next = l.spare_floats; l.spare_floats = flow.floats; flow.floats = next; }
+}
+
+// Makes `left` and `right` narrower, where something floats between `y` and `y + height`. True if anything does.
+play find_room(queen<Layout> l, queen<Flow> flow, white rook y, white rook height, queen<white rook> left, queen<white rook> right) -> king {
+    king found = false;
+    queen<Float> one = flow.floats;
+    height = larger(height, 1);
+    perpetual (one != vacant && l.steps > 0) {
+        l.steps = l.steps - 1;
+        check (one.y < y + height && one.bottom > y) {
+            check (one.left && one.right > *left) { *left = one.right; found = true; }
+            check (!one.left && one.x < *right) { *right = one.x; found = true; }
+        }
+        one = one.next;
+    }
+    checkmate found;
+}
+
+// The next place below `y` where something stops floating, or `y` itself if there is none.
+play next_end(queen<Flow> flow, white rook y) -> white rook {
+    white rook result = NO_LIMIT * 1024;
+    queen<Float> one = flow.floats;
+    perpetual (one != vacant) { check (one.bottom > y) { result = smaller(result, one.bottom); } one = one.next; }
+    check (result == NO_LIMIT * 1024) { checkmate y; }
+    checkmate result;
+}
+
+// How far down something has to go that wants to be below the floats.
+play clear_end(queen<Flow> flow, queen<Box> box) -> white rook {
+    black rook way = value_bits(box.style.values[CSS_CLEAR]);
+    white rook result = -NO_LIMIT;
+    check (way == WORD_LEFT || way == WORD_INLINE_START || way == WORD_BOTH) { result = flow.left_end; }
+    check (way == WORD_RIGHT || way == WORD_INLINE_END || way == WORD_BOTH) { result = larger(result, flow.right_end); }
+    checkmate result;
+}
+
+// Lays a float out, without giving it a place yet.
+play lay_float(queen<Layout> l, queen<Box> box, queen<Box> block, white rook whole) {
+    set_edges(box, whole);
+    white rook width = 0;
+    white rook height = -1;
+    check (box.kind == REPLACED_BOX) { replaced_size(l, box, whole, height_around(l, block), false, &width, &height); } else { width = fitting_width(l, box, whole, whole); }
+    lay_box(l, box, width, height, height_around(l, block));
+}
+
+// Puts it at the side, at `y` in the block or further down.
+play put_float(queen<Layout> l, queen<Box> box, queen<Box> block, queen<Flow> flow, white rook flow_x, white rook flow_y, white rook y) {
+    white rook wide = box.width + margins_across(box);
+    white rook high = box.height + margins_along(box);
+    white rook first_left = flow_x + inside_left(block);
+    white rook first_right = first_left + inside_width(block);
+    white rook top = larger(larger(flow_y + y, flow.top), clear_end(flow, box));
+    white rook left = first_left;
+    white rook right = first_right;
+    perpetual (l.steps > 0) {
+        left = first_left;
+        right = first_right;
+        check (!find_room(l, flow, top, 1, &left, &right) || wide <= right - left) { draw; }
+        white rook next = next_end(flow, top);
+        check (next == top) { draw; }
+        top = next;
+    }
+    king at_left = has(box, IS_LEFT);
+    white rook x = left;
+    check (!at_left) { x = right - wide; }
+    flow.top = top;
+    check (at_left) { flow.left_end = larger(flow.left_end, top + high); } else { flow.right_end = larger(flow.right_end, top + high); }
+    box.x = x - flow_x + promote box.margin[3] to white rook;
+    box.y = top - flow_y + promote box.margin[0] to white rook;
+    move_relative(box, block);
+    move_along(box, block);
+    check (wide <= 0 || high <= 0) { checkmate; }
+    queen<Float> one = l.spare_floats;
+    check (one != vacant) { l.spare_floats = one.next; } else { one = underpromote css_take(&l.memory, 48) to queen<Float>; }
+    check (l.memory.full) { checkmate; }
+    *one = Float { next: flow.floats, left: at_left, x: x, y: top, right: x + wide, bottom: top + high };
+    flow.floats = one;
+}
+
+// A float that comes up in a line. If there is still room, it stands beside this line, otherwise below it.
+play scan_float(queen<Layout> l, queen<Box> block, queen<Box> box, queen<Scan> s, queen<Spot> spot) {
+    check (s.way != SCAN_LINES) {
+        measure_box(l, box);
+        set_edges(box, 0);
+        white rook sides = margins_across(box);
+        spot.floats = spot.floats + larger(box.most + sides, 0);
+        spot.widest = larger(spot.widest, box.least + sides);
+        checkmate;
+    }
+    check (box.row == spot.round) { checkmate; }
+    lay_float(l, box, block, spot.whole);
+    white rook wide = box.width + margins_across(box);
+    white rook left = spot.flow_x + inside_left(block);
+    white rook right = left + spot.whole;
+    find_room(l, spot.flow, spot.flow_y + spot.y, 1, &left, &right);
+    check (spot.waiting != vacant || s.started && (s.width - s.spaces + wide > s.room || clear_end(spot.flow, box) > spot.flow_y + spot.y)) { box.hook = spot.waiting; spot.waiting = box; checkmate; }
+    put_float(l, box, block, spot.flow, spot.flow_x, spot.flow_y, spot.y);
+    box.row = spot.round;
+    // What is left of the room?
+    white rook room = right - left;
+    left = spot.flow_x + inside_left(block);
+    right = left + spot.whole;
+    find_room(l, spot.flow, spot.flow_y + spot.y, 1, &left, &right);
+    s.room = s.room - (room - (right - left));
+}
+
+play put_waiting(queen<Layout> l, queen<Box> block, queen<Spot> spot, queen<Box> one, white rook y) {
+    check (one == vacant) { checkmate; }
+    // The last one comes first in this list.
+    queen<Box> list = vacant;
+    perpetual (one != vacant) { queen<Box> after = one.hook; one.hook = list; list = one; one = after; }
+    perpetual (list != vacant) { put_float(l, list, block, spot.flow, spot.flow_x, spot.flow_y, y); list.row = spot.round; list = list.hook; }
+}
+
+// ---- Lines in a block ----
+
+// Puts lines into the block from the cursor on, with the first one at `y`. Gives back where the last one ends, and the cursor is then at the next block or
+// the end. `any` is true if there was anything to see.
+play lay_lines(queen<Layout> l, queen<Box> block, queen<Flow> flow, white rook flow_x, white rook flow_y, queen<Cursor> c, white rook y, king first, queen<king> any) -> white rook {
+    Spot spot = NEW_SPOT;
+    spot.flow = flow;
+    spot.flow_x = flow_x;
+    spot.flow_y = flow_y;
+    spot.round = l.round;
+    spot.whole = inside_width(block);
+    *any = false;
+    queen<Style> style = block.style;
+    white rook above = 0;
+    white rook below = 0;
+    set_room(style, &above, &below);
+    black rook align = value_bits(style.values[CSS_TEXT_ALIGN]);
+    king broken = false;                         // the line before ended with `<br>`
+    perpetual (true) {
+        white rook indent = 0;
+        check (first && block.lines == vacant) { indent = part_size(style.values[CSS_TEXT_INDENT], spot.whole); }
+        white rook first_left = flow_x + inside_left(block);
+        white rook left = first_left;
+        white rook right = left + spot.whole;
+        king narrow = flow.floats != vacant && find_room(l, flow, flow_y + y, above + below, &left, &right);
+        Scan s = NEW_SCAN;
+        s.at = *c;
+        s.room = right - left - indent;
+        s.wraps = wraps(style);
+        s.first = first && block.lines == vacant || broken;
+        spot.y = y;
+        spot.waiting = vacant;
+        scan_line(l, block, &s, &spot);
+        check (!s.solid) {
+            // Nothing to see, but what is away wants to know where it is.
+            perpetual (c.box != vacant && !same_place(c, &s.at)) { check (has(c.box, IS_AWAY)) { set_home(l, c.box, block, left - flow_x, y, false); } behind(c, block); }
+            put_waiting(l, block, &spot, spot.waiting, y);
+            *c = s.at;
+            checkmate y;
+        }
+        // Floats may have come.
+        left = first_left;
+        right = left + spot.whole;
+        narrow = flow.floats != vacant && find_room(l, flow, flow_y + y, above + below, &left, &right);
+        check (narrow && s.wraps && s.width - s.spaces > right - left - indent && l.steps > 0) {
+            // Not even the first word fits beside what floats there.
+            white rook next = next_end(flow, flow_y + y) - flow_y;
+            check (next > y) { y = next; tempo; }
+        }
+        *any = true;
+        broken = s.forced;
+        white rook slack = right - left - indent - (s.width - s.spaces);
+        white rook gap = 0;
+        white rook x = left - flow_x + indent;
+        check (slack > 0) {
+            check (align == WORD_CENTER || align == WORD_WEBKIT_CENTER) { x = x + slack / 2; }
+            check (align == WORD_RIGHT || align == WORD_END || align == WORD_WEBKIT_RIGHT) { x = x + slack; }
+            check (align == WORD_JUSTIFY && !s.forced && !s.last && s.gaps > 0 && (s.at.box == vacant || !is_block_here(&s.at))) { gap = slack / s.gaps; }
+        }
+        Cursor from = *c;
+        white rook height = make_line(l, block, &from, &s, x, y, gap);
+        check (l.memory.full) { c.box = vacant; checkmate y; }
+        check (block.base == NO_BASE) { block.base = block.last_line.base; }
+        block.last_base = block.last_line.base;
+        y = y + height;
+        put_waiting(l, block, &spot, spot.waiting, y);
+        check (s.clear != vacant) { y = larger(y, clear_end(flow, s.clear) - flow_y); }
+        *c = s.at;
+        check (c.box == vacant || is_block_here(c)) { checkmate y; }
+    }
+}
+
+// Where something would be that is away, if it weren't.
+play set_home(queen<Layout> l, queen<Box> box, queen<Box> block, white rook x, white rook y, king started) {
+    check (!has(box, IS_INLINE_HOME)) {
+        x = inside_left(block);
+        // A block would begin a new line.
+        check (started) { white rook above = 0; white rook below = 0; set_room(block.style, &above, &below); y = y + above + below; }
+    }
+    box.home_x = x;
+    box.home_y = y;
+}
+
+// ---- Margins ----
+
+// Margins above each other don't add up: the largest one counts, and the smallest one below 0.
+piece Margins {
+    white rook most;
+    white rook least;
+    white rook soft;                             // in old pages, the largest one that only comes from standard.css
+    king floats;                                 // something floats in front of what comes next
+}
+book Margins NO_MARGINS = Margins { most: 0, least: 0, soft: 0, floats: false };
+
+play join_margin(queen<Margins> m, white rook margin) {
+    m.most = larger(m.most, margin);
+    m.least = smaller(m.least, margin);
+}
+play margin_sum(queen<Margins> m) -> white rook { checkmate larger(m.most, m.soft) + m.least; }
+
+// In old pages, the margins that paragraphs, lists and titles have anyway don't count at the top of `<body>` and of cells, and those of `<p>` not at the end
+// of cells. Nobody notes where a margin comes from, so this takes those that are as large as the one in standard.css.
+play join_own(queen<Layout> l, queen<Margins> m, queen<Box> box, white rook side, white rook whole) {
+    white rook margin = margin_of(box, side, whole);
+    check (margin > 0 && l.old && box.node != vacant && !has(box, IS_MADE_UP) && margin == soft_margin(box, side)) { m.soft = larger(m.soft, margin); checkmate; }
+    join_margin(m, margin);
+}
+play soft_margin(queen<Box> box, white rook side) -> white rook {
+    black bishop tag = box.node.tag;
+    white rook size = value_number(box.style.values[CSS_FONT_SIZE]);
+    check (tag == TAG_P || tag == TAG_PRE) { checkmate parts_of(size); }
+    check (side != 0) { checkmate 0; }
+    check (tag == TAG_UL || tag == TAG_OL || tag == TAG_DL || tag == TAG_BLOCKQUOTE || tag == TAG_MENU || tag == TAG_H3) { checkmate parts_of(size); }
+    check (tag == TAG_H1) { checkmate parts_of(size * 67 / 100); }
+    check (tag == TAG_H2) { checkmate parts_of(size * 83 / 100); }
+    check (tag == TAG_H4) { checkmate parts_of(size * 133 / 100); }
+    check (tag == TAG_H5) { checkmate parts_of(size * 167 / 100); }
+    check (tag == TAG_H6) { checkmate parts_of(size * 233 / 100); }
+    checkmate 0;
+}
+play drops_soft(queen<Layout> l, queen<Box> box) -> king { checkmate l.old && (has(box, IS_CELL) || box.node != vacant && box.node.tag == TAG_BODY && !has(box, IS_MADE_UP)); }
+
+// How wide a plain block is.
+play plain_width(queen<Layout> l, queen<Box> box, white rook whole) -> white rook {
+    white rook width = wanted_width(l, box, CSS_WIDTH, whole, whole);
+    check (width < 0) { width = larger(whole - margins_across(box), across(box)); }
+    checkmate limited_width(l, box, width, whole, whole);
+}
+
+// Is there a border or a padding?
+play is_shut(queen<Box> box, white rook side) -> king { checkmate border_width(box.style, side) > 0 || value_number(box.style.values[CSS_PADDING_TOP + side]) != 0; }
+
+// The margins above a block: its own, and those of whatever is first inside, since nothing is between them. True if there is nothing else inside, so that
+// those behind it belong to them, too.
+play is_through(queen<Box> box) -> king { checkmate has(box, IS_THROUGH) && (!has(box, IS_PART_HIGH) || place_around(box).inner_height < 0); }
+play join_above(queen<Layout> l, queen<Box> box, queen<Flow> flow, white rook whole, queen<Margins> m) -> king {
+    join_own(l, m, box, 0, whole);
+    check (box.kind != BLOCK_BOX || has(box, IS_OWN_FLOW) || is_shut(box, 0) || l.steps == 0) { checkmate false; }
+    l.steps = l.steps - 1;
+    set_edges(box, whole);
+    white rook soft = m.soft;
+    king through = join_inside(l, box, flow, plain_width(l, box, whole) - across(box), m);
+    check (drops_soft(l, box)) { m.soft = soft; }
+    check (!through || !is_through(box)) { checkmate false; }
+    l.above_end = margin_sum(m);
+    // Of an empty one, the margin below doesn't count either, whatever it is.
+    white rook below = margin_of(box, 2, whole);
+    check (below > 0 && l.old && box.node != vacant && !has(box, IS_MADE_UP) && below == soft_margin(box, 0)) { m.soft = larger(m.soft, below); } else { join_margin(m, below); }
+    checkmate true;
+}
+
+play join_inside(queen<Layout> l, queen<Box> box, queen<Flow> flow, white rook whole, queen<Margins> m) -> king {
+    queen<Box> one = box.first;
+    perpetual (one != vacant) {
+        check (has(one, IS_OUT)) { check (has(one, FLOATS)) { m.floats = true; } one = one.next; tempo; }
+        check (one.kind < BLOCK_BOX || has(one, IS_ATOM)) {
+            check (one.kind != INLINE_BOX || has_edges(one.style) || !join_inside(l, one, flow, whole, m)) { checkmate false; }
+            one = one.next;
+            tempo;
+        }
+        check (goes_below(flow, one) || m.floats && !says(one, CSS_CLEAR, WORD_NONE) || !join_above(l, one, flow, whole, m)) { checkmate false; }
+        one = one.next;
+    }
+    checkmate true;
+}
+
+// Does it have to go below something that floats? Then its margin stays alone.
+play goes_below(queen<Flow> flow, queen<Box> box) -> king { checkmate clear_end(flow, box) > -NO_LIMIT; }
+
+// ---- Blocks ----
+
+// Moves a box with `position: relative`. Nothing else notices.
+play move_relative(queen<Box> box, queen<Box> block) {
+    check (!says(box, CSS_POSITION, WORD_RELATIVE)) { checkmate; }
+    box.x = box.x + offset_of(box, 3, 1, inside_width(block));
+    box.y = box.y + offset_of(box, 0, 2, block.inner_height);
+}
+
+// A block in an inline box moves with that.
+play move_along(queen<Box> box, queen<Box> block) {
+    queen<Box> around = box.parent;
+    perpetual (around != block) {
+        check (says(around, CSS_POSITION, WORD_RELATIVE)) { box.x = box.x + offset_of(around, 3, 1, inside_width(block)); box.y = box.y + offset_of(around, 0, 2, block.inner_height); }
+        around = around.parent;
+    }
+}
+
+play offset_of(queen<Box> box, white rook begin, white rook end, white rook whole) -> white rook {
+    black rook value = box.style.values[CSS_TOP + begin];
+    check (value_kind(value) != A_WORD && (whole >= 0 || !has_part(value))) { checkmate part_size(value, larger(whole, 0)); }
+    value = box.style.values[CSS_TOP + end];
+    check (value_kind(value) != A_WORD && (whole >= 0 || !has_part(value))) { checkmate -part_size(value, larger(whole, 0)); }
+    checkmate 0;
+}
+
+// Where a block begins at the left, if it has so much room. `-webkit-center` moves blocks, too.
+play block_x(queen<Box> box, queen<Box> block, white rook left, white rook room) -> white rook {
+    white rook slack = room - box.width - margins_across(box);
+    white rook x = left + promote box.margin[3] to white rook;
+    check (slack <= 0) { checkmate x; }
+    king from_left = box.autos[3] != 0;
+    king from_right = box.autos[1] != 0;
+    check (from_left && from_right) { checkmate x + slack / 2; }
+    check (from_left) { checkmate x + slack; }
+    check (from_right) { checkmate x; }
+    queen<Box> around = box.parent;
+    check (says(around, CSS_TEXT_ALIGN, WORD_WEBKIT_CENTER)) { checkmate x + slack / 2; }
+    check (says(around, CSS_TEXT_ALIGN, WORD_WEBKIT_RIGHT)) { checkmate x + slack; }
+    checkmate x;
+}
+
+play hides(queen<Box> box) -> king { checkmate !says(box, CSS_OVERFLOW_X, WORD_VISIBLE) && !says(box, CSS_OVERFLOW_X, WORD_CLIP); }
+play note_base(queen<Box> block, queen<Box> box) {
+    check (box.base != NO_BASE) { check (block.base == NO_BASE) { block.base = box.y + box.shift + box.base; } }
+    // What can scroll stands on its lower margin, if it is the last thing in there.
+    check (box.kind == BLOCK_BOX && hides(box)) { block.last_base = box.y + box.height + promote box.margin[2] to white rook; }
+    else check (box.last_base != NO_BASE) { block.last_base = box.y + box.shift + box.last_base; }
+}
+
+// A block that is in the same flow as the one around it. Its place and width are known already. Afterwards, `l.end_most` and `l.end_least` say what is left
+// of the margins at its bottom.
+play lay_plain(queen<Layout> l, queen<Box> box, queen<Flow> flow, white rook flow_x, white rook flow_y, white rook whole_height) {
+    white rook height = known_height(box, whole_height);
+    set_inner_height(box, height);
+    white rook y = lay_children(l, box, flow, flow_x, flow_y, inside_top(box) == 0);
+    Margins end = Margins { most: l.end_most, least: l.end_least, soft: l.end_soft, floats: false };
+    white rook bottom = promote box.border[2] + box.padding[2] to white rook;
+    check (height < 0) {
+        height = y + bottom;
+        king open = bottom == 0;
+        check (!open) { height = height + margin_sum(&end); }
+        // The margins that stick out of `<body>` count when it fills the window.
+        Margins last = end;
+        join_own(l, &last, box, 2, inside_width(place_around(box)));
+        white rook filled = filling(l, box, height, box.y + margin_sum(&last));
+        height = limited_height(box, filled, whole_height);
+        check (!open || height != filled) { end = NO_MARGINS; }
+    }
+    else { end = NO_MARGINS; }
+    join_own(l, &end, box, 2, inside_width(place_around(box)));
+    box.height = height;
+    l.end_most = end.most;
+    l.end_least = end.least;
+    l.end_soft = end.soft;
+}
+
+// Lays out a block with a flow of its own, or something else that isn't a plain block. It doesn't get under anything that floats. Gives back its top.
+play lay_beside(queen<Layout> l, queen<Box> box, queen<Box> block, queen<Flow> flow, white rook flow_x, white rook flow_y, white rook y) -> white rook {
+    white rook whole = inside_width(block);
+    white rook first_left = flow_x + inside_left(block);
+    perpetual (true) {
+        white rook left = first_left;
+        white rook right = left + whole;
+        set_edges(box, whole);
+        // The margins may lie under what floats.
+        white rook begin = left + promote box.margin[3] to white rook;
+        white rook end = right - promote box.margin[1] to white rook;
+        white rook open_left = begin;
+        white rook open_right = end;
+        king narrow = flow.floats != vacant && find_room(l, flow, flow_y + y, 1, &open_left, &open_right);
+        white rook room = open_right - open_left;
+        white rook width = 0;
+        white rook height = -1;
+        check (box.kind == REPLACED_BOX) { replaced_size(l, box, whole, height_around(l, block), false, &width, &height); }
+        else {
+            width = wanted_width(l, box, CSS_WIDTH, whole, whole);
+            check (width < 0 && box.kind != TABLE_BOX && !has(box, IS_CENTERED)) { width = larger(room, across(box)); width = limited_width(l, box, width, whole, room); }
+            else { width = fitting_width(l, box, whole, room + margins_across(box)); }
+        }
+        white rook next = y;
+        check (narrow) { next = next_end(flow, flow_y + y) - flow_y; }
+        check (narrow && width > room && next > y && l.steps > 0) { y = next; tempo; }
+        lay_box(l, box, width, height, height_around(l, block));
+        check (flow.floats != vacant && l.steps > 0) {
+            // Further down, something may float that is wider.
+            white rook low_left = begin;
+            white rook low_right = end;
+            king lower = find_room(l, flow, flow_y + y, box.height, &low_left, &low_right);
+            check (lower && (low_left > open_left || low_right < open_right) && width > low_right - low_left) {
+                next = next_end(flow, flow_y + y) - flow_y;
+                check (next > y) { y = next; tempo; }
+            }
+        }
+        check (narrow) { box.x = block_x(box, block, open_left - flow_x - promote box.margin[3] to white rook, room + margins_across(box)); }
+        else { box.x = block_x(box, block, inside_left(block), whole); }
+        box.y = y;
+        checkmate y;
+    }
+}
+
+// Lays out everything in a block, whose width is known. `joined` if the margins of what is first inside are already above the block itself. Gives back where
+// the last thing ends, and `l.end_most` and `l.end_least` say what margin wants to follow.
+play lay_children(queen<Layout> l, queen<Box> block, queen<Flow> flow, white rook flow_x, white rook flow_y, king joined) -> white rook {
+    forget_lines(l, block);
+    block.base = NO_BASE;
+    block.last_base = NO_BASE;
+    white rook whole = inside_width(block);
+    white rook y = inside_top(block);
+    check (block.node != vacant && block.node.tag == TAG_FIELDSET) { y = lay_legend(l, block, whole); }
+    Margins m = NO_MARGINS;
+    king begun = false;
+    Cursor c = Cursor { box: block.first, at: 0, closing: false };
+    perpetual (c.box != vacant && !l.memory.full && l.steps > 0) {
+        queen<Box> box = c.box;
+        check (!is_block_here(&c)) {
+            check (!c.closing && has(box, FLOATS)) {
+                lay_float(l, box, block, whole);
+                put_float(l, box, block, flow, flow_x, flow_y, y + margin_sum(&m));
+                behind(&c, block);
+                tempo;
+            }
+            l.round = l.round + 1;
+            king any = false;
+            white rook end = lay_lines(l, block, flow, flow_x, flow_y, &c, y + margin_sum(&m), !begun, &any);
+            check (any) { y = end; m = NO_MARGINS; joined = false; begun = true; }
+            tempo;
+        }
+        behind(&c, block);
+        check (has(box, IS_LEGEND)) { tempo; }
+        l.steps = l.steps - 1;
+        set_edges(box, whole);
+        king below = goes_below(flow, box);
+        king through = false;
+        // What is first has its margin above the block already.
+        check (joined && !below) { through = is_through(box); } else { through = join_above(l, box, flow, whole, &m); joined = false; check (!begun && drops_soft(l, block)) { m.soft = 0; } }
+        white rook top = y + margin_sum(&m);
+        check (through && !joined) { top = y + l.above_end; }
+        check (below) {
+            white rook clear = clear_end(flow, box) - flow_y;
+            check (clear > top) { top = clear; y = clear; m = NO_MARGINS; }
+        }
+        check (box.kind != BLOCK_BOX || has(box, IS_OWN_FLOW)) {
+            top = lay_beside(l, box, block, flow, flow_x, flow_y, top);
+            l.end_most = larger(promote box.margin[2] to white rook, 0);
+            l.end_least = smaller(promote box.margin[2] to white rook, 0);
+            l.end_soft = 0;
+        }
+        else {
+            box.width = plain_width(l, box, whole);
+            box.x = block_x(box, block, inside_left(block), whole);
+            box.y = top;
+            lay_plain(l, box, flow, flow_x + box.x, flow_y + box.y, height_around(l, block));
+        }
+        note_base(block, box);
+        move_relative(box, block);
+        move_along(box, block);
+        check (through && box.height == 0) { tempo; }
+        joined = false;
+        y = top + box.height;
+        begun = true;
+        m = Margins { most: l.end_most, least: l.end_least, soft: l.end_soft, floats: false };
+    }
+    check (block.marker != vacant) { y = put_outside_marker(l, block, y, &m); }
+    l.end_most = m.most;
+    l.end_least = m.least;
+    l.end_soft = m.soft;
+    checkmate y;
+}
+
+// The number in front of a list item stands in its first line. An empty one has a line only for that.
+play put_outside_marker(queen<Layout> l, queen<Box> block, white rook y, queen<Margins> m) -> white rook {
+    queen<Box> marker = block.marker;
+    white rook above = 0;
+    white rook below = 0;
+    set_room(block.style, &above, &below);
+    check (block.base == NO_BASE) {
+        block.base = y + margin_sum(m) + above;
+        block.last_base = block.base;
+        check (!has(block, IS_SOLID)) { y = y + margin_sum(m) + above + below; *m = NO_MARGINS; }
+    }
+    // If the first line is in a block with smaller letters, everything goes down until there is room for the sign.
+    white rook down = above - (block.base - inside_top(block));
+    check (down > 0) { move_inside(block, down); y = y + down; }
+    queen<Strip> strip = marker.strips;
+    Strip unused = NO_STRIP;
+    check (strip == vacant) { strip = new_strip(l, marker, &unused); check (l.memory.full) { checkmate y; } }
+    strip.to = marker.bytes;
+    strip.base = block.base;
+    strip.y = strip.base - letters_above(block.style);
+    strip.height = letters_above(block.style) + letters_below(block.style);
+    check (has(marker, IS_CENTERED)) {
+        // A dot isn't a letter: it's as wide as a third of the height of the line, and further away.
+        white rook away = letters_above(block.style) / DOT * 2 / 3;
+        strip.width = (away + 1) / 2 * DOT;
+        strip.x = inside_left(block) - (away + 7) * DOT - strip.width;
+    }
+    else {
+        strip.width = 0;
+        white rook i = 0;
+        perpetual (i < marker.bytes) { strip.width = strip.width + width_of_sign(marker, next_sign(marker.text, &i, marker.bytes)) * DOT; }
+        strip.x = -strip.width;
+    }
+    checkmate y;
+}
+
+play move_inside(queen<Box> block, white rook down) {
+    queen<Line> line = block.lines;
+    block.base = block.base + down;
+    check (block.last_base != NO_BASE) { block.last_base = block.last_base + down; }
+    perpetual (line != vacant) {
+        queen<Strip> strip = line.first;
+        line.y = line.y + down;
+        line.base = line.base + down;
+        perpetual (strip != vacant) {
+            strip.y = strip.y + down;
+            strip.base = strip.base + down;
+            check (has(strip.box, IS_ATOM)) { strip.box.y = strip.box.y + down; }
+            strip = strip.next;
+        }
+        line = line.next;
+    }
+    queen<Box> one = block.first;
+    perpetual (one != vacant) { check (one.kind >= BLOCK_BOX && !has(one, IS_ATOM | IS_OUT)) { one.y = one.y + down; } one = one.next; }
+}
+
+// The title of a `<fieldset>` lies on its border. Gives back where the rest begins.
+play lay_legend(queen<Layout> l, queen<Box> block, white rook whole) -> white rook {
+    queen<Box> legend = block.first;
+    perpetual (legend != vacant && !has(legend, IS_LEGEND)) { legend = legend.next; }
+    check (legend == vacant) { checkmate inside_top(block); }
+    lay_float(l, legend, block, whole);
+    legend.x = block_x(legend, block, inside_left(block), whole);
+    white rook border = promote block.border[0] to white rook;
+    legend.y = larger((border - legend.height) / 2, 0);
+    checkmate larger(border, legend.height + promote legend.margin[2] to white rook) + promote block.padding[0] to white rook;
+}
+
+// ---- Any box ----
+
+// Lays out a box with a flow of its own. Its sides are set, and its width is known. `height` is -1, or what it should be. `whole` is the height of the
+// inside of what is around it, if that is known. The same question twice has the same answer, which keeps boxes in boxes in boxes quick.
+play lay_box(queen<Layout> l, queen<Box> box, white rook width, white rook height, white rook whole) {
+    check (!asks_around(l, box)) { whole = -1; }
+    check (has(box, IS_LAID)) {
+        check (box.asked_width == width && box.asked_height == height && box.asked_whole == whole) { checkmate; }
+        check (box.asked_width == width && box.asked_whole == whole && box.free_width == width && box.free_whole == whole && box.kind == BLOCK_BOX && !has(box, WANTS_HEIGHT)) {
+            box.height = height;
+            check (height < 0) { box.height = box.free_height; }
+            box.asked_height = height;
+            center_inside(box);
+            checkmate;
+        }
+    }
+    box.width = width;
+    box.shift = 0;
+    check (l.steps == 0) { box.height = larger(height, 0); checkmate; }
+    l.steps = l.steps - 1;
+    check (box.kind == REPLACED_BOX) {
+        box.height = height;
+        check (height < 0) { white rook unused = 0; replaced_size(l, box, width, whole, false, &unused, &box.height); }
+        box.base = replaced_base(box);
+        box.last_base = box.base;
+    }
+    else check (box.kind == FLEX_BOX) { lay_flex(l, box, height, whole); }
+    else check (box.kind == TABLE_BOX) { lay_table(l, box, height, whole); }
+    else { lay_flow(l, box, height, whole); }
+    mark(box, IS_LAID);
+    box.asked_width = width;
+    box.asked_height = height;
+    box.asked_whole = whole;
+    check (height < 0) { box.free_width = width; box.free_whole = whole; box.free_height = box.height; box.free_base = box.base; }
+}
+
+// In old pages, `<html>` and `<body>` are at least as high as the window.
+play filling(queen<Layout> l, queen<Box> box, white rook height, white rook margins) -> white rook {
+    check (!l.old || box.node == vacant || box.node.tag != TAG_HTML && box.node.tag != TAG_BODY) { checkmate height; }
+    white rook free = l.height - margins;
+    check (box.node.tag == TAG_BODY) { free = free - margins_along(box.parent) - along(box.parent); }
+    checkmate larger(height, free);
+}
+
+// The height that percents are of, or -1. In old pages, blocks without a height don't count.
+play height_around(queen<Layout> l, queen<Box> block) -> white rook {
+    perpetual (l.old && block.inner_height < 0 && block.kind == BLOCK_BOX && !has(block, IS_CELL | IS_OUT) && block.node != vacant && block.parent != vacant) {
+        check (block.node.tag == TAG_BODY || block.node.tag == TAG_HTML) { checkmate larger(filling(l, block, 0, margins_along(block)) - along(block), 0); }
+        block = place_around(block);
+    }
+    checkmate block.inner_height;
+}
+
+// Does the height around a box make any difference to it? If not, then a question with another one is still the same question.
+play asks_around(queen<Layout> l, queen<Box> box) -> king {
+    queen<black rook> values = &box.style.values[0];
+    checkmate l.old || asks_for_part(values[CSS_HEIGHT]) || asks_for_part(values[CSS_MIN_HEIGHT]) || asks_for_part(values[CSS_MAX_HEIGHT]);
+}
+play asks_for_part(black rook value) -> king { checkmate has_part(value) || is_word_value(value, WORD_STRETCH); }
+
+// How high a box of this width would be.
+play height_for(queen<Layout> l, queen<Box> box, white rook width, white rook whole) -> white rook {
+    check (!asks_around(l, box)) { whole = -1; }
+    check (!has(box, IS_LAID) || box.free_width != width || box.free_whole != whole) { lay_box(l, box, width, -1, whole); checkmate box.height; }
+    checkmate box.free_height;
+}
+
+play center_inside(queen<Box> box) { check (has(box, IS_CENTERED)) { box.shift = larger((box.height - box.free_height) / 2, 0); } }
+
+play lay_flow(queen<Layout> l, queen<Box> box, white rook height, white rook whole) {
+    white rook known = height;
+    // The height that a cell asks for is that of its row, and its text stands somewhere in there.
+    king cell = has(box, IS_CELL);
+    check (known < 0 && !cell) { known = known_height(box, whole); }
+    set_inner_height(box, known);
+    check (has(box, IS_LOOSE)) { box.inner_height = -1; }
+    Flow flow = NEW_FLOW;
+    white rook y = lay_children(l, box, &flow, 0, 0, false);
+    check (drops_soft(l, box)) { l.end_soft = 0; }
+    y = y + larger(l.end_most, l.end_soft) + l.end_least;
+    // What floats inside belongs to it.
+    y = larger(y, larger(flow.left_end, flow.right_end));
+    forget_floats(l, &flow);
+    white rook bottom = promote box.border[2] + box.padding[2] to white rook;
+    white rook free = larger(y + bottom, along(box));
+    box.height = known;
+    box.content = free;
+    check (known < 0) { box.height = free; check (!cell) { box.height = limited_height(box, filling(l, box, free, margins_along(box)), whole); } }
+    check (has(box, IS_CENTERED)) { box.shift = larger((box.height - free) / 2, 0); }
+}
+
+// Something in a line that is like one large letter
+play lay_atom(queen<Layout> l, queen<Box> box, queen<Box> block, white rook whole) { lay_float(l, box, block, whole); }
+
+// Where it stands in the line, seen from its top. NO_BASE if it stands on its lower margin.
+play atom_base(queen<Box> box) -> white rook {
+    check (box.kind == REPLACED_BOX || box.kind == TABLE_BOX || box.kind == FLEX_BOX) { checkmate shifted(box.base, box.shift); }
+    check (hides(box)) { checkmate NO_BASE; }
+    // An empty button stands on the place for its text.
+    check (box.last_base == NO_BASE && has(box, IS_CENTERED)) { checkmate box.height - promote box.border[2] + box.padding[2] to white rook; }
+    checkmate shifted(box.last_base, box.shift);
+}
+play shifted(white rook base, white rook shift) -> white rook { check (base == NO_BASE) { checkmate base; } checkmate base + shift; }
+
+// ---- What is away ----
+
+// The box around it that counts for places
+play place_around(queen<Box> box) -> queen<Box> { checkmate block_around(box.parent); }
+
+// Lays out what has `position: absolute` or `fixed`. All else has its place already, and doesn't notice.
+play lay_away(queen<Layout> l, queen<Box> box) {
+    queen<Box> home = place_around(box);
+    // It is placed in the next box around it that has a `position` of its own.
+    queen<Box> frame = box.parent;
+    king fixed = says(box, CSS_POSITION, WORD_FIXED);
+    perpetual (frame.parent != vacant && (fixed || says(frame, CSS_POSITION, WORD_STATIC))) { frame = frame.parent; }
+    white rook left = 0;
+    white rook top = 0;
+    white rook width = l.width;
+    white rook height = l.height;
+    queen<Box> base = frame;
+    check (frame.kind == INLINE_BOX) {
+        base = block_around(frame);
+        strips_area(frame, &left, &top, &width, &height);
+        top = top + base.shift;
+    }
+    else check (frame != l.root) {
+        left = promote frame.border[3] to white rook;
+        top = promote frame.border[0] to white rook;
+        width = frame.width - left - promote frame.border[1] to white rook;
+        height = frame.height - top - promote frame.border[2] to white rook;
+    }
+    // Places count from the box around it, and this one may be further in.
+    queen<Box> up = home;
+    perpetual (up != base && up.parent != vacant) { left = left - up.x; top = top - up.y - up.shift; up = place_around(up); }
+    top = top - base.shift;
+    set_edges(box, width);
+    white rook x = 0;
+    white rook y = 0;
+    black rook[4] sides = [0; 4];
+    white rook i = 0;
+    perpetual (i < 4) { sides[i] = box.style.values[CSS_TOP + i]; i = i + 1; }
+    king from_left = value_kind(sides[3]) != A_WORD;
+    king from_right = value_kind(sides[1]) != A_WORD;
+    king from_top = value_kind(sides[0]) != A_WORD;
+    king from_bottom = value_kind(sides[2]) != A_WORD;
+    white rook begin = box.home_x - left;
+    check (from_left) { begin = part_size(sides[3], width); }
+    white rook end = 0;
+    check (from_right) { end = part_size(sides[1], width); check (!from_left) { begin = 0; } }
+    white rook room = width - begin - end;
+    check (!from_left && !from_right && home.kind == FLEX_BOX) {
+        // It can grow away from the place where it would be without any size.
+        white rook place = away_in_flex(home, 0, box, true);
+        white rook free = home.width - across(home);
+        white rook at = begin + inside_left(home) + place;
+        room = width - at;
+        check (place > 0 && place == free) { room = at; }
+        else check (place != 0) { room = smaller(at, width - at) * 2; }
+    }
+    white rook wide = 0;
+    white rook high = -1;
+    check (box.kind == REPLACED_BOX) { replaced_size(l, box, width, height, false, &wide, &high); }
+    else {
+        wide = wanted_width(l, box, CSS_WIDTH, width, room);
+        check (wide < 0 && from_left && from_right && box.kind != TABLE_BOX) { wide = limited_width(l, box, larger(room - margins_across(box), across(box)), width, room); }
+        else { wide = fitting_width(l, box, width, room); }
+    }
+    white rook above = box.home_y - top;
+    check (from_top) { above = part_size(sides[0], height); }
+    white rook below = 0;
+    check (from_bottom) { below = part_size(sides[2], height); }
+    check (high < 0) { high = known_height(box, height); }
+    check (high < 0 && from_top && from_bottom && box.kind != TABLE_BOX) { high = limited_height(box, larger(height - above - below - margins_along(box), along(box)), height); }
+    lay_box(l, box, wide, high, height);
+    white rook slack = room - wide - margins_across(box);
+    x = begin + promote box.margin[3] to white rook;
+    check (!from_left && !from_right && home.kind == FLEX_BOX) { x = x + inside_left(home) + away_in_flex(home, box.width + margins_across(box), box, true); }
+    check (from_left && from_right) {
+        check (box.autos[3] != 0 && box.autos[1] != 0) { x = x + larger(slack / 2, 0); }
+        else check (box.autos[3] != 0) { x = x + slack; }
+    }
+    else check (from_right) { x = width - end - wide - promote box.margin[1] to white rook; }
+    slack = height - above - below - box.height - margins_along(box);
+    y = above + promote box.margin[0] to white rook;
+    check (!from_top && !from_bottom && home.kind == FLEX_BOX) { y = y + inside_top(home) + away_in_flex(home, box.height + margins_along(box), box, false); }
+    check (from_top && from_bottom) {
+        check (box.autos[0] != 0 && box.autos[2] != 0) { y = y + slack / 2; }
+        else check (box.autos[0] != 0) { y = y + slack; }
+    }
+    else check (from_bottom) { y = height - below - box.height - promote box.margin[2] to white rook; }
+    box.x = left + x;
+    box.y = top + y;
+}
+
+// What is away from a flex box would have been there alone, in the place that an item gets.
+play away_in_flex(queen<Box> flex, white rook size, queen<Box> box, king sideways) -> white rook {
+    white rook free = flex.height - along(flex) - size;
+    check (sideways) { free = flex.width - across(flex) - size; }
+    king turned = says(flex, CSS_FLEX_DIRECTION, WORD_ROW_REVERSE) || says(flex, CSS_FLEX_DIRECTION, WORD_COLUMN_REVERSE);
+    white rook unused = 0;
+    check (sideways == has_rows(flex)) {
+        white rook at = spread(value_bits(flex.style.values[CSS_JUSTIFY_CONTENT]), free, 1, turned, &unused);
+        check (turned) { checkmate free - at; }
+        checkmate at;
+    }
+    black rook word = aligned(flex, box);
+    white rook at = 0;
+    check (word == WORD_CENTER) { at = free / 2; }
+    check (word == WORD_END || word == WORD_LAST_BASELINE) { at = free; }
+    check (says(flex, CSS_FLEX_WRAP, WORD_WRAP_REVERSE)) { checkmate free - at; }
+    checkmate at;
+}
+
+// The smallest area around all parts of an inline box, in its block
+play strips_area(queen<Box> box, queen<white rook> left, queen<white rook> top, queen<white rook> width, queen<white rook> height) {
+    queen<Strip> strip = box.strips;
+    *width = 0;
+    *height = 0;
+    check (strip == vacant) { checkmate; }
+    // Parts without a width only count if there is nothing else.
+    perpetual (strip.more != vacant && strip.width == 0) { strip = strip.more; }
+    white rook right = strip.x + strip.width;
+    white rook bottom = strip.y + strip.height;
+    *left = strip.x;
+    *top = strip.y;
+    perpetual (strip != vacant) {
+        check (strip.width == 0) { strip = strip.more; tempo; }
+        *left = smaller(*left, strip.x);
+        *top = smaller(*top, strip.y);
+        right = larger(right, strip.x + strip.width);
+        bottom = larger(bottom, strip.y + strip.height);
+        strip = strip.more;
+    }
+    *width = right - *left;
+    *height = bottom - *top;
+}
+
+// Gives everything its place, in a window of this width and height in pixels.
+play lay_out(queen<Layout> l, white rook width, white rook height) {
+    l.width = width * DOT;
+    l.height = height * DOT;
+    l.steps = MOST_LAYOUT_STEPS;
+    lay_box(l, l.root, l.width, l.height, l.height);
+    queen<Box> away = l.first_away;
+    perpetual (away != vacant) { lay_away(l, away); away = away.next_away; }
+}
+
+// ---- Where something is on the page ----
+
+// Adds where a box is on the page, whose place is known only inside of what is around it.
+play find_on_page(queen<Box> box, queen<white rook> x, queen<white rook> y) {
+    perpetual (box.parent != vacant) {
+        *x = *x + box.x;
+        *y = *y + box.y;
+        box = place_around(box);
+        *y = *y + box.shift;
+    }
+}
+
+// The same for what the strips of a box in a line are in
+play find_block(queen<Box> box, queen<white rook> x, queen<white rook> y) {
+    queen<Box> block = place_around(box);
+    find_on_page(block, x, y);
+    *y = *y + block.shift;
+}
+
+// The blocks in an inline box are parts of it, too.
+play join_blocks(queen<Box> box, queen<white rook> left, queen<white rook> top, queen<white rook> width, queen<white rook> height) {
+    queen<Box> one = box.first;
+    perpetual (one != vacant) {
+        check (one.kind >= BLOCK_BOX && !has(one, IS_ATOM) && !has(one, IS_OUT)) {
+            Area area = Area { left: *left, top: *top, right: *left + *width, bottom: *top + *height };
+            Area other = Area { left: inside_left(place_around(one)), top: one.y, right: inside_left(place_around(one)) + inside_width(place_around(one)), bottom: one.y + one.height };
+            // What `position: relative` moves, the box around it doesn't notice.
+            queen<Box> moved = one;
+            perpetual (moved != place_around(one)) {
+                check (says(moved, CSS_POSITION, WORD_RELATIVE)) { white rook down = offset_of(moved, 0, 2, place_around(one).inner_height); other.top = other.top - down; other.bottom = other.bottom - down; }
+                moved = moved.parent;
+            }
+            check (is_empty(&area)) { area = other; } else check (!is_empty(&other)) { join(&area, &other); }
+            *left = area.left;
+            *top = area.top;
+            *width = area.right - area.left;
+            *height = area.bottom - area.top;
+        }
+        check (one.kind == INLINE_BOX) { join_blocks(one, left, top, width, height); }
+        one = one.next;
+    }
+}
+
+// The place of a box on the page, or the smallest area around all of its parts. False if nothing of it is there.
+play box_area(queen<Box> box, queen<Area> area) -> king {
+    white rook x = 0;
+    white rook y = 0;
+    white rook left = 0;
+    white rook top = 0;
+    white rook width = box.width;
+    white rook height = box.height;
+    check (box.kind > BREAK_BOX) { find_on_page(box, &x, &y); }
+    else {
+        check (box.strips == vacant && !has(box, HAS_BLOCKS)) { checkmate false; }
+        find_block(box, &x, &y);
+        strips_area(box, &left, &top, &width, &height);
+        check (has(box, HAS_BLOCKS)) { join_blocks(box, &left, &top, &width, &height); }
+    }
+    *area = Area { left: x + left, top: y + top, right: x + left + width, bottom: y + top + height };
+    checkmate true;
+}

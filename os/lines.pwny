@@ -1,0 +1,700 @@
+// Puts text, pictures and everything else that flows into lines.
+//
+// Each line is made twice. First, `scan_line` goes ahead until nothing more fits, and remembers the last place where the line can end. Then `make_line`
+// goes the same way again up to there, and puts a strip on the page for each piece of text. How high the line is depends on all of them.
+// https://drafts.csswg.org/css-text/ and https://drafts.csswg.org/css-inline/ have the rules.
+import "boxes.pwny";
+
+// ---- Where a line may end ----
+
+// Between two signs of ASCII, lines end where they do in Chromium, which differs from Unicode. Bits by the second sign, from ! on
+book black rook AFTER_MINUS_LOW = 0x70002dec00000000;
+book black rook AFTER_QUESTION_LOW = 0x73ff2d7800000000;
+book black rook AFTER_BOTH_HIGH = 0x5fffffffdfffffff;
+
+play is_opening(black rook sign) -> king { checkmate sign == 40 || sign == 60 || sign == 91 || sign == 123; }
+play is_one_of(black rook sign, queen<black pawn> list) -> king {
+    white rook i = 0;
+    perpetual (list[i] != 0) { check (promote list[i] to black rook == sign) { checkmate true; } i = i + 1; }
+    checkmate false;
+}
+// Signs of Chinese, Japanese and Korean. Nearly everywhere between them, a line can end.
+play is_wide_sign(black rook sign) -> king { checkmate sign >= 0x2e80 && sign < 0xa4d0 || sign >= 0xac00 && sign < 0xd7a4 || sign >= 0xf900 && sign < 0xfb00 || sign >= 0xff01 && sign < 0xff61 || sign >= 0x1f300 && sign < 0x1fb00 || sign >= 0x20000 && sign < 0x40000; }
+play closes_wide(black rook sign) -> king { checkmate sign == 0x3001 || sign == 0x3002 || sign >= 0x3009 && sign <= 0x3011 && sign % 2 == 1 || sign == 0xff01 || sign == 0xff09 || sign == 0xff0c || sign == 0xff0e || sign == 0xff1a || sign == 0xff1b || sign == 0xff1f || sign == 0x30fc; }
+play opens_wide(black rook sign) -> king { checkmate sign >= 0x3008 && sign <= 0x3010 && sign % 2 == 0 || sign == 0xff08; }
+
+book black rook AN_ATOM = 0xfffc;                // stands for a picture or a box in the line
+
+// May a line end between `a` and `b`? `earlier` is in front of `a`. Spaces are not for this.
+play may_break(black rook earlier, black rook a, black rook b) -> king {
+    check (a == 0x200b || a == 0xad) { checkmate true; }
+    check (a == AN_ATOM || b == AN_ATOM) { checkmate true; }
+    check (a == 0xa0 || b == 0xa0 || b == 0x200b || a == 0x2011 || a == 0x2060 || b == 0x2060 || a == 0xfeff || b == 0xfeff) { checkmate false; }
+    check (a < 128 && b < 128) {
+        check (a == 45) {
+            // In front of a digit it may be a minus.
+            check (is_css_digit(b)) { checkmate is_word_sign(earlier); }
+            check (b >= 64) { checkmate AFTER_BOTH_HIGH >> (b - 64) & 1 != 0; }
+            checkmate AFTER_MINUS_LOW >> b & 1 != 0;
+        }
+        check (a == 63) { check (b >= 64) { checkmate AFTER_BOTH_HIGH >> (b - 64) & 1 != 0; } checkmate AFTER_QUESTION_LOW >> b & 1 != 0; }
+        checkmate is_opening(b) && !is_word_sign(a) && !is_one_of(a, "$'(/<@[^_`{");
+    }
+    check (is_wide_sign(a) || is_wide_sign(b)) { checkmate !closes_wide(b) && !opens_wide(a) && !is_one_of(b, "!),.:;?]}") && !is_opening(a); }
+    check (b >= 0x2018 && b <= 0x201f || a >= 0x2018 && a <= 0x201f || a == 0xab || a == 0xbb || b == 0xab || b == 0xbb || b == 0x2026) { checkmate false; }
+    check (b == 0x2014) { checkmate a != 0x2014 && !is_one_of(a, "\"'([{$/"); }
+    check (a == 0x2014 || a == 0x2026) { checkmate !is_one_of(b, "!\"'),./:;?]|}-") && b != 0x2010 && b != 0x2013; }
+    check (a == 0x2010 || a == 0x2013) { checkmate is_css_digit(b) || is_one_of(b, "$%(+[\\{"); }
+    check (b == 0xbf || b == 0xa1) { checkmate is_one_of(a, "!$%)+,-./:;?\\]|}"); }
+    check (b >= 0xc0) { checkmate is_one_of(a, "!/?|}"); }
+    checkmate false;
+}
+
+// With `word-break: break-all`, a line can also end between these two.
+play may_break_all(black rook a, black rook b) -> king {
+    check (a < 128) { check (is_one_of(a, "\"'([{$\\") || a == 45 && !is_word_sign(b) || is_one_of(a, ",.:;") && is_one_of(b, "$\\")) { checkmate false; } }
+    else check (!breaks_all(a)) { checkmate false; }
+    check (b < 128) { checkmate b > 32 && !is_one_of(b, "!\"%'),./:;?]}"); }
+    checkmate breaks_all(b);
+}
+play breaks_all(black rook sign) -> king { checkmate is_letter_or_digit(sign) || sign == 0xa1 || sign == 0xa7 || sign == 0xb7 || sign == 0xbf || sign == 0xd7 || sign == 0x2014 || sign == 0x2022 || sign == 0x20ac || sign == 0x2192 || sign == 0x25a0; }
+
+// ---- A way through the boxes ----
+
+// What comes next: a box, or its end if it is an inline one, or a place in its text. The end of the whole block has no box.
+piece Cursor {
+    queen<Box> box;
+    white rook at;
+    king closing;
+}
+
+play behind(queen<Cursor> c, queen<Box> block) {
+    queen<Box> box = c.box;
+    c.at = 0;
+    check (!c.closing && box.kind == INLINE_BOX && !has(box, IS_OUT)) {
+        check (box.first == vacant) { c.closing = true; } else { c.box = box.first; }
+        checkmate;
+    }
+    c.closing = false;
+    check (box.next != vacant) { c.box = box.next; checkmate; }
+    check (box.parent == block) { c.box = vacant; checkmate; }
+    c.box = box.parent;
+    c.closing = true;
+}
+
+play same_place(queen<Cursor> a, queen<Cursor> b) -> king { checkmate a.box == b.box && a.at == b.at && a.closing == b.closing; }
+
+// ---- How far a line goes ----
+
+book white rook SCAN_LINES = 0;                  // for lines on the page
+book white rook SCAN_LEAST = 1;                  // only to find out how wide the longest word is
+book white rook SCAN_MOST = 2;                   // or the whole text in one line
+
+// A place where a line can end
+piece LinePlace {
+    Cursor at;
+    Cursor solid;                                // behind the last thing in front of it that isn't a space
+    white rook width;
+    white rook gaps;
+    king hyphen;
+}
+
+piece Scan {
+    Cursor at;                                   // where the line begins, and in the end, where the next one begins
+    white rook way;
+    white rook room;                             // how wide the line can be
+    white rook width;                            // so far, with spaces at the end
+    white rook spaces;                           // of those, what doesn't count at the end of a line
+    white rook gaps;                             // spaces between words
+    king started;                                // there is something, so spaces count now
+    king solid;                                  // and it's enough for a line. An empty `<span>` isn't
+    king first;                                  // it is the first one of its block
+    king forced;                                 // it ends with `<br>` or the end of a line in the text
+    king last;                                   // nothing follows
+    king too_wide;                               // it doesn't fit, and there was no place to end it earlier
+    // The place behind the last sign, and everything that closes there. The line can end there, unless something opens.
+    Cursor mark;
+    white rook mark_width;
+    white rook mark_gaps;
+    king mark_open;
+    Cursor mark_solid;
+    // The last place where the line can end
+    king found;
+    king found_mark;                             // it is the mark, and moves with it
+    LinePlace end;
+    LinePlace before;                                // and the one before that, if what closes behind the last one doesn't fit any more
+    king has_before;
+    Cursor solid_end;                            // behind the last thing that isn't a space
+    black rook earlier;
+    black rook sign;
+    white rook kept;                             // of these spaces, those that stay, as with `pre-wrap`, unless there is no room
+    king wraps;                                  // the last sign is in a text that may have many lines
+    queen<Box> clear;                            // the `<br>` that it ended with
+}
+
+play spacing(queen<Box> text, black rook sign) -> white rook {
+    queen<black rook> values = &text.style.values[0];
+    white rook size = value_number(values[CSS_FONT_SIZE]);
+    white rook result = 0;
+    check (value_bits(values[CSS_LETTER_SPACING]) != 0) { result = parts_of(pixels_of(values[CSS_LETTER_SPACING], size)); }
+    check ((sign == 32 || sign == 0xa0) && value_bits(values[CSS_WORD_SPACING]) != 0) { result = result + parts_of(pixels_of(values[CSS_WORD_SPACING], size)); }
+    checkmate result;
+}
+
+// How far it is from `x` to the next stop of a tab.
+play tab_width(queen<Box> text, white rook x) -> white rook {
+    black rook value = text.style.values[CSS_TAB_SIZE];
+    white rook stop = part_size(value, 0);
+    check (value_kind(value) == A_NUMBER) { stop = parts_of(value_number(value)) * width_of_sign(text, 32); }
+    check (stop <= 0) { checkmate 0; }
+    white rook step = stop - x % stop;
+    // Not too close
+    check (step < width_of_sign(text, 32) * DOT / 2) { step = step + stop; }
+    checkmate step;
+}
+
+play take_mark(queen<Scan> s) {
+    s.has_before = s.found;
+    s.before = s.end;
+    s.found = true;
+    s.found_mark = true;
+    s.end = LinePlace { at: s.mark, solid: s.mark_solid, width: s.mark_width, gaps: s.mark_gaps, hyphen: false };
+}
+
+play set_mark(queen<Scan> s) {
+    s.mark = s.at;
+    s.mark_width = s.width - s.spaces;
+    s.mark_open = true;
+    s.mark_solid = s.solid_end;
+    // Spaces at the end of a line aren't between words.
+    check (s.spaces == 0) { s.mark_gaps = s.gaps; }
+    s.found_mark = false;
+}
+
+// What closes right behind a place where the line can end, or floats there, still belongs to the line.
+play move_mark(queen<Scan> s) {
+    check (!s.mark_open) { checkmate; }
+    s.mark = s.at;
+    s.mark_width = s.width - s.spaces;
+    check (s.found_mark) { s.end.at = s.at; s.end.width = s.mark_width; }
+}
+
+// The line ends where it could last.
+play end_at_found(queen<Scan> s) {
+    s.at = s.end.at;
+    s.width = s.end.width;
+    s.spaces = 0;
+    s.gaps = s.end.gaps;
+    s.solid_end = s.end.solid;
+}
+
+// The two widths of a box in a line, or the one that it needs at all.
+play atom_width(queen<Layout> l, queen<Box> box, queen<Box> block, white rook way, white rook whole) -> white rook {
+    check (way == SCAN_LINES) { lay_atom(l, box, block, whole); }
+    else { measure_box(l, box); set_edges(box, 0); }
+    white rook sides = promote box.margin[1] to white rook + promote box.margin[3] to white rook;
+    check (way == SCAN_LEAST) { checkmate box.least + sides; }
+    check (way == SCAN_MOST) { checkmate box.most + sides; }
+    checkmate box.width + sides;
+}
+
+// The left or right side of an inline box
+play side_width(queen<Box> box, white rook side) -> white rook { checkmate promote box.margin[side] + box.border[side] + box.padding[side] to white rook; }
+
+// Where the line is, for what floats beside it
+piece Spot {
+    queen<Flow> flow;
+    white rook flow_x;                           // where the block is in the flow
+    white rook flow_y;
+    white rook y;                                // in the block
+    white rook whole;                            // the width of the block's inside
+    queen<Box> waiting;                          // floats that don't fit beside this line, the last one first
+    white rook floats;                           // while only the width is wanted: that of all floats
+    white rook widest;                           // and of the widest one
+    white rook round;                            // which run of lines this is. Boxes in it have lines of their own, which count on.
+}
+
+play scan_line(queen<Layout> l, queen<Box> block, queen<Scan> s, queen<Spot> where) {
+    white rook whole = where.whole;
+    set_mark(s);
+    s.mark_open = false;
+    s.found = false;
+    perpetual (true) {
+        queen<Box> box = s.at.box;
+        check (box == vacant) {
+            // What closed at the very end doesn't fit behind the last space, so the word in front of that goes, too.
+            check (s.width - s.spaces > s.room && s.found_mark && s.has_before && !same_place(&s.before.at, &s.end.at)) { s.end = s.before; end_at_found(s); draw; }
+            s.last = true;
+            draw;
+        }
+        check (l.steps == 0) { s.at.box = vacant; s.last = true; draw; }
+        l.steps = l.steps - 1;
+        check (has(box, IS_OUT)) {
+            check (has(box, FLOATS)) { scan_float(l, block, box, s, where); }
+            behind(&s.at, block);
+            move_mark(s);
+            tempo;
+        }
+        black bishop kind = box.kind;
+        check (kind == TEXT_BOX) { check (scan_text(s, box)) { draw; } behind(&s.at, block); check (s.mark_open && s.mark.box == box && s.mark.at == box.bytes) { move_mark(s); } tempo; }
+        check (kind == INLINE_BOX) {
+            white rook side = 3;
+            check (s.at.closing) { side = 1; } else { set_edges(box, whole); }
+            white rook more = side_width(box, side);
+            check (!s.at.closing) { s.mark_open = false; s.found_mark = false; }
+            s.width = s.width + more;
+            check (more != 0) { s.solid = true; }
+            check (more > 0 && s.width - s.spaces > s.room && s.found && !s.found_mark) { end_at_found(s); draw; }
+            behind(&s.at, block);
+            check (side == 1) { move_mark(s); }
+            tempo;
+        }
+        check (kind == BREAK_BOX) {
+            s.solid = true;
+            s.started = true;
+            s.forced = true;
+            s.clear = box;
+            behind(&s.at, block);
+            draw;
+        }
+        // A block inside of an inline box ends the line in front of it.
+        check (!has(box, IS_ATOM)) { s.last = true; draw; }
+        check (s.started && s.wraps && wraps(box.parent.style) && s.sign != 32 && may_break(s.earlier, s.sign, AN_ATOM)) { take_mark(s); check (s.too_wide) { end_at_found(s); draw; } }
+        white rook width = atom_width(l, box, block, s.way, whole);
+        check (s.width + width > s.room) {
+            check (s.found) { end_at_found(s); draw; }
+            s.too_wide = true;
+        }
+        s.width = s.width + width;
+        s.spaces = 0;
+        s.started = true;
+        s.solid = true;
+        s.earlier = s.sign;
+        s.sign = AN_ATOM;
+        s.wraps = wraps(box.parent.style);
+        behind(&s.at, block);
+        s.solid_end = s.at;
+        set_mark(s);
+    }
+    // What closes right behind the end of a line belongs to it.
+    check (s.forced) {
+        check (s.at.box != vacant && !s.at.closing && s.at.box.kind == TEXT_BOX && s.at.at == s.at.box.bytes) { behind(&s.at, block); }
+        perpetual (s.at.box != vacant && s.at.closing) { s.width = s.width + side_width(s.at.box, 1); behind(&s.at, block); }
+    }
+    check ((s.last || s.forced) && s.kept > 0 && s.spaces > 0 && s.way != SCAN_LEAST) { s.spaces = smaller(s.spaces, larger(s.width - s.room, s.spaces - s.kept)); }
+    check (s.found && s.end.hyphen && !same_place(&s.at, &s.end.at)) { s.end.hyphen = false; }
+}
+
+// Goes through a text. True if the line ends in it.
+play scan_text(queen<Scan> s, queen<Box> box) -> king {
+    queen<Style> style = box.style;
+    king wrap = wraps(style);
+    king keep = keeps_spaces(style);
+    queen<black pawn> text = box.text;
+    queen<black pawn> widths = box.widths;
+    white rook bytes = box.bytes;
+    black rook word_break = value_bits(style.values[CSS_WORD_BREAK]);
+    king anywhere = wrap && (!is_word_value(style.values[CSS_OVERFLOW_WRAP], WORD_NORMAL) || word_break == WORD_BREAK_WORD);
+    // For the smallest width, only `anywhere` counts.
+    check (s.way == SCAN_LEAST && anywhere) { anywhere = is_word_value(style.values[CSS_OVERFLOW_WRAP], WORD_ANYWHERE) || word_break == WORD_BREAK_WORD; }
+    king every = wrap && word_break == WORD_BREAK_ALL;
+    king spaced = value_bits(style.values[CSS_LETTER_SPACING]) != 0 || value_bits(style.values[CSS_WORD_SPACING]) != 0;
+    // The sign of a list item that isn't a letter
+    check (box.node == vacant && has(box, IS_CENTERED)) {
+        s.width = s.width + marker_width(box);
+        s.started = true;
+        s.solid = true;
+        s.sign = 32;
+        s.wraps = true;
+        s.at.at = bytes;
+        s.solid_end = s.at;
+        set_mark(s);
+        take_mark(s);
+        checkmate false;
+    }
+    perpetual (s.at.at < bytes) {
+        white rook i = s.at.at;
+        black rook sign = promote text[i] to black rook;
+        white rook next = i + 1;
+        check (sign >= 128) { next = i; sign = next_sign(text, &next, bytes); }
+        check (sign == 32 && !keep) {
+            check (!s.started) { s.at.at = next; tempo; }
+            white rook width = promote widths[32] to white rook * DOT;
+            check (spaced) { width = width + spacing(box, sign); }
+            check (s.spaces == 0) { s.kept = 0; }
+            s.width = s.width + width;
+            s.spaces = s.spaces + width;
+            s.gaps = s.gaps + 1;
+            s.earlier = s.sign;
+            s.sign = 32;
+            s.wraps = wrap;
+            s.at.at = next;
+            set_mark(s);
+            check (wrap) { take_mark(s); }
+            tempo;
+        }
+        check (sign == 0x200b) {
+            // `<wbr>`: nothing, but the line can end here. Behind a place where it did, it isn't even enough for a line.
+            s.at.at = next;
+            check (!s.started && !s.first) { tempo; }
+            s.solid = true;
+            check (!s.started) { s.solid_end = s.at; }
+            s.started = true;
+            s.earlier = s.sign;
+            s.sign = 32;
+            set_mark(s);
+            take_mark(s);
+            tempo;
+        }
+        check (sign == 10 && keeps_lines(style)) {
+            s.solid = true;
+            s.forced = true;
+            s.started = true;
+            s.at.at = next;
+            checkmate true;
+        }
+        check (s.started && s.sign != 32 && (every && s.sign != AN_ATOM && may_break_all(s.sign, sign) || may_break(s.earlier, s.sign, sign)) && s.wraps) {
+            king hyphen = s.sign == 0xad;
+            white rook more = 0;
+            check (hyphen) { more = promote widths[45] to white rook * DOT; }
+            check (word_break != WORD_KEEP_ALL || !is_wide_sign(sign) || !is_wide_sign(s.sign)) {
+                check (s.mark_width + more <= s.room || !s.found) {
+                    take_mark(s);
+                    s.found_mark = false;
+                    s.end.hyphen = hyphen;
+                    s.end.width = s.end.width + more;
+                    check (s.too_wide || s.end.width > s.room) { end_at_found(s); checkmate true; }
+                }
+            }
+        }
+        white rook width = 0;
+        check (sign == 9) { width = tab_width(box, s.width); }
+        else check (sign < 128) { width = promote widths[sign] to white rook * DOT; }
+        else { width = width_of_sign(box, sign) * DOT; }
+        check (spaced && sign != 0xad && sign != 0x200b) { width = width + spacing(box, sign); }
+        king blank = (sign == 32 || sign == 9) && wrap;
+        check (s.width + width > s.room && !blank && width > 0) {
+            check (s.found) { end_at_found(s); checkmate true; }
+            check (anywhere && s.started) { s.end.at = s.at; checkmate true; }
+            s.too_wide = true;
+        }
+        s.width = s.width + width;
+        s.started = true;
+        s.solid = true;
+        s.earlier = s.sign;
+        s.sign = sign;
+        s.wraps = wrap;
+        s.at.at = next;
+        s.solid_end = s.at;
+        check (blank) { check (s.spaces == 0) { s.kept = 0; } s.kept = s.kept + width; s.spaces = s.spaces + width; s.gaps = s.gaps + 1; set_mark(s); take_mark(s); s.sign = 32; tempo; }
+        check (sign == 32) { s.gaps = s.gaps + 1; }
+        s.spaces = 0;
+        set_mark(s);
+    }
+    checkmate false;
+}
+
+// ---- Strips ----
+
+play new_strip(queen<Layout> l, queen<Box> box, queen<Strip> after) -> queen<Strip> {
+    queen<Strip> strip = l.spare_strips;
+    check (strip != vacant) { l.spare_strips = strip.next; fill(underpromote strip to black rook, STRIP_BYTES, 0); }
+    else { strip = underpromote css_take(&l.memory, STRIP_BYTES) to queen<Strip>; }
+    strip.box = box;
+    // Without memory, all strips are the same one, so it mustn't be in any list.
+    check (l.memory.full) { checkmate strip; }
+    after.next = strip;
+    strip.more = box.strips;
+    box.strips = strip;
+    checkmate strip;
+}
+book black rook STRIP_BYTES = 128;
+
+// Gives the lines of a block back, before it gets new ones.
+play forget_lines(queen<Layout> l, queen<Box> block) {
+    queen<Line> line = block.lines;
+    perpetual (line != vacant) {
+        queen<Strip> strip = line.first;
+        perpetual (strip != vacant) {
+            queen<Strip> after = strip.next;
+            strip.box.strips = vacant;
+            strip.next = l.spare_strips;
+            l.spare_strips = strip;
+            strip = after;
+        }
+        queen<Line> next = line.next;
+        line.next = l.spare_lines;
+        l.spare_lines = line;
+        line = next;
+    }
+    block.lines = vacant;
+    block.last_line = vacant;
+}
+
+// ---- Heights ----
+
+// What a line of this text needs above and below the place where the letters stand. What is more than the letters need goes to both sides.
+play set_room(queen<Style> style, queen<white rook> above, queen<white rook> below) {
+    *above = letters_above(style);
+    *below = letters_below(style);
+    check (is_word_value(style.values[CSS_LINE_HEIGHT], WORD_NORMAL)) { checkmate; }
+    white rook more = parts_of(line_pixels(style)) - *above - *below;
+    white rook up = more / 2;
+    // Down to a whole pixel, also below 0
+    up = up - ((up % DOT) + DOT) % DOT;
+    *above = *above + up;
+    *below = *below + more - up;
+}
+
+play line_room(queen<Style> style) -> white rook { white rook above = 0; white rook below = 0; set_room(style, &above, &below); checkmate above + below; }
+
+// How much further down something stands than what is around it, which is `parent`. `above` and `below` are its own.
+play lowered(queen<Box> box, queen<Style> parent, white rook above, white rook below) -> white rook {
+    black rook value = box.style.values[CSS_VERTICAL_ALIGN];
+    white rook size = value_number(parent.values[CSS_FONT_SIZE]);
+    check (value_kind(value) != A_WORD) { checkmate -part_size(value, line_room(box.style)); }
+    black rook word = value_bits(value);
+    check (word == WORD_SUB) { checkmate parts_of(size / 5) + DOT; }
+    check (word == WORD_SUPER) { checkmate -parts_of(size / 3) - DOT; }
+    check (word == WORD_TEXT_TOP) { checkmate above - letters_above(parent); }
+    check (word == WORD_TEXT_BOTTOM) { checkmate letters_below(parent) - below; }
+    white rook middle = (above - below) / 2;
+    check (word == WORD_MIDDLE) { checkmate middle - (css_times(size, 546875) * DOT / 2 + ONE / 2) / ONE; }
+    check (word == WORD_WEBKIT_BASELINE_MIDDLE) { checkmate middle; }
+    checkmate 0;
+}
+
+play is_late(queen<Box> box) -> king { checkmate says(box, CSS_VERTICAL_ALIGN, WORD_TOP) || says(box, CSS_VERTICAL_ALIGN, WORD_BOTTOM); }
+
+play move_strips(queen<Strip> strip, queen<Strip> end, white rook down) {
+    perpetual (down != 0) {
+        strip.y = strip.y + down;
+        strip.base = strip.base + down;
+        check (strip == end || strip.next == vacant) { checkmate; }
+        strip = strip.next;
+    }
+}
+
+// The line while it is made
+piece Maker {
+    Strip start;                                 // only for its `next`
+    queen<Strip> tail;
+    white rook x;
+    white rook above;
+    white rook below;
+    queen<Strip> late;
+}
+
+play lift_boxes(queen<Maker> m, queen<Box> parent, queen<Box> block, white rook above, white rook below) {
+    check (parent == block) { m.above = larger(m.above, above); m.below = larger(m.below, below); checkmate; }
+    parent.above = larger(parent.above, above);
+    parent.below = larger(parent.below, below);
+}
+
+// Finds the height of something in the line that is complete, from the strip `first` to the last one.
+play settle_line(queen<Maker> m, queen<Box> box, queen<Box> block, queen<Strip> first, white rook above, white rook below) {
+    check (is_late(box)) {
+        first.late = m.late;
+        first.end = m.tail;
+        first.above = above;
+        first.below = below;
+        m.late = first;
+        checkmate;
+    }
+    queen<Style> parent = box.parent.style;
+    white rook down = lowered(box, parent, above, below);
+    move_strips(first, m.tail, down);
+    lift_boxes(m, box.parent, block, above - down, below + down);
+}
+
+// Without text of its own, an inline box has no height in old pages. This stands for that.
+book white rook NO_ROOM = -1099511627776;
+
+play open_inline(queen<Layout> l, queen<Maker> m, queen<Box> box, king begins) {
+    queen<Strip> strip = new_strip(l, box, m.tail);
+    check (l.memory.full) { box.open = vacant; checkmate; }
+    m.tail = strip;
+    box.open = strip;
+    check (begins) { m.x = m.x + promote box.margin[3] to white rook; strip.ends = STRIP_BEGINS; }
+    strip.x = m.x;
+    check (begins) { m.x = m.x + promote box.border[3] + box.padding[3] to white rook; }
+    white rook above = letters_above(box.style);
+    strip.y = -above - promote box.border[0] + box.padding[0] to white rook;
+    strip.height = above + letters_below(box.style) + promote box.border[0] + box.padding[0] + box.border[2] + box.padding[2] to white rook;
+    box.above = NO_ROOM;
+    box.below = NO_ROOM;
+    check (!l.old || has_edges(box.style)) { set_room(box.style, &box.above, &box.below); }
+}
+
+play close_inline(queen<Layout> l, queen<Maker> m, queen<Box> box, queen<Box> block, king ends) {
+    queen<Strip> strip = box.open;
+    check (strip == vacant) { checkmate; }
+    check (ends) { m.x = m.x + promote box.border[1] + box.padding[1] to white rook; strip.ends = strip.ends | STRIP_ENDS; }
+    strip.width = m.x - strip.x;
+    check (ends) { m.x = m.x + promote box.margin[1] to white rook; }
+    white rook above = box.above;
+    white rook below = box.below;
+    check (above == NO_ROOM) { above = 0; below = 0; check (is_late(box)) { checkmate; } }
+    settle_line(m, box, block, strip, above, below);
+    box.open = vacant;
+    // `position: relative` moves it and everything inside, and nobody else notices.
+    check (says(box, CSS_POSITION, WORD_RELATIVE)) {
+        white rook right = offset_of(box, 3, 1, inside_width(block));
+        white rook down = offset_of(box, 0, 2, block.inner_height);
+        perpetual (strip != vacant && (right != 0 || down != 0)) { strip.x = strip.x + right; strip.y = strip.y + down; strip.base = strip.base + down; strip = strip.next; }
+    }
+}
+
+play open_around(queen<Layout> l, queen<Maker> m, queen<Box> box, queen<Box> block) {
+    check (box == block || l.memory.full) { checkmate; }
+    open_around(l, m, box.parent, block);
+    open_inline(l, m, box, false);
+}
+
+// The part of a text that is in this line, up to the cursor `end`. Spaces behind `solid` don't count.
+play put_text_strip(queen<Layout> l, queen<Maker> m, queen<Box> box, queen<Box> block, white rook from, white rook to, white rook gap, king hyphen) {
+    queen<black pawn> text = box.text;
+    queen<Style> style = box.style;
+    white rook width = 0;
+    white rook i = from;
+    king spaced = value_bits(style.values[CSS_LETTER_SPACING]) != 0 || value_bits(style.values[CSS_WORD_SPACING]) != 0;
+    check (box.node == vacant && has(box, IS_CENTERED)) { width = marker_width(box); i = to; }
+    perpetual (i < to) {
+        black rook sign = promote text[i] to black rook;
+        check (sign < 128) { i = i + 1; } else { sign = next_sign(text, &i, box.bytes); }
+        white rook step = 0;
+        check (sign == 9) { step = tab_width(box, m.x + width - inside_left(block)); } else { step = width_of_sign(box, sign) * DOT; }
+        check (spaced && sign != 0xad && sign != 0x200b) { step = step + spacing(box, sign); }
+        check (sign == 32) { step = step + gap; }
+        width = width + step;
+    }
+    check (hyphen) { width = width + width_of_sign(box, 45) * DOT; }
+    queen<Strip> strip = new_strip(l, box, m.tail);
+    check (l.memory.full) { checkmate; }
+    m.tail = strip;
+    white rook above = letters_above(style);
+    strip.x = m.x;
+    strip.y = -above;
+    strip.width = width;
+    strip.height = above + letters_below(style);
+    strip.from = from;
+    strip.to = to;
+    strip.gap = gap;
+    check (hyphen) { strip.ends = STRIP_HYPHEN; }
+    m.x = m.x + width;
+    white rook below = 0;
+    set_room(style, &above, &below);
+    lift_boxes(m, box.parent, block, above, below);
+}
+
+// Makes a line from `from` to where the scan ended, with its top at `y`, and gives back its height.
+play make_line(queen<Layout> l, queen<Box> block, queen<Cursor> from, queen<Scan> s, white rook left, white rook y, white rook gap) -> white rook {
+    Cursor c = *from;
+    Maker m = Maker { start: NO_STRIP, tail: vacant, x: left, above: NO_ROOM, below: NO_ROOM, late: vacant };
+    m.tail = &m.start;
+    check (!l.old || block.marker != vacant) { set_room(block.style, &m.above, &m.below); }
+    king started = false;
+    king over = false;
+    check (c.box != vacant) { queen<Box> around = c.box; check (!c.closing) { around = around.parent; } open_around(l, &m, around, block); }
+    perpetual (c.box != vacant && !l.memory.full && !same_place(&c, &s.at)) {
+        queen<Box> box = c.box;
+        check (same_place(&c, &s.solid_end)) { over = true; }
+        check (has(box, IS_AWAY)) { set_home(l, box, block, m.x, y, started); behind(&c, block); tempo; }
+        check (has(box, IS_OUT)) { behind(&c, block); tempo; }
+        check (box.kind == INLINE_BOX) {
+            check (c.closing) { close_inline(l, &m, box, block, true); } else { open_inline(l, &m, box, true); }
+            behind(&c, block);
+            tempo;
+        }
+        check (box.kind == TEXT_BOX) {
+            white rook begin = c.at;
+            white rook end = box.bytes;
+            check (s.at.box == box && !s.at.closing) { end = s.at.at; }
+            white rook stop = end;
+            king keep = keeps_spaces(box.style);
+            check (!started && !keep) { perpetual (begin < stop && box.text[begin] == ' ') { begin = begin + 1; } }
+            check (over && !keep) { stop = begin; }
+            check (s.solid_end.box == box && !s.solid_end.closing && !keep && !over) { stop = larger(smaller(stop, s.solid_end.at), begin); over = true; }
+            check (s.solid_end.box == box && !s.solid_end.closing && s.solid_end.at == end) { over = true; }
+            // The sign that ends a line has no width.
+            check (stop > begin && box.text[stop - 1] == '\n' && keeps_lines(box.style)) { stop = stop - 1; }
+            check (stop > begin) { put_text_strip(l, &m, box, block, begin, stop, gap, s.end.hyphen && end == s.at.at && s.at.box == box && stop == end); started = true; }
+            else check (stop < end && keeps_lines(box.style)) {
+                white rook above = 0;
+                white rook below = 0;
+                set_room(box.style, &above, &below);
+                lift_boxes(&m, box.parent, block, above, below);
+            }
+            check (end < box.bytes) { draw; }
+            behind(&c, block);
+            tempo;
+        }
+        check (box.kind == BREAK_BOX) {
+            white rook above = 0;
+            white rook below = 0;
+            set_room(box.style, &above, &below);
+            check (!l.old || !started) { lift_boxes(&m, box.parent, block, above, below); }
+            queen<Strip> strip = new_strip(l, box, m.tail);
+            check (!l.memory.full) { m.tail = strip; strip.x = m.x; strip.y = -letters_above(box.style); strip.height = letters_above(box.style) + letters_below(box.style); }
+            behind(&c, block);
+            tempo;
+        }
+        check (!has(box, IS_ATOM)) { draw; }
+        // A box in the line stands on its own last line, or else on its lower margin.
+        queen<Strip> strip = new_strip(l, box, m.tail);
+        check (l.memory.full) { draw; }
+        m.tail = strip;
+        started = true;
+        white rook above = promote box.margin[0] to white rook + box.height;
+        white rook below = promote box.margin[2] to white rook;
+        white rook base = atom_base(box);
+        check (base != NO_BASE) { above = promote box.margin[0] to white rook + base; below = below + box.height - base; } else { above = above + below; below = 0; }
+        strip.x = m.x + promote box.margin[3] to white rook;
+        strip.y = promote box.margin[0] to white rook - above;
+        strip.width = box.width;
+        strip.height = box.height;
+        m.x = m.x + box.width + promote box.margin[1] to white rook + promote box.margin[3] to white rook;
+        settle_line(&m, box, block, strip, above, below);
+        behind(&c, block);
+    }
+    // What is still open goes on in the next line.
+    queen<Box> open = vacant;
+    check (c.box != vacant) { open = c.box; check (!c.closing) { open = open.parent; } }
+    perpetual (open != vacant && open != block && !l.memory.full) { close_inline(l, &m, open, block, false); open = open.parent; }
+    check (m.above == NO_ROOM) { m.above = 0; m.below = 0; }
+    // Now the height is known, apart from what wants to be at the top or the bottom.
+    queen<Strip> late = m.late;
+    perpetual (late != vacant) {
+        white rook high = late.above + late.below;
+        check (high > m.above + m.below) { check (says(late.box, CSS_VERTICAL_ALIGN, WORD_TOP)) { m.below = high - m.above; } else { m.above = high - m.below; } }
+        late = late.late;
+    }
+    late = m.late;
+    perpetual (late != vacant) {
+        white rook wanted = late.above - m.above;
+        check (says(late.box, CSS_VERTICAL_ALIGN, WORD_BOTTOM)) { wanted = m.below - late.below; }
+        // Its first strip stood at 0 before, apart from what `position: relative` does.
+        move_strips(late, late.end, wanted);
+        late = late.late;
+    }
+    queen<Line> line = l.spare_lines;
+    check (line != vacant) { l.spare_lines = line.next; } else { line = underpromote css_take(&l.memory, 40) to queen<Line>; }
+    check (l.memory.full) { checkmate 0; }
+    line.next = vacant;
+    line.first = m.start.next;
+    line.y = y;
+    line.height = m.above + m.below;
+    line.base = y + m.above;
+    check (block.last_line == vacant) { block.lines = line; } else { block.last_line.next = line; }
+    block.last_line = line;
+    queen<Strip> strip = line.first;
+    perpetual (strip != vacant) {
+        strip.y = strip.y + line.base;
+        strip.base = strip.base + line.base;
+        check (has(strip.box, IS_ATOM)) { strip.box.x = strip.x; strip.box.y = strip.y; move_relative(strip.box, block); }
+        strip = strip.next;
+    }
+    checkmate line.height;
+}
+
+book Strip NO_STRIP = Strip { next: vacant, more: vacant, box: vacant, x: 0, y: 0, width: 0, height: 0, base: 0, from: 0, to: 0, gap: 0, ends: 0, late: vacant, end: vacant, above: 0, below: 0 };

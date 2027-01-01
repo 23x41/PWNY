@@ -1,0 +1,25 @@
+// Writes how wide each sign is, in every size and style: 4 bytes for each. fonts.py makes fonts for Chromium of it, so that both measure the same.
+import "../../os/fonts.pwny";
+import "../html/guarded.pwny";
+
+opening {
+    black bishop[2] range = [0; 2];
+    perpetual (read_all(underpromote &range[0] to black rook, 8)) {
+        white rook size = 1;
+        perpetual (size <= LARGEST_LETTERS) {
+            white rook style = 0;
+            perpetual (style < 4) {
+                black rook sign = promote range[0] to black rook;
+                perpetual (sign < promote range[1] to black rook) {
+                    black bishop width = underpromote sign_width(sign, size, style) to black bishop;
+                    write(underpromote &width to black rook, 4);
+                    sign = sign + 1;
+                }
+                style = style + 1;
+            }
+            size = size + 1;
+        }
+    }
+}
+
+play read_all(black rook at, black rook bytes) -> king { checkmate linux(0, 0, at, bytes) == bytes; }

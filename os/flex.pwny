@@ -1,0 +1,538 @@
+// `display: flex`: boxes side by side, or below each other, that grow and shrink until they fill what there is.
+// The steps are those of https://www.w3.org/TR/css-flexbox-1/#layout-algorithm.
+//
+// `main` is the direction in which the boxes follow each other, and `cross` the other one.
+import "lines.pwny";
+
+piece FlexItem {
+    queen<Box> box;
+    white rook base;                             // the size that it wants in the main direction, with border and padding, like all of these
+    white rook least;
+    white rook most;
+    white rook size;                             // and what it gets
+    white rook cross;
+    white rook place;                            // from the start of the main direction on
+    white rook cross_place;
+    white rook grow;                             // millionths
+    white rook shrink;
+    white rook order;
+    king frozen;
+}
+
+piece FlexLine {
+    white rook first;
+    white rook end;
+    white rook cross;
+    white rook[2] above;                         // for items that stand on one line of text: on their first ones, and on their last ones
+    white rook[2] below;
+}
+
+book white rook FLEX_LINE_BYTES = 56;
+
+play turned_wrap(queen<Box> box) -> king { checkmate says(box, CSS_FLEX_WRAP, WORD_WRAP_REVERSE); }
+play has_rows(queen<Box> box) -> king { checkmate says(box, CSS_FLEX_DIRECTION, WORD_ROW) || says(box, CSS_FLEX_DIRECTION, WORD_ROW_REVERSE); }
+play gap_of(queen<Box> box, king across_it, white rook whole) -> white rook {
+    white rook property = CSS_ROW_GAP;
+    check (across_it) { property = CSS_COLUMN_GAP; }
+    checkmate larger(part_size(box.style.values[property], larger(whole, 0)), 0);
+}
+
+// The items in the order that the page wants. They are found only once. Behind them is room for as many lines as there can be: on the stack, boxes in
+// boxes in boxes would need too much of it.
+play flex_items(queen<Layout> l, queen<Box> box) -> queen<FlexItem> {
+    check (box.items != vacant) { checkmate box.items; }
+    white rook amount = 0;
+    queen<Box> one = box.first;
+    perpetual (one != vacant) { check (!has(one, IS_OUT)) { amount = amount + 1; } one = one.next; }
+    white rook most_lines = 1;
+    check (!says(box, CSS_FLEX_WRAP, WORD_NOWRAP)) { most_lines = larger(amount, 1); }
+    queen<FlexItem> items = underpromote css_take_many(&l.memory, underpromote amount * 96 + 96 + most_lines * FLEX_LINE_BYTES to black rook) to queen<FlexItem>;
+    check (l.memory.full) { checkmate vacant; }
+    white rook put = 0;
+    one = box.first;
+    perpetual (one != vacant) {
+        check (!has(one, IS_OUT)) {
+            white rook order = value_number(one.style.values[CSS_ORDER]);
+            white rook i = put;
+            perpetual (i > 0 && items[i - 1].order > order && l.steps > 0) { items[i] = items[i - 1]; i = i - 1; l.steps = l.steps - 1; }
+            items[i] = FlexItem { box: one, base: 0, least: 0, most: 0, size: 0, cross: 0, place: 0, cross_place: 0, grow: value_number(one.style.values[CSS_FLEX_GROW]),
+                                  shrink: value_number(one.style.values[CSS_FLEX_SHRINK]), order: order, frozen: false };
+            put = put + 1;
+        }
+        one = one.next;
+    }
+    box.items = items;
+    box.items_count = amount;
+    checkmate items;
+}
+
+play measure_flex(queen<Layout> l, queen<Box> box) {
+    queen<FlexItem> items = flex_items(l, box);
+    white rook least = 0;
+    white rook most = 0;
+    white rook i = 0;
+    king rows = has_rows(box);
+    king wrap = !says(box, CSS_FLEX_WRAP, WORD_NOWRAP);
+    check (items == vacant) { box_widths(box, 0, 0); checkmate; }
+    perpetual (i < box.items_count) {
+        queen<Box> one = items[i].box;
+        measure_box(l, one);
+        set_edges(one, 0);
+        white rook sides = margins_across(one);
+        white rook wide = one.most;
+        white rook narrow = one.least;
+        black rook basis = one.style.values[CSS_FLEX_BASIS];
+        check (rows && is_fixed(basis)) {
+            // Only what can grow or shrink gets away from `flex-basis`.
+            white rook base = larger(part_size(basis, 0), 0);
+            check (!says(one, CSS_BOX_SIZING, WORD_BORDER_BOX)) { base = base + across(one); }
+            base = larger(base, smaller(narrow, one.inner_least + across(one)));
+            check (base < wide && items[i].grow == 0 || base > wide && items[i].shrink == 0) { wide = base; }
+            check (items[i].shrink == 0) { narrow = base; }
+            check (items[i].grow == 0) { narrow = smaller(narrow, base); }
+        }
+        check (rows) { most = most + wide + sides; } else { most = larger(most, wide + sides); }
+        check (rows && !wrap) { least = least + narrow + sides; } else { least = larger(least, narrow + sides); }
+        i = i + 1;
+    }
+    white rook gaps = gap_of(box, true, 0) * larger(box.items_count - 1, 0);
+    check (rows) { most = most + gaps; check (!wrap) { least = least + gaps; } }
+    box_widths(box, least, most);
+}
+
+// ---- Sizes of items ----
+
+play main_sides(queen<Box> box, king rows) -> white rook { check (rows) { checkmate across(box); } checkmate along(box); }
+play main_margins(queen<Box> box, king rows) -> white rook { check (rows) { checkmate margins_across(box); } checkmate margins_along(box); }
+
+// How wide an item is in a column.
+play cross_width(queen<Layout> l, queen<Box> box, queen<Box> one, white rook whole) -> white rook {
+    white rook width = 0;
+    white rook height = 0;
+    check (one.kind == REPLACED_BOX && !(aligned(box, one) == WORD_STRETCH && says(one, CSS_WIDTH, WORD_AUTO))) { replaced_size(l, one, whole, box.inner_height, false, &width, &height); checkmate width; }
+    check (aligned(box, one) == WORD_STRETCH && says(one, CSS_WIDTH, WORD_AUTO) && one.autos[1] == 0 && one.autos[3] == 0 && says(box, CSS_FLEX_WRAP, WORD_NOWRAP)) {
+        width = larger(limited_width(l, one, larger(whole - margins_across(one), across(one)), whole, whole), across(one));
+        check (one.kind == TABLE_BOX) { measure_box(l, one); set_edges(one, whole); width = larger(width, one.inner_least + across(one)); }
+        checkmate width;
+    }
+    checkmate fitting_width(l, one, whole, whole);
+}
+
+play find_base(queen<Layout> l, queen<Box> box, queen<FlexItem> item, king rows, white rook whole, white rook main) {
+    queen<Box> one = item.box;
+    set_edges(one, whole);
+    white rook sides = main_sides(one, rows);
+    queen<black rook> values = &one.style.values[0];
+    black rook basis = values[CSS_FLEX_BASIS];
+    white rook asked = -1;                       // what `width` or `height` says
+    check (rows) { asked = wanted_width(l, one, CSS_WIDTH, whole, whole); } else { asked = wanted_height(one, CSS_HEIGHT, main); }
+    white rook base = -1;
+    check (is_word_value(basis, WORD_AUTO)) { base = asked; }
+    else check (value_kind(basis) != A_WORD && (main >= 0 || !has_part(basis))) {
+        base = larger(part_size(basis, larger(main, 0)), 0);
+        check (!says(one, CSS_BOX_SIZING, WORD_BORDER_BOX)) { base = base + sides; }
+        base = larger(base, sides);
+    }
+    // What is inside, without anything that anybody asked for
+    white rook content = 0;
+    white rook least = 0;
+    king cut = !says(one, CSS_OVERFLOW_X, WORD_VISIBLE) && !says(one, CSS_OVERFLOW_X, WORD_CLIP);
+    check (one.kind == REPLACED_BOX) {
+        white rook wide = 0;
+        white rook high = 0;
+        replaced_size(l, one, whole, box.inner_height, false, &wide, &high);
+        content = high;
+        check (rows) { content = wide; }
+        least = content;
+        cut = cut && !has_ratio(one);
+    }
+    else check (rows) { measure_box(l, one); set_edges(one, whole); content = one.inner_most + sides; least = one.inner_least + sides; }
+    else check (base < 0 || !cut) {
+        // The height of what is inside, even if it has a height of its own
+        white rook width = cross_width(l, box, one, whole);
+        content = height_for(l, one, width, main);
+        check (asked >= 0 && one.kind != REPLACED_BOX) { content = smaller(content, larger(inner_end(one), sides)); }
+        least = content;
+    }
+    check (base < 0) { base = content; }
+    item.base = base;
+    // Limits
+    white rook most = -1;
+    white rook low = -1;
+    king no_least = false;
+    check (rows) {
+        most = wanted_width(l, one, CSS_MAX_WIDTH, whole, whole);
+        low = wanted_width(l, one, CSS_MIN_WIDTH, whole, whole);
+        no_least = says(one, CSS_MIN_WIDTH, WORD_AUTO);
+    }
+    else {
+        most = wanted_height(one, CSS_MAX_HEIGHT, main);
+        low = wanted_height(one, CSS_MIN_HEIGHT, main);
+        no_least = says(one, CSS_MIN_HEIGHT, WORD_AUTO);
+    }
+    check (most < 0) { most = NO_LIMIT; }
+    check (no_least) {
+        low = sides;
+        // Nothing shrinks so far that its text sticks out, unless it can scroll.
+        check (!cut) { low = smaller(least, most); check (asked >= 0) { low = smaller(low, asked); } }
+        check (one.kind == TABLE_BOX) { low = larger(low, least); }
+    }
+    item.least = larger(low, sides);
+    item.most = larger(most, item.least);
+    item.size = between(base, item.least, item.most);
+}
+
+// Where the last thing in a block ends, with border and padding.
+play inner_end(queen<Box> box) -> white rook {
+    white rook end = 0;
+    check (box.last_line != vacant) { end = box.last_line.y + box.last_line.height; }
+    queen<Box> one = box.last;
+    perpetual (one != vacant && (has(one, IS_AWAY) || one.kind < BLOCK_BOX)) { one = one.before; }
+    check (one != vacant && !has(one, IS_ATOM)) { end = larger(end, one.y + one.height + promote one.margin[2] to white rook); }
+    check (box.kind != BLOCK_BOX) { checkmate box.height; }
+    checkmate larger(end, inside_top(box)) + promote box.border[2] + box.padding[2] to white rook;
+}
+
+// The items of a line share what is left, or what is missing.
+play share_line(queen<Layout> l, queen<FlexItem> items, white rook first, white rook end, king rows, white rook main, white rook gaps) {
+    white rook i = first;
+    white rook sum = gaps;
+    perpetual (i < end) { sum = sum + items[i].size + main_margins(items[i].box, rows); i = i + 1; }
+    king grows = sum < main;
+    i = first;
+    perpetual (i < end) {
+        queen<FlexItem> item = &items[i];
+        white rook factor = item.shrink;
+        check (grows) { factor = item.grow; }
+        item.frozen = factor == 0 || grows && item.base > item.size || !grows && item.base < item.size;
+        i = i + 1;
+    }
+    white rook first_free = 0;
+    king again = true;
+    king begun = false;
+    perpetual (again && l.steps > 0) {
+        again = false;
+        white rook free = main - gaps;
+        white rook factors = 0;
+        white rook weights = 0;
+        i = first;
+        perpetual (i < end) {
+            queen<FlexItem> item = &items[i];
+            free = free - main_margins(item.box, rows);
+            check (item.frozen) { free = free - item.size; }
+            else {
+                free = free - item.base;
+                check (grows) { factors = factors + item.grow; weights = weights + item.grow / 1000; }
+                else { factors = factors + item.shrink; weights = weights + css_times(item.shrink, item.base - main_sides(item.box, rows)); }
+                again = true;
+            }
+            i = i + 1;
+        }
+        l.steps = l.steps - smaller_steps(l.steps, end - first);
+        check (!again) { checkmate; }
+        check (!begun) { begun = true; first_free = free; }
+        // If all together want less than one share, a part stays free.
+        check (factors < ONE) {
+            white rook part = css_times(first_free, factors);
+            check (larger(part, -part) < larger(free, -free)) { free = part; }
+        }
+        check (grows) { free = larger(free, 0); } else { free = smaller(free, 0); }
+        white rook wrong = 0;
+        i = first;
+        perpetual (i < end) {
+            queen<FlexItem> item = &items[i];
+            check (!item.frozen) {
+                item.size = item.base;
+                check (weights > 0) {
+                    check (grows) { item.size = item.base + shared(free, item.grow / 1000, weights); }
+                    else { item.size = item.base - shared(-free, css_times(item.shrink, item.base - main_sides(item.box, rows)), weights); }
+                }
+                item.cross = between(item.size, item.least, item.most) - item.size;
+                wrong = wrong + item.cross;
+            }
+            i = i + 1;
+        }
+        i = first;
+        perpetual (i < end) {
+            queen<FlexItem> item = &items[i];
+            check (!item.frozen) {
+                // Those on the wrong side of their limit stay there, and the others try again.
+                check (wrong == 0 || wrong > 0 && item.cross > 0 || wrong < 0 && item.cross < 0) { item.frozen = true; }
+                item.size = item.size + item.cross;
+            }
+            i = i + 1;
+        }
+        check (wrong == 0) { checkmate; }
+    }
+}
+
+// How an item is aligned in the cross direction: WORD_STRETCH, WORD_START, WORD_END, WORD_CENTER or WORD_BASELINE
+play aligned(queen<Box> box, queen<Box> one) -> black rook {
+    black rook word = value_bits(one.style.values[CSS_ALIGN_SELF]);
+    check (word == WORD_AUTO) { word = value_bits(box.style.values[CSS_ALIGN_ITEMS]); }
+    king turned = says(box, CSS_FLEX_WRAP, WORD_WRAP_REVERSE);
+    check (word == WORD_NORMAL) { checkmate WORD_STRETCH; }
+    // `flex-start` turns around with the lines, and `start` doesn't.
+    check (word == WORD_FLEX_START) { checkmate WORD_START; }
+    check (word == WORD_FLEX_END) { checkmate WORD_END; }
+    check (word == WORD_START || word == WORD_SELF_START) { check (turned) { checkmate WORD_END; } checkmate WORD_START; }
+    check (word == WORD_END || word == WORD_SELF_END) { check (turned) { checkmate WORD_START; } checkmate WORD_END; }
+    checkmate word;
+}
+
+// Where the first of some things begins if `free` is left, and how much more is between them.
+play spread(black rook word, white rook free, white rook amount, king turned, queen<white rook> between_them) -> white rook {
+    *between_them = 0;
+    check (word == WORD_CENTER) { checkmate free / 2; }
+    check (word == WORD_FLEX_END) { checkmate free; }
+    check (word == WORD_END || word == WORD_RIGHT) { check (turned) { checkmate 0; } checkmate free; }
+    check (word == WORD_START || word == WORD_LEFT) { check (turned) { checkmate free; } checkmate 0; }
+    check (free <= 0) { checkmate 0; }
+    check (word == WORD_SPACE_BETWEEN && amount > 1) { *between_them = free / (amount - 1); }
+    check (word == WORD_SPACE_AROUND) { *between_them = free / amount; checkmate free / amount / 2; }
+    check (word == WORD_SPACE_EVENLY) { *between_them = free / (amount + 1); checkmate free / (amount + 1); }
+    checkmate 0;
+}
+
+// Where an item stands in its line, with its margin. In columns, that's its left side.
+play item_base(queen<Box> one, king rows, king last) -> white rook {
+    check (!rows) { checkmate promote one.margin[3] to white rook; }
+    white rook base = one.base;
+    check (last) { base = one.last_base; }
+    check (base == NO_BASE) { checkmate one.height + promote one.margin[0] to white rook; }
+    checkmate base + one.shift + promote one.margin[0] to white rook;
+}
+
+play lay_flex(queen<Layout> l, queen<Box> box, white rook asked, white rook around) {
+    queen<FlexItem> items = flex_items(l, box);
+    box.base = NO_BASE;
+    white rook height = asked;
+    check (height < 0) { height = known_height(box, around); }
+    set_inner_height(box, height);
+    white rook whole = inside_width(box);
+    white rook amount = box.items_count;
+    check (items == vacant) { box.height = larger(height, along(box)); checkmate; }
+    king rows = has_rows(box);
+    king wrap = !says(box, CSS_FLEX_WRAP, WORD_NOWRAP);
+    king turned = says(box, CSS_FLEX_DIRECTION, WORD_ROW_REVERSE) || says(box, CSS_FLEX_DIRECTION, WORD_COLUMN_REVERSE);
+    white rook main = box.inner_height;
+    check (rows) { main = whole; }
+    white rook cross_known = whole;
+    check (rows) { cross_known = box.inner_height; }
+    white rook gap = gap_of(box, rows, main);
+    white rook cross_gap = gap_of(box, !rows, cross_known);
+    white rook i = 0;
+    white rook sum = 0;
+    perpetual (i < amount) {
+        find_base(l, box, &items[i], rows, whole, main);
+        sum = sum + items[i].size + main_margins(items[i].box, rows);
+        check (i > 0) { sum = sum + gap; }
+        i = i + 1;
+    }
+    // A column without a height is as high as its items.
+    white rook limit = main;
+    check (main < 0) {
+        main = larger(limited_height(box, sum + along(box), around) - along(box), 0);
+        limit = NO_LIMIT;
+        white rook most = wanted_height(box, CSS_MAX_HEIGHT, around);
+        check (most >= 0) { limit = larger(most - along(box), 0); }
+    }
+    queen<FlexLine> lines = underpromote &items[amount] to queen<FlexLine>;
+    white rook count = 0;
+    white rook cross_sum = 0;
+    i = 0;
+    perpetual (i < amount) {
+        queen<FlexLine> line = &lines[count];
+        *line = NO_FLEX_LINE;
+        line.first = i;
+        white rook used = 0;
+        perpetual (i < amount) {
+            white rook more = items[i].size + main_margins(items[i].box, rows);
+            check (i > line.first) { more = more + gap; }
+            check (wrap && i > line.first && used + more > limit) { draw; }
+            used = used + more;
+            i = i + 1;
+        }
+        line.end = i;
+        count = count + 1;
+        share_line(l, items, line.first, line.end, rows, main, gap * (line.end - line.first - 1));
+        white rook k = line.first;
+        white rook cross = 0;
+        perpetual (k < line.end) {
+            queen<FlexItem> item = &items[k];
+            queen<Box> one = item.box;
+            white rook margins = 0;
+            white rook begin = 3;
+            check (rows) {
+                begin = 0;
+                item.cross = item_height(l, box, one, item.size);
+                margins = margins_along(one);
+            }
+            else { item.cross = cross_width(l, box, one, whole); margins = margins_across(one); }
+            black rook word = aligned(box, one);
+            check ((word == WORD_BASELINE || word == WORD_LAST_BASELINE) && one.autos[begin] == 0 && one.autos[begin ^ 2] == 0) {
+                check (rows) { lay_box(l, one, item.size, -1, box.inner_height); }
+                white rook kind = 0;
+                check (word == WORD_LAST_BASELINE) { kind = 1; }
+                white rook base = item_base(one, rows, kind == 1);
+                line.above[kind] = larger(line.above[kind], base);
+                line.below[kind] = larger(line.below[kind], item.cross + margins - base);
+                k = k + 1;
+                tempo;
+            }
+            cross = larger(cross, item.cross + margins);
+            k = k + 1;
+        }
+        line.cross = larger(cross, larger(line.above[0] + line.below[0], line.above[1] + line.below[1]));
+        check (!wrap && cross_known >= 0) { line.cross = cross_known; }
+        // One line alone has the height that its box gets from its limits.
+        else check (!wrap && rows) { line.cross = larger(limited_height(box, line.cross + along(box), around) - along(box), 0); }
+        cross_sum = cross_sum + line.cross;
+        check (count > 1) { cross_sum = cross_sum + cross_gap; }
+    }
+    white rook cross_size = cross_known;
+    check (cross_size < 0) { cross_size = larger(limited_height(box, cross_sum + along(box), around) - along(box), 0); }
+    black rook lines_word = value_bits(box.style.values[CSS_ALIGN_CONTENT]);
+    white rook free = cross_size - cross_sum;
+    white rook more_gap = 0;
+    white rook cross_at = 0;
+    check (wrap) {
+        cross_at = spread(lines_word, free, larger(count, 1), false, &more_gap);
+        check ((lines_word == WORD_NORMAL || lines_word == WORD_STRETCH) && free > 0 && count > 0) {
+            i = 0;
+            perpetual (i < count) { lines[i].cross = lines[i].cross + free / count; i = i + 1; }
+        }
+    }
+    white rook number = 0;
+    king found = false;
+    // Of many lines, the highest one counts.
+    white rook base_line = 0;
+    check (rows && turned_wrap(box)) { base_line = count - 1; }
+    king turned_lines = turned_wrap(box);
+    perpetual (number < count) {
+        queen<FlexLine> line = &lines[number];
+        place_line(l, box, items, line, rows, main, gap, turned);
+        i = line.first;
+        perpetual (i < line.end) {
+            queen<FlexItem> item = &items[i];
+            place_across(l, box, item, line, rows);
+            queen<Box> one = item.box;
+            white rook at = item.place;
+            check (turned) { at = main - at - item.size; }
+            white rook side = cross_at + item.cross_place;
+            check (turned_lines) {
+                // The margin at the other side comes first, then.
+                white rook first_side = 3;
+                check (rows) { first_side = 0; }
+                side = cross_size - side - item.cross + promote one.margin[first_side] - one.margin[first_side ^ 2] to white rook;
+            }
+            check (rows) { one.x = inside_left(box) + at; one.y = inside_top(box) + side; }
+            else { one.x = inside_left(box) + side; one.y = inside_top(box) + at; }
+            // It stands like its first item, or like the last one if they go the other way. Those that stand on their text come first.
+            king based = rows && aligned(box, one) == WORD_BASELINE;
+            check (number == base_line && (box.base == NO_BASE || based && !found || turned && based == found)) { found = based; box.base = one.y - promote one.margin[0] to white rook + item_base(one, true, false); }
+            move_relative(one, box);
+            i = i + 1;
+        }
+        cross_at = cross_at + line.cross + cross_gap + more_gap;
+        number = number + 1;
+    }
+    box.last_base = box.base;
+    check (height < 0) {
+        height = main + along(box);
+        check (rows) { height = cross_size + along(box); }
+        check (amount == 0) { height = limited_height(box, along(box), around); }
+    }
+    box.height = height;
+}
+book FlexLine NO_FLEX_LINE = FlexLine { first: 0, end: 0, cross: 0, above: [0; 2], below: [0; 2] };
+
+// How high an item in a row is, before anything stretches it.
+play item_height(queen<Layout> l, queen<Box> box, queen<Box> one, white rook width) -> white rook {
+    check (one.kind == REPLACED_BOX) {
+        white rook height = known_height(one, box.inner_height);
+        check (height >= 0) { checkmate height; }
+        check (has_ratio(one)) { checkmate limited_height(one, scaled(width - across(one), one.natural_height, one.natural_width) + along(one), box.inner_height); }
+        white rook unused = 0;
+        replaced_size(l, one, inside_width(box), box.inner_height, false, &unused, &height);
+        checkmate height;
+    }
+    checkmate height_for(l, one, width, box.inner_height);
+}
+
+// Margins that are `auto` take all that is left. Otherwise `justify-content` says where it goes.
+play place_line(queen<Layout> l, queen<Box> box, queen<FlexItem> items, queen<FlexLine> line, king rows, white rook main, white rook gap, king turned) {
+    white rook begin = 3;
+    white rook end = 1;
+    check (!rows) { begin = 0; end = 2; }
+    check (turned) { castle(begin, end); }
+    white rook free = main - gap * (line.end - line.first - 1);
+    white rook autos = 0;
+    white rook i = line.first;
+    perpetual (i < line.end) {
+        queen<Box> one = items[i].box;
+        free = free - items[i].size - main_margins(one, rows);
+        autos = autos + promote one.autos[begin] + one.autos[end] to white rook;
+        i = i + 1;
+    }
+    white rook more = 0;
+    white rook at = 0;
+    check (autos > 0) { free = larger(free, 0); } else { at = spread(value_bits(box.style.values[CSS_JUSTIFY_CONTENT]), free, line.end - line.first, turned, &more); }
+    i = line.first;
+    perpetual (i < line.end) {
+        queen<Box> one = items[i].box;
+        at = at + promote one.margin[begin] to white rook;
+        check (one.autos[begin] != 0) { at = at + free / autos; }
+        items[i].place = at;
+        at = at + items[i].size + promote one.margin[end] to white rook + gap + more;
+        check (one.autos[end] != 0) { at = at + free / autos; }
+        i = i + 1;
+    }
+}
+
+// Gives an item its final size, and its place across the line.
+play place_across(queen<Layout> l, queen<Box> box, queen<FlexItem> item, queen<FlexLine> line, king rows) {
+    queen<Box> one = item.box;
+    black rook word = aligned(box, one);
+    white rook begin = 0;
+    white rook end = 2;
+    white rook property = CSS_HEIGHT;
+    check (!rows) { begin = 3; end = 1; property = CSS_WIDTH; }
+    king autos = one.autos[begin] != 0 || one.autos[end] != 0;
+    white rook margins = promote one.margin[begin] + one.margin[end] to white rook;
+    king stretched = word == WORD_STRETCH && !autos && says(one, property, WORD_AUTO);
+    check (stretched) {
+        white rook size = line.cross - margins;
+        white rook whole = inside_width(box);
+        check (rows) { item.cross = larger(limited_height(one, size, box.inner_height), along(one)); } else { item.cross = larger(limited_width(l, one, size, whole, whole), across(one)); }
+    }
+    // A part of a height that nobody asked for is nothing.
+    check (!rows && box.inner_height < 0 && !is_fixed(one.style.values[CSS_FLEX_BASIS]) && (!says(one, CSS_FLEX_BASIS, WORD_AUTO) || wanted_height(one, CSS_HEIGHT, -1) < 0)) { mark(one, IS_LOOSE); } else { unmark(one, IS_LOOSE); }
+    // Only what is stretched, or asked for a height, has one that parts inside can count from.
+    white rook height = item.cross;
+    check (!stretched && one.kind != REPLACED_BOX) { height = -1; }
+    check (rows) { lay_box(l, one, item.size, height, box.inner_height); } else { lay_box(l, one, item.cross, item.size, box.inner_height); }
+    white rook free = line.cross - item.cross - margins;
+    check (rows && one.kind == TABLE_BOX) { item.cross = one.height; free = line.cross - item.cross - margins; }
+    white rook at = promote one.margin[begin] to white rook;
+    check (autos) {
+        check (free > 0) {
+            check (one.autos[begin] != 0 && one.autos[end] != 0) { at = at + free / 2; } else check (one.autos[begin] != 0) { at = at + free; }
+        }
+    }
+    else check (word == WORD_END) { at = at + free; }
+    else check (word == WORD_CENTER) { at = at + free / 2; }
+    else check (word == WORD_BASELINE || word == WORD_LAST_BASELINE) {
+        // All of them together are at the side where the line begins, or at the other one for the last lines of text.
+        king last = word == WORD_LAST_BASELINE;
+        king turned = says(box, CSS_FLEX_WRAP, WORD_WRAP_REVERSE);
+        white rook kind = 0;
+        check (last) { kind = 1; }
+        white rook base = item_base(one, rows, last);
+        white rook up = line.above[kind] - base;
+        check (last != turned) { up = line.cross - line.below[kind] - base; }
+        at = at + up;
+        check (turned) { at = line.cross - at - item.cross; }
+    }
+    item.cross_place = at;
+}

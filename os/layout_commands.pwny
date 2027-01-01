@@ -1,0 +1,97 @@
+// `layout FILE SELECTOR`: where an element of a saved page is, and how large
+import "style_commands.pwny";
+import "layout.pwny";
+
+// The box of an element, and not those that only exist because of it
+play box_of(queen<Box> root, queen<HtmlNode> node) -> queen<Box> {
+    queen<Box> box = root;
+    perpetual (box != vacant) {
+        check (box.node == node && !has(box, IS_MADE_UP)) { checkmate box; }
+        check (box.first != vacant) { box = box.first; tempo; }
+        perpetual (box != vacant && box.next == vacant) { box = box.parent; }
+        check (box != vacant) { box = box.next; }
+    }
+    checkmate vacant;
+}
+
+play what_box(queen<Box> box) -> queen<black pawn> {
+    check (has(box, IS_AWAY)) { checkmate "a box somewhere else"; }
+    check (has(box, FLOATS)) { checkmate "a box at the side"; }
+    check (has(box, IS_CELL)) { checkmate "a cell of a table"; }
+    check (box.kind == INLINE_BOX) { checkmate "a part of the text"; }
+    check (box.kind == BREAK_BOX) { checkmate "the end of a line"; }
+    check (has(box, IS_ATOM)) { checkmate "a box in a line"; }
+    check (box.kind == FLEX_BOX) { checkmate "a flexbox"; }
+    check (box.kind == TABLE_BOX) { checkmate "a table"; }
+    check (box.kind == REPLACED_BOX) { checkmate "a picture or a control"; }
+    check (box.kind == BLOCK_BOX) { checkmate "a block"; }
+    checkmate "a part of a table";
+}
+
+play add_pixels(queen<StyleText> out, queen<black pawn> name, white rook size) {
+    put_text(out, name);
+    put_number(out, size * (ONE / DOT));
+}
+
+play show_sides(queen<black pawn> name, queen<white bishop> sides) {
+    check (sides[0] == 0 && sides[1] == 0 && sides[2] == 0 && sides[3] == 0) { checkmate; }
+    black pawn[128] text = [0; 128];
+    StyleText out = StyleText { at: underpromote &text[0] to black rook, end: underpromote &text[127] to black rook };
+    put_text(&out, name);
+    white rook i = 0;
+    perpetual (i < 4) { add_pixels(&out, " ", promote sides[i] to white rook); i = i + 1; }
+    print("  ");
+    print(&text[0]);
+    print("\n");
+}
+
+play show_box(queen<Box> box) {
+    Area area = Area { left: 0, top: 0, right: 0, bottom: 0 };
+    print("  ");
+    print(what_box(box));
+    check (!box_area(box, &area)) { print(", and nothing of it is there\n"); checkmate; }
+    black pawn[128] text = [0; 128];
+    StyleText out = StyleText { at: underpromote &text[0] to black rook, end: underpromote &text[127] to black rook };
+    add_pixels(&out, "\n  ", area.left);
+    add_pixels(&out, " from the left, ", area.top);
+    add_pixels(&out, " from the top\n  ", area.right - area.left);
+    add_pixels(&out, " wide, ", area.bottom - area.top);
+    print(&text[0]);
+    print(" high\n");
+    show_sides("margin", &box.margin[0]);
+    show_sides("border", &box.border[0]);
+    show_sides("padding", &box.padding[0]);
+    white rook lines = 0;
+    queen<Line> line = vacant;
+    check (box.kind == BLOCK_BOX) { line = box.lines; }
+    perpetual (line != vacant) { lines = lines + 1; line = line.next; }
+    check (lines == 1) { print("  1 line\n"); }
+    check (lines > 1) { print("  "); print_int(lines); print(" lines\n"); }
+}
+
+play show_layout(queen<black pawn> path, queen<black pawn> wanted) {
+    StyledPage s = StyledPage { page: vacant, css: vacant, bytes: 0, memory: 0, css_memory: 0, files: NO_SHEET_FILES };
+    check (!open_styled(&s, path)) { checkmate; }
+    white rook found = 0;
+    queen<HtmlNode> node = find_wanted(&s, wanted, &found);
+    check (node != vacant) {
+        black rook bytes = s.bytes * 24 + 4194304;
+        black rook memory = take_memory(bytes);
+        check (memory == 0) { print("not enough memory\n"); }
+        else {
+            queen<Layout> l = make_boxes(memory, bytes, s.css);
+            idle();
+            check (!l.memory.full) { lay_out(l, SCREEN_WIDTH, SCREEN_HEIGHT); }
+            check (l.memory.full) { print("the page needs too much memory\n"); }
+            else {
+                show_html_node(node, 0);
+                queen<Box> box = box_of(l.root, node);
+                check (box == vacant) { print("  has no box, so nobody sees it\n"); } else { show_box(box); }
+                say_found(found);
+                check (l.steps == 0) { print("the page wants too much, so parts of it are in the wrong place\n"); }
+            }
+            give_memory(memory);
+        }
+    }
+    close_styled(&s);
+}

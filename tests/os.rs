@@ -345,6 +345,15 @@ fn has_commands_for_files() {
     answers(pc, docs, "style page body > p", &style.join("\n"));
     answers(pc, docs, "style page 7", "this is no selector. Examples: h1, .menu a, \"ul > li:first-child\"\n1 sheet is missing here\n");
     answers(pc, docs, "style page", "it goes like this: style FILE SELECTOR\n");
+    // Where elements are, in a window as large as the screen
+    answers(pc, docs, "write page '<!doctype html><h1 style=\"border:1px solid\">a</h1><p hidden>b<p style=\"width:60px\">one <b>two</b> three<table><td>c'", "");
+    answers(pc, docs, "layout page h1", "<h1 style=\"border:1px solid\">\n  a block\n  8 from the left, 21.4375 from the top\n  1008 wide, 40 high\n  margin 21.4375 0 21.4375 0\n  border 1 1 1 1\n  1 line\nthe only element that fits\n");
+    answers(pc, docs, "layout page p", "<p hidden=\"\">\n  has no box, so nobody sees it\nthe first of 2 elements that fit\n");
+    answers(pc, docs, "layout page body > p + p", "<p style=\"width:60px\">\n  a block\n  8 from the left, 82.875 from the top\n  60 wide, 57 high\n  margin 16 0 16 0\n  3 lines\nthe only element that fits\n");
+    answers(pc, docs, "layout page b", "<b>\n  a part of the text\n  8 from the left, 101.875 from the top\n  34 wide, 19 high\nthe only element that fits\n");
+    answers(pc, docs, "layout page td", "<td>\n  a cell of a table\n  10 from the left, 157.875 from the top\n  11 wide, 21 high\n  padding 1 1 1 1\n  1 line\nthe only element that fits\n");
+    answers(pc, docs, "layout page ul", "no element fits\n");
+    answers(pc, docs, "layout page", "it goes like this: layout FILE SELECTOR\n");
     answers(pc, docs, "rm page look.css", "");
     answers(pc, docs, "cat 'my file", "there is no second ' for the first one\n");
     answers(pc, docs, "cat .", "/docs: this is a folder, `ls` shows it\n");

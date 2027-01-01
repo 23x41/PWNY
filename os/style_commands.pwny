@@ -1,4 +1,4 @@
-// `style FILE SELECTOR`: how the sheets of a saved page want an element to look
+// `style FILE SELECTOR`: how the sheets of a saved page want an element to look, and what `layout FILE SELECTOR` needs, too
 import "file_commands.pwny";
 import "html_commands.pwny";
 import "show_style.pwny";
@@ -101,69 +101,101 @@ play show_style(queen<Style> style) {
     }
 }
 
-play show_styles(queen<black pawn> path, queen<black pawn> wanted) {
+// A saved page with its styles. `bytes` is the size of its file.
+piece StyledPage {
+    queen<HtmlPage> page;
+    queen<CssPage> css;
+    black rook bytes;
+    black rook memory;
+    black rook css_memory;
+    SheetFiles files;
+}
+book SheetFiles NO_SHEET_FILES = SheetFiles { amount: 0, memory: [0; 64], missing: 0 };
+
+// Reads a page and its sheets, and gives each element its style. False if that doesn't work, and then it has said why.
+play open_styled(queen<StyledPage> s, queen<black pawn> path) -> king {
     Place place = Place { folder: 0, node: 0, kind: 0, size: 0, birth: 0, name: [0; 60] };
-    check (!find(path, &place)) { say_why(path); checkmate; }
-    check (place.kind == A_FOLDER) { fail("this is a folder, `ls` shows it"); say_why(path); checkmate; }
-    check (place.size > LARGEST_PAGE) { print("a page can have at most 16 MiB\n"); checkmate; }
+    check (!find(path, &place)) { say_why(path); checkmate false; }
+    check (place.kind == A_FOLDER) { fail("this is a folder, `ls` shows it"); say_why(path); checkmate false; }
+    check (place.size > LARGEST_PAGE) { print("a page can have at most 16 MiB\n"); checkmate false; }
     black rook room = place.size * 6 + 65536;
-    black rook memory = whole_file(&place, room);
-    check (memory == 0) { print("there is not enough memory, or the file can't be read\n"); checkmate; }
-    queen<HtmlPage> page = start_html((memory + place.size + 7) / 8 * 8, room, memory, place.size);
-    perpetual (read_html(page, 100)) { idle(); }
+    s.bytes = place.size;
+    s.memory = whole_file(&place, room);
+    check (s.memory == 0) { print("there is not enough memory, or the file can't be read\n"); checkmate false; }
+    s.page = start_html((s.memory + place.size + 7) / 8 * 8, room, s.memory, place.size);
+    perpetual (read_html(s.page, 100)) { idle(); }
     black rook css_bytes = place.size * 4 + 4194304;
-    black rook css_memory = take_memory(css_bytes);
-    check (css_memory == 0) { print("not enough memory\n"); give_memory(memory); checkmate; }
+    s.css_memory = take_memory(css_bytes);
+    check (s.css_memory == 0) { print("not enough memory\n"); give_memory(s.memory); checkmate false; }
     // So that no page can know where its names are kept
     black rook seed = 0;
     fill_random(underpromote &seed to black rook, 8);
-    queen<CssPage> c = start_css(css_memory, css_bytes, page, SCREEN_WIDTH, SCREEN_HEIGHT, seed);
-    SheetFiles files = SheetFiles { amount: 0, memory: [0; 64], missing: 0 };
+    s.css = start_css(s.css_memory, css_bytes, s.page, SCREEN_WIDTH, SCREEN_HEIGHT, seed);
     perpetual (true) {
-        queen<CssSheet> sheet = next_sheet(c);
+        queen<CssSheet> sheet = next_sheet(s.css);
         check (sheet == vacant) { draw; }
-        load_sheet(path, sheet, &files);
+        load_sheet(path, sheet, &s.files);
         idle();
     }
-    finish_css(c);
-    perpetual (style_elements(c, 50)) { idle(); }
+    finish_css(s.css);
+    perpetual (style_elements(s.css, 50)) { idle(); }
+    checkmate true;
+}
 
+// Says what is missing, and gives all memory back.
+play close_styled(queen<StyledPage> s) {
+    check (s.page.full) { print("the page needs too much memory, so its end is missing\n"); }
+    check (s.files.missing == 1) { print("1 sheet is missing here\n"); }
+    check (s.files.missing > 1) { print_int(s.files.missing); print(" sheets are missing here\n"); }
+    white rook i = 0;
+    perpetual (i < s.files.amount) { give_memory(s.files.memory[i]); i = i + 1; }
+    give_memory(s.css_memory);
+    give_memory(s.memory);
+}
+
+// The first element that fits a selector, and how many do. Vacant if there is none, and then it has said so.
+play find_wanted(queen<StyledPage> s, queen<black pawn> wanted, queen<white rook> found) -> queen<HtmlNode> {
+    queen<CssPage> c = s.css;
     CssReader r = NEW_READER;
     black rook begin = underpromote wanted to black rook;
     start_reader(&r, &c.memory, begin, begin + css_text_bytes(wanted));
     CssManner manner = CssManner { parent: vacant, nested: false, forgiving: false, relative: false, simple: true, single: false, depth: DEEPEST_SELECTOR };
     king good = true;
+    queen<HtmlNode> first_one = vacant;
+    *found = 0;
     queen<CssSelector> list = read_selectors(&c.names, &r, &manner, &good);
-    check (c.memory.full) { print("the page needs too much memory\n"); }
-    else check (!good) { print("this is no selector. Examples: h1, .menu a, \"ul > li:first-child\"\n"); }
-    else {
-        white rook found = 0;
-        queen<HtmlNode> node = page.root;
-        perpetual (node != vacant) {
-            check (node.kind == ELEMENT_NODE) {
-                c.steps = MOST_STEPS;
-                check (one_fits(c, list, node)) {
-                    found = found + 1;
-                    check (found == 1) {
-                        show_html_node(node, 0);
-                        show_style(style_of(node));
-                        queen<Look> look = look_of(node);
-                        check (look.before != vacant) { print("::before\n"); show_style(look.before); }
-                        check (look.after != vacant) { print("::after\n"); show_style(look.after); }
-                    }
-                }
-            }
-            check (found % 64 == 63) { idle(); }
-            node = next_node(node, page.root, true);
+    check (c.memory.full) { print("the page needs too much memory\n"); checkmate vacant; }
+    check (!good) { print("this is no selector. Examples: h1, .menu a, \"ul > li:first-child\"\n"); checkmate vacant; }
+    queen<HtmlNode> node = s.page.root;
+    perpetual (node != vacant) {
+        check (node.kind == ELEMENT_NODE) {
+            c.steps = MOST_STEPS;
+            check (one_fits(c, list, node)) { check (*found == 0) { first_one = node; } *found = *found + 1; }
         }
-        check (found == 0) { print("no element fits\n"); }
-        check (found == 1) { print("the only element that fits\n"); }
-        check (found > 1) { print("the first of "); print_int(found); print(" elements that fit\n"); }
+        check (*found % 64 == 63) { idle(); }
+        node = next_node(node, s.page.root, true);
     }
-    check (files.missing == 1) { print("1 sheet is missing here\n"); }
-    check (files.missing > 1) { print_int(files.missing); print(" sheets are missing here\n"); }
-    white rook i = 0;
-    perpetual (i < files.amount) { give_memory(files.memory[i]); i = i + 1; }
-    give_memory(css_memory);
-    give_memory(memory);
+    check (*found == 0) { print("no element fits\n"); }
+    checkmate first_one;
+}
+
+play say_found(white rook found) {
+    check (found == 1) { print("the only element that fits\n"); }
+    check (found > 1) { print("the first of "); print_int(found); print(" elements that fit\n"); }
+}
+
+play show_styles(queen<black pawn> path, queen<black pawn> wanted) {
+    StyledPage s = StyledPage { page: vacant, css: vacant, bytes: 0, memory: 0, css_memory: 0, files: NO_SHEET_FILES };
+    check (!open_styled(&s, path)) { checkmate; }
+    white rook found = 0;
+    queen<HtmlNode> node = find_wanted(&s, wanted, &found);
+    check (node != vacant) {
+        show_html_node(node, 0);
+        show_style(style_of(node));
+        queen<Look> look = look_of(node);
+        check (look.before != vacant) { print("::before\n"); show_style(look.before); }
+        check (look.after != vacant) { print("::after\n"); show_style(look.after); }
+        say_found(found);
+    }
+    close_styled(&s);
 }

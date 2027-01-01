@@ -1,0 +1,946 @@
+// The boxes of a page. Everything that can be seen is in one: paragraphs, tables, texts, pictures. Most elements have one box, some have none, and some
+// places need boxes that no element asked for, such as a row around a lonely cell.
+//
+// This only says which boxes there are, and what text they have. layout.pwny finds a place for them.
+import "style.pwny";
+import "fonts.pwny";
+import "show_style.pwny";
+
+// ---- Pixels ----
+
+// Places and sizes are in 64ths of a pixel, as in Chromium. So the same things get rounded.
+book white rook DOT = 64;
+book white rook NO_LIMIT = 1099511627776;         // wider than anything
+
+// From the millionths of css_math.pwny. 2em of 15.999999 pixels are meant to be 32.
+play parts_of(white rook millionths) -> white rook {
+    check (millionths < 0) { checkmate -parts_of(-millionths); }
+    checkmate smaller((millionths + 50) / 15625, 1 << 30);
+}
+
+// A length of a finished style, if 100% are `whole`. Words are 0.
+play part_size(black rook value, white rook whole) -> white rook { checkmate parts_of(pixels_of(value, smaller(whole, 1 << 40) * 15625)); }
+
+// ---- The boxes ----
+
+piece Box {
+    black bishop kind;
+    black bishop flags;
+    queen<Style> style;
+    queen<HtmlNode> node;                        // vacant if no element asked for this box
+    queen<Box> parent;
+    queen<Box> first;
+    queen<Box> last;
+    queen<Box> next;
+    queen<Box> before;
+    queen<Strip> strips;                         // the parts of a text or an inline box, one for each line. lines.pwny makes them
+    queen<black pawn> text;                      // of a TEXT_BOX, without the spaces that don't count
+    white rook bytes;
+    queen<black pawn> widths;                    // of the first 128 signs, in this size
+    // A TEXT_BOX ends here.
+    // The place inside the parent's box, and the size, both with border and padding. Inline boxes have none, and don't count as parents here.
+    white rook x;
+    white rook y;
+    white rook width;
+    white rook height;
+    white bishop[4] margin;                      // top, right, bottom, left
+    white bishop[4] border;
+    white bishop[4] padding;
+    black pawn[8] autos;                         // 1 for each margin that is `auto`
+    white rook shift;                            // what is inside is so much further down, for example in the middle of a cell
+    white rook base;                             // where the first line of text stands, or NO_BASE
+    white rook last_base;
+    white rook least;                            // the smallest width without anything sticking out, and the width without any need to break a line
+    white rook most;
+    white rook inner_least;                      // the same without border and padding, and as if the page had asked for no width
+    white rook inner_most;
+    white rook inner_height;                     // of what is inside, if that is known before it is laid out. Otherwise -1
+    // How it was laid out the last time
+    white rook asked_width;
+    white rook asked_height;
+    white rook asked_whole;
+    white rook free_width;                       // and how high it was then without anybody asking for a height
+    white rook free_whole;
+    white rook content;                          // how high everything inside is, with border and padding
+    white rook free_height;
+    white rook free_base;
+    queen<Line> lines;
+    queen<Line> last_line;
+    queen<Box> marker;                           // the sign or number in front of a list item, if it's outside
+    white rook natural_width;                    // of a picture or a control
+    white rook natural_height;
+    white rook above;                            // while a line is made: how far it goes up and down
+    white rook below;
+    queen<Strip> open;
+    queen<Box> hook;                             // for lists that don't last long
+    queen<Box> next_away;
+    white rook home_x;                           // for what is away: where it would have been
+    white rook home_y;
+    // Tables and flex boxes
+    white rook column;                           // also the share of what is left, in a flex box
+    white rook columns;
+    white rook row;
+    white rook rows;
+    queen<TableGrid> table;
+    queen<FlexItem> items;
+    white rook items_count;
+    white rook span;                             // how many columns a cell asked for. `columns` leaves those out where no other cell begins
+}
+
+piece Strip {
+    queen<Strip> next;                           // in the same line, in the order in which they are drawn
+    queen<Strip> more;                           // of the same box, in an earlier line
+    queen<Box> box;
+    white rook x;                                // in the box whose line it is
+    white rook y;
+    white rook width;
+    white rook height;
+    white rook base;                             // where the letters stand
+    white rook from;                             // which part of the text
+    white rook to;
+    white rook gap;                              // so much is added to each space, for `text-align: justify`
+    black rook ends;                             // STRIP_BEGINS, STRIP_ENDS and STRIP_HYPHEN
+    // For what is at the top or the bottom of its line, which nobody knows before the line is done
+    queen<Strip> late;
+    queen<Strip> end;
+    white rook above;
+    white rook below;
+}
+book black rook STRIP_BEGINS = 1;                // the box begins here, so it has its left border
+book black rook STRIP_ENDS = 2;
+book black rook STRIP_HYPHEN = 4;
+
+piece Line {
+    queen<Line> next;
+    queen<Strip> first;
+    white rook y;
+    white rook height;
+    white rook base;
+}
+
+// What a box is
+book black bishop TEXT_BOX = 1;
+book black bishop INLINE_BOX = 2;                // flows with the text, and can be in many lines
+book black bishop BREAK_BOX = 3;
+book black bishop BLOCK_BOX = 4;                 // has blocks or lines inside, or both
+book black bishop REPLACED_BOX = 5;              // a picture, or something else that nobody here looks into
+book black bishop FLEX_BOX = 6;
+book black bishop TABLE_BOX = 7;
+book black bishop ROWS_BOX = 8;                  // `<tbody>` and so on
+book black bishop ROW_BOX = 9;
+book black bishop COLUMNS_BOX = 10;
+book black bishop COLUMN_BOX = 11;
+
+book black bishop IS_ATOM = 1;                   // in a line, like one large letter
+book black bishop IS_LEFT = 2;                   // floats
+book black bishop IS_RIGHT = 4;
+book black bishop IS_AWAY = 8;                   // `position: absolute` or `fixed`
+book black bishop IS_OWN_FLOW = 16;              // no margin and nothing that floats gets in or out
+book black bishop IS_MADE_UP = 32;               // no element asked for it
+book black bishop IS_SOLID = 64;                 // has text or something like it in its own lines
+book black bishop IS_THROUGH = 128;              // has nothing inside, so the margins above and below touch each other
+book black bishop IS_CELL = 256;
+book black bishop IS_CAPTION = 512;
+book black bishop HAS_BLOCKS = 1024;             // an inline box with a block inside
+book black bishop WANTS_HEIGHT = 2048;           // something inside depends on its height
+book black bishop IS_MEASURED = 4096;
+book black bishop IS_LAID = 8192;
+book black bishop IS_CENTERED = 16384;           // what is inside is in the middle, as in a button
+book black bishop IS_LEGEND = 32768;
+book black bishop IS_INLINE_HOME = 65536;        // it is away, but would have been in a line
+book black bishop IS_SHARING = 131072;           // a cell that shares its borders with others, so they aren't what its style says
+book black bishop IS_PART_HIGH = 1048576;       // it's only that empty if nobody knows what its height is a part of
+book black bishop IS_LOOSE = 524288;            // its height isn't known to those inside that want a part of it
+book black bishop IS_FILLING = 262144;           // a drawing that is as wide as it can be
+book black bishop FLOATS = 6;
+book black bishop IS_OUT = 14;                   // floats or is away
+
+book white rook NO_BASE = -4611686018427387904;
+
+book black rook TEXT_BOX_BYTES = 96;
+book black rook BOX_BYTES = 472;
+
+piece Layout {
+    CssMemory memory;
+    queen<CssPage> css;
+    queen<Box> root;
+    king old;
+    white rook width;                            // of the window, in 64ths
+    white rook height;
+    // While the boxes are made
+    king gap;                                    // there was a space or the start of a line, so more spaces don't count
+    white rook number;                           // of the last list item
+    white rook number_step;
+    white rook quotes;                           // how many are open
+    queen<Style> around;                         // the last style that a box without an element got, and whose it was
+    queen<Style> made_up;
+    queen<Box> first_away;
+    queen<Box> last_away;
+    queen<Box> tables;
+    queen<queen<black pawn>> widths;             // for each size and style of letters
+    // While they are laid out
+    black rook steps;                            // left. A page that needs more wants to do harm
+    queen<Strip> spare_strips;
+    queen<Line> spare_lines;
+    queen<Float> spare_floats;
+    white rook round;                            // counts runs of lines
+    // What the last one says about its margin at the bottom
+    white rook end_most;
+    white rook end_least;
+    white rook end_soft;
+    white rook above_end;                        // the margins above an empty block, without its lower one: there it stands
+    king stiff;                                  // the last space was in a text that stays in one line
+}
+
+play has(queen<Box> box, black bishop flag) -> king { checkmate box.flags & flag != 0; }
+play mark(queen<Box> box, black bishop flag) { box.flags = box.flags | flag; }
+play unmark(queen<Box> box, black bishop flag) { box.flags = box.flags & ~flag; }
+
+play says(queen<Box> box, white rook property, black rook word) -> king { checkmate is_word_value(box.style.values[property], word); }
+
+// ---- Letters ----
+
+play letter_size(queen<Style> style) -> white rook { checkmate (value_number(style.values[CSS_FONT_SIZE]) + ONE / 2) / ONE; }
+play letter_style(queen<Style> style) -> white rook {
+    white rook result = 0;
+    check (value_number(style.values[CSS_FONT_WEIGHT]) >= 600 * ONE) { result = BOLD_STYLE; }
+    check (value_bits(style.values[CSS_FONT_FAMILY]) >= underpromote MONO_LETTERS to black rook) { result = result + MONO_STYLE; }
+    check (!is_word_value(style.values[CSS_FONT_STYLE], WORD_NORMAL)) { result = result + ITALIC_STYLE; }
+    checkmate result;
+}
+
+// How far letters go up and down from where they stand, in whole pixels. Together they are the usual height of a line.
+play letters_above(queen<Style> style) -> white rook { checkmate (letter_size(style) * 928 + 500) / 1000 * DOT; }
+play letters_below(queen<Style> style) -> white rook { checkmate (letter_size(style) * 236 + 500) / 1000 * DOT; }
+
+// The widths of the first 128 signs, which are almost all.
+play widths_of(queen<Layout> l, queen<Style> style) -> queen<black pawn> {
+    white rook size = right_size(letter_size(style));
+    white rook way = letter_style(style) & 3;
+    queen<queen<black pawn>> place = &l.widths[size * 4 + way];
+    check (*place == vacant) {
+        queen<black pawn> widths = underpromote css_take(&l.memory, 128) to queen<black pawn>;
+        check (l.memory.full) { checkmate widths; }
+        white rook sign = 0;
+        perpetual (sign < 128) { widths[sign] = underpromote sign_width(underpromote sign to black rook, size, way) to black pawn; sign = sign + 1; }
+        *place = widths;
+    }
+    checkmate *place;
+}
+
+// The width of a sign, in pixels
+play width_of_sign(queen<Box> text, black rook sign) -> white rook {
+    check (sign < 128) { checkmate promote text.widths[sign] to white rook; }
+    checkmate sign_width(sign, letter_size(text.style), letter_style(text.style));
+}
+
+// ---- New boxes ----
+
+play new_box(queen<Layout> l, black bishop kind, queen<Style> style, queen<HtmlNode> node, queen<Box> parent) -> queen<Box> {
+    black rook bytes = BOX_BYTES;
+    check (kind == TEXT_BOX) { bytes = TEXT_BOX_BYTES; }
+    queen<Box> box = underpromote css_take(&l.memory, bytes) to queen<Box>;
+    box.kind = kind;
+    box.style = style;
+    box.node = node;
+    // Without memory, the rest of the page is missing. All such boxes are the same one, so it mustn't be in the tree.
+    check (l.memory.full) { checkmate box; }
+    check (kind != TEXT_BOX) { box.inner_height = -1; box.base = NO_BASE; box.last_base = NO_BASE; box.column = -1; box.free_width = -1; }
+    check (kind == TABLE_BOX) { box.hook = l.tables; l.tables = box; }
+    check (parent != vacant) {
+        box.parent = parent;
+        box.before = parent.last;
+        check (parent.last == vacant) { parent.first = box; } else { parent.last.next = box; }
+        parent.last = box;
+    }
+    checkmate box;
+}
+
+// The style of a box that no element asked for: what inherits comes from around it, and the rest is as if nobody had said anything.
+play made_up_style(queen<Layout> l, queen<Style> around) -> queen<Style> {
+    check (l.around == around) { checkmate l.made_up; }
+    queen<Style> style = underpromote css_take(&l.memory, STYLE_BYTES) to queen<Style>;
+    check (l.memory.full) { checkmate around; }
+    white rook i = 0;
+    perpetual (i < PROPERTIES) {
+        style.values[i] = FIRST_VALUES[i];
+        check (inherits(i)) { style.values[i] = around.values[i]; }
+        i = i + 1;
+    }
+    style.values[CSS_DISPLAY] = word_value(WORD_BLOCK);
+    l.around = around;
+    l.made_up = style;
+    checkmate style;
+}
+
+play made_up_box(queen<Layout> l, black bishop kind, queen<Box> parent) -> queen<Box> {
+    queen<Box> box = new_box(l, kind, made_up_style(l, parent.style), vacant, parent);
+    mark(box, IS_MADE_UP);
+    checkmate box;
+}
+
+// The block that a text or an inline box belongs to
+play block_around(queen<Box> box) -> queen<Box> {
+    perpetual (box.kind == INLINE_BOX) { box = box.parent; }
+    checkmate box;
+}
+
+// Something in a line makes the line count, and everything around it.
+play make_solid(queen<Box> parent) {
+    perpetual (parent.kind == INLINE_BOX) { mark(parent, IS_SOLID); parent = parent.parent; }
+    mark(parent, IS_SOLID);
+}
+
+// A block in an inline box
+play note_block(queen<Box> parent) { perpetual (parent.kind == INLINE_BOX && !has(parent, HAS_BLOCKS)) { mark(parent, HAS_BLOCKS); parent = parent.parent; } }
+
+// ---- Where a box may go ----
+
+play is_table_kind(black bishop kind) -> king { checkmate kind >= TABLE_BOX && kind <= ROW_BOX; }
+
+// The parts of a table need each other. If one is missing around a box, this makes it, or finds the one that it made for the box before.
+play wrapper(queen<Layout> l, black bishop kind, queen<Box> parent, black bishop flags) -> queen<Box> {
+    queen<Box> last_one = parent.last;
+    check (last_one != vacant && last_one.kind == kind && has(last_one, IS_MADE_UP) && last_one.flags & (IS_CELL | IS_ATOM) == flags & (IS_CELL | IS_ATOM)) { checkmate last_one; }
+    queen<Box> box = made_up_box(l, kind, parent);
+    mark(box, flags);
+    l.gap = true;
+    checkmate box;
+}
+
+play home_for(queen<Layout> l, queen<Box> parent, black bishop kind, king cell, king caption) -> queen<Box> {
+    king part = is_table_kind(kind) && kind != TABLE_BOX || cell || caption || kind == COLUMNS_BOX || kind == COLUMN_BOX;
+    check (l.memory.full) { checkmate parent; }
+    check (!part) {
+        // Something else in a table gets a cell.
+        check (is_table_kind(parent.kind)) { checkmate wrapper(l, BLOCK_BOX, home_for(l, parent, BLOCK_BOX, true, false), IS_CELL | IS_OWN_FLOW); }
+        check (parent.kind == COLUMNS_BOX) { checkmate home_for(l, parent.parent, kind, false, false); }
+        check (parent.kind == FLEX_BOX && (kind == TEXT_BOX || kind == INLINE_BOX || kind == BREAK_BOX)) { checkmate wrapper(l, BLOCK_BOX, parent, IS_OWN_FLOW); }
+        checkmate parent;
+    }
+    check (cell) {
+        check (parent.kind == ROW_BOX) { checkmate parent; }
+        checkmate wrapper(l, ROW_BOX, home_for(l, parent, ROW_BOX, false, false), 0);
+    }
+    check (kind == ROW_BOX) {
+        check (parent.kind == ROWS_BOX) { checkmate parent; }
+        checkmate wrapper(l, ROWS_BOX, home_for(l, parent, ROWS_BOX, false, false), 0);
+    }
+    check (kind == COLUMN_BOX && parent.kind == COLUMNS_BOX) { checkmate parent; }
+    check (parent.kind == TABLE_BOX) { checkmate parent; }
+    check (parent.kind == ROWS_BOX) { checkmate parent.parent; }
+    check (parent.kind == ROW_BOX) { checkmate parent.parent.parent; }
+    check (parent.kind == INLINE_BOX) { make_solid(parent); checkmate wrapper(l, TABLE_BOX, parent, IS_ATOM | IS_OWN_FLOW); }
+    checkmate wrapper(l, TABLE_BOX, parent, IS_OWN_FLOW);
+}
+
+// ---- Text ----
+
+play keeps_spaces(queen<Style> style) -> king {
+    black rook way = value_bits(style.values[CSS_WHITE_SPACE]);
+    checkmate way == WORD_PRE || way == WORD_PRE_WRAP || way == WORD_BREAK_SPACES;
+}
+play keeps_lines(queen<Style> style) -> king { checkmate keeps_spaces(style) || is_word_value(style.values[CSS_WHITE_SPACE], WORD_PRE_LINE); }
+play wraps(queen<Style> style) -> king {
+    black rook way = value_bits(style.values[CSS_WHITE_SPACE]);
+    checkmate way != WORD_PRE && way != WORD_NOWRAP;
+}
+
+// Large and small letters. Both have the same number of bytes in all alphabets that we know.
+play upper_sign(black rook sign) -> black rook {
+    check (sign >= 0x61 && sign <= 0x7a || sign >= 0xe0 && sign <= 0xfe && sign != 0xf7 || sign >= 0x3b1 && sign <= 0x3cb && sign != 0x3c2 || sign >= 0x430 && sign <= 0x44f) { checkmate sign - 32; }
+    check (sign == 0xff) { checkmate 0x178; }
+    check (sign == 0x131) { checkmate 0x49; }
+    check (sign == 0x3c2) { checkmate 0x3a3; }
+    check (sign == 0x3ac) { checkmate 0x386; }
+    check (sign >= 0x3ad && sign <= 0x3af) { checkmate sign - 37; }
+    check (sign == 0x3cc) { checkmate 0x38c; }
+    check (sign == 0x3cd || sign == 0x3ce) { checkmate sign - 63; }
+    check (sign >= 0x450 && sign <= 0x45f) { checkmate sign - 80; }
+    check (sign >= 0x139 && sign <= 0x148 || sign >= 0x179 && sign <= 0x17e) { checkmate sign - (sign + 1) % 2; }
+    check (sign >= 0x100 && sign <= 0x177 && sign != 0x131 && sign != 0x138 || sign >= 0x460 && sign <= 0x481 || sign >= 0x48a && sign <= 0x4bf || sign >= 0x4d0 && sign <= 0x52f) { checkmate sign - sign % 2; }
+    checkmate sign;
+}
+play lower_sign(black rook sign) -> black rook {
+    check (sign >= 0x41 && sign <= 0x5a || sign >= 0xc0 && sign <= 0xde && sign != 0xd7 || sign >= 0x391 && sign <= 0x3ab || sign >= 0x410 && sign <= 0x42f) { checkmate sign + 32; }
+    check (sign == 0x178) { checkmate 0xff; }
+    check (sign == 0x386) { checkmate 0x3ac; }
+    check (sign >= 0x388 && sign <= 0x38a) { checkmate sign + 37; }
+    check (sign == 0x38c) { checkmate 0x3cc; }
+    check (sign == 0x38e || sign == 0x38f) { checkmate sign + 63; }
+    check (sign >= 0x400 && sign <= 0x40f) { checkmate sign + 80; }
+    check (sign >= 0x139 && sign <= 0x148 || sign >= 0x179 && sign <= 0x17e) { checkmate sign + sign % 2; }
+    check (sign >= 0x100 && sign <= 0x177 && sign != 0x130 && sign != 0x138 || sign >= 0x460 && sign <= 0x481 || sign >= 0x48a && sign <= 0x4bf || sign >= 0x4d0 && sign <= 0x52f) { checkmate sign | 1; }
+    checkmate sign;
+}
+
+play is_letter_or_digit(black rook sign) -> king { checkmate is_word_sign(sign) || sign >= 0xc0 && sign < 0x2000 && sign != 0xd7 && sign != 0xf7; }
+
+// Copies a text, without the spaces that don't count, and with large or small letters if the page wants that. Vacant if nothing is left.
+play make_text(queen<Layout> l, queen<Style> style, queen<black pawn> text, white rook bytes, queen<white rook> left) -> queen<black pawn> {
+    king spaces = keeps_spaces(style);
+    king lines = keeps_lines(style);
+    black rook change = value_bits(style.values[CSS_TEXT_TRANSFORM]);
+    queen<CssMemory> m = &l.memory;
+    black rook begin = m.at;
+    check (m.full || begin > m.end || underpromote bytes to black rook + 8 > m.end - begin) { m.full = true; checkmate vacant; }
+    queen<black pawn> to = underpromote begin to queen<black pawn>;
+    white rook put = 0;
+    white rook i = 0;
+    king in_word = false;
+    king same_text = true;
+    perpetual (i < bytes) {
+        black pawn letter = text[i];
+        black rook sign = promote letter to black rook;
+        check (is_space(sign)) {
+            in_word = false;
+            check (spaces && letter != '\n') { l.gap = false; to[put] = letter; put = put + 1; i = i + 1; tempo; }
+            check (lines && letter == '\n') {
+                // Spaces in front of the end of a line don't count either.
+                check (!spaces && put > 0 && to[put - 1] == ' ') { put = put - 1; same_text = false; }
+                to[put] = letter;
+                put = put + 1;
+                i = i + 1;
+                l.gap = true;
+                tempo;
+            }
+            i = i + 1;
+            check (l.gap) {
+                same_text = false;
+                // This space is gone, but the line can end here, and couldn't at the one before.
+                check (l.stiff && wraps(style)) { l.stiff = false; to[put] = 0xe2; to[put + 1] = 0x80; to[put + 2] = 0x8b; put = put + 3; }
+                tempo;
+            }
+            l.stiff = !wraps(style);
+            check (letter != ' ') { same_text = false; }
+            to[put] = ' ';
+            put = put + 1;
+            l.gap = true;
+            tempo;
+        }
+        l.gap = false;
+        check (change == WORD_NONE) { to[put] = letter; put = put + 1; i = i + 1; tempo; }
+        white rook from = i;
+        sign = next_sign(text, &i, bytes);
+        black rook other = sign;
+        check (change == WORD_UPPERCASE || change == WORD_CAPITALIZE && !in_word) { other = upper_sign(sign); }
+        check (change == WORD_LOWERCASE) { other = lower_sign(sign); }
+        in_word = is_letter_or_digit(sign) || in_word && sign == 39;
+        // The sharp s becomes two letters.
+        check (sign == 0xdf && other == sign && change == WORD_UPPERCASE) { to[put] = 'S'; to[put + 1] = 'S'; put = put + 2; same_text = false; tempo; }
+        check (other == sign) { perpetual (from < i) { to[put] = text[from]; put = put + 1; from = from + 1; } tempo; }
+        same_text = false;
+        put = put + underpromote write_sign(begin + underpromote put to black rook, other) to white rook;
+    }
+    *left = put;
+    check (put == 0) { checkmate vacant; }
+    check (same_text) { checkmate text; }
+    m.at = begin + underpromote put to black rook;
+    checkmate to;
+}
+
+play add_text_box(queen<Layout> l, queen<Box> parent, queen<Style> style, queen<HtmlNode> node, queen<black pawn> text, white rook bytes) -> queen<Box> {
+    check (bytes == 0) { checkmate vacant; }
+    // Between the parts of a table or a flex box, spaces never count.
+    check (is_table_kind(parent.kind) || parent.kind == FLEX_BOX || parent.kind == COLUMNS_BOX || parent.kind == COLUMN_BOX) {
+        check (all_spaces(underpromote text to black rook, underpromote bytes to black rook)) {
+            // But they can stand between two texts that are there.
+            check (parent.last == vacant || !has(parent.last, IS_MADE_UP) || parent.last.kind != BLOCK_BOX) { checkmate vacant; }
+        }
+        check (parent.kind == COLUMN_BOX) { checkmate vacant; }
+        parent = home_for(l, parent, TEXT_BOX, false, false);
+        check (has(parent, IS_MADE_UP)) { style = parent.style; }
+    }
+    white rook left = 0;
+    queen<black pawn> made = make_text(l, style, text, bytes, &left);
+    check (made == vacant) { checkmate vacant; }
+    queen<Box> box = new_box(l, TEXT_BOX, style, node, parent);
+    check (l.memory.full) { checkmate vacant; }
+    box.text = made;
+    box.bytes = left;
+    box.widths = widths_of(l, style);
+    make_solid(parent);
+    checkmate box;
+}
+
+// ---- Numbers of lists ----
+
+play put_letter_number(queen<StyleText> out, white rook number, black rook first_letter, white rook letters) {
+    black pawn[16] digits = [0; 16];
+    white rook i = 0;
+    perpetual (number > 0) { number = number - 1; digits[i] = underpromote number % letters to black pawn; number = number / letters; i = i + 1; }
+    perpetual (i > 0) {
+        i = i - 1;
+        black rook sign = first_letter + promote digits[i] to black rook;
+        // Greek has a second s for the end of words.
+        check (first_letter == 0x3b1 && sign >= 0x3c2) { sign = sign + 1; }
+        check (out.at + 4 < out.end) { out.at = out.at + write_sign(out.at, sign); }
+    }
+}
+
+book white rook[13] ROMAN_VALUES = [1000, 900, 500, 400, 100, 90, 50, 40, 10, 9, 5, 4, 1];
+play put_roman(queen<StyleText> out, white rook number, king large) {
+    queen<black pawn> names = "m\0\0cm\0d\0\0cd\0c\0\0xc\0l\0\0xl\0x\0\0ix\0v\0\0iv\0i\0";
+    white rook i = 0;
+    perpetual (i < 13) {
+        perpetual (number >= ROMAN_VALUES[i]) {
+            white rook k = 0;
+            perpetual (names[i * 3 + k] != 0) { black pawn letter = names[i * 3 + k]; check (large) { letter = letter - 32; } put_sign(out, letter); k = k + 1; }
+            number = number - ROMAN_VALUES[i];
+        }
+        i = i + 1;
+    }
+}
+
+// What stands in front of a list item, with a space at the end. False for signs such as a dot, which is then `sign`.
+play put_marker(queen<StyleText> out, black rook word, white rook number, queen<black rook> sign) -> king {
+    *sign = 0;
+    check (word == WORD_DISC) { *sign = 0x2022; }
+    check (word == WORD_CIRCLE) { *sign = 0x25e6; }
+    check (word == WORD_SQUARE) { *sign = 0x25aa; }
+    check (word == WORD_DISCLOSURE_OPEN) { *sign = 0x25be; }
+    check (word == WORD_DISCLOSURE_CLOSED) { *sign = 0x25b8; }
+    check (*sign != 0) { checkmate false; }
+    king letters = number > 0;
+    check (letters && (word == WORD_LOWER_ALPHA || word == WORD_LOWER_LATIN)) { put_letter_number(out, number, 97, 26); }
+    else check (letters && (word == WORD_UPPER_ALPHA || word == WORD_UPPER_LATIN)) { put_letter_number(out, number, 65, 26); }
+    else check (letters && word == WORD_LOWER_GREEK) { put_letter_number(out, number, 0x3b1, 24); }
+    else check (letters && number < 4000 && (word == WORD_LOWER_ROMAN || word == WORD_UPPER_ROMAN)) { put_roman(out, number, word == WORD_UPPER_ROMAN); }
+    else {
+        check (word == WORD_DECIMAL_LEADING_ZERO && number > -10 && number < 10) { check (number < 0) { put_sign(out, '-'); number = -number; } put_sign(out, '0'); }
+        put_whole(out, number);
+    }
+    put_text(out, ". ");
+    checkmate true;
+}
+
+play attribute_whole(queen<black pawn> text, queen<white rook> number) -> king {
+    white rook i = 0;
+    perpetual (is_space(promote text[i] to black rook)) { i = i + 1; }
+    king minus = text[i] == '-';
+    check (minus || text[i] == '+') { i = i + 1; }
+    check (!is_css_digit(promote text[i] to black rook)) { checkmate false; }
+    white rook result = 0;
+    perpetual (is_css_digit(promote text[i] to black rook)) { result = smaller(result * 10 + promote text[i] - '0' to white rook, 2147483647); i = i + 1; }
+    check (minus) { result = -result; }
+    *number = result;
+    checkmate true;
+}
+
+play add_marker(queen<Layout> l, queen<Box> box) {
+    queen<black pawn> own = vacant;
+    check (box.node != vacant && box.node.tag == TAG_LI) { own = attribute_of(box.node, "value"); }
+    l.number = l.number + l.number_step;
+    check (own != vacant) { attribute_whole(own, &l.number); }
+    black rook type = box.style.values[CSS_LIST_STYLE_TYPE];
+    check (is_word_value(type, WORD_NONE)) { checkmate; }
+    black pawn[64] text = [0; 64];
+    black rook begin = underpromote &text[0] to black rook;
+    StyleText out = StyleText { at: begin, end: begin + 60 };
+    black rook sign = 0;
+    check (value_kind(type) == A_TEXT) {
+        // Words of the page itself
+        white rook i = 0;
+        queen<black pawn> words = underpromote value_bits(type) to queen<black pawn>;
+        perpetual (i < 56 && words[i] != 0) { put_sign(&out, words[i]); i = i + 1; }
+    }
+    else check (!put_marker(&out, value_bits(type), l.number, &sign)) { out.at = out.at + write_sign(out.at, sign); }
+    queen<black pawn> kept = css_keep(&l.memory, begin, out.at - begin);
+    queen<Box> parent = vacant;
+    king inside = is_word_value(box.style.values[CSS_LIST_STYLE_POSITION], WORD_INSIDE);
+    check (inside) { parent = box; }
+    queen<Box> marker = new_box(l, TEXT_BOX, box.style, vacant, parent);
+    check (l.memory.full) { checkmate; }
+    mark(marker, IS_MADE_UP);
+    check (sign != 0) { mark(marker, IS_CENTERED); }
+    marker.text = kept;
+    marker.bytes = underpromote out.at - begin to white rook;
+    marker.widths = widths_of(l, box.style);
+    check (inside) { mark(box, IS_SOLID); } else { box.marker = marker; marker.parent = box; }
+}
+
+// How wide the sign in front of a list item is, with the gap behind it. Such signs are drawn and aren't letters, so they have a size of their own.
+play marker_width(queen<Box> marker) -> white rook {
+    white rook size = value_number(marker.style.values[CSS_FONT_SIZE]);
+    black rook type = value_bits(marker.style.values[CSS_LIST_STYLE_TYPE]);
+    check (type == WORD_DISCLOSURE_OPEN || type == WORD_DISCLOSURE_CLOSED) { checkmate parts_of(size * 66 / 100) + parts_of(size * 2 / 5); }
+    checkmate ((letters_above(marker.style) / DOT * 2 / 3 + 1) / 2 + 1) * DOT + parts_of(size);
+}
+
+// ---- From elements to boxes ----
+
+// The sizes of what nobody here looks into. A page usually says how large a picture is.
+play natural_sizes(queen<Layout> l, queen<Box> box) {
+    queen<HtmlNode> node = box.node;
+    queen<Style> style = box.style;
+    black bishop tag = node.tag;
+    white rook width = 300;
+    white rook height = 150;
+    white rook line = (letters_above(style) + letters_below(style)) / DOT;
+    // The width of a usual letter
+    white rook letter = sign_width(48, letter_size(style), letter_style(style));
+    white rook columns = 20;
+    check (tag == TAG_IMG || tag == TAG_INPUT && is_type(node, " image ")) { width = 0; height = 0; }
+    check (tag == TAG_IMG || tag == TAG_CANVAS || tag == TAG_VIDEO || tag == TAG_INPUT && is_type(node, " image ")) {
+        black rook wide = attribute_size(attribute_of(node, "width"));
+        black rook high = attribute_size(attribute_of(node, "height"));
+        check (value_kind(wide) == A_LENGTH) { width = value_number(wide) / ONE; }
+        check (value_kind(high) == A_LENGTH) { height = value_number(high) / ONE; }
+    }
+    else check (tag == TAG_INPUT) {
+        queen<black pawn> size = attribute_of(node, "size");
+        check (size != vacant) { attribute_whole(size, &columns); check (columns < 1) { columns = 20; } }
+        width = letter * columns;
+        height = line;
+        check (is_type(node, " checkbox radio ")) { width = 13; height = 13; }
+        check (is_type(node, " range ")) { width = 129; height = 16; }
+        check (is_type(node, " color ")) { width = 48; height = 25; }
+        check (is_type(node, " file ")) { width = 272; height = line + 6; }
+    }
+    else check (tag == TAG_TEXTAREA) {
+        white rook rows = 2;
+        queen<black pawn> size = attribute_of(node, "cols");
+        check (size != vacant) { attribute_whole(size, &columns); check (columns < 1) { columns = 20; } }
+        size = attribute_of(node, "rows");
+        check (size != vacant) { attribute_whole(size, &rows); check (rows < 1) { rows = 2; } }
+        width = letter * columns + 15;           // and a bar to scroll
+        height = line * rows;
+    }
+    else check (tag == TAG_SELECT) { select_size(node, style, line, &width, &height); }
+    else check (tag == TAG_AUDIO) { height = 54; }
+    else check (tag == TAG_METER || tag == TAG_PROGRESS) { width = 0; height = 0; }
+    else check (tag == SVG_SPACE + TAG_SVG) { svg_size(l, box, &width, &height); }
+    box.natural_width = between(width, 0, 1 << 24) * DOT;
+    box.natural_height = between(height, 0, 1 << 24) * DOT;
+    // The height of a drawing isn't in whole pixels, since its width depends on that.
+    check (tag == SVG_SPACE + TAG_SVG && has(box, IS_FILLING)) { box.natural_height = between(height, 1, 1 << 30); }
+}
+
+// A list to choose from is as wide as its longest line.
+play select_size(queen<HtmlNode> node, queen<Style> style, white rook line, queen<white rook> width, queen<white rook> height) {
+    white rook longest = 0;
+    white rook amount = 0;
+    queen<HtmlNode> one = node.first;
+    perpetual (one != vacant) {
+        check (is_element(one, TAG_OPTION)) {
+            amount = amount + 1;
+            check (one.first != vacant && one.first.kind == TEXT_NODE) {
+                // Spaces at the start and the end don't count, and in between only one of them.
+                white rook at = 0;
+                white rook wide = 0;
+                white rook gap = 0;
+                queen<HtmlNode> text = one.first;
+                perpetual (at < promote text.bytes to white rook) {
+                    black rook sign = next_sign(text.text, &at, promote text.bytes to white rook);
+                    white rook step = sign_width(sign, letter_size(style), letter_style(style));
+                    check (is_space(sign)) { check (wide > 0) { gap = sign_width(32, letter_size(style), letter_style(style)); } } else { wide = wide + gap + step; gap = 0; }
+                }
+                longest = larger(longest, wide);
+            }
+        }
+        one = next_node(one, node, true);
+    }
+    white rook shown = 1;
+    king many = attribute_of(node, "multiple") != vacant;
+    check (many) { shown = 4; }
+    queen<black pawn> size = attribute_of(node, "size");
+    check (size != vacant) { white rook wanted = 0; attribute_whole(size, &wanted); check (wanted > 0) { shown = smaller(wanted, 1000); } }
+    // Without the looks of the system, there is no arrow.
+    check (is_word_value(style.values[CSS_APPEARANCE], WORD_NONE) && !many && shown == 1) { *width = longest; *height = parts_of(line_pixels(style)) / DOT; checkmate; }
+    *width = longest + 20;
+    *height = line + 2;
+    check (many || shown > 1) { *width = longest + 19; *height = (line + 2) * shown; }
+}
+
+play svg_size(queen<Layout> l, queen<Box> box, queen<white rook> width, queen<white rook> height) {
+    queen<black pawn> view = attribute_of(box.node, "viewbox");
+    check (view == vacant) { checkmate; }
+    // Four numbers: where it begins, and how large it is. Without a size of its own, a drawing is as wide as it can be.
+    white rook[4] numbers = [0; 4];
+    CssReader r = NEW_READER;
+    black rook at = underpromote view to black rook;
+    start_reader(&r, &l.memory, at, at + css_text_bytes(view));
+    white rook i = 0;
+    perpetual (i < 4) {
+        css_next_word(&r);
+        check (r.kind == A_COMMA) { tempo; }
+        check (r.kind != CSS_NUMBER) { checkmate; }
+        numbers[i] = r.number;
+        i = i + 1;
+    }
+    check (numbers[2] < ONE / 100 || numbers[3] < ONE / 100) { checkmate; }
+    mark(box, IS_FILLING);
+    *height = larger(smaller(css_times(300 * DOT * ONE, divided(numbers[3], numbers[2])) / ONE, 1 << 30), 1);
+}
+
+play is_replaced(queen<HtmlNode> node) -> king {
+    black bishop tag = node.tag;
+    check (tag == TAG_IMG) {
+        // If nobody knows how large a picture is, its text stands there.
+        queen<black pawn> text = attribute_of(node, "alt");
+        check (text == vacant || text[0] == 0) { checkmate true; }
+        check (attribute_of(node, "width") != vacant && attribute_of(node, "height") != vacant) { checkmate true; }
+        queen<Style> style = style_of(node);
+        checkmate !is_word_value(style.values[CSS_WIDTH], WORD_AUTO) && !is_word_value(style.values[CSS_HEIGHT], WORD_AUTO);
+    }
+    check (tag == TAG_INPUT) { checkmate !is_type(node, " submit reset button "); }
+    check (tag == TAG_OBJECT) { checkmate node.first == vacant; }
+    checkmate tag == TAG_IFRAME || tag == TAG_VIDEO || tag == TAG_CANVAS || tag == TAG_EMBED || tag == TAG_AUDIO || tag == TAG_TEXTAREA || tag == TAG_SELECT || tag == TAG_METER ||
+              tag == TAG_PROGRESS || tag == SVG_SPACE + TAG_SVG;
+}
+
+// Only what is at the left or the right makes a line, not what is above or below.
+play has_edges(queen<Style> style) -> king {
+    white rook i = 1;
+    perpetual (i < 4) {
+        check (border_width(style, i) > 0 || value_number(style.values[CSS_PADDING_TOP + i]) != 0) { checkmate true; }
+        i = i + 2;
+    }
+    checkmate false;
+}
+
+// Makes the box of an element or of `::before` and `::after`, in the right place. What is inside follows later. Vacant if there is none.
+play add_box(queen<Layout> l, queen<Box> parent, queen<Style> style, queen<HtmlNode> node, king replaced) -> queen<Box> {
+    black rook display = value_bits(style.values[CSS_DISPLAY]);
+    black bishop kind = BLOCK_BOX;
+    black bishop flags = 0;
+    check (display == WORD_INLINE) { kind = INLINE_BOX; }
+    check (display == WORD_INLINE_BLOCK) { flags = IS_ATOM | IS_OWN_FLOW; }
+    check (display == WORD_FLOW_ROOT) { flags = IS_OWN_FLOW; }
+    check (display == WORD_FLEX) { kind = FLEX_BOX; flags = IS_OWN_FLOW; }
+    check (display == WORD_INLINE_FLEX) { kind = FLEX_BOX; flags = IS_ATOM | IS_OWN_FLOW; }
+    check (display == WORD_TABLE) { kind = TABLE_BOX; flags = IS_OWN_FLOW; }
+    check (display == WORD_INLINE_TABLE) { kind = TABLE_BOX; flags = IS_ATOM | IS_OWN_FLOW; }
+    check (display == WORD_TABLE_ROW_GROUP || display == WORD_TABLE_HEADER_GROUP || display == WORD_TABLE_FOOTER_GROUP) { kind = ROWS_BOX; }
+    check (display == WORD_TABLE_ROW) { kind = ROW_BOX; }
+    check (display == WORD_TABLE_COLUMN) { kind = COLUMN_BOX; }
+    check (display == WORD_TABLE_COLUMN_GROUP) { kind = COLUMNS_BOX; }
+    check (display == WORD_TABLE_CELL) { flags = IS_CELL | IS_OWN_FLOW; }
+    check (display == WORD_TABLE_CAPTION) { flags = IS_CAPTION | IS_OWN_FLOW; }
+    check (!is_word_value(style.values[CSS_OVERFLOW_X], WORD_VISIBLE) && !is_word_value(style.values[CSS_OVERFLOW_X], WORD_CLIP)) { flags = flags | IS_OWN_FLOW; }
+    check (is_word_value(style.values[CSS_FLOAT], WORD_LEFT) || is_word_value(style.values[CSS_FLOAT], WORD_INLINE_START)) { flags = flags | IS_LEFT | IS_OWN_FLOW; }
+    check (is_word_value(style.values[CSS_FLOAT], WORD_RIGHT) || is_word_value(style.values[CSS_FLOAT], WORD_INLINE_END)) { flags = flags | IS_RIGHT | IS_OWN_FLOW; }
+    check (is_word_value(style.values[CSS_POSITION], WORD_ABSOLUTE) || is_word_value(style.values[CSS_POSITION], WORD_FIXED)) { flags = flags | IS_AWAY | IS_OWN_FLOW; check (style.was_inline) { flags = flags | IS_INLINE_HOME; } }
+    check (node.parent != vacant && node.parent.kind == PAGE_NODE) { flags = flags | IS_OWN_FLOW; }
+    check (replaced) {
+        check (kind == INLINE_BOX || flags & (IS_CELL | IS_CAPTION) != 0 || kind >= ROWS_BOX) { flags = flags & ~(IS_CELL | IS_CAPTION) | IS_ATOM; }
+        kind = REPLACED_BOX;
+        flags = flags | IS_OWN_FLOW;
+    }
+    check (node.tag == TAG_BUTTON || node.tag == TAG_INPUT && !replaced) { flags = flags | IS_CENTERED | IS_OWN_FLOW; }
+    check (node.tag == TAG_FIELDSET && kind == BLOCK_BOX) { flags = flags | IS_OWN_FLOW; }
+    queen<Box> home = home_for(l, parent, kind, flags & IS_CELL != 0, flags & IS_CAPTION != 0);
+    // In a flex box, nothing floats or is in a line.
+    check (home.kind == FLEX_BOX) { flags = flags & ~(FLOATS | IS_ATOM) | IS_OWN_FLOW; }
+    queen<Box> box = new_box(l, kind, style, node, home);
+    check (l.memory.full) { checkmate vacant; }
+    box.flags = flags;
+    check (flags & IS_AWAY != 0) {
+        check (l.last_away == vacant) { l.first_away = box; } else { l.last_away.next_away = box; }
+        l.last_away = box;
+    }
+    else check (flags & FLOATS == 0) {
+        check (flags & IS_ATOM != 0 || kind == INLINE_BOX && has_edges(style)) { make_solid(home); }
+        else check (kind != INLINE_BOX) { note_block(home); }
+        // A height in percent, or something that grows with the height
+        check (value_kind(style.values[CSS_HEIGHT]) == A_PART || value_kind(style.values[CSS_HEIGHT]) == A_SUM || value_kind(style.values[CSS_MIN_HEIGHT]) == A_PART ||
+               value_kind(style.values[CSS_MAX_HEIGHT]) == A_PART) { queen<Box> up = home; perpetual (up != vacant && !has(up, WANTS_HEIGHT)) { mark(up, WANTS_HEIGHT); up = up.parent; } }
+    }
+    check (kind == FLEX_BOX || kind == TABLE_BOX) { mark(box, WANTS_HEIGHT); }
+    checkmate box;
+}
+
+play add_words(queen<Layout> l, queen<Box> box, queen<Style> style, queen<black pawn> text) { add_text_box(l, box, style, vacant, text, underpromote css_text_bytes(text) to white rook); }
+
+// The text of `::before` or `::after`.
+play add_content(queen<Layout> l, queen<Box> box, queen<Style> style, queen<HtmlNode> node) {
+    check (value_kind(style.values[CSS_CONTENT]) != A_LIST) { checkmate; }
+    queen<CssContent> one = underpromote value_bits(style.values[CSS_CONTENT]) to queen<CssContent>;
+    perpetual (one != vacant) {
+        check (one.kind == CONTENT_TEXT) { add_words(l, box, style, one.text); }
+        check (one.kind == CONTENT_ATTRIBUTE) { queen<black pawn> text = attribute_of(node, one.text); check (text != vacant) { add_words(l, box, style, text); } }
+        check (one.kind == CONTENT_CLOSE || one.kind == CONTENT_NO_CLOSE) { l.quotes = larger(l.quotes - 1, 0); }
+        check (one.kind == CONTENT_OPEN) { check (l.quotes == 0) { add_words(l, box, style, "“"); } else { add_words(l, box, style, "‘"); } }
+        check (one.kind == CONTENT_CLOSE) { check (l.quotes == 0) { add_words(l, box, style, "”"); } else { add_words(l, box, style, "’"); } }
+        check (one.kind == CONTENT_OPEN || one.kind == CONTENT_NO_OPEN) { l.quotes = l.quotes + 1; }
+        one = one.next;
+    }
+}
+
+// What surrounds the inside of a box for the spaces in it
+piece Around { king gap; white rook number; white rook number_step; }
+
+play enter_box(queen<Layout> l, queen<Box> box, queen<Around> around) {
+    *around = Around { gap: l.gap, number: l.number, number_step: l.number_step };
+    check (box.kind != INLINE_BOX) { l.gap = true; l.stiff = false; }
+}
+
+play leave_box(queen<Layout> l, queen<Box> box, queen<Around> around) {
+    check (box.kind != INLINE_BOX) {
+        l.gap = true;
+        l.stiff = false;
+        check (has(box, IS_ATOM)) { l.gap = false; }
+        // What isn't in the text doesn't change it.
+        check (has(box, IS_OUT)) { l.gap = around.gap; }
+    }
+    check (box.kind == BLOCK_BOX) { check (is_hollow(box)) { mark(box, IS_THROUGH); } }
+}
+
+// Is there nothing that could keep the margins above and below apart?
+play is_hollow(queen<Box> box) -> king {
+    check (has(box, IS_OWN_FLOW | IS_SOLID) || box.marker != vacant) { checkmate false; }
+    queen<black rook> values = &box.style.values[0];
+    check (border_width(box.style, 0) > 0 || border_width(box.style, 2) > 0 || value_number(values[CSS_PADDING_TOP]) != 0 || value_number(values[CSS_PADDING_BOTTOM]) != 0) { checkmate false; }
+    white rook i = 0;
+    perpetual (i < 2) {
+        black rook height = values[CSS_HEIGHT];
+        check (i == 1) { height = values[CSS_MIN_HEIGHT]; }
+        check (value_kind(height) == A_PART) { mark(box, IS_PART_HIGH); }
+        else check (value_kind(height) != A_WORD && value_number(height) != 0) { checkmate false; }
+        i = i + 1;
+    }
+    checkmate hollow_inside(box, box);
+}
+
+play hollow_inside(queen<Box> box, queen<Box> block) -> king {
+    queen<Box> one = box.first;
+    perpetual (one != vacant) {
+        check (one.kind == INLINE_BOX) { check (!hollow_inside(one, block)) { checkmate false; } }
+        else check (!has(one, IS_OUT) && !has(one, IS_THROUGH)) { checkmate false; }
+        check (has(one, IS_PART_HIGH) && !has(one, IS_OUT)) { mark(block, IS_PART_HIGH); }
+        one = one.next;
+    }
+    checkmate true;
+}
+
+play add_generated(queen<Layout> l, queen<Box> parent, queen<Style> style, queen<HtmlNode> node) {
+    check (style == vacant) { checkmate; }
+    queen<Box> box = add_box(l, parent, style, node, false);
+    check (box == vacant) { checkmate; }
+    mark(box, IS_MADE_UP);
+    Around around = Around { gap: false, number: 0, number_step: 0 };
+    enter_box(l, box, &around);
+    check (is_word_value(style.values[CSS_DISPLAY], WORD_LIST_ITEM)) { add_marker(l, box); }
+    add_content(l, box, style, node);
+    leave_box(l, box, &around);
+}
+
+play is_list(queen<HtmlNode> node) -> king { checkmate node.tag == TAG_OL || node.tag == TAG_UL || node.tag == TAG_MENU || node.tag == TAG_DIR; }
+
+play start_list(queen<Layout> l, queen<HtmlNode> node) {
+    l.number = 0;
+    l.number_step = 1;
+    check (node.tag != TAG_OL) { checkmate; }
+    queen<black pawn> start = attribute_of(node, "start");
+    check (attribute_of(node, "reversed") != vacant) {
+        l.number_step = -1;
+        l.number = 1;
+        queen<HtmlNode> one = node.first;
+        perpetual (one != vacant) { check (is_element(one, TAG_LI)) { l.number = l.number + 1; } one = one.next; }
+    }
+    white rook begin = 0;
+    check (start != vacant && attribute_whole(start, &begin)) { l.number = begin - l.number_step; }
+}
+
+play box_element(queen<Layout> l, queen<Box> parent, queen<HtmlNode> node) {
+    queen<Look> look = look_of(node);
+    queen<Style> style = look.style;
+    check (is_word_value(style.values[CSS_DISPLAY], WORD_NONE) || l.memory.full) { checkmate; }
+    check (is_word_value(style.values[CSS_DISPLAY], WORD_CONTENTS)) { add_inside(l, parent, node); checkmate; }
+    check (node.tag == TAG_BR) {
+        queen<Box> home = home_for(l, parent, BREAK_BOX, false, false);
+        new_box(l, BREAK_BOX, style, node, home);
+        make_solid(home);
+        l.gap = true;
+        checkmate;
+    }
+    check (node.tag == TAG_WBR) { king before = l.gap; add_words(l, parent, style, "​"); l.gap = before; checkmate; }
+    king replaced = is_replaced(node);
+    // The first legend of a fieldset stands in its border.
+    king legend = node.tag == TAG_LEGEND && parent.node != vacant && parent.node.tag == TAG_FIELDSET && parent.kind == BLOCK_BOX && node.parent == parent.node;
+    queen<Box> box = add_box(l, parent, style, node, replaced);
+    check (box == vacant) { checkmate; }
+    check (legend && !has(box, IS_OUT) && box.kind != INLINE_BOX) {
+        queen<Box> other = parent.first;
+        perpetual (other != vacant && !has(other, IS_LEGEND)) { other = other.next; }
+        check (other == vacant) { mark(box, IS_LEGEND | IS_OWN_FLOW); }
+    }
+    check (replaced) { natural_sizes(l, box); check (!has(box, IS_OUT)) { l.gap = !has(box, IS_ATOM); } checkmate; }
+    check (box.kind == COLUMN_BOX) { checkmate; }
+    Around around = Around { gap: false, number: 0, number_step: 0 };
+    enter_box(l, box, &around);
+    king list = is_list(node);
+    check (list) { start_list(l, node); }
+    check (is_word_value(style.values[CSS_DISPLAY], WORD_LIST_ITEM)) { add_marker(l, box); around.number = l.number; }
+    check (node.tag == TAG_INPUT) { add_button_text(l, box, node); }
+    else check (node.tag == TAG_IMG) { add_words(l, box, style, attribute_of(node, "alt")); }
+    else { add_inside(l, box, node); }
+    check (list) { l.number = around.number; l.number_step = around.number_step; }
+    leave_box(l, box, &around);
+}
+
+play add_button_text(queen<Layout> l, queen<Box> box, queen<HtmlNode> node) {
+    queen<black pawn> text = attribute_of(node, "value");
+    check (text == vacant) {
+        text = "";
+        check (is_type(node, " submit ")) { text = "Submit"; }
+        check (is_type(node, " reset ")) { text = "Reset"; }
+    }
+    add_words(l, box, box.style, text);
+}
+
+play add_inside(queen<Layout> l, queen<Box> box, queen<HtmlNode> node) {
+    queen<Look> look = look_of(node);
+    add_generated(l, box, look.before, node);
+    queen<HtmlNode> one = node.first;
+    // What is closed only shows its title.
+    king closed = node.tag == TAG_DETAILS && attribute_of(node, "open") == vacant;
+    check (node.tag == TAG_DETAILS) {
+        perpetual (one != vacant && !is_element(one, TAG_SUMMARY)) { one = one.next; }
+        check (one == vacant) {
+            queen<Box> line = made_up_box(l, BLOCK_BOX, box);
+            check (!l.memory.full) { l.gap = true; add_words(l, line, line.style, "Details"); l.gap = true; }
+        }
+        else { box_element(l, box, one); }
+        queen<HtmlNode> summary = one;
+        one = node.first;
+        perpetual (one != vacant && !closed) { check (one != summary) { add_node(l, box, look.style, one); } one = one.next; }
+        one = vacant;
+    }
+    perpetual (one != vacant && !l.memory.full) { add_node(l, box, look.style, one); one = one.next; }
+    add_generated(l, box, look.after, node);
+}
+
+play add_node(queen<Layout> l, queen<Box> box, queen<Style> style, queen<HtmlNode> node) {
+    check (node.kind == TEXT_NODE) { add_text_box(l, box, style, node, node.text, promote node.bytes to white rook); }
+    check (node.kind == ELEMENT_NODE) { box_element(l, box, node); }
+}
+
+book black rook LAYOUT_LEAST_MEMORY = 65536;
+
+// Makes the boxes of a page that has its styles. `bytes` of memory keep them, and everything that layout.pwny needs.
+play make_boxes(black rook memory, black rook bytes, queen<CssPage> css) -> queen<Layout> {
+    check (bytes < LAYOUT_LEAST_MEMORY) { resign "a layout needs more room"; }
+    queen<Layout> l = underpromote (memory + 7) / 8 * 8 to queen<Layout>;
+    black rook begin = underpromote l to black rook;
+    black rook own = underpromote &l[1] to black rook - begin;
+    fill(begin, own, 0);
+    start_css_memory(&l.memory, begin + own, memory + bytes - begin - own);
+    queen<Box> sample = underpromote begin to queen<Box>;
+    check (underpromote &sample[1] to black rook - begin != BOX_BYTES || underpromote &sample.x to black rook - begin != TEXT_BOX_BYTES) { resign "a box got another size"; }
+    l.css = css;
+    l.old = css.old;
+    l.width = css.width * DOT;
+    l.height = css.height * DOT;
+    l.number_step = 1;
+    l.widths = underpromote css_take_many(&l.memory, 4160) to queen<queen<black pawn>>;
+    // Everything is in this box, which is as large as the window.
+    l.root = new_box(l, BLOCK_BOX, css.first_style, css.root, vacant);
+    mark(l.root, IS_OWN_FLOW);
+    l.gap = true;
+    queen<HtmlNode> node = css.root.first;
+    perpetual (node != vacant) { check (node.kind == ELEMENT_NODE) { box_element(l, l.root, node); } node = node.next; }
+    queen<Box> table = l.tables;
+    perpetual (table != vacant && !l.memory.full) { queen<Box> next = table.hook; table.hook = vacant; start_table(l, table); table = next; }
+    checkmate l;
+}

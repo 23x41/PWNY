@@ -190,6 +190,7 @@ PwnSlopSy says `Files: 63 of 64 MiB free` while it starts. Without such a disk, 
 | `cat note.txt` | shows a file, at most its first 64 KiB |
 | `html page` | shows how a saved web page is built |
 | `style page h1` | shows how the first `<h1>` of a saved page should look |
+| `layout page h1` | shows where the first `<h1>` of a saved page is, and how large |
 | `edit note.txt` | opens a file in the editor, or a new one |
 | `write note.txt some words` | makes a file with one line |
 | `mkdir docs` | makes a folder |
@@ -420,6 +421,34 @@ The whole answer is one number. Of two rules, the one with the larger number win
 {ix:inheritance, in CSS}Some things go from an element to everything inside, such as the color and the letters. Others don't, such as margins and borders, or every word in a box would have a box of its own.
 
 A page can link to sheets that aren't there. `style` looks for them where the link says, seen from the page, and tells you how many are missing. It also ignores some newer parts of CSS, such as `display: grid`. Pages usually have something for older browsers, and PwnSlopSy takes that.
+
+### Where everything is
+
+{ix:layout, of a page}{ix:layout, command}When every element has its style, the page still has no shape. The *layout* gives everything its place. `layout` shows it, here for the same page as above:
+
+```sh norun
+pwny> layout page .top
+<h1 class="top">
+  a block
+  12 from the left, 8 from the top
+  1000 wide, 38 high
+  margin 2 4 2 4
+  1 line
+the only element that fits
+```
+
+All numbers are in dots. Four numbers in a row are for the top, the right, the bottom and the left. The page is as wide as the screen, so 1024 dots.
+
+{ix:block, in a page}Most elements are *blocks*. A block is as wide as what is around it, and stands below the one before. Words are put into lines, and a line ends where the next word doesn't fit. So widths are known from the outside, but heights come from the inside: nobody knows how high a block is before everything in it has its place. That's why the layout begins with the whole page, goes inside, and has the heights on its way back.
+
+{ix:margins, of a page}This title wants 2 dots of space above, and the page itself has 8 around it. Still the title begins at 8, not at 10. Margins that meet don't add up. Only the largest one counts, or two paragraphs would be twice as far from each other as from a picture. Margins can also be below 0, which pulls things together. So two numbers are enough for any amount of margins:
+
+```pwny file=os/layout.pwny take=join_margin
+```
+
+{ix:table, in a page}{ix:flexbox}Not everything is a block. Something can *float* at the side, and then lines make room for it. In a table, all cells in a column are as wide as the one that needs the most. And in a *flexbox*, the parts share the room that is left, as the page wants it. `layout` says what kind an element is.
+
+An element that is hidden has no box at all. Pictures aren't loaded yet, so they are only as large as the page says. `display: grid` and `transform` are ignored.
 
 ### Your own pages
 
@@ -1147,7 +1176,7 @@ The timer stops every guest 1000 times a second, even one that has turned interr
 ## What it doesn't have
 
 - Sound.
-- A web browser. `get` shows a page as the text that the server sends. Letters for one are there already. PwnSlopSy can also read a page, and knows how each part should look, but it can't draw it yet.
+- A web browser. `get` shows a page as the text that the server sends. Letters for one are there already. PwnSlopSy can also read a page, and knows how each part should look and where it is, but it can't draw it yet.
 - Text from right to left, and Chinese, Japanese or Korean letters.
 - More than one processor core.
 - Starting through UEFI, the newer replacement for BIOS.

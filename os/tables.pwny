@@ -1,0 +1,769 @@
+// Tables: how wide each column is, how high each row, and where the cells go. Columns want to be as wide as their text, and share what there is.
+// https://drafts.csswg.org/css-tables-3/ describes what browsers do here.
+import "lines.pwny";
+
+piece Column {
+    white rook least;
+    white rook most;
+    white rook part;                             // percent of the table, in millionths. 0 if nobody asked
+    king fixed;                                  // somebody asked for a number of pixels
+    white rook width;
+    white rook x;                                // from the first column on
+    queen<Box> first;                            // while the cells over many columns are added: those that begin here
+    queen<Box> last;
+}
+
+piece TableGrid {
+    white rook rows;
+    white rook columns;
+    queen<queen<Box>> row;                       // from top to bottom: `<tfoot>` is always the last
+    queen<Column> column;
+    white rook top;                              // where the cells begin, below a caption
+    white rook bottom;
+    // The lines between cells that share their borders, or vacant
+    queen<Edge> beside;                          // left of each cell, row by row, and one more at the right end
+    queen<Edge> above;                           // and above each cell, and one more row at the lower end
+}
+
+// A border between two cells, which both want to choose
+piece Edge {
+    black bishop color;
+    black knight width;                          // pixels
+    black pawn way;                              // the word for how it looks, such as WORD_SOLID
+    black pawn rank;
+}
+
+book white rook MOST_COLUMNS = 1000;
+book white rook MOST_EDGES = 2000000;
+
+play span_of(queen<Box> box, queen<black pawn> name, white rook most) -> white rook {
+    white rook span = 1;
+    check (box.node == vacant || has(box, IS_MADE_UP)) { checkmate 1; }
+    queen<black pawn> text = attribute_of(box.node, name);
+    check (text == vacant || !attribute_whole(text, &span) || span < 0) { checkmate 1; }
+    check (span == 0 && name[0] == 'c') { checkmate 1; }
+    checkmate smaller(span, most);
+}
+
+play count_rows(queen<Box> rows) -> white rook {
+    white rook amount = 0;
+    queen<Box> row = rows.first;
+    perpetual (row != vacant) { check (row.kind == ROW_BOX && !has(row, IS_OUT)) { amount = amount + 1; } row = row.next; }
+    checkmate amount;
+}
+
+// Gives each cell its row and its column. A cell that goes over many rows pushes those below to the right.
+play place_rows(queen<TableGrid> t, queen<Box> rows, queen<white rook> taken, white rook begin) -> white rook {
+    white rook end = begin + count_rows(rows);
+    white rook number = begin;
+    queen<Box> row = rows.first;
+    perpetual (row != vacant) {
+        check (row.kind == ROW_BOX && !has(row, IS_OUT)) {
+            t.row[number] = row;
+            row.row = number;
+            white rook column = 0;
+            queen<Box> cell = row.first;
+            perpetual (cell != vacant) {
+                check (has(cell, IS_CELL) && !has(cell, IS_OUT)) {
+                    perpetual (column < MOST_COLUMNS - 1 && taken[column] > number) { column = column + 1; }
+                    cell.column = column;
+                    cell.row = number;
+                    cell.columns = smaller(span_of(cell, "colspan", MOST_COLUMNS), MOST_COLUMNS - column);
+                    cell.span = cell.columns;
+                    cell.rows = span_of(cell, "rowspan", 65534);
+                    check (cell.rows == 0 || cell.rows > end - number) { cell.rows = end - number; }
+                    white rook i = 0;
+                    perpetual (i < cell.columns) { taken[column + i] = number + cell.rows; i = i + 1; }
+                    column = smaller(column + cell.columns, MOST_COLUMNS - 1);
+                    t.columns = larger(t.columns, cell.column + cell.columns);
+                }
+                cell = cell.next;
+            }
+            number = number + 1;
+        }
+        row = row.next;
+    }
+    checkmate end;
+}
+
+play is_rows_of(queen<Box> box, black rook word) -> king { checkmate box.kind == ROWS_BOX && !has(box, IS_OUT) && says(box, CSS_DISPLAY, word); }
+
+play first_rows(queen<Box> box, black rook word) -> queen<Box> {
+    queen<Box> one = box.first;
+    perpetual (one != vacant && !is_rows_of(one, word)) { one = one.next; }
+    checkmate one;
+}
+
+// Finds out which cell is where. This doesn't depend on any width.
+play start_table(queen<Layout> l, queen<Box> box) {
+    queen<TableGrid> t = underpromote css_take(&l.memory, 128) to queen<TableGrid>;
+    white rook rows = 0;
+    queen<Box> one = box.first;
+    perpetual (one != vacant) { check (one.kind == ROWS_BOX && !has(one, IS_OUT)) { rows = rows + count_rows(one); } one = one.next; }
+    t.row = underpromote css_take_many(&l.memory, underpromote rows * 8 + 8 to black rook) to queen<queen<Box>>;
+    // What is taken is only needed here, and then the columns go to the same place.
+    black rook before = l.memory.at;
+    queen<white rook> taken = underpromote css_take_many(&l.memory, underpromote MOST_COLUMNS * 8 to black rook) to queen<white rook>;
+    check (l.memory.full) { checkmate; }
+    t.rows = rows;
+    box.table = t;
+    queen<Box> head = first_rows(box, WORD_TABLE_HEADER_GROUP);
+    queen<Box> foot = first_rows(box, WORD_TABLE_FOOTER_GROUP);
+    white rook number = 0;
+    check (head != vacant) { number = place_rows(t, head, taken, number); }
+    one = box.first;
+    perpetual (one != vacant) { check (one.kind == ROWS_BOX && !has(one, IS_OUT) && one != head && one != foot) { number = place_rows(t, one, taken, number); } one = one.next; }
+    check (foot != vacant) { number = place_rows(t, foot, taken, number); }
+    // `<col>` can ask for more columns than there are cells.
+    white rook asked = 0;
+    one = box.first;
+    perpetual (one != vacant) { asked = asked + columns_in(one); one = one.next; }
+    check (t.columns > 0) { t.columns = larger(t.columns, smaller(asked, MOST_COLUMNS)); }
+    check (asked == 0 && !is_fixed_table(box)) { join_columns(t, taken); }
+    l.memory.at = before;
+    t.column = underpromote css_take_many(&l.memory, underpromote t.columns * 72 + 72 to black rook) to queen<Column>;
+    check (l.memory.full) { box.table = vacant; checkmate; }
+    check (says(box, CSS_BORDER_COLLAPSE, WORD_COLLAPSE)) { share_borders(l, box, t); }
+}
+
+// A column where no cell begins is none of its own. `place` is free for notes.
+play join_columns(queen<TableGrid> t, queen<white rook> place) {
+    white rook i = 0;
+    perpetual (i <= t.columns && i < MOST_COLUMNS) { place[i] = 0; i = i + 1; }
+    i = 0;
+    perpetual (i < t.rows) {
+        queen<Box> cell = t.row[i].first;
+        perpetual (cell != vacant) { check (has(cell, IS_CELL) && !has(cell, IS_OUT)) { place[cell.column] = 1; } cell = cell.next; }
+        i = i + 1;
+    }
+    // Now the number of real columns in front of each
+    white rook amount = 0;
+    i = 0;
+    perpetual (i < t.columns) { white rook real = place[i]; place[i] = amount; amount = amount + real; i = i + 1; }
+    check (amount == t.columns) { checkmate; }
+    white rook all = t.columns;
+    t.columns = amount;
+    i = 0;
+    perpetual (i < t.rows) {
+        queen<Box> cell = t.row[i].first;
+        perpetual (cell != vacant) {
+            check (has(cell, IS_CELL) && !has(cell, IS_OUT)) {
+                white rook end = amount;
+                check (cell.column + cell.columns < all) { end = place[cell.column + cell.columns]; }
+                cell.column = place[cell.column];
+                cell.columns = end - cell.column;
+            }
+            cell = cell.next;
+        }
+        i = i + 1;
+    }
+}
+
+play columns_in(queen<Box> box) -> white rook {
+    check (box.kind == COLUMN_BOX) { checkmate span_of(box, "span", MOST_COLUMNS); }
+    check (box.kind != COLUMNS_BOX) { checkmate 0; }
+    check (box.first == vacant) { checkmate span_of(box, "span", MOST_COLUMNS); }
+    white rook amount = 0;
+    queen<Box> one = box.first;
+    perpetual (one != vacant) { amount = amount + columns_in(one); one = one.next; }
+    checkmate amount;
+}
+
+// ---- Shared borders ----
+
+// The wider one wins, and then the one that looks stronger, and then the cell against its row, and the row against the table.
+play way_rank(black rook word) -> black rook {
+    check (word == WORD_DOUBLE) { checkmate 8; }
+    check (word == WORD_SOLID) { checkmate 7; }
+    check (word == WORD_DASHED) { checkmate 6; }
+    check (word == WORD_DOTTED) { checkmate 5; }
+    check (word == WORD_RIDGE) { checkmate 4; }
+    check (word == WORD_OUTSET) { checkmate 3; }
+    check (word == WORD_GROOVE) { checkmate 2; }
+    check (word == WORD_INSET) { checkmate 1; }
+    checkmate 0;
+}
+
+play offer_edge(queen<Edge> edge, queen<Style> style, white rook side) {
+    black rook word = value_bits(style.values[CSS_BORDER_TOP_STYLE + side]);
+    check (edge.rank == 9 || word == WORD_NONE) { checkmate; }
+    white rook width = smaller(border_width(style, side), 60000);
+    black rook rank = way_rank(word);
+    // `hidden` is stronger than anything, and there is no line then.
+    check (word == WORD_HIDDEN) { rank = 9; width = 0; }
+    white rook before = promote edge.width to white rook;
+    check (rank < 9 && (width < before || width == before && rank <= promote edge.rank to black rook)) { checkmate; }
+    edge.width = underpromote width to black knight;
+    edge.way = underpromote word to black pawn;
+    edge.rank = underpromote rank to black pawn;
+    edge.color = underpromote color_of(style, CSS_BORDER_TOP_COLOR + side) to black bishop;
+}
+
+// A box offers its borders for the area that it covers.
+play offer_edges(queen<TableGrid> t, queen<Style> style, white rook row, white rook rows, white rook column, white rook columns) {
+    white rook i = 0;
+    perpetual (i < rows) {
+        offer_edge(&t.beside[(row + i) * (t.columns + 1) + column], style, 3);
+        offer_edge(&t.beside[(row + i) * (t.columns + 1) + column + columns], style, 1);
+        i = i + 1;
+    }
+    i = 0;
+    perpetual (i < columns) {
+        offer_edge(&t.above[row * t.columns + column + i], style, 0);
+        offer_edge(&t.above[(row + rows) * t.columns + column + i], style, 2);
+        i = i + 1;
+    }
+}
+
+play widest_edge(queen<Edge> edge, white rook amount, white rook step) -> white bishop {
+    white rook widest = 0;
+    white rook i = 0;
+    perpetual (i < amount) { widest = larger(widest, promote edge[i * step].width to white rook); i = i + 1; }
+    // Each side has half of it.
+    checkmate underpromote widest * DOT / 2 to white bishop;
+}
+
+play share_borders(queen<Layout> l, queen<Box> box, queen<TableGrid> t) {
+    check (t.rows == 0 || t.columns == 0 || (t.rows + 1) * (t.columns + 1) > MOST_EDGES) { checkmate; }
+    black rook bytes = underpromote (t.rows + 1) * (t.columns + 1) * 8 to black rook;
+    t.beside = underpromote css_take_many(&l.memory, bytes) to queen<Edge>;
+    t.above = underpromote css_take_many(&l.memory, bytes) to queen<Edge>;
+    check (l.memory.full) { t.beside = vacant; t.above = vacant; checkmate; }
+    white rook i = 0;
+    perpetual (i < t.rows) {
+        queen<Box> cell = t.row[i].first;
+        perpetual (cell != vacant) { check (has(cell, IS_CELL) && !has(cell, IS_OUT)) { offer_edges(t, cell.style, i, cell.rows, cell.column, cell.columns); } cell = cell.next; }
+        i = i + 1;
+    }
+    i = 0;
+    perpetual (i < t.rows) { offer_edges(t, t.row[i].style, i, 1, 0, t.columns); i = i + 1; }
+    i = 0;
+    perpetual (i < t.rows) {
+        queen<Box> rows = t.row[i].parent;
+        white rook amount = count_rows(rows);
+        offer_edges(t, rows.style, i, amount, 0, t.columns);
+        i = i + larger(amount, 1);
+    }
+    offer_edges(t, box.style, 0, t.rows, 0, t.columns);
+    i = 0;
+    perpetual (i < t.rows) {
+        queen<Box> cell = t.row[i].first;
+        perpetual (cell != vacant) {
+            check (has(cell, IS_CELL) && !has(cell, IS_OUT)) {
+                mark(cell, IS_SHARING);
+                cell.border[0] = widest_edge(&t.above[i * t.columns + cell.column], cell.columns, 1);
+                cell.border[1] = widest_edge(&t.beside[i * (t.columns + 1) + cell.column + cell.columns], cell.rows, t.columns + 1);
+                cell.border[2] = widest_edge(&t.above[(i + cell.rows) * t.columns + cell.column], cell.columns, 1);
+                cell.border[3] = widest_edge(&t.beside[i * (t.columns + 1) + cell.column], cell.rows, t.columns + 1);
+            }
+            cell = cell.next;
+        }
+        i = i + 1;
+    }
+    mark(box, IS_SHARING);
+    box.border[0] = widest_edge(t.above, t.columns, 1);
+    box.border[1] = widest_edge(&t.beside[t.columns], t.rows, t.columns + 1);
+    box.border[2] = widest_edge(&t.above[t.rows * t.columns], t.columns, 1);
+    box.border[3] = widest_edge(t.beside, t.rows, t.columns + 1);
+}
+
+// ---- Columns ----
+
+play gap_beside(queen<Box> box) -> white rook { check (says(box, CSS_BORDER_COLLAPSE, WORD_COLLAPSE)) { checkmate 0; } checkmate part_size(box.style.values[CSS_WEBKIT_BORDER_HORIZONTAL_SPACING], 0); }
+play gap_above(queen<Box> box) -> white rook { check (box.table.columns == 0 || says(box, CSS_BORDER_COLLAPSE, WORD_COLLAPSE)) { checkmate 0; } checkmate part_size(box.style.values[CSS_WEBKIT_BORDER_VERTICAL_SPACING], 0); }
+
+// What a cell wants, or several columns that share one
+play cell_wish(queen<Layout> l, queen<Box> cell, queen<Column> wish) {
+    measure_box(l, cell);
+    set_edges(cell, 0);
+    black rook width = cell.style.values[CSS_WIDTH];
+    black rook most = cell.style.values[CSS_MAX_WIDTH];
+    black rook least = cell.style.values[CSS_MIN_WIDTH];
+    *wish = Column { least: cell.inner_least + across(cell), most: cell.inner_most + across(cell), part: 0, fixed: false, width: 0, x: 0, first: vacant, last: vacant };
+    check (is_fixed(least)) { wish.least = larger(wish.least, wanted_width(l, cell, CSS_MIN_WIDTH, 0, 0)); }
+    check (is_fixed(width)) { wish.fixed = true; wish.most = wanted_width(l, cell, CSS_WIDTH, 0, 0); }
+    check (is_fixed(most)) { wish.most = smaller(wish.most, wanted_width(l, cell, CSS_MAX_WIDTH, 0, 0)); }
+    wish.most = larger(wish.most, wish.least);
+    check (value_kind(width) == A_PART) { wish.part = value_number(width); }
+}
+
+play join_wish(queen<Column> column, queen<Column> wish) {
+    white rook most = wish.most;
+    // Somebody asked for a width, so a long text doesn't count any more.
+    check (column.fixed && !wish.fixed) { most = wish.least; }
+    check (wish.fixed && !column.fixed) { column.most = column.least; }
+    column.least = larger(column.least, wish.least);
+    column.most = larger(larger(column.most, most), column.least);
+    column.part = larger(column.part, wish.part);
+    column.fixed = column.fixed || wish.fixed;
+}
+
+play percent_of(white rook part, white rook whole) -> white rook { checkmate css_times(larger(smaller(whole, 1 << 40), 0), part) / 100; }
+
+// Gives each of the columns a width, so that together they are as wide as `target`. First all get the least that they need. If there is more, those with
+// percents get theirs, then those with pixels, then those whose text would still like more. What is left after that goes to whoever didn't ask for a number.
+play share_width(queen<Column> column, white rook amount, white rook target) {
+    white rook[4] sums = [0; 4];
+    white rook i = 0;
+    white rook parts = 0;
+    white rook most_plain = 0;
+    white rook plain = 0;
+    white rook most_fixed = 0;
+    white rook fixed = 0;
+    perpetual (i < amount) {
+        queen<Column> c = &column[i];
+        white rook asked = larger(percent_of(c.part, target), c.least);
+        sums[0] = sums[0] + c.least;
+        check (c.part > 0) { sums[1] = sums[1] + asked; sums[2] = sums[2] + asked; sums[3] = sums[3] + asked; parts = parts + c.part; }
+        else check (c.fixed) { sums[1] = sums[1] + c.least; sums[2] = sums[2] + c.most; sums[3] = sums[3] + c.most; most_fixed = most_fixed + c.most; fixed = fixed + 1; }
+        else { sums[1] = sums[1] + c.least; sums[2] = sums[2] + c.least; sums[3] = sums[3] + c.most; most_plain = most_plain + c.most; plain = plain + 1; }
+        i = i + 1;
+    }
+    // Between which two of these is it?
+    white rook level = 0;
+    perpetual (level < 3 && target >= sums[level + 1]) { level = level + 1; }
+    white rook left = larger(target - sums[level], 0);
+    white rook all = 0;
+    check (level < 3) { all = sums[level + 1] - sums[level]; }
+    white rook given = 0;
+    white rook last_one = -1;
+    i = 0;
+    perpetual (i < amount) {
+        queen<Column> c = &column[i];
+        white rook asked = larger(percent_of(c.part, target), c.least);
+        white rook width = c.least;
+        check (c.part > 0) { check (level > 0) { width = asked; } else check (all > 0) { width = width + shared(left, asked - c.least, all); } }
+        else check (c.fixed) { check (level > 1) { width = c.most; } else check (level == 1 && all > 0) { width = width + shared(left, c.most - c.least, all); } }
+        else check (level == 3) { width = c.most; }
+        else check (level == 2 && all > 0) { width = width + shared(left, c.most - c.least, all); }
+        check (level == 3 && left > 0) {
+            check (plain > 0) { check (c.part == 0 && !c.fixed) { check (most_plain > 0) { width = width + shared(left, c.most, most_plain); } else { width = width + left / plain; } last_one = i; } }
+            else check (fixed > 0) { check (c.fixed && c.part == 0) { check (most_fixed > 0) { width = width + shared(left, c.most, most_fixed); } else { width = width + left / fixed; } last_one = i; } }
+            else check (parts > 0) { width = width + shared(left, c.part, parts); last_one = i; }
+        }
+        else check (width > c.least) { last_one = i; }
+        c.width = width;
+        given = given + width;
+        i = i + 1;
+    }
+    // What got lost by rounding
+    check (last_one >= 0 && target > given && target >= sums[0]) { column[last_one].width = column[last_one].width + target - given; }
+}
+play shared(white rook left, white rook own, white rook all) -> white rook {
+    perpetual (left > 1 << 31 || own > 1 << 31) { left = left / 2; own = own / 2; all = larger(all / 4, 1); }
+    checkmate left * own / all;
+}
+
+play wish_of_column(queen<Box> box, queen<Column> column) {
+    black rook width = box.style.values[CSS_WIDTH];
+    Column wish = Column { least: 0, most: 0, part: 0, fixed: false, width: 0, x: 0, first: vacant, last: vacant };
+    check (is_fixed(width)) { wish.fixed = true; wish.most = part_size(width, 0); }
+    check (value_kind(width) == A_PART) { wish.part = value_number(width); }
+    check (is_fixed(box.style.values[CSS_MIN_WIDTH])) { wish.least = part_size(box.style.values[CSS_MIN_WIDTH], 0); }
+    join_wish(column, &wish);
+}
+
+play wishes_of_columns(queen<TableGrid> t, queen<Box> box, white rook begin) -> white rook {
+    white rook amount = columns_in(box);
+    white rook i = 0;
+    check (box.kind == COLUMNS_BOX && box.first != vacant) {
+        queen<Box> one = box.first;
+        perpetual (one != vacant) { begin = wishes_of_columns(t, one, begin); one = one.next; }
+        checkmate begin;
+    }
+    // A `<col>` without a width gets that of the group around it, as in Chromium: only in dots, and only if the cells have a say, too.
+    check (box.kind == COLUMN_BOX && box.parent.kind == COLUMNS_BOX && says(box, CSS_WIDTH, WORD_AUTO) && is_fixed(box.parent.style.values[CSS_WIDTH]) && !is_fixed_table(box.parent.parent)) {
+        box = box.parent;
+    }
+    perpetual (i < amount && begin + i < t.columns) { wish_of_column(box, &t.column[begin + i]); i = i + 1; }
+    checkmate smaller(begin + amount, t.columns);
+}
+
+// A cell over several columns. What they don't have yet, they get in the same way as the width of a whole table.
+play join_wide_wish(queen<TableGrid> t, queen<Box> cell, queen<Column> wish, white rook gap) {
+    queen<Column> column = &t.column[cell.column];
+    white rook amount = cell.columns;
+    white rook gaps = gap * (amount - 1);
+    white rook parts = 0;
+    white rook most = 0;
+    white rook without = 0;
+    white rook i = 0;
+    perpetual (i < amount) { parts = parts + column[i].part; check (column[i].part == 0) { without = without + 1; most = most + column[i].most; } i = i + 1; }
+    check (wish.part > parts && without > 0) {
+        white rook left = wish.part - parts;
+        i = 0;
+        perpetual (i < amount) {
+            check (column[i].part == 0) { check (most > 0) { column[i].part = shared(left, column[i].most, most); } else { column[i].part = left / without; } }
+            i = i + 1;
+        }
+    }
+    share_width(column, amount, wish.least - gaps);
+    i = 0;
+    perpetual (i < amount) { column[i].least = larger(column[i].least, column[i].width); column[i].most = larger(column[i].most, column[i].least); i = i + 1; }
+    share_width(column, amount, wish.most - gaps);
+    i = 0;
+    perpetual (i < amount) { column[i].most = larger(column[i].most, column[i].width); i = i + 1; }
+}
+
+play is_fixed_table(queen<Box> box) -> king { checkmate says(box, CSS_TABLE_LAYOUT, WORD_FIXED) && !says(box, CSS_WIDTH, WORD_AUTO) && !says(box, CSS_WIDTH, WORD_MAX_CONTENT); }
+
+// Asks all cells what they want.
+play measure_table(queen<Layout> l, queen<Box> box) {
+    queen<TableGrid> t = box.table;
+    white rook gap = gap_beside(box);
+    white rook least = 0;
+    white rook most = 0;
+    white rook caption = 0;
+    queen<Box> one = box.first;
+    check (t == vacant) { box_widths(box, 0, 0); checkmate; }
+    fill(underpromote t.column to black rook, underpromote t.columns * 72 to black rook, 0);
+    white rook begin = 0;
+    perpetual (one != vacant) {
+        check (one.kind == COLUMN_BOX || one.kind == COLUMNS_BOX) { begin = wishes_of_columns(t, one, begin); }
+        check (has(one, IS_CAPTION) && !has(one, IS_OUT)) { measure_box(l, one); set_edges(one, 0); caption = larger(caption, one.least + margins_across(one)); }
+        one = one.next;
+    }
+    king fixed = is_fixed_table(box);
+    white rook i = 0;
+    white rook next = 1;
+    // First the cells of one column, then those of two, and so on.
+    perpetual (next > 0 && l.steps > 0) {
+        white rook span = next;
+        next = 0;
+        i = 0;
+        perpetual (i < t.rows && (!fixed || i == 0)) {
+            queen<Box> cell = t.row[i].first;
+            perpetual (cell != vacant) {
+                check (has(cell, IS_CELL) && !has(cell, IS_OUT)) {
+                    check (cell.span == span) {
+                        Column wish = Column { least: 0, most: 0, part: 0, fixed: false, width: 0, x: 0, first: vacant, last: vacant };
+                        check (fixed) { fixed_wish(l, t, cell, gap); }
+                        else check (span == 1) { cell_wish(l, cell, &wish); join_wish(&t.column[cell.column], &wish); }
+                        else {
+                            queen<Column> c = &t.column[cell.column];
+                            cell.hook = vacant;
+                            check (c.first == vacant) { c.first = cell; } else { c.last.hook = cell; }
+                            c.last = cell;
+                        }
+                    }
+                    check (cell.span > span && (next == 0 || cell.span < next)) { next = cell.span; }
+                }
+                cell = cell.next;
+            }
+            i = i + 1;
+        }
+        // Of those that are equally wide, the ones at the left come first.
+        i = 0;
+        perpetual (i < t.columns && span > 1) {
+            queen<Box> cell = t.column[i].first;
+            t.column[i].first = vacant;
+            perpetual (cell != vacant) {
+                Column wish = Column { least: 0, most: 0, part: 0, fixed: false, width: 0, x: 0, first: vacant, last: vacant };
+                cell_wish(l, cell, &wish);
+                join_wide_wish(t, cell, &wish, gap);
+                cell = cell.hook;
+            }
+            i = i + 1;
+        }
+    }
+    white rook parts = 0;
+    white rook plain = 0;
+    white rook from_parts = 0;
+    i = 0;
+    perpetual (i < t.columns) {
+        queen<Column> c = &t.column[i];
+        // All together can't have more than 100%.
+        c.part = smaller(c.part, 100 * ONE - parts);
+        parts = parts + c.part;
+        least = least + c.least;
+        most = most + c.most;
+        check (c.part > 0) { from_parts = larger(from_parts, css_times(c.most, divided(100 * ONE, c.part))); } else { plain = plain + c.most; }
+        i = i + 1;
+    }
+    check (parts > 0 && !fixed) {
+        most = larger(most, from_parts);
+        check (plain > 0) { check (parts < 100 * ONE) { most = larger(most, css_times(plain, divided(100 * ONE, 100 * ONE - parts))); } else { most = NO_LIMIT; } }
+    }
+    white rook gaps = gap * (t.columns + 1);
+    check (t.columns == 0) { gaps = gap * 2; }
+    box_widths(box, larger(least + gaps, caption - across(box)), larger(most + gaps, caption - across(box)));
+}
+
+// With `table-layout: fixed`, only the first row counts, and no text.
+play fixed_wish(queen<Layout> l, queen<TableGrid> t, queen<Box> cell, white rook gap) {
+    black rook width = cell.style.values[CSS_WIDTH];
+    white rook i = 0;
+    white rook amount = cell.columns;
+    set_edges(cell, 0);
+    perpetual (i < amount) {
+        queen<Column> c = &t.column[cell.column + i];
+        check (!c.fixed && c.part == 0) {
+            check (is_fixed(width)) { c.fixed = true; c.most = larger(wanted_width(l, cell, CSS_WIDTH, 0, 0) - gap * (amount - 1), 0) / amount; c.least = c.most; }
+            check (value_kind(width) == A_PART) { c.part = value_number(width) / amount; c.least = across(cell) / amount; }
+        }
+        i = i + 1;
+    }
+}
+
+play share_fixed(queen<TableGrid> t, white rook target) {
+    white rook i = 0;
+    white rook used = 0;
+    white rook plain = 0;
+    perpetual (i < t.columns) {
+        queen<Column> c = &t.column[i];
+        c.width = 0;
+        check (c.part > 0) { c.width = percent_of(c.part, target) + c.least; } else check (c.fixed) { c.width = c.most; } else { plain = plain + 1; }
+        used = used + c.width;
+        i = i + 1;
+    }
+    white rook left = target - used;
+    white rook all = used;
+    i = 0;
+    // Too much? Then those with percents have less.
+    white rook sum = 0;
+    perpetual (i < t.columns) { check (t.column[i].part > 0) { sum = sum + t.column[i].width; } i = i + 1; }
+    i = 0;
+    perpetual (i < t.columns && left < 0 && sum > 0) { queen<Column> c = &t.column[i]; check (c.part > 0) { c.width = larger(c.width - shared(-left, c.width, sum), 0); } i = i + 1; }
+    i = 0;
+    perpetual (i < t.columns && left > 0) {
+        queen<Column> c = &t.column[i];
+        check (plain > 0) { check (c.part == 0 && !c.fixed) { c.width = left / plain; } }
+        else check (all > 0) { c.width = c.width + shared(left, c.width, all); }
+        i = i + 1;
+    }
+}
+
+// ---- Rows ----
+
+// Gives rows more height, as much to each as it has already. Those that asked for a height only get some if all did. `cell` if all this is for a cell over
+// many rows: then empty rows get less.
+play grow_rows(queen<TableGrid> t, white rook begin, white rook amount, white rook more, king cell) {
+    check (cell) {
+        // Another one that begins in an empty row takes everything there.
+        white rook starts = 0;
+        white rook full = 0;
+        white rook k = begin;
+        perpetual (k < begin + amount) {
+            check (t.row[k].height > 0) { full = full + 1; } else check (k > begin && begins_long(t.row[k])) { starts = starts + 1; }
+            k = k + 1;
+        }
+        check (starts > 0) {
+            k = begin + 1;
+            perpetual (k < begin + amount) {
+                queen<Box> row = t.row[k];
+                check (row.height == 0 && begins_long(row)) { row.height = more / starts; more = more - row.height; starts = starts - 1; }
+                k = k + 1;
+            }
+            checkmate;
+        }
+        check (full == 0) { t.row[begin + amount - 1].height = more; checkmate; }
+    }
+    white rook all = 0;
+    white rook plain = 0;
+    white rook empty = 0;
+    white rook i = begin;
+    perpetual (i < begin + amount) {
+        queen<Box> row = t.row[i];
+        check (says(row, CSS_HEIGHT, WORD_AUTO) && row.columns == 0 && (!cell || row.height > 0)) { plain = plain + row.height; empty = empty + 1; }
+        all = all + row.height;
+        i = i + 1;
+    }
+    white rook given = 0;
+    queen<Box> last_one = vacant;
+    i = begin;
+    perpetual (i < begin + amount) {
+        queen<Box> row = t.row[i];
+        white rook own = 0;
+        king free = says(row, CSS_HEIGHT, WORD_AUTO) && row.columns == 0;
+        check (plain > 0) { check (free) { own = shared(more, row.height, plain); last_one = row; } }
+        else check (all > 0 && empty == 0) { own = shared(more, row.height, all); last_one = row; }
+        else check (empty > 0) { check (free) { own = more / empty; last_one = row; } }
+        else { own = more / amount; last_one = row; }
+        row.height = row.height + own;
+        given = given + own;
+        i = i + 1;
+    }
+    check (last_one != vacant) { last_one.height = last_one.height + more - given; }
+}
+
+play is_on_base(queen<Box> cell) -> king {
+    black rook value = cell.style.values[CSS_VERTICAL_ALIGN];
+    check (value_kind(value) != A_WORD) { checkmate true; }
+    black rook word = value_bits(value);
+    checkmate word != WORD_TOP && word != WORD_MIDDLE && word != WORD_BOTTOM;
+}
+
+play lay_captions(queen<Layout> l, queen<Box> box, white rook y, king lower) -> white rook {
+    queen<Box> one = box.first;
+    perpetual (one != vacant) {
+        check (has(one, IS_CAPTION) && !has(one, IS_OUT) && says(one, CSS_CAPTION_SIDE, WORD_BOTTOM) == lower) {
+            set_edges(one, box.width);
+            white rook width = wanted_width(l, one, CSS_WIDTH, box.width, box.width);
+            check (width < 0) { width = larger(box.width - margins_across(one), across(one)); }
+            lay_box(l, one, limited_width(l, one, width, box.width, box.width), -1, -1);
+            one.x = block_x(one, box, 0, box.width);
+            one.y = y + promote one.margin[0] to white rook;
+            y = one.y + one.height + promote one.margin[2] to white rook;
+        }
+        one = one.next;
+    }
+    checkmate y;
+}
+
+play lay_table(queen<Layout> l, queen<Box> box, white rook asked, white rook whole) {
+    queen<TableGrid> t = box.table;
+    box.base = NO_BASE;
+    check (t == vacant) { box.height = larger(asked, along(box)); checkmate; }
+    measure_box(l, box);
+    white rook beside = gap_beside(box);
+    white rook between_rows = gap_above(box);
+    white rook inner = box.width - across(box);
+    white rook gaps = beside * (t.columns + 1);
+    white rook i = 0;
+    white rook top = lay_captions(l, box, 0, false);
+    t.top = top;
+    check (is_fixed_table(box)) { share_fixed(t, inner - gaps); } else { share_width(t.column, t.columns, inner - gaps); }
+    white rook x = 0;
+    perpetual (i < t.columns) { t.column[i].x = x; x = x + t.column[i].width + beside; i = i + 1; }
+    white rook rows_width = larger(x - beside, 0);
+    white rook height = asked;
+    check (height < 0) {
+        height = wanted_height(box, CSS_HEIGHT, whole);
+        white rook most = wanted_height(box, CSS_MAX_HEIGHT, whole);
+        check (most >= 0) { height = smaller(height, most); }
+        check (!has_part(box.style.values[CSS_MIN_HEIGHT])) { height = larger(height, wanted_height(box, CSS_MIN_HEIGHT, whole)); }
+        // The title above isn't part of that.
+        check (height >= 0) { height = height + top; }
+    }
+    white rook inner_height = -1;
+    check (height >= 0 && (asked >= 0 || !says(box, CSS_HEIGHT, WORD_AUTO))) { inner_height = larger(height - top - along(box) - between_rows * (t.rows + 1), 0); }
+    // First each row is as high as the highest cell that is only in this one.
+    white rook sum = 0;
+    i = 0;
+    perpetual (i < t.rows) {
+        queen<Box> row = t.row[i];
+        row.columns = 0;                         // here: a cell asked for a height
+        white rook high = larger(wanted_height(row, CSS_HEIGHT, inner_height), 0);
+        white rook above = 0;
+        white rook below = 0;
+        queen<Box> cell = row.first;
+        perpetual (cell != vacant) {
+            check (has(cell, IS_CELL) && !has(cell, IS_OUT)) {
+                set_edges(cell, inner);
+                white rook last_column = cell.column + cell.columns - 1;
+                white rook width = t.column[last_column].x + t.column[last_column].width - t.column[cell.column].x;
+                cell.x = t.column[cell.column].x;
+                white rook own = height_for(l, cell, width, -1);
+                white rook want = -1;
+                check (!has_part(cell.style.values[CSS_HEIGHT])) { want = cell_height(l, cell); }
+                cell.home_y = larger(own, want);
+                cell.home_x = cell.free_base;
+                check (cell.home_x == NO_BASE) { cell.home_x = own - promote cell.border[2] + cell.padding[2] to white rook; }
+                check (is_on_base(cell)) {
+                    above = larger(above, cell.home_x);
+                    check (cell.rows == 1) { below = larger(below, own - cell.home_x); }
+                }
+                check (cell.rows == 1) { high = larger(high, cell.home_y); check (want >= 0) { row.columns = 1; } }
+            }
+            cell = cell.next;
+        }
+        row.home_y = above;
+        row.height = larger(high, above + below);
+        check (t.columns == 0) { row.height = 0; }
+        sum = sum + row.height;
+        i = i + 1;
+    }
+    // Then those that are in many rows make these higher, if they have to. First those in two rows, then those in three, and so on.
+    white rook span = 1;
+    perpetual (span > 0 && l.steps > 0) {
+        white rook next = 0;
+        i = 0;
+        perpetual (i < t.rows) {
+            queen<Box> cell = t.row[i].first;
+            perpetual (cell != vacant) {
+                check (has(cell, IS_CELL) && !has(cell, IS_OUT)) {
+                    check (cell.rows > span && (next == 0 || cell.rows < next)) { next = cell.rows; }
+                    check (cell.rows == span && span > 1 && l.steps > 0) {
+                        white rook have = between_rows * (span - 1);
+                        white rook k = 0;
+                        perpetual (k < span) { have = have + t.row[i + k].height; k = k + 1; }
+                        check (cell.home_y > have) { grow_rows(t, i, span, cell.home_y - have, true); sum = sum + cell.home_y - have; }
+                        l.steps = l.steps - smaller_steps(l.steps, span);
+                    }
+                }
+                cell = cell.next;
+            }
+            i = i + 1;
+        }
+        span = next;
+        l.steps = l.steps - smaller_steps(l.steps, t.rows);
+    }
+    white rook free = height - top - along(box) - between_rows * (t.rows + 1);
+    check (height >= 0 && free > sum && t.rows > 0) { grow_rows(t, 0, t.rows, free - sum, false); }
+    // Now everything has its place.
+    white rook y = top + inside_top(box);
+    check (t.rows > 0) { y = y + between_rows; }
+    queen<Box> rows = vacant;
+    i = 0;
+    perpetual (i < t.rows) {
+        queen<Box> row = t.row[i];
+        check (row.parent != rows) { rows = row.parent; rows.x = inside_left(box) + beside; rows.y = y; rows.width = rows_width; }
+        row.x = 0;
+        row.y = y - rows.y;
+        row.width = rows_width;
+        y = y + row.height;
+        rows.height = y - rows.y;
+        y = y + between_rows;
+        move_relative(row, rows);
+        i = i + 1;
+    }
+    i = 0;
+    perpetual (i < t.rows) { lay_cells(l, box, t, t.row[i], between_rows); i = i + 1; }
+    check (t.rows > 0) {
+        box.base = t.row[0].parent.y + t.row[0].home_y;
+        check (t.columns == 0) { box.base = NO_BASE; }
+        else check (t.row[0].home_y == 0) { box.base = t.row[0].parent.y + t.row[0].height; }
+    }
+    box.last_base = box.base;
+    y = y + promote box.border[2] + box.padding[2] to white rook;
+    check (height >= 0) { y = larger(y, height); }
+    t.bottom = y;
+    box.height = lay_captions(l, box, y, true);
+}
+play smaller_steps(black rook steps, white rook amount) -> black rook { check (steps < underpromote amount to black rook) { checkmate steps; } checkmate underpromote amount to black rook; }
+
+// Does a cell over many rows begin here?
+play begins_long(queen<Box> row) -> king {
+    queen<Box> cell = row.first;
+    perpetual (cell != vacant) { check (has(cell, IS_CELL) && !has(cell, IS_OUT) && cell.rows > 1) { checkmate true; } cell = cell.next; }
+    checkmate false;
+}
+
+// The height that a cell asks for. In old pages, its border and padding count as a part of that.
+play cell_height(queen<Layout> l, queen<Box> cell) -> white rook {
+    white rook height = larger(wanted_height(cell, CSS_HEIGHT, -1), wanted_height(cell, CSS_MIN_HEIGHT, -1));
+    check (height >= 0 && l.old && !says(cell, CSS_BOX_SIZING, WORD_BORDER_BOX)) { height = larger(height - along(cell), along(cell)); }
+    checkmate height;
+}
+
+play lay_cells(queen<Layout> l, queen<Box> table, queen<TableGrid> t, queen<Box> row, white rook gap) {
+    queen<Box> cell = row.first;
+    perpetual (cell != vacant) {
+        check (has(cell, IS_CELL) && !has(cell, IS_OUT)) {
+            white rook height = gap * (cell.rows - 1);
+            white rook k = 0;
+            perpetual (k < cell.rows) { height = height + t.row[row.row + k].height; k = k + 1; }
+            // Without a height that anybody asked for, a part of it is nothing.
+            check (says(cell, CSS_HEIGHT, WORD_AUTO) && says(table, CSS_HEIGHT, WORD_AUTO)) { mark(cell, IS_LOOSE); } else { unmark(cell, IS_LOOSE); }
+            lay_box(l, cell, cell.asked_width, height, -1);
+            white rook own = cell.content;
+            cell.y = 0;
+            cell.shift = 0;
+            check (is_on_base(cell)) { cell.shift = larger(smaller(row.home_y - cell.home_x, height - own), 0); }
+            check (says(cell, CSS_VERTICAL_ALIGN, WORD_MIDDLE)) { cell.shift = larger((height - own) / 2, 0); }
+            check (says(cell, CSS_VERTICAL_ALIGN, WORD_BOTTOM)) { cell.shift = larger(height - own, 0); }
+            move_relative(cell, row);
+        }
+        cell = cell.next;
+    }
+}

@@ -992,3 +992,20 @@ Most servers send pages packed with gzip if they are asked to, and some do it wi
 - To test the tests, I put 17 mistakes into the code. Three weren't noticed, and have pages of their own now.
 - Names are shared by the whole system, and seven were taken, such as `read_block`. Most new ones begin with `css_`.
 - The system's image is 3.0 MB now, of 4 at most. It starts at 9 MiB, above the stack, so a PC with 12 MiB has no room for it anymore, and PwnSlopSy needs 14. Hardly anything was free with 12 before, either. The test with a small PC uses 14 now.
+
+## Online, step 38: layout
+
+`boxes.pwny` makes boxes from the elements and their styles, and `layout.pwny`, `lines.pwny`, `tables.pwny` and `flex.pwny` give them their places. The command `layout` shows where an element is. Nothing is drawn yet: that comes with the window, in step 39.
+
+- Drawing is left out on purpose. Places are numbers, so they can be compared with Chromium exactly, and a picture can't. What step 39 draws is then known to be in the right place.
+- Chromium gets a font for the comparison whose letters are exactly as wide as ours. Otherwise every line would end somewhere else, and nothing could be compared.
+- The random pages have mistakes in them, floats in flexboxes, and tables in tables. About 9 of 10 are the same as in Chromium, down to a fraction of a dot. `random.txt` only has those where both agree, so it finds what gets worse. What still differs is in `docs/os.md`, or so rare that I didn't look into it.
+- Of ten real pages, Hacker News has no difference at all. The others differ where pictures weren't there, or where they use `display: grid`, `transform` or other things that are missing. I looked at the largest differences, not at every one.
+- The standard leaves the widths of columns in tables open, and old pages have rules that nobody wrote down. Both are found by asking Chromium about small pages, one question at a time.
+- There are no boxes for lines, and none around words that stand beside a block. That saves memory, and everything that asks for the block around something has one answer.
+- Three mistakes only showed because pages were laid out twice, with another width first. In one, a float moved down because a box in the same line counted its own lines with the same number. That was wrong the first time, too, but nobody had noticed.
+- Flexboxes kept their lines on the stack, 29 KB for each. 400 of them in each other were more than the 8 MiB that there are, so the lines are in the memory of the page now.
+- A box remembers its last answer. A flexbox asks each part at least twice, so without that, 30 of them in each other would mean a billion questions. At first it forgot too often: laying out GitHub's page for another width took more than a second, and now less than a tenth of one.
+- To test the tests, I put mistakes into the code by chance. Most were noticed. For the others I added pages, and one of those showed a real mistake: tables ignored `min-height` if they had a height, and `max-height` always.
+- Nine names were taken by other parts of the system, such as `Place` and `Table`. Ours changed.
+- The image has 3.4 MB of 4 now. PwnSlopSy still starts with 14 MiB, but `style` and `layout` say there isn't enough memory then. 32 are enough for Hacker News.

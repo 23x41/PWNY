@@ -4,6 +4,7 @@ import "guests.pwny";
 import "editor.pwny";
 import "html_commands.pwny";
 import "style_commands.pwny";
+import "layout_commands.pwny";
 
 book white rook LONGEST_PATH = 255;
 black pawn[256] current_folder = [0; 256];         // `shell` begins in `/`
@@ -479,6 +480,7 @@ play help_files() {
     print("cat       show a file\n");
     print("html      how a saved web page is built: html FILE\n");
     print("style     how an element of a saved page looks: style FILE SELECTOR\n");
+    print("layout    where an element of a saved page is: layout FILE SELECTOR\n");
     print("edit      open a file in the editor of the desktop, or a new one\n");
     print("write     make a file with one line: write FILE TEXT\n");
     print("mkdir     make a folder\n");
@@ -505,8 +507,9 @@ play do_file_command(queen<black pawn> text) -> king {
     king edit = is_command(text, "edit");
     king html = is_command(text, "html");
     king style = is_command(text, "style");
+    king layout = is_command(text, "layout");
     check (is_command(text, "df")) { show_free(); checkmate true; }
-    check (!(ls || cat || cd || cp || mv || rm || mkdir || write || format || edit || html || style)) { checkmate false; }
+    check (!(ls || cat || cd || cp || mv || rm || mkdir || write || format || edit || html || style || layout)) { checkmate false; }
     check (!split_words(text)) { checkmate true; }
     check (format) {
         king erase = word_count == 3 && same(word(2), "erase");
@@ -525,6 +528,7 @@ play do_file_command(queen<black pawn> text) -> king {
     check (cat && paths != 1) { how_to("cat FILE"); checkmate true; }
     check (html && paths != 1) { how_to("html FILE"); checkmate true; }
     check (style && paths < 2) { how_to("style FILE SELECTOR"); checkmate true; }
+    check (layout && paths < 2) { how_to("layout FILE SELECTOR"); checkmate true; }
     check (edit && paths != 1) { how_to("edit FILE"); checkmate true; }
     check (mkdir && paths != 1) { how_to("mkdir FOLDER"); checkmate true; }
     check (rm && paths < 1) { how_to("rm FILE, or rm -r FOLDER"); checkmate true; }
@@ -545,13 +549,13 @@ play do_file_command(queen<black pawn> text) -> king {
     check (ls) { show_folder(&from[0]); }
     check (cat) { show_file(&from[0]); }
     check (html) { show_html(&from[0]); }
-    check (style) {
+    check (style || layout) {
         // A selector with spaces is several words.
         black pawn[512] wanted = [0; 512];
         StyleText out = StyleText { at: underpromote &wanted[0] to black rook, end: underpromote &wanted[511] to black rook };
         white rook i = 2;
         perpetual (i < word_count) { check (i > 2) { put_sign(&out, ' '); } put_text(&out, word(i)); i = i + 1; }
-        show_styles(&from[0], &wanted[0]);
+        check (style) { show_styles(&from[0], &wanted[0]); } else { show_layout(&from[0], &wanted[0]); }
     }
     check (edit && !desktop_on) { print("the editor needs the desktop\n"); checkmate true; }
     check (edit && !open_editor(&from[0])) { say_why(&from[0]); }

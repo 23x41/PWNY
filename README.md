@@ -126,6 +126,7 @@ unchanged and online: CATG64 and InvisOS at the same time, with their desktops, 
   - [x] Pages packed with gzip, which most servers send. `get` unpacks them, so they arrive several times faster
   - [x] HTML is read into a tree, with every mistake understood as in other browsers. `html` shows the tree of a saved page
   - [x] CSS says how each element looks, compared with Chromium on thousands of pages. `style` shows that for a saved page
+  - [x] Layout: blocks, lines, floats, lists, tables and flexboxes get their places, compared with Chromium. `layout` shows where something is
 
 ## Quick start
 
@@ -346,6 +347,16 @@ style page "ul > li:first-child"
 It shows the first element that fits, with everything that isn't as usual, and says how many others fit. Sheets that the page only links to have to lie where the link says, seen from the
 page, for example in the same folder. Otherwise it says how many are missing. The window counts as 1024 x 768 dots. Not everything works yet: `display: grid`, `@container` and `color-mix()` are ignored.
 
+`layout` shows where such an element is on the page, and how large, in dots:
+
+```
+layout page h1
+layout page "table td"
+```
+
+The page is as wide as the screen. Blocks, lines, lists, tables, flexboxes and what floats at the side are where other browsers have them. Pictures are only as large as the page says, since
+they aren't loaded yet, and `display: grid` and `transform` are ignored. Nothing is drawn yet.
+
 With `https://`, the page is encrypted, and the server has to prove who it is. If it can't, `get` says why and asks for nothing. `tls` shows more about a server:
 
 ```
@@ -426,6 +437,7 @@ It says `Files: 63 of 64 MiB free` while it starts. These commands use the files
 | `cat note.txt` | shows a file |
 | `html page` | shows how a saved web page is built |
 | `style page h1` | shows how the first `<h1>` of a saved page should look |
+| `layout page h1` | shows where the first `<h1>` of a saved page is, and how large |
 | `edit note.txt` | opens a file in the editor, or a new one |
 | `write note.txt some words` | makes a file with one line |
 | `mkdir docs` | makes a folder |

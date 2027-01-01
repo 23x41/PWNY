@@ -77,7 +77,13 @@ You can type in the window or in the terminal. Everything it prints appears in b
 | `style.pwny` | which rules fit to an element, and the style that comes of it |
 | `style_attributes.pwny` | attributes that say how something looks, such as `bgcolor` |
 | `show_style.pwny` | styles as text |
-| `style_commands.pwny` | the command `style` |
+| `style_commands.pwny` | the command `style`, and loading a saved page with its sheets |
+| `boxes.pwny` | the boxes of a page, made from its elements and their styles |
+| `lines.pwny` | words and boxes in lines |
+| `layout.pwny` | the place and the size of each box: blocks, floats, and what is somewhere else |
+| `tables.pwny` | tables |
+| `flex.pwny` | `display: flex` |
+| `layout_commands.pwny` | the command `layout` |
 | `get.pwny` | the command `get` |
 | `ping.pwny` | the commands `ping` and `trace` |
 | `records.pwny` | DNS records of many kinds, as text |
@@ -461,6 +467,40 @@ chess 5 MB and 0.3 seconds.
 - `color-scheme` is ignored: pages are always light. Masks are missing, so some sites show simpler pictures instead.
 - The old `display: -webkit-box` is the same as `flex`.
 
+### Layout
+`layout.pwny` gives everything in a page with styles its place. It never waits, and has two steps, since the window can change its width:
+
+1. `make_boxes` makes the boxes, in memory that the caller gives.
+2. `lay_out` gives each box its place, for a window of some width and height. It can be called again with another size, and is then faster.
+
+`box_area` says where a box is on the page, or the area around all parts of something that goes over several lines.
+
+**Boxes.** Most elements have a `Box`, some have none, and a few boxes have no element, such as the cell around a word that stands alone in a table. Texts have smaller ones. A box has its style,
+its sides, its size, and its place inside of what is around it. So if a box moves, everything inside moves with it. There are no boxes for the lines: a block has a list of `Line`s, and each has
+`Strip`s, which are the parts of texts and of inline boxes that are in this line.
+
+**Sizes** are in 64ths of a dot (`DOT`), as in Chromium. So thirds and percents add up in the same way.
+
+**Widths from outside, heights from inside.** `lay_box` gets the width of a box and gives back how high it is. Some widths depend on what is inside, for example in tables and for floats. For
+them, `measure_box` finds the smallest and the largest useful width once. Flexboxes and tables ask the same box several times. It remembers the last answer, and the one without a fixed height,
+which keeps boxes in boxes quick.
+
+**Old pages.** Without a modern `<!doctype html>`, some rules are others: `<body>` fills the window, percents of a height look further up, lines can be lower than their block wants, and the usual
+margins at the top of the page and of cells don't count.
+
+**Harm.** Every page has 20 million steps. After that, what is left gets simple places, and `l.steps` is 0. That needs pages such as one with 5000 floats beside each other. If the memory is full,
+`l.memory.full` is true. At least `LAYOUT_LEAST_MEMORY` is needed. 500 flexboxes in each other fit on the stack, and elements can't be deeper than 512. Wikipedia's article about chess needs 10 MB, and
+less than half a second with its tree and its styles.
+
+**What is missing or simpler:**
+- No grid, no columns, no `transform`, and `position: sticky` stays where it is.
+- Text always goes from left to right, and `counter()` gives nothing.
+- Pictures aren't loaded, so they are as large as the page says, or as their text.
+- A soft hyphen counts as invisible at the very end of a text. Chromium makes some boxes wide enough for it.
+- In tables where percents contradict each other, some columns have other widths than in Chromium.
+- In old pages, a margin that a page sets to just what is usual doesn't count either.
+- `text-box` and `content-visibility` are unknown.
+
 ### serve
 `pages.pwny` is the side of a server, and like `http.pwny` it never waits and knows nothing about connections or disks.
 
@@ -760,6 +800,10 @@ Chromium doesn't follow the standard, mostly about the character 0.
 `random.txt`). `trouble.py` sends damaged and endless sheets, some that take very long, and too little memory. More seeds: `PWNY_CSS_SEEDS=20 cargo test --test css`. With Chromium,
 `python3 tests/css/chromium.py PROGRAM SEED 700` compares new random pages, `PROGRAM pages FILES` saved ones, and `PROGRAM own` writes `own.txt` again from `tests/css/pages.py`. It makes
 a page that differs as short as it can. `PROGRAM` is made from `tests/css/show.pwny`. After changes in `standard.css` or `css_names.py`, run `python3 os/css_names.py`.
+`tests/layout.rs` compares the place of every element and of every line of text with Chromium 150, for 450 pages: 96 of our own and 354 random ones (`tests/layout/own.txt` and `random.txt`).
+Chromium gets letters for it that are as wide as ours (`fonts.py`). Every second page is laid out with another width first. `trouble.py` sends damaged, deep and endless pages, and gives too little
+memory. More seeds: `PWNY_LAYOUT_SEEDS=20 cargo test --test layout`. With Chromium, `python3 tests/layout/chromium.py PROGRAM WIDTHS 7 150` compares new random pages, `PROGRAM WIDTHS pages FILES`
+saved ones, and `PROGRAM WIDTHS own` writes `own.txt` again from `pages.py`. `PROGRAM` is made from `tests/layout/show.pwny` and `WIDTHS` from `widths.pwny`. About 9 of 10 new random pages are the same.
 `tests/letters.rs` compares `fonts.pwny` with pictures made by FreeType (`tests/letters/freetype.txt`), and its UTF-8 with Rust's. It also draws every sign, with a place behind the memory
 that has to stay as it is. `python3 tests/letters/freetype.py PROGRAM` compares all signs with FreeType, if that and the DejaVu fonts are installed. `PROGRAM` is made from `tests/letters/draw.pwny`.
 `tests/names.rs` gives `names.pwny` right answers, whose result it knows, and damaged ones (`tests/names/answers.pwny`). Each lies right before memory that nobody may read. More

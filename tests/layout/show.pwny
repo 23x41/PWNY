@@ -1,0 +1,92 @@
+// Reads the pages that `layout.py` sends, and answers with the place of each element and text. For each page, it gets a seed, the size of the memory for the
+// layout, the width and height of the window, a second width or 0, and the number of bytes of the page. The page and the memory lie right before memory that nobody may touch.
+import "../../os/layout.pwny";
+import "../html/guarded.pwny";
+
+play say_number(black rook number) { write(underpromote &number to black rook, 8); }
+
+book black rook MOST_SHOWN = 67108864;
+black rook shown = 0;
+black rook shown_end = 0;
+play put(white rook number) { check (shown_end + 8 > shown + MOST_SHOWN) { resign "too much to show"; } set64(shown_end, underpromote number to black rook); shown_end = shown_end + 8; }
+
+play put_area(white rook x, white rook y, white rook width, white rook height) { put(x); put(y); put(width); put(height); }
+
+// Each strip of a text, or the area around all strips of an inline box, or the box itself
+play put_box(queen<Box> box) {
+    check (box.kind != TEXT_BOX) {
+        Area area = Area { left: 0, top: 0, right: 0, bottom: 0 };
+        check (!box_area(box, &area)) { put(0); checkmate; }
+        put(1);
+        put_area(area.left, area.top, area.right - area.left, area.bottom - area.top);
+        checkmate;
+    }
+    white rook x = 0;
+    white rook y = 0;
+    find_block(box, &x, &y);
+    white rook amount = 0;
+    queen<Strip> strip = box.strips;
+    black rook count = shown_end;
+    put(0);
+    perpetual (strip != vacant) { put_area(x + strip.x, y + strip.y, strip.width, strip.height); amount = amount + 1; strip = strip.more; }
+    set64(count, underpromote amount to black rook);
+}
+
+// Notes the box of each element and text, and then shows them in the order of the page.
+play note_boxes(queen<Box> box) {
+    check (box.node != vacant && !has(box, IS_MADE_UP)) { box.node.look = underpromote box to black rook; }
+    queen<Box> one = box.first;
+    perpetual (one != vacant) { note_boxes(one); one = one.next; }
+}
+
+opening {
+    black rook page_memory = 268435456;
+    black rook css_bytes = 268435456;
+    black rook layout_bytes = 536870912;
+    black rook text_bytes = 33554432;
+    black rook html_end = guarded(page_memory) + page_memory;
+    black rook css_memory = guarded(css_bytes);
+    black rook memory_end = guarded(layout_bytes) + layout_bytes;
+    black rook text_end = guarded(text_bytes) + text_bytes;
+    shown = guarded(MOST_SHOWN);
+    start_fonts(guarded(FONT_MEMORY), FONT_MEMORY);
+    perpetual (true) {
+        black rook[6] asked = [0; 6];
+        read(underpromote &asked[0] to black rook, 48);
+        check (asked[1] == 0) { draw; }
+        luck = asked[0];
+        check (asked[1] > layout_bytes || asked[5] > text_bytes) { resign "too much"; }
+        read(text_end - asked[5], asked[5]);
+        black rook tree = asked[5] * 32 + 1048576;
+        check (tree > page_memory) { tree = page_memory; }
+        queen<HtmlPage> p = start_html(html_end - tree, tree, text_end - asked[5], asked[5]);
+        perpetual (read_html(p, 1000)) { }
+        queen<CssPage> c = start_css(css_memory, css_bytes, p, underpromote asked[2] to white rook, underpromote asked[3] to white rook, asked[0]);
+        perpetual (true) { queen<CssSheet> sheet = next_sheet(c); check (sheet == vacant) { draw; } give_sheet(sheet, 0, 0); }
+        finish_css(c);
+        perpetual (style_elements(c, 1000)) { }
+        black rook dirty = asked[1];
+        check (dirty > 1048576) { dirty = 1048576; }
+        fill(memory_end - asked[1], dirty, 0xaa);
+        queen<Layout> l = make_boxes(memory_end - asked[1], asked[1], c);
+        // First with another width, which mustn't change what comes afterwards
+        check (asked[4] != 0) { lay_out(l, underpromote asked[4] to white rook, underpromote asked[3] to white rook); }
+        lay_out(l, underpromote asked[2] to white rook, underpromote asked[3] to white rook);
+        queen<HtmlNode> node = p.root;
+        perpetual (node != vacant) { node.look = 0; node = next_node(node, p.root, true); }
+        note_boxes(l.root);
+        shown_end = shown;
+        node = p.root;
+        perpetual (node != vacant) {
+            check (node.kind == ELEMENT_NODE || node.kind == TEXT_NODE) {
+                check (node.look == 0) { put(0); } else { put_box(underpromote node.look to queen<Box>); }
+            }
+            node = next_node(node, p.root, !is_element(node, TAG_TEMPLATE));
+        }
+        // 1 if the memory was too small, 2 if the steps ran out
+        check (l.memory.full) { say_number(1); } else check (l.steps == 0) { say_number(2); } else { say_number(0); }
+        say_number(l.memory.at - (memory_end - asked[1]));
+        say_number(shown_end - shown);
+        write(shown, shown_end - shown);
+    }
+}

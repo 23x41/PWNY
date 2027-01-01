@@ -10,6 +10,7 @@ piece Style {
     // How the size of the letters came about. `monospace` alone has smaller letters, unless somebody asked for a number of pixels.
     black rook size_word;
     king size_fixed;
+    king was_inline;                             // before `position` or something around it made a block of it
 }
 
 piece OwnValue {
@@ -817,6 +818,8 @@ play finish_together(queen<CssPage> c, king root) {
     queen<black rook> values = &style.values[0];
     king away = is_word_value(values[CSS_POSITION], WORD_ABSOLUTE) || is_word_value(values[CSS_POSITION], WORD_FIXED);
     check (away) { values[CSS_FLOAT] = word_value(WORD_NONE); }
+    black rook shown = value_bits(values[CSS_DISPLAY]);
+    style.was_inline = shown == WORD_INLINE || shown == WORD_INLINE_BLOCK || shown == WORD_INLINE_FLEX || shown == WORD_INLINE_TABLE;
     black rook around = parent.values[CSS_DISPLAY];
     king in_flex = !root && (is_word_value(around, WORD_FLEX) || is_word_value(around, WORD_INLINE_FLEX));
     check (away || root || in_flex || !is_word_value(values[CSS_FLOAT], WORD_NONE)) { values[CSS_DISPLAY] = as_block(values[CSS_DISPLAY], root); }

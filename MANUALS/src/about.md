@@ -87,6 +87,7 @@ Please report it at `https://github.com/23x41/PWNY/issues`. The page number and 
 | 63 | December 2026 | `get` asks for packed pages, and unpacks them ({ref:pwnslopsy}) |
 | 64 | January 2027 | Reading HTML, and the command `html` ({ref:pwnslopsy}) |
 | 65 | January 2027 | How pages look: CSS, and the command `style` ({ref:pwnslopsy}) |
+| 66 | January 2027 | Where everything on a page is: the layout, and the command `layout` ({ref:pwnslopsy}) |
 
 ## Type and tools
 
