@@ -774,7 +774,11 @@ fn browses_files() {
     f.pc.wait("the page can't be shown\n");
     f.pc.send("browse /docs/note.txt\r");
     f.pc.wait("23 bytes\n");
+    // A folder is a page with everything in it.
     f.pc.send("browse /docs\r");
+    f.pc.wait("/docs, ");
+    f.says("/docs/");
+    f.pc.send("browse /nothing\r");
     f.pc.wait("the page can't be shown\n");
     f.pc.send("browse a b\r");
     f.pc.wait("it goes like this: browse, or browse ADDRESS");

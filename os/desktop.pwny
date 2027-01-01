@@ -395,6 +395,7 @@ play show_desktop() {
 
 play start_desktop() {
     check (desktop_on) { checkmate; }
+    check (card_waits) { print("not enough memory for the desktop\n"); checkmate; }
     check (pixels == 0) { print("there is no graphics card that I know\n"); checkmate; }
     check (!has_letters()) { print("the graphics card has no letters\n"); checkmate; }
     check (underpromote screen.dots to black rook == 0) {

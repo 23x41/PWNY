@@ -66,6 +66,8 @@ play move_text_setup(king save) {
     }
 }
 
+king card_waits = false;                         // there is a card, but no memory to use it
+
 play start_display() {
     black rook device = 0;
     perpetual (device < 32) {
@@ -75,7 +77,7 @@ play start_display() {
             black rook address = pci_read(device, 0x10) & ~15;
             check (receive16(0x1cf) & 0xfff0 == 0xb0c0 && address % BIG_PAGE == 0 && address != 0) {
                 saved_text = take_big_pages(1);
-                check (saved_text == 0) { checkmate; }
+                check (saved_text == 0) { card_waits = true; checkmate; }
                 pixels = address;
                 copy(saved_text, pixels, TEXT_BYTES);
                 save_letters();

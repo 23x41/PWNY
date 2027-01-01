@@ -905,7 +905,10 @@ fn serve_answers(answers: Vec<(&'static str, Vec<Vec<u8>>)>) -> (u16, std::sync:
             let asked = String::from_utf8(asked).unwrap();
             let path = asked.split(' ').nth(1).unwrap_or("").to_string();
             heard.lock().unwrap().push(asked);
-            let parts = answers.iter().find(|(p, _)| *p == path).map(|(_, parts)| parts.clone());
+            // `/page 304` is for those who only want to know whether it has changed.
+            let same = format!("{path} 304");
+            let knows = asked_again(heard.lock().unwrap().last().unwrap());
+            let parts = answers.iter().find(|(p, _)| knows && *p == same).or(answers.iter().find(|(p, _)| *p == path)).map(|(_, parts)| parts.clone());
             for part in parts.unwrap_or(vec![b"HTTP/1.1 404 Not Found\r\nContent-Length: 8\r\n\r\nno page\n".to_vec()]) {
                 // `PORT_` in a page is this server's, which always has 5 digits here.
                 let part = String::from_utf8(part).map_or_else(|e| e.into_bytes(), |text| text.replace("PORT_", &port.to_string()).into_bytes());
@@ -917,6 +920,10 @@ fn serve_answers(answers: Vec<(&'static str, Vec<Vec<u8>>)>) -> (u16, std::sync:
         }
     });
     (port, questions)
+}
+
+fn asked_again(question: &str) -> bool {
+    question.contains("\r\nIf-None-Match: ") || question.contains("\r\nIf-Modified-Since: ")
 }
 
 /// Packed by Python, which has zlib.
@@ -1172,7 +1179,8 @@ fn browses() {
     pc.wait("pwny> ");
     pc.send("test\r");
     pc.wait("taken and given back");
-    let asked: Vec<String> = questions.lock().unwrap().iter().map(|q| q.split(' ').nth(1).unwrap().to_string()).collect();
+    // Whoever is stopped right after connecting asks nothing.
+    let asked: Vec<String> = questions.lock().unwrap().iter().map(|q| q.split(' ').nth(1).unwrap_or("").to_string()).collect();
     assert_eq!(asked[..6], ["/", "/a/b/s.css?x=1", "/a/b/deep.css", "/a/wrong.css", "/moved", "/b/second"], "{asked:?}");
 }
 
@@ -1311,6 +1319,157 @@ fn sends_forms_and_keeps_cookies() {
     pc.wait_text(&letters, "This site has no cookies here.");
     pc.send("cookies\r");
     pc.wait("there are no cookies\n");
+}
+
+/// What came once comes from the disk as long as it is good, but never for another site. Files are saved, and bookmarks and the history are there after a restart.
+#[test]
+fn keeps_things_on_the_disk() {
+    let answer = |more: &str, page: &str| vec![format!("HTTP/1.1 200 OK\r\n{more}Content-Length: {}\r\n\r\n{page}", page.len()).into_bytes()];
+    let style = "<style>body{margin:0}a,div{display:block;height:40px}</style>";
+    let large: Vec<u8> = (0..150_000u32).map(|i| (i * 167 ^ i >> 8) as u8).collect();
+    let mut slow = vec![b"HTTP/1.1 200 OK\r\nContent-Type: application/zip\r\n\r\n".to_vec()];
+    slow.extend(vec![vec![b'z'; 1000]; 300]);
+    let (port, questions) = serve_answers(vec![
+        ("/", answer("Content-Type: text/html\r\nETag: \"v1\"\r\n", &format!("<title>Front & <b></title>{style}<link rel=stylesheet href=s.css><div id=d></div><a href=/file></a><a href=/slow></a><a download href=/second></a><img src=p.png width=40 height=40>"))),
+        ("/ 304", vec![b"HTTP/1.1 304 Not Modified\r\nETag: \"v1\"\r\n\r\n".to_vec()]),
+        ("/s.css", answer("Content-Type: text/css\r\nCache-Control: max-age=600\r\n", "#d{background:#00ff00}")),
+        ("/p.png", vec![[&b"HTTP/1.1 200 OK\r\nContent-Type: image/png\r\nCache-Control: no-store\r\n\r\n"[..], include_bytes!("images/corners.png")].concat()]),
+        ("/second", answer("Content-Type: text/html\r\nCache-Control: max-age=600\r\n", &format!("<title>Second</title>{style}<div style='background:#0000ff'></div>"))),
+        ("/mine", answer("Content-Type: text/html\r\nCache-Control: max-age=600\r\nVary: Cookie\r\nSet-Cookie: a=1\r\n", "<title>Mine</title>mine")),
+        ("/file", vec![format!("HTTP/1.1 200 OK\r\nContent-Type: application/octet-stream\r\nContent-Disposition: attachment; filename=\"../large file.bin\"\r\nContent-Length: {}\r\n\r\n", large.len()).into_bytes(), large.clone()]),
+        ("/slow", slow),
+        ("/cut", vec![b"HTTP/1.1 200 OK\r\nContent-Type: application/zip\r\nContent-Length: 99\r\n\r\nabc".to_vec()]),
+        ("/other", answer("Content-Type: text/html\r\n", &format!("<title>Other</title>{style}<link rel=stylesheet href='//10.0.2.2:PORT_/s.css'><div id=d></div>"))),
+    ]);
+    let relay = format!("user,model=e1000,guestfwd=tcp:10.0.2.7:80-cmd:python3 {}/tests/relay.py {port}", env!("CARGO_MANIFEST_DIR"));
+    let image = build("net_keeps", OS);
+    let (disk, _) = disk_with_file(&image, 10);
+    let drive = format!("format=raw,index=2,file={disk}");
+    let options = [IMITATED, &["-nic", &relay, "-drive", &drive]].concat();
+    let here = format!("http://10.0.2.2:{port}");
+    let asked = |what: &str| questions.lock().unwrap().iter().filter(|q| q.starts_with(what)).cloned().collect::<Vec<_>>();
+    let row = |pc: &mut Pc, number: usize| pc.click(521, 76 + 40 * number + 20);
+
+    let mut pc = Pc::start(&image, &options);
+    let letters = with_desktop(&mut pc);
+    pc.send(&format!("browse {here}\r"));
+    pc.wait("Front & <b>, ");
+    pc.wait(" and 1 sheet\n");
+    pc.wait("1 picture\n");
+    wait_page_color(&mut pc, 700, 20, [0, 0xff, 0]);
+    pc.send(&format!("browse {here}/second\r"));
+    pc.wait("Second, ");
+    // Going back asks for nothing but the picture, which nobody may keep.
+    pc.click(521, 300);
+    pc.press("backspace");
+    pc.wait(" and 1 sheet, 2 from the disk\n");
+    pc.wait("1 picture\n");
+    wait_page_color(&mut pc, 700, 20, [0, 0xff, 0]);
+    assert_eq!((asked("GET / ").len(), asked("GET /s.css ").len(), asked("GET /p.png ").len()), (1, 1, 2));
+    // A new visit has to ask whether the page is still the same, and its sheet is good for ten minutes.
+    pc.send(&format!("browse {here}\r"));
+    pc.wait(" and 1 sheet, 2 from the disk\n");
+    pc.wait("1 picture\n");
+    assert_eq!((asked("GET / ").len(), asked("GET /s.css ").len()), (2, 1));
+    assert!(!asked_again(&asked("GET / ")[0]) && asked("GET / ")[1].contains("\r\nIf-None-Match: \"v1\"\r\n"));
+    pc.send(&format!("browse {here}/second\r"));
+    pc.wait("Second, ");
+    pc.wait(", 1 from the disk\n");
+    assert_eq!(asked("GET /second ").len(), 1);
+    // To load it again means all of it.
+    pc.click(521, 300);
+    pc.press("ctrl-r");
+    pc.wait("Second, ");
+    pc.wait("pwny> ");
+    assert!(asked("GET /second ")[1].contains("\r\nCache-Control: max-age=0\r\n"));
+    // With another cookie, it's another page.
+    for from_disk in ["bytes\n", "bytes\n", "bytes, 1 from the disk\n"] {
+        pc.send(&format!("browse {here}/mine\r"));
+        pc.wait("Mine, ");
+        pc.wait(from_disk);
+    }
+    assert_eq!(asked("GET /mine ").len(), 2);
+    // Another site can't find out what this one has made us get.
+    pc.send("browse http://10.0.2.7/other\r");
+    pc.wait("Other, ");
+    pc.wait(" and 1 sheet\n");
+    wait_page_color(&mut pc, 700, 20, [0, 0xff, 0]);
+    assert_eq!(asked("GET /s.css ").len(), 2);
+
+    // Files go to the disk, each with a name of its own, and the page stays.
+    pc.send(&format!("browse {here}\r"));
+    pc.wait("1 picture\n");
+    for name in ["large file", "large file-2"] {
+        row(&mut pc, 1);
+        pc.wait(&format!("/downloads/{name}.bin: 150000 bytes saved\n"));
+        pc.wait_text(&letters, "150000 bytes saved");
+        pc.wait("pwny> ");
+    }
+    row(&mut pc, 2);
+    pc.wait_text(&letters, "saving it in /downloads");
+    pc.press("esc");
+    pc.wait("stopped, so nothing is saved\n");
+    row(&mut pc, 3);
+    pc.wait("/downloads/second.html: ");
+    pc.wait("pwny> ");
+    pc.click(521, 400);
+    pc.press("ctrl-s");
+    pc.wait("/downloads/index.html: ");
+    pc.wait("pwny> ");
+    wait_page_color(&mut pc, 700, 20, [0, 0xff, 0]);
+    pc.send(&format!("browse {here}/cut\r"));
+    pc.wait("nothing is saved: the answer ended too early\n");
+
+    pc.press("ctrl-d");
+    pc.wait_text(&letters, "This page is a bookmark now.");
+    pc.send(&format!("bookmarks add {here}/second?a&b\r"));
+    pc.wait("pwny> ");
+    pc.send(&format!("bookmarks remove {here}/nothing\rbookmarks\r"));
+    pc.wait(&format!("{here}/\n{here}/second?a&b\n"));
+    pc.send("history\r");
+    pc.wait(&format!("{here}/\nhttp://10.0.2.7/other\n{here}/mine\n{here}/second\npwny> "));
+    drop(pc);
+    files_tool(&["check", &disk]);
+
+    // All of that is still there when the PC starts again.
+    let before = questions.lock().unwrap().len();
+    let mut pc = Pc::start(&image, &options);
+    let letters = with_desktop(&mut pc);
+    pc.send("browse\r");
+    pc.wait("pwny> ");
+    pc.click_text(&letters, "Bookmarks");
+    pc.wait("Bookmarks, ");
+    pc.wait_text(&letters, "/browser/bookmarks.html");
+    pc.send(&format!("browse {here}/second\r"));
+    pc.wait("Second, ");
+    pc.wait(", 1 from the disk\n");
+    wait_page_color(&mut pc, 700, 20, [0, 0, 0xff]);
+    assert_eq!(questions.lock().unwrap().len(), before);
+    pc.send("browse /downloads\r");
+    pc.wait("/downloads, ");
+    pc.wait_text(&letters, "/downloads/");
+    pc.send("cache\r");
+    pc.wait(" files from the web with ");
+    pc.send("cache forget\rcache\r");
+    pc.wait("files forgotten\n");
+    pc.wait("0 files from the web with 0 KiB");
+    pc.send("history forget\rhistory\r");
+    pc.wait("the history is empty now\n");
+    pc.wait("nothing is in here\n");
+    pc.send(&format!("browse {here}/second\r"));
+    pc.wait("Second, ");
+    pc.wait("pwny> ");
+    assert_eq!(asked("GET /second ").len(), 4);
+    pc.send("test\r");
+    pc.wait("taken and given back");
+    drop(pc);
+    files_tool(&["check", &disk]);
+    let to = image.parent().unwrap().join("to");
+    let _ = std::fs::remove_dir_all(&to);
+    files_tool(&["get", &disk, "/downloads", to.to_str().unwrap()]);
+    let find = |name: &str| [to.join(name), to.join("downloads").join(name)].into_iter().find_map(|path| std::fs::read(path).ok());
+    assert!(find("large file.bin").unwrap() == large && find("large file-2.bin").unwrap() == large);
+    assert!(find("second.html").unwrap().starts_with(b"<title>Second") && find("slow").is_none() && find("cut").is_none());
 }
 
 /// `get`, `nc`, `speed` and `tls` with OpenSSL on the other side. Servers that can't prove who they are get nothing.

@@ -230,6 +230,18 @@ piece WebAnswer {
     king moved;                                  // there was a `Location`
     black pawn[2048] location;
     black pawn[128] type;                        // what it is, such as `text/html; charset=utf-8`. Empty if the server doesn't say
+    // For those who keep answers (keeping.pwny). A text that is too long, or makes no sense, is empty.
+    black pawn[512] caching;                     // all `Cache-Control` lines
+    king forbids_keeping;                        // one of them was too long to understand
+    king has_end;                                // there was an `Expires`
+    black pawn[64] expires;
+    black pawn[64] date;
+    black pawn[64] modified;
+    black pawn[256] mark;                        // the `ETag`: another one means another page
+    black rook age;                              // the seconds that somebody else has kept it
+    king varies;                                 // it depends on something that we can't know
+    king varies_cookies;                         // it depends on the cookies
+    black pawn[512] disposition;                 // whether it is a file to save, and its name
     black rook cookies;                          // where somebody wants to have the `Set-Cookie` lines, each with a 0 at the end. 0 if nobody does
     black rook cookie_bytes;                     // how many there are. LONGEST_HEADER is always enough room
     black pawn[8193] line;
@@ -250,6 +262,17 @@ play forget_header(queen<WebAnswer> a) {
     a.packing = NOT_PACKED;
     a.moved = false;
     a.type[0] = 0;
+    a.caching[0] = 0;
+    a.forbids_keeping = false;
+    a.has_end = false;
+    a.expires[0] = 0;
+    a.date[0] = 0;
+    a.modified[0] = 0;
+    a.mark[0] = 0;
+    a.age = 0;
+    a.varies = false;
+    a.varies_cookies = false;
+    a.disposition[0] = 0;
     a.cookie_bytes = 0;
     a.mattered = false;
 }
@@ -355,6 +378,60 @@ play header_value(queen<WebAnswer> a, queen<black pawn> name) -> queen<black paw
     checkmate &a.line[at];
 }
 
+// Keeps what stands behind a name that changes nothing about how the answer is read. True if the line has this name.
+play keep_value(queen<WebAnswer> a, queen<black pawn> name, queen<black pawn> to, white rook room) -> king {
+    queen<black pawn> value = header_value(a, name);
+    a.mattered = false;
+    check (value == vacant) { checkmate false; }
+    white rook i = 0;
+    king good = !a.cut_off;
+    perpetual (good && value[i] != 0) {
+        check (i + 1 >= room || value[i] < ' ' && value[i] != '\t' || value[i] == 127) { good = false; draw; }
+        to[i] = value[i];
+        i = i + 1;
+    }
+    check (!good) { i = 0; }
+    to[i] = 0;
+    checkmate true;
+}
+
+// The lines about keeping the answer and saving it
+play read_keeping_line(queen<WebAnswer> a) {
+    black pawn[512] text = [0; 512];
+    check (keep_value(a, "expires", &a.expires[0], 64)) { a.has_end = true; checkmate; }
+    check (keep_value(a, "date", &a.date[0], 64) || keep_value(a, "last-modified", &a.modified[0], 64) || keep_value(a, "etag", &a.mark[0], 256)) { checkmate; }
+    check (keep_value(a, "content-disposition", &a.disposition[0], 512)) { checkmate; }
+    check (keep_value(a, "age", &text[0], 64)) {
+        white rook i = 0;
+        a.age = 0;
+        perpetual (is_digit(text[i]) && i < 10) { a.age = a.age * 10 + promote text[i] - '0' to black rook; i = i + 1; }
+        checkmate;
+    }
+    check (keep_value(a, "cache-control", &text[0], 512)) {
+        white rook end = 0;
+        white rook i = 0;
+        perpetual (a.caching[end] != 0) { end = end + 1; }
+        perpetual (text[i] != 0) { i = i + 1; }
+        check (i == 0) { a.forbids_keeping = true; checkmate; }
+        check (end + i + 2 > 512) { a.forbids_keeping = true; checkmate; }
+        check (end > 0) { a.caching[end] = ','; end = end + 1; }
+        copy(underpromote &a.caching[end] to black rook, underpromote &text[0] to black rook, underpromote i + 1 to black rook);
+        checkmate;
+    }
+    check (keep_value(a, "vary", &text[0], 512)) {
+        // All other lines of our questions are always the same for the same address.
+        check (text[0] == 0) { a.varies = true; }
+        white rook i = 0;
+        perpetual (text[i] != 0) {
+            perpetual (text[i] == ' ' || text[i] == '\t' || text[i] == ',') { i = i + 1; }
+            white rook from = i;
+            perpetual (text[i] != 0 && text[i] != ' ' && text[i] != '\t' && text[i] != ',') { i = i + 1; }
+            check (i == from + 1 && text[from] == '*') { a.varies = true; }
+            check (i == from + 6 && same_letters(&text[from], "cookie", 6)) { a.varies_cookies = true; }
+        }
+    }
+}
+
 play read_header_line(queen<WebAnswer> a) {
     // A line that begins with a space goes on with the one before. Nobody does that any more, so it only has to do no harm.
     check (a.line[0] == ' ' || a.line[0] == '\t') {
@@ -373,6 +450,7 @@ play read_header_line(queen<WebAnswer> a) {
         perpetual (i < 127 && type[i] != 0) { a.type[i] = underpromote lower_case(promote type[i] to black rook) to black pawn; i = i + 1; }
         a.type[i] = 0;
     }
+    check (!a.mattered && type == vacant) { read_keeping_line(a); }
     queen<black pawn> cookie = vacant;
     check (!a.mattered && a.cookies != 0) { cookie = header_value(a, "set-cookie"); a.mattered = false; }
     check (cookie != vacant && !a.cut_off) {

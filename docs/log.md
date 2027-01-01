@@ -1059,3 +1059,18 @@ Most servers send pages packed with gzip if they are asked to, and some do it wi
 - Larger nodes made an old mistake in `html.pwny` visible: at the very end of its memory, a text could be written over its own node, since each was asked about alone. The test with too little memory found it.
 - Web addresses lose their tabs and new lines now, instead of getting `%09` and `%0A`. That's what the standard for addresses in pages says. A line can still not be added to a question.
 - QEMU can give a second address of its network to a small program (`tests/relay.py`). That way, one server in a test is two sites.
+
+## Online, step 42: what the browser keeps
+
+Bookmarks, a history, downloads, and a cache. `keeping.pwny` has the rules, `web_cache.pwny` the files, and `bookmarks.pwny` the two lists.
+
+- Bookmarks and history are ordinary pages on the disk. So they needed no window of their own, no new kind of address, and no format that only we can read. The editor changes them, and a folder is shown as a page now, too, which gives a list of downloads for free.
+- The cache is kept apart for each site. That costs a second copy of things that many sites share. But one cache for all lets every site find out where somebody has been, by the time that a picture takes.
+- Files begin to be written as soon as the header is there, and not after everything is in memory. So they can be larger than the memory. They are saved without a question: without scripts, a page can't start that by itself, only a click can.
+- Going back shows what was there, even if it isn't good any more, as the standard allows. That makes it quick, which people notice most.
+- Wikipedia's pictures were asked about again on every visit at first. Its servers say that they have had a picture for days already, and my limit of one day for guesses counted from then. Now it counts from when we got it. The second visit needs 3 connections instead of about 80. It still takes 20 seconds in QEMU without KVM, because most of that is layout.
+- Lines about keeping that are too long or make no sense mean that nothing is kept. Asking once too often does no harm.
+- Cookies are still only in memory, although step 41 said that this step brings a place for them. They are often as good as a password, and the disk isn't encrypted. Whoever wants to stay logged in would have to decide that.
+- An answer is written again when the server says that it hasn't changed, since files can't be changed in place. If it has to be asked about every time anyway, that isn't done.
+- The test `browses` could fail if it stopped a page right after connecting, since the server then heard an empty question. It did so twice now, and the test accepts it.
+- The image is a bit larger, so PwnSlopSy needs 15 MiB now, and not 14. With 16, the desktop said that there is no graphics card, when there was only no memory for it. A test noticed that, and the message is right again.

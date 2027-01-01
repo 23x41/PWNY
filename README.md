@@ -130,11 +130,12 @@ unchanged and online: CATG64 and InvisOS at the same time, with their desktops, 
   - [x] The browser's window, with an address line, back and forward, links, search, and a lock that shows the certificates. `browse` opens it
   - [x] Pictures in the browser: PNG, JPEG and GIF, in any size and behind other things. Damaged ones do no harm
   - [x] Forms in the browser, so you can search and log in. Cookies go only to the site they came from, and `cookies` lists them
+  - [x] Bookmarks, a history, and downloads in the browser. What is still good comes from the disk, without asking the server again
 
 ## Quick start
 
 You need x86-64 Linux (any CPU from about 2009 on), Rust 1.82 or newer, `nasm`, and `ld` (from binutils).
-Starting bare-metal programs needs `qemu-system-x86_64`. PwnSlopSy needs a PC with at least 14 MiB of memory. The tests need that, Python 3 and the `openssl` command, and test VirtualBox
+Starting bare-metal programs needs `qemu-system-x86_64`. PwnSlopSy needs a PC with at least 15 MiB of memory. The tests need that, Python 3 and the `openssl` command, and test VirtualBox
 if it is installed.
 
 ```
@@ -375,7 +376,7 @@ The lock is closed and green if the page is encrypted and the server has proven 
 around that. Sheets without encryption aren't loaded into an encrypted page.
 
 A page is there before its pictures: PNG, JPEG, and the first picture of a GIF. They come one after the other, and what you read stays where it is. If one is missing or damaged, its words stand there.
-`browse /docs/photo.jpg` shows a picture by itself. Encrypted pages ask for all of them with encryption.
+`browse /docs/photo.jpg` shows a picture by itself, and `browse /docs` what is in a folder. Encrypted pages ask for all of them with encryption.
 
 Fields, boxes, lists and buttons work with the mouse and the keys: Tab goes to the next one, Space ticks or presses, arrows choose, and Enter sends. No form is sent twice before you have asked for it
 twice, and the same goes for a form that would leave an encrypted page without encryption. Below a field for a password, a warning says if others could read it.
@@ -390,8 +391,25 @@ cookies forget
 
 The first command shows the names, but not what is in them, since that can be as good as a password. A click on the lock also says how many cookies a site has, with a button to forget them.
 
-What's missing: SVG and WebP pictures, sending files, choosing colors and dates, scripts, and a history and cookies that stay when the PC is off. Pages that need scripts show little or nothing. The browser can't change a file, and no page from the
-web can open one. It needs at least 40 MiB of memory for small pages, and 128 MiB are enough for Wikipedia.
+If there is a disk for files, the browser remembers more:
+
+- The star, or Ctrl+D, makes a page a bookmark, or takes the bookmark away. The button beside it, or Ctrl+B, shows all of them, with links to the history and the downloads.
+- Files that can't be shown, such as ZIP or PDF, go to `/downloads`. Each gets a name that isn't there yet, so nothing is ever replaced. Ctrl+S saves the page or picture that you see. Files can be as large as the disk has room.
+- Pages, sheets and pictures are kept for as long as the server allows. Then the browser only asks whether they have changed. Ctrl+R asks about all of them. Going back mostly needs no connection at all.
+
+```
+bookmarks
+history
+history forget
+cache
+cache forget
+```
+
+`history` has the last 500 pages. Both lists are pages in `/browser`, so `browse /browser/history.html` shows them, and you can change your bookmarks with `edit`. What a site has made the browser get is kept apart from
+all other sites, so none of them can find out where you have been. The cache takes an eighth of the disk at most, and 64 MiB. Nothing of this is encrypted: whoever has the disk can read it. `help browser` lists all commands and keys.
+
+What's missing: SVG and WebP pictures, sending files, choosing colors and dates, scripts, and cookies that stay when the PC is off. Pages that need scripts show little or nothing. The browser only writes to `/browser` and `/downloads`, and no page from the
+web can open a file. It needs at least 40 MiB of memory for small pages, and 128 MiB are enough for Wikipedia.
 
 With `https://`, the page is encrypted, and the server has to prove who it is. If it can't, `get` says why and asks for nothing. `tls` shows more about a server:
 

@@ -1,0 +1,214 @@
+// What may be kept of an answer and for how long, and names for files that somebody saves. The rules are those of RFC 9111, for a cache that belongs to one person:
+// https://www.rfc-editor.org/rfc/rfc9111
+//
+// Nothing here touches a disk or a connection (web_cache.pwny and load_page.pwny do), so tests can ask about it on Linux.
+import "http.pwny";
+import "cookies.pwny";
+
+book black rook LONGEST_LIFE = 31536000;         // a year
+
+// ---- How long something is good ----
+
+// Does a `Cache-Control` line say this word? `number` is what stands behind its `=`, or 0 if that makes no sense. Of two, the smaller one counts.
+play caching_says(queen<black pawn> text, queen<black pawn> wanted, queen<black rook> number) -> king {
+    king found = false;
+    white rook i = 0;
+    perpetual (text[i] != 0) {
+        perpetual (text[i] == ' ' || text[i] == '\t' || text[i] == ',') { i = i + 1; }
+        white rook from = i;
+        perpetual (text[i] != 0 && text[i] != ',' && text[i] != '=') { i = i + 1; }
+        white rook end = i;
+        perpetual (end > from && (text[end - 1] == ' ' || text[end - 1] == '\t')) { end = end - 1; }
+        king this = end - from == length_of_letters(wanted) && same_letters(&text[from], wanted, end - from);
+        black rook value = 0;
+        check (text[i] == '=') {
+            i = i + 1;
+            perpetual (text[i] == ' ' || text[i] == '\t') { i = i + 1; }
+            king quoted = text[i] == '"';
+            check (quoted) { i = i + 1; }
+            perpetual (is_digit(text[i])) { value = value * 10 + promote text[i] - '0' to black rook; check (value > LONGEST_LIFE) { value = LONGEST_LIFE; } i = i + 1; }
+            king clean = text[i] == 0 || text[i] == ',' || text[i] == ' ' || text[i] == '\t';
+            check (quoted) { clean = text[i] == '"'; }
+            check (!clean) { value = 0; }
+            // A comma between quotation marks isn't the end.
+            perpetual (quoted && text[i] != 0 && text[i] != '"') { i = i + 1; }
+            perpetual (text[i] != 0 && text[i] != ',') { i = i + 1; }
+        }
+        check (this && (!found || value < *number)) { *number = value; }
+        found = found || this;
+    }
+    checkmate found;
+}
+
+// The second that a date stands for, or 0 if it isn't one
+play moment_of(queen<black pawn> text, black rook now) -> black rook {
+    CookiePart part = CookiePart { text: text, from: 0, to: length_of_letters(text) };
+    black rook moment = 0;
+    read_cookie_date(&part, now, &moment);
+    checkmate moment;
+}
+
+// May this answer be kept at all? It may still be that we have to ask each time whether it has changed.
+play may_keep(queen<WebAnswer> a) -> king {
+    black rook nothing = 0;
+    checkmate a.status == 200 && !a.forbids_keeping && !a.varies && !caching_says(&a.caching[0], "no-store", &nothing);
+}
+
+// Is it never good without asking, not even for going back?
+play always_asks(queen<WebAnswer> a) -> king {
+    black rook nothing = 0;
+    checkmate caching_says(&a.caching[0], "no-cache", &nothing);
+}
+
+// For how many seconds nobody has to ask again. If the server says nothing about it, `before` counts,
+// which it may have said earlier. Otherwise, what hasn't changed for long will probably stay for a while.
+// That's only a guess, so it's only for the parts of a page (`guesses`).
+play life_of(queen<WebAnswer> a, black rook now, king guesses, black rook before) -> black rook {
+    black rook life = before;
+    black rook said = 0;
+    black rook start = moment_of(&a.date[0], now);
+    check (start == 0) { start = now; }
+    check (always_asks(a)) { checkmate 0; }
+    check (caching_says(&a.caching[0], "max-age", &said)) { life = said; }
+    else check (a.has_end) {
+        black rook end = moment_of(&a.expires[0], now);
+        life = 0;
+        check (end > start) { life = end - start; }
+    }
+    else check (guesses && a.modified[0] != 0) {
+        black rook changed = moment_of(&a.modified[0], now);
+        life = 0;
+        check (changed != 0 && changed < start) { life = (start - changed) / 10; }
+        // A day at most from now on. Somebody else may have kept it for longer.
+        check (life > a.age + 86400) { life = a.age + 86400; }
+    }
+    check (life > LONGEST_LIFE) { life = LONGEST_LIFE; }
+    checkmate life;
+}
+
+// ---- Names for files ----
+
+// `attachment` means that the server wants it saved, and not shown.
+play is_attachment(queen<black pawn> text) -> king {
+    checkmate same_letters(text, "attachment", 10) && (text[10] == 0 || text[10] == ';' || text[10] == ' ' || text[10] == '\t');
+}
+
+// Finds `filename=` or the like in such a line. `to` has 512 bytes, as the line.
+play disposition_part(queen<black pawn> text, queen<black pawn> wanted, queen<black pawn> to) -> king {
+    white rook i = 0;
+    perpetual (text[i] != 0) {
+        perpetual (text[i] != 0 && text[i] != ';') {
+            // Nothing in quotation marks is a name.
+            check (text[i] == '"') { i = i + 1; perpetual (text[i] != 0 && text[i] != '"') { check (text[i] == '\\' && text[i + 1] != 0) { i = i + 1; } i = i + 1; } }
+            check (text[i] != 0) { i = i + 1; }
+        }
+        perpetual (text[i] == ';' || text[i] == ' ' || text[i] == '\t') { i = i + 1; }
+        white rook length = length_of_letters(wanted);
+        check (!same_letters(&text[i], wanted, length)) { tempo; }
+        white rook at = i + length;
+        perpetual (text[at] == ' ' || text[at] == '\t') { at = at + 1; }
+        check (text[at] != '=') { tempo; }
+        at = at + 1;
+        perpetual (text[at] == ' ' || text[at] == '\t') { at = at + 1; }
+        king quoted = text[at] == '"';
+        check (quoted) { at = at + 1; }
+        white rook end = 0;
+        perpetual (text[at] != 0 && (quoted && text[at] != '"' || !quoted && text[at] != ';')) {
+            check (quoted && text[at] == '\\' && text[at + 1] != 0) { at = at + 1; }
+            to[end] = text[at];
+            end = end + 1;
+            at = at + 1;
+        }
+        to[end] = 0;
+        checkmate end > 0;
+    }
+    checkmate false;
+}
+
+book white rook LONGEST_SAVED_NAME = 52;         // so that there is room for a number
+
+// Turns `%20` into what it stands for, in the same place.
+play plain_in_place(queen<black pawn> text) {
+    white rook from = 0;
+    white rook to = 0;
+    perpetual (text[from] != 0) {
+        black pawn letter = text[from];
+        check (letter == '%' && hex_value(text[from + 1]) < 16 && hex_value(text[from + 2]) < 16) { letter = hex_value(text[from + 1]) * 16 + hex_value(text[from + 2]); from = from + 2; }
+        check (letter == 0) { letter = '-'; }
+        text[to] = letter;
+        to = to + 1;
+        from = from + 1;
+    }
+    text[to] = 0;
+}
+
+// Where the ending of a name begins, with its dot, or the end of the name
+play ending_of(queen<black pawn> name) -> white rook {
+    white rook end = length_of_letters(name);
+    white rook dot = end;
+    perpetual (dot > 1) { dot = dot - 1; check (name[dot] == '.') { check (end - dot > 12) { checkmate end; } checkmate dot; } }
+    checkmate end;
+}
+
+// Makes a name for a file of what a server says. It can say anything, so no folder stays in it, and nothing that can't be seen. `to` has 60 bytes. False if nothing is left.
+play tidy_name(queen<black pawn> text, queen<black pawn> to) -> king {
+    white rook from = 0;
+    white rook end = 0;
+    perpetual (text[end] != 0) { end = end + 1; check (text[end - 1] == '/' || text[end - 1] == '\\') { from = end; } }
+    perpetual (from < end && (text[from] == ' ' || text[from] == '.')) { from = from + 1; }
+    perpetual (end > from && (text[end - 1] == ' ' || text[end - 1] == '.')) { end = end - 1; }
+    check (from == end) { checkmate false; }
+    // Of a long name, the end says what kind of file it is.
+    white rook dot = end;
+    white rook i = end;
+    perpetual (i > from + 1 && end - i < 12) { i = i - 1; check (text[i] == '.') { dot = i; draw; } }
+    white rook stem = smaller_of(dot - from, LONGEST_SAVED_NAME - (end - dot));
+    // Not half a sign
+    check (stem < dot - from) { perpetual (stem > 1 && text[from + stem] & 0xc0 == 0x80) { stem = stem - 1; } }
+    white rook at = 0;
+    i = 0;
+    perpetual (i < stem) { to[at] = text[from + i]; at = at + 1; i = i + 1; }
+    perpetual (dot < end) { to[at] = text[dot]; at = at + 1; dot = dot + 1; }
+    to[at] = 0;
+    perpetual (at > 0) { at = at - 1; check (to[at] < ' ' || to[at] == 127 || to[at] == '"') { to[at] = '-'; } }
+    checkmate true;
+}
+play smaller_of(white rook a, white rook b) -> white rook { check (a < b) { checkmate a; } checkmate b; }
+
+// The name that an answer gets on the disk. `to` has 60 bytes.
+play name_for_answer(queen<WebAnswer> a, queen<WebAddress> address, queen<black pawn> to) {
+    black pawn[2048] text = [0; 2048];
+    king good = false;
+    check (disposition_part(&a.disposition[0], "filename*", &text[0])) {
+        // `UTF-8''a%20b`
+        white rook i = 0;
+        white rook marks = 0;
+        perpetual (text[i] != 0 && marks < 2) { check (text[i] == '\'') { marks = marks + 1; } i = i + 1; }
+        check (marks == 2) { plain_in_place(&text[i]); good = tidy_name(&text[i], to); }
+    }
+    check (!good && disposition_part(&a.disposition[0], "filename", &text[0])) { good = tidy_name(&text[0], to); }
+    check (!good) {
+        white rook i = 0;
+        white rook end = 0;
+        perpetual (address.path[i] != 0 && address.path[i] != '?') { text[end] = address.path[i]; end = end + 1; check (text[end - 1] == '/') { end = 0; } i = i + 1; }
+        text[end] = 0;
+        plain_in_place(&text[0]);
+        good = tidy_name(&text[0], to);
+    }
+    check (!good) { tidy_name("index", to); }
+    // So everybody knows later that it's a page.
+    white rook dot = ending_of(to);
+    check (same_letters(&a.type[0], "text/html", 9) && !same_letters(&to[dot], ".html", 6) && !same_letters(&to[dot], ".htm", 5)) {
+        white rook end = length_of_letters(to);
+        check (end > LONGEST_SAVED_NAME - 5) { end = LONGEST_SAVED_NAME - 5; perpetual (end > 1 && to[end] & 0xc0 == 0x80) { end = end - 1; } }
+        set8(add_line(underpromote &to[end] to black rook, ".html"), 0);
+    }
+}
+
+// `photo.jpg` with a number: `photo-2.jpg`. `to` has 60 bytes, and the number at most three digits.
+play name_with_number(queen<black pawn> name, black rook number, queen<black pawn> to) {
+    white rook dot = ending_of(name);
+    white rook i = 0;
+    perpetual (i < dot) { to[i] = name[i]; i = i + 1; }
+    set8(add_line(add_number(add_line(underpromote &to[dot] to black rook, "-"), number), &name[dot]), 0);
+}

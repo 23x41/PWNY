@@ -5,6 +5,7 @@
 import "load_page.pwny";
 import "draw_page.pwny";
 import "use_forms.pwny";
+import "bookmarks.pwny";
 import "apps.pwny";
 import "field.pwny";
 import "fonts_window.pwny";
@@ -17,6 +18,10 @@ book white rook WEB_VIEW = 970;                  // its width, without the bar t
 book white rook WEB_LOCK_X = 158;
 book white rook WEB_LOCK_WIDE = 100;
 book white rook WEB_FIELD_X = 266;
+book white rook WEB_FIELD_END = 840;
+book white rook WEB_STAR_X = 848;
+book white rook WEB_LISTS_X = 884;
+book white rook WEB_LISTS_WIDE = 88;
 book white rook WEB_STEP = 48;                   // pixels for an arrow key or a step of the wheel
 
 // What the keys are for
@@ -34,12 +39,14 @@ Page web_shown = Page {
     photos: underpromote 0 to queen<Photos>, picture: Loaded { memory: 0, bytes: 0, room: 0, status: 0, type: [0; 128] },
     sent: Sent { memory: 0, bytes: 0, way: 0, border: [0; 40] }, from_page: false,
     from: WebAddress { encrypted: false, port: 0, host: [0; 256], path: [0; 2048], path_length: 0 }, controls: 0,
+    cache_way: 0, from_disk: 0, wants_file: false, is_file: false, saved: false,
 };
 black pawn[2400] web_typed = [0; 2400];          // the address line
 white rook web_typed_length = 0;
 white rook web_x = 0;                            // how far the page is scrolled, in pixels
 white rook web_y = 0;
 king web_dirty = true;
+king web_star = false;                           // the page is a bookmark
 king web_lock_open = false;                      // shows the certificates instead of the page
 black pawn[200] web_link = [0; 200];             // where the link leads that the pointer is at
 white rook web_pointer_x = -1;
@@ -88,6 +95,7 @@ play add_visit(queen<WebAddress> address) {
 book black rook GO_ON = 0;
 book black rook GO_STEP = 1;
 book black rook GO_AGAIN = 2;
+book black rook GO_SAVE = 3;                     // no page, but a file for the disk
 
 king web_asked = false;
 white rook web_orders = 0;                       // commands from here that the terminal hasn't come to
@@ -198,6 +206,37 @@ play go_to_typed() {
     order_page(&address, GO_ON, &place[0]);
 }
 
+// Saves the page or the picture that is shown. It has to come again for that, since a page is changed while it is read.
+play save_shown() {
+    check (!web_shown.there) { checkmate; }
+    check (is_on_disk(&web_shown.address)) { web_says = "This is already a file on this computer."; checkmate; }
+    check (web_shown.sent.memory != 0) { web_says = "The answer to a form can't be saved."; checkmate; }
+    from_nobody();
+    web_from_page = web_shown.from_page;
+    web_from = web_shown.from;
+    web_guessed = false;
+    order_page(&web_shown.address, GO_SAVE, "");
+}
+
+// Makes the page a bookmark, or the opposite.
+play turn_star() {
+    check (!web_shown.there || web_shown.made_here) { checkmate; }
+    black pawn[2400] text = [0; 2400];
+    write_address(&web_shown.address, &text[0]);
+    check (length_of(&text[0]) > 500) { web_says = "This address is too long for a bookmark."; checkmate; }
+    set8(add_line(underpromote &text[length_of(&text[0])] to black rook, "\""), 0);
+    // No address has a quotation mark in it, but some have spaces or the other kind of mark.
+    check (web_star) { order_command("bookmarks remove \"", &text[0]); } else { order_command("bookmarks add \"", &text[0]); }
+}
+
+play open_lists() {
+    WebAddress address = NO_ADDRESS;
+    address_of_file(BOOKMARKS, &address);
+    web_guessed = false;
+    from_nobody();
+    order_page(&address, GO_ON, "");
+}
+
 // What stands behind the `#` of an address
 play find_place_name(queen<black pawn> text, queen<black pawn> to) {
     white rook i = 0;
@@ -226,6 +265,9 @@ play follow_link(queen<HtmlNode> link) {
     }
     web_guessed = false;
     from_this_page();
+    // A bookmark is as good as an address that somebody types.
+    check (is_own_page(&web_shown.address)) { from_nobody(); }
+    check (attribute_of(link, "download") != vacant && !is_on_disk(&address)) { order_page(&address, GO_SAVE, ""); checkmate; }
     order_page(&address, GO_ON, &place[0]);
 }
 
@@ -449,7 +491,10 @@ play draw_web_top(queen<Picture> to) {
         else check (web_shown.made_here) { draw_text(to, WEB_LOCK_X + 30, 13, "Error", RED_PAINT); }
         else { draw_lock(to, WEB_LOCK_X + 6, 12, false, RED_PAINT); draw_text(to, WEB_LOCK_X + 25, 13, "Unsafe", RED_PAINT); }
     }
-    white rook wide = to.width - WEB_FIELD_X - 8;
+    draw_button(to, WEB_STAR_X, 7, 30, "");
+    check (web_star) { draw_signs(to, WEB_STAR_X + 7, 28, "★", 3, 18, 0, GOLD_PAINT); } else { draw_signs(to, WEB_STAR_X + 7, 28, "☆", 3, 18, 0, INK); }
+    draw_button(to, WEB_LISTS_X, 7, WEB_LISTS_WIDE, "Bookmarks");
+    white rook wide = WEB_FIELD_END - WEB_FIELD_X;
     black bishop edge = 0xbdb594;
     check (web_focus == ON_ADDRESS) { edge = GOLD_PAINT; }
     fill_box(to, WEB_FIELD_X, 7, wide, BUTTON_HEIGHT, WHITE_PAINT);
@@ -493,7 +538,7 @@ play draw_web_bottom(queen<Picture> to) {
     check (web_link[0] != 0) { draw_plain(to, 10, y + 9, &web_link[0], 118, GRAY_INK); checkmate; }
     check (web_shown.refused > 0) { draw_text(to, 10, y + 9, "Parts of this page would have come without encryption, so they are missing.", GRAY_INK); checkmate; }
     check (web_shown.there && web_shown.html.full) { draw_text(to, 10, y + 9, "This page is too large, so its end is missing.", GRAY_INK); checkmate; }
-    draw_text(to, 10, y + 9, "Ctrl+L: address   Ctrl+F: find   Ctrl+R: reload   Backspace: back   Space: on", GRAY_INK);
+    draw_text(to, 10, y + 9, "Ctrl+L: address   Ctrl+F: find   Ctrl+R: reload   Ctrl+D: bookmark   Ctrl+S: save   Backspace: back", GRAY_INK);
 }
 
 // How many cookies this site has here, and a button against them
@@ -655,7 +700,9 @@ play click_browser(white rook x, white rook y) {
         check (hits(x, y, 40, 7, 30)) { go_steps(1); }
         check (hits(x, y, 76, 7, 74)) { check (page_loads) { stop_ordered = true; load_stopped = true; } else { web_again(); } }
         check (hits(x, y, WEB_LOCK_X, 7, WEB_LOCK_WIDE) && web_shown.there) { web_lock_open = !web_lock_open; }
-        check (x >= WEB_FIELD_X) { web_focus = ON_ADDRESS; }
+        check (x >= WEB_FIELD_X && x < WEB_FIELD_END) { web_focus = ON_ADDRESS; }
+        check (hits(x, y, WEB_STAR_X, 7, 30)) { turn_star(); }
+        check (hits(x, y, WEB_LISTS_X, 7, WEB_LISTS_WIDE)) { open_lists(); }
         checkmate;
     }
     check (y >= WEB_BOTTOM) {
@@ -702,6 +749,9 @@ play key_browser(black pawn letter) {
     check (letter == 12) { web_focus = ON_ADDRESS; type_address(""); checkmate; }          // Ctrl+L
     check (letter == 6) { open_search(); checkmate; }                                     // Ctrl+F
     check (letter == 18) { web_again(); checkmate; }                                      // Ctrl+R
+    check (letter == 4) { turn_star(); checkmate; }                                       // Ctrl+D
+    check (letter == 2) { open_lists(); checkmate; }                                      // Ctrl+B
+    check (letter == CTRL_S) { save_shown(); checkmate; }
     check (letter == ESCAPE) {
         check (page_loads) { stop_ordered = true; load_stopped = true; }
         else check (web_list != vacant) { web_list = vacant; }
@@ -814,6 +864,8 @@ play browse_to() {
     new_page.sent = web_sent;
     web_sent = no_form;
     king sends = new_page.sent.memory != 0;
+    set_wishes(&new_page, way);
+    check (is_own_page(&web_wanted)) { need_lists(); }
     page_loads = true;
     web_says = "";
     web_dirty = true;
@@ -836,7 +888,25 @@ play browse_to() {
         new_page.address = first_wanted;
         new_page.from = from;
         new_page.from_page = from_page;
+        set_wishes(&new_page, way);
         good = load_page(&new_page, WEB_VIEW, WEB_BOTTOM - WEB_TOP, guessed);
+    }
+    check (good && new_page.is_file) {
+        print(&save_says[0]);
+        print("\n");
+        web_says = &save_says[0];
+        king saved = new_page.saved;
+        forget_page(&new_page);
+        page_loads = false;
+        web_dirty = true;
+        check (web_focus != ON_ADDRESS && web_shown.there) { type_shown(); }
+        check (web_asked || web_shown.there || !saved) { checkmate; }
+        // There is nothing to go on with, so the folder is shown.
+        address_of_file(DOWNLOADS, &new_page.address);
+        way = GO_ON;
+        place[0] = 0;
+        page_loads = true;
+        good = load_page(&new_page, WEB_VIEW, WEB_BOTTOM - WEB_TOP, false);
     }
     king too_large = !good && !load_stopped && !web_asked;
     check (too_large) {
@@ -878,8 +948,19 @@ play browse_to() {
     check (web_focus == ON_SEARCH) { search_page(); }
     check (web_focus == ON_PAGE && way == GO_ON && place[0] == 0) { find_first_field(); }
     say_what_came();
+    note_star();
+    check (way == GO_ON) { note_history(&web_shown); }
     show_photos();
 }
+
+// How new everything has to be, and what it is for
+play set_wishes(queen<Page> p, black rook way) {
+    check (way == GO_AGAIN) { p.cache_way = ASK_AGAIN; }
+    check (way == GO_STEP) { p.cache_way = AS_IT_WAS; }
+    p.wants_file = way == GO_SAVE;
+}
+
+play say_from_disk(white rook amount) { check (amount > 0) { print(", "); print_int(amount); print(" from the disk"); } }
 
 // The page can be read while its pictures come. They move it at most once a second, and never what stands at the top of the window.
 play show_photos() {
@@ -894,6 +975,7 @@ play show_photos() {
     white rook i = 0;
     white rook there = 0;
     white rook amount = p.photos.amount;
+    white rook before = p.from_disk;
     perpetual (i < amount && !wants_no_more()) {
         queen<Photo> photo = &p.photos.list[i];
         check (photo.state == PHOTO_WAITS) { load_photo(p, photo); }
@@ -913,6 +995,7 @@ play show_photos() {
     print_int(there);
     check (there == 1) { print(" picture"); } else { print(" pictures"); }
     check (there < amount) { print(", "); print_int(amount - there); print(" missing"); }
+    say_from_disk(p.from_disk - before);
     print("\n");
 }
 
@@ -950,5 +1033,6 @@ play say_what_came() {
     check (web_shown.sheets.amount == 1) { print(" and 1 sheet"); }
     check (web_shown.sheets.amount > 1) { print(" and "); print_int(web_shown.sheets.amount); print(" sheets"); }
     check (web_shown.sheets.missing > 0) { print(", "); print_int(web_shown.sheets.missing); print(" missing"); }
+    say_from_disk(web_shown.from_disk);
     print("\n");
 }

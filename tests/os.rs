@@ -35,7 +35,7 @@ fn types_on_the_keyboard() {
 #[test]
 fn hands_out_memory() {
     let image = build("os_memory", OS);
-    // The system itself needs up to 14 MiB. Below 16, the clock's chip counts the memory in another way.
+    // The system itself needs up to 15 MiB. Below 16, the clock's chip counts the memory in another way.
     for (size, says) in [("14M", " of 14\n"), ("128M", " of 128\n"), ("2G", " of 2048\n")] {
         let options = [TEXT_ONLY, &["-m", size]].concat();
         let mut pc = Pc::start(&image, &options);

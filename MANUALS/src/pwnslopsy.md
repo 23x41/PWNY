@@ -159,6 +159,7 @@ opening {
 | `get example.com`, `get example.com page` | shows a page from a web server, or saves it as a file |
 | `browse example.com` | shows it in the browser |
 | `cookies`, `cookies forget` | shows what web sites have left here, or throws it away |
+| `bookmarks`, `history`, `cache` | what the browser keeps on the disk. `help browser` shows more |
 | `serve /pages`, `serve /pages 8000` | shows a folder to web browsers |
 | `nc example.com 80 hello` | connects to a port, sends words, and shows the answer |
 | `nc 10.0.2.2 9000` | sends what you type |
@@ -986,6 +987,9 @@ Imagine walking around the letter. Where you go down, everything to your right b
 | Ctrl+L | goes to the address line |
 | Ctrl+F | searches in the page. Enter goes to the next place |
 | Ctrl+R | loads the page again |
+| Ctrl+D | makes the page a bookmark, or takes the bookmark away |
+| Ctrl+B | shows your bookmarks |
+| Ctrl+S | saves the page or picture |
 | Backspace | goes back |
 | arrows, Page Up, Page Down, Space | scroll, like the wheel |
 | Escape | stops a page that is still coming |
@@ -1025,6 +1029,19 @@ This one doesn't. A cookie only goes back to the site that it came from, and pic
 ```
 
 `cookies` lists what is here, and `cookies forget example.com` throws the cookies of a site away. Without a name, all of them go. You can also click on the lock, and then on `Forget them`. When the PC is off, they are gone anyway.
+
+### What stays on the disk
+
+{ix:bookmarks}{ix:history, in the browser}{ix:downloads}With a disk for files, the browser remembers more than one evening. The star at the top makes a page a bookmark, and the button beside it shows all of them. From there, links lead to the history and to your downloads.
+
+What the browser can't show, such as a ZIP file, goes to `/downloads`. The server suggests a name, and it can suggest anything, even `../../start`. So only the last part counts, and if there is a file with that name already, the new one gets a number.
+
+{ix:cache}Most of a page is the same the next time. So everything that comes is kept in a *cache*, for as long as the server says. After that, the browser asks a short question: has this changed? If not, the answer is only a few lines long. If the server says nothing, the browser guesses. What hasn't changed for ten days will probably stay for one more:
+
+```pwny file=os/keeping.pwny take=life_of
+```
+
+{ix:cache, command}{ix:history, command}{ix:bookmarks, command}`cache` says how much is there. `cache forget` and `history forget` throw it away. Do that before you give the disk to somebody, because nothing on it is encrypted.
 
 ### Pictures
 

@@ -1,0 +1,250 @@
+// Keeps what came from web servers on the disk, so that it doesn't have to come again. keeping.pwny says for how long.
+//
+// Each answer is a file of its own in `/browser/cache`: a `Kept`, then what is known about the server's certificates, and then the page, sheet or picture itself.
+// What one site has made us get is never used for another one. Otherwise, a site could find out by the time it takes where somebody has been before.
+// Only the shell comes here, so one of each thing is enough.
+import "keeping.pwny";
+import "file_commands.pwny";
+
+book queen<black pawn> BROWSER_FOLDER = "/browser";
+book queen<black pawn> CACHE_FOLDER = "/browser/cache";
+book black rook KEPT_MAGIC = 0x315045454b594e50; // "PNYKEEP1"
+book black rook LARGEST_KEPT = 2097152;
+book black rook MOST_KEPT = 1000;                // files
+
+piece Kept {
+    black rook magic;
+    black rook bytes;                            // of the answer itself
+    black rook certificate_bytes;
+    black rook made;                             // when it came, in seconds
+    black rook until;                            // as long as it is good without asking
+    black rook life;                             // so many seconds that was
+    black rook asks;                             // 1 if it is never good without asking
+    black rook cookies;                          // which cookies it belongs to (`line_hash`), or 0 if they don't matter
+    WebAddress address;
+    black pawn[256] site;                        // whose page wanted it
+    black pawn[128] type;
+    black pawn[256] mark;
+    black pawn[64] modified;
+}
+
+Kept kept = Kept {
+    magic: 0, bytes: 0, certificate_bytes: 0, made: 0, until: 0, life: 0, asks: 0, cookies: 0, address: WebAddress { encrypted: false, port: 0, host: [0; 256], path: [0; 2048], path_length: 0 },
+    site: [0; 256], type: [0; 128], mark: [0; 256], modified: [0; 64],
+};
+Place kept_place = Place { folder: 0, node: 0, kind: 0, size: 0, birth: 0, name: [0; 60] };
+Writer kept_writer = Writer { node: 0, place: 0, era: 0, size: 0, waiting: 0, buffer: [0; 4096] };
+
+play kept_head() -> black rook { checkmate underpromote &kept to black rook; }
+play kept_head_bytes() -> black rook { queen<Kept> first_one = &kept; checkmate underpromote &first_one[1] to black rook - kept_head(); }
+
+play line_hash(black rook hash, queen<black pawn> text) -> black rook {
+    white rook i = 0;
+    perpetual (text[i] != 0) { hash = (hash ^ promote text[i] to black rook) * 0x100000001b3; i = i + 1; }
+    // Something behind each text, so that `ab` and `c` aren't `a` and `bc`
+    checkmate (hash ^ 0x100) * 0x100000001b3;
+}
+
+// The file for an address. Two with the same number would only take each other's place.
+play kept_path(queen<WebAddress> address, queen<black pawn> site, queen<black pawn> to) {
+    black rook hash = line_hash(line_hash(line_hash(0xcbf29ce484222325, site), &address.host[0]), &address.path[0]);
+    hash = (hash ^ address.port << 1) * 0x100000001b3;
+    check (address.encrypted) { hash = (hash ^ 1) * 0x100000001b3; }
+    black rook at = add_line(add_line(underpromote to to black rook, CACHE_FOLDER), "/");
+    white rook i = 60;
+    perpetual (i >= 0) { set8(at, promote hex_letter(underpromote hash >> underpromote i to black rook & 15 to black pawn) to black rook); at = at + 1; i = i - 4; }
+    set8(at, 0);
+}
+
+play same_kept_address(queen<WebAddress> address, queen<black pawn> site) -> king {
+    checkmate kept.address.encrypted == address.encrypted && kept.address.port == address.port && same(&kept.address.host[0], &address.host[0])
+        && same(&kept.address.path[0], &address.path[0]) && same(&kept.site[0], site);
+}
+
+// Reads the `Kept` of an address. False if there is none, or if it was for other cookies.
+play find_kept(queen<WebAddress> address, queen<black pawn> site, black rook cookies) -> king {
+    black pawn[64] path = [0; 64];
+    kept_path(address, site, &path[0]);
+    check (!find(&path[0], &kept_place) || kept_place.kind != A_FILE) { checkmate false; }
+    black rook head = kept_head_bytes();
+    check (read_file(kept_place.node, kept_place.birth, 0, kept_head(), head) != head || kept.magic != KEPT_MAGIC) { checkmate false; }
+    // Somebody could have changed the file, so nothing in it is believed.
+    kept.address.host[255] = 0;
+    kept.address.path[2047] = 0;
+    kept.site[255] = 0;
+    kept.type[127] = 0;
+    kept.mark[255] = 0;
+    kept.modified[63] = 0;
+    check (kept.bytes > LARGEST_KEPT || kept.certificate_bytes > BLOCK * 2 || kept_place.size != head + kept.certificate_bytes + kept.bytes) { checkmate false; }
+    checkmate same_kept_address(address, site) && (kept.cookies == 0 || kept.cookies == cookies);
+}
+
+// Is it good without asking? `any` is for going back, where people want to see what was there, and not what is new.
+play is_still_good(black rook now, king any) -> king {
+    check (kept.asks != 0) { checkmate false; }
+    // If the clock was set back, nobody knows how old it is.
+    checkmate any || now >= kept.made && now < kept.until;
+}
+
+// Is there something to ask with whether it has changed?
+play can_ask() -> king { checkmate kept.mark[0] != 0 || kept.modified[0] != 0; }
+
+// ---- Writing ----
+
+play drop_file(queen<Listed> item) -> king {
+    black pawn[128] path = [0; 128];
+    set8(add_line(add_line(add_line(underpromote &path[0] to black rook, CACHE_FOLDER), "/"), &item.name[0]), 0);
+    checkmate remove_path(&path[0]);
+}
+
+play blocks_for(black rook bytes) -> black rook { checkmate (bytes + BLOCK - 1) / BLOCK; }
+
+// Counts what is there. `oldest` gets the file that was written first.
+play count_kept(queen<black rook> blocks, queen<black rook> files, queen<Listed> oldest) -> king {
+    Place place = Place { folder: 0, node: 0, kind: 0, size: 0, birth: 0, name: [0; 60] };
+    Listed item = Listed { node: 0, kind: 0, size: 0, changed: 0, name: [0; 60] };
+    *blocks = 0;
+    *files = 0;
+    oldest.node = 0;
+    check (!find(CACHE_FOLDER, &place) || place.kind != A_FOLDER) { checkmate false; }
+    black rook at = 0;
+    perpetual (next_in_folder(place.node, &at, &item)) {
+        check (item.kind != A_FILE) { tempo; }
+        *blocks = *blocks + blocks_for(item.size);
+        *files = *files + 1;
+        check (oldest.node == 0 || item.changed < oldest.changed) { *oldest = item; }
+    }
+    checkmate why[0] == 0;
+}
+
+// At most an eighth of the disk, and 64 MiB
+play most_kept_blocks() -> black rook { checkmate lower_of(disk_blocks / 8, 16384); }
+
+// Makes room for one more by dropping the oldest ones. False if it shouldn't be kept.
+play room_for_kept(black rook bytes) -> king {
+    black rook wanted = blocks_for(bytes);
+    black rook blocks = 0;
+    black rook files = 0;
+    Listed oldest = Listed { node: 0, kind: 0, size: 0, changed: 0, name: [0; 60] };
+    check (bytes > LARGEST_KEPT || wanted > most_kept_blocks() / 4) { checkmate false; }
+    perpetual (true) {
+        check (!count_kept(&blocks, &files, &oldest)) { checkmate false; }
+        // The last part of the disk is for people, and not for this.
+        king full = free_blocks < wanted + disk_blocks / 16 + 8;
+        check (!full && blocks + wanted <= most_kept_blocks() && files < lower_of(MOST_KEPT, node_count / 4)) { checkmate true; }
+        check (oldest.node == 0 || !drop_file(&oldest)) { checkmate false; }
+        idle();
+    }
+}
+
+play need_folder(queen<black pawn> path) -> king {
+    Place place = Place { folder: 0, node: 0, kind: 0, size: 0, birth: 0, name: [0; 60] };
+    check (!walk(path, &place, 0)) { checkmate false; }
+    check (place.node == 0) { checkmate make_folder(path); }
+    check (place.kind != A_FOLDER) { checkmate fail("there is a file in the way, not a folder"); }
+    checkmate true;
+}
+
+// Writes much, with turns for everybody else in between.
+play add_slowly(queen<Writer> writer, black rook at, black rook bytes) -> king {
+    perpetual (bytes > 0) {
+        black rook part = lower_of(bytes, PIECE);
+        check (!add_to_file(writer, at, part)) { checkmate false; }
+        at = at + part;
+        bytes = bytes - part;
+        idle();
+    }
+    checkmate true;
+}
+
+// Writes `kept` and what belongs to it.
+play write_kept(black rook certificates, black rook body) -> king {
+    black pawn[64] path = [0; 64];
+    kept_path(&kept.address, &kept.site[0], &path[0]);
+    check (!need_folder(BROWSER_FOLDER) || !need_folder(CACHE_FOLDER) || !room_for_kept(kept_head_bytes() + kept.certificate_bytes + kept.bytes)) { checkmate false; }
+    check (!start_writing(&kept_writer)) { checkmate false; }
+    king good = add_to_file(&kept_writer, kept_head(), kept_head_bytes()) && add_to_file(&kept_writer, certificates, kept.certificate_bytes) && add_slowly(&kept_writer, body, kept.bytes);
+    check (!good) { stop_writing(&kept_writer); checkmate false; }
+    checkmate finish_writing(&kept_writer, &path[0]);
+}
+
+// Keeps an answer that has just come, if that is allowed and makes sense. What was there for the same address is gone in any case.
+play keep_answer(queen<WebAnswer> a, queen<WebAddress> address, queen<black pawn> site, black rook cookies, king whole, black rook certificates, black rook certificate_bytes, black rook body, black rook bytes) {
+    black rook now = seconds_now();
+    black rook life = life_of(a, now, !whole, 0);
+    king useful = may_keep(a) && bytes > 0 && bytes <= LARGEST_KEPT && (life > a.age || a.mark[0] != 0 || a.modified[0] != 0);
+    check (!useful) { forget_kept(address, site); checkmate; }
+    fill(kept_head(), kept_head_bytes(), 0);
+    kept.magic = KEPT_MAGIC;
+    kept.bytes = bytes;
+    kept.certificate_bytes = certificate_bytes;
+    kept.made = now;
+    set_life(a, now, life);
+    check (a.varies_cookies) { kept.cookies = cookies; }
+    kept.address = *address;
+    copy(underpromote &kept.site[0] to black rook, underpromote site to black rook, length_of_name(site) + 1);
+    kept.type = a.type;
+    kept.mark = a.mark;
+    kept.modified = a.modified;
+    check (!write_kept(certificates, body)) { forget_kept(address, site); }
+}
+
+play set_life(queen<WebAnswer> a, black rook now, black rook life) {
+    kept.life = life;
+    kept.until = now;
+    check (life > a.age) { kept.until = now + life - a.age; }
+    kept.asks = 0;
+    check (always_asks(a)) { kept.asks = 1; }
+}
+
+// The server says that `kept` is still the same. Then it's good for some time again.
+play renew_kept(queen<WebAnswer> a, king whole, black rook certificates, black rook certificate_bytes, black rook body) {
+    black rook now = seconds_now();
+    black rook life = life_of(a, now, !whole, kept.life);
+    black rook asked = kept.asks;
+    // If we have to ask again next time anyway, nothing has changed.
+    check (life <= a.age && (asked != 0) == always_asks(a)) { checkmate; }
+    kept.made = now;
+    set_life(a, now, life);
+    check (certificate_bytes > 0) { kept.certificate_bytes = certificate_bytes; } else { kept.certificate_bytes = 0; }
+    write_kept(certificates, body);
+}
+
+play forget_kept(queen<WebAddress> address, queen<black pawn> site) {
+    black pawn[64] path = [0; 64];
+    Place place = Place { folder: 0, node: 0, kind: 0, size: 0, birth: 0, name: [0; 60] };
+    kept_path(address, site, &path[0]);
+    check (find(&path[0], &place)) { remove_path(&path[0]); }
+}
+
+// ---- The command `cache` ----
+
+// `cache` and `cache forget`
+play cache_command() {
+    check (!split_words(&line[0])) { checkmate; }
+    check (word_count > 2 || word_count == 2 && !same(word(1), "forget")) { how_to("cache, or cache forget"); checkmate; }
+    check (!files_on) { print("there is no disk for files, `format` lists all disks\n"); checkmate; }
+    black rook blocks = 0;
+    black rook files = 0;
+    Listed oldest = Listed { node: 0, kind: 0, size: 0, changed: 0, name: [0; 60] };
+    count_kept(&blocks, &files, &oldest);
+    check (word_count == 2) {
+        black rook gone = 0;
+        perpetual (oldest.node != 0 && !wants_stop()) {
+            check (!drop_file(&oldest)) { say_why(CACHE_FOLDER); draw; }
+            gone = gone + 1;
+            black rook left = 0;
+            count_kept(&blocks, &left, &oldest);
+            idle();
+        }
+        print_count(gone);
+        check (gone == 1) { print(" file forgotten\n"); } else { print(" files forgotten\n"); }
+        checkmate;
+    }
+    print_count(files);
+    check (files == 1) { print(" file from the web with "); } else { print(" files from the web with "); }
+    print_count(blocks * BLOCK / 1024);
+    print(" KiB, of at most ");
+    print_count(most_kept_blocks() * BLOCK / 1024);
+    print("\n");
+}

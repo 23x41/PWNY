@@ -1,0 +1,246 @@
+// Bookmarks and the history: two lists of pages in `/browser`. Both are pages themselves, so the browser can show them without knowing anything about them,
+// and every other browser can, too. Each entry is a line of its own:
+//
+//   <li><a href="https://example.com/">Example Domain</a>
+//
+// Lines that look different stay as they are. So people can change their bookmarks with the editor. Only the shell writes here.
+import "web_cache.pwny";
+import "load_page.pwny";
+
+book queen<black pawn> BOOKMARKS = "/browser/bookmarks.html";
+book queen<black pawn> HISTORY = "/browser/history.html";
+book black rook LARGEST_LIST = 1048576;
+book black rook MOST_HISTORY = 500;
+book black rook LIST_LINE = 16384;               // the longest line that we write: each `&` of an address has 5 letters there
+book queen<black pawn> LIST_START = "<li><a href=\"";
+
+piece PageList { black rook memory; black rook bytes; }
+
+// How a new list begins, up to its first entry. Gives back where that ends.
+play begin_list(black rook at, king history) -> black rook {
+    queen<black pawn> title = "Bookmarks";
+    queen<black pawn> about = "Ctrl+D or the star puts a page here, and takes it away again.";
+    check (history) { title = "History"; about = "The command <code>history forget</code> empties this list."; }
+    at = add_line(add_line(at, "<!doctype html><meta charset=utf-8><title>"), title);
+    // Two letters for a new line, as `add_line` writes them, do no harm here.
+    at = add_line(at, "</title>\n<style>body{margin:30px 50px;color:#23291f;background:#f6f3e7}h1{color:#8a6a10}li{margin:6px 0;overflow-wrap:anywhere}nav a{margin-right:20px}small{color:#6b6b5b}</style>\n");
+    at = add_line(at, "<nav><a href=\"/browser/bookmarks.html\">Bookmarks</a><a href=\"/browser/history.html\">History</a><a href=\"/downloads/\">Downloads</a></nav>\n<h1>");
+    checkmate add_line(add_line(add_line(add_line(add_line(at, title), "</h1>\n<p>"), about), "\n"), "<ul>\n");
+}
+
+// Reads a list into new memory, with `more` bytes of room behind it. If there is none yet, it's a new one. False if that doesn't work, and then `why` says it.
+play read_list(king history, black rook more, queen<PageList> list) -> king {
+    queen<black pawn> path = BOOKMARKS;
+    check (history) { path = HISTORY; }
+    Place place = Place { folder: 0, node: 0, kind: 0, size: 0, birth: 0, name: [0; 60] };
+    list.memory = 0;
+    list.bytes = 0;
+    check (!walk("/", &place, 0)) { checkmate false; }
+    king there = find(path, &place);
+    check (there && place.kind != A_FILE) { checkmate fail("there is a folder with this name"); }
+    check (!there) { place.size = 0; }
+    // Nobody needs so much history, but bookmarks are somebody's work.
+    check (place.size > LARGEST_LIST) { check (!history) { checkmate fail("it's longer than 1 MiB"); } there = false; place.size = 0; }
+    list.memory = take_memory(place.size + more + 4096);
+    check (list.memory == 0) { checkmate fail("there isn't enough memory for it"); }
+    check (there) {
+        black rook got = read_file(place.node, place.birth, 0, list.memory, place.size);
+        check (got != place.size) { give_memory(list.memory); list.memory = 0; checkmate false; }
+        list.bytes = got;
+    } else { list.bytes = begin_list(list.memory, history) - list.memory; }
+    set8(list.memory + list.bytes, 0);
+    checkmate true;
+}
+
+play forget_list(queen<PageList> list) { check (list.memory != 0) { give_memory(list.memory); } list.memory = 0; }
+
+// Where the line behind this one begins
+play line_behind(queen<PageList> list, black rook at) -> black rook {
+    black rook end = list.memory + list.bytes;
+    perpetual (at < end && get8(at) != 10) { at = at + 1; }
+    check (at < end) { at = at + 1; }
+    checkmate at;
+}
+
+// The address of an entry as it is written in the line, or vacant. Behind a list there is always a 0.
+play entry_address(black rook at) -> queen<black pawn> {
+    queen<black pawn> text = underpromote at to queen<black pawn>;
+    check (!begins(text, LIST_START)) { checkmate vacant; }
+    checkmate &text[length_of(LIST_START)];
+}
+
+// Is it this address, which ends with a quotation mark?
+play is_entry_of(black rook at, queen<black pawn> address) -> king {
+    queen<black pawn> own = entry_address(at);
+    checkmate own != vacant && begins(own, address) && own[length_of(address)] == '"';
+}
+
+play list_has(king history, queen<WebAddress> address) -> king {
+    PageList list = PageList { memory: 0, bytes: 0 };
+    black rook text = take_memory(LIST_LINE);
+    king found = false;
+    check (text == 0) { checkmate false; }
+    check (write_entry_address(text, address) && read_list(history, 0, &list)) {
+        black rook at = list.memory;
+        perpetual (at < list.memory + list.bytes && !found) { found = is_entry_of(at, underpromote text to queen<black pawn>); at = line_behind(&list, at); }
+    }
+    forget_list(&list);
+    give_memory(text);
+    checkmate found;
+}
+
+// An address as it stands between the quotation marks, with a 0 behind it. True always, so that it fits into a condition.
+play write_entry_address(black rook at, queen<WebAddress> address) -> king {
+    black pawn[2400] text = [0; 2400];
+    write_address(address, &text[0]);
+    set8(add_html(at, &text[0]), 0);
+    checkmate true;
+}
+
+// Takes an address out of a list, and with `adds` puts it in again: at the end of the bookmarks, or at the beginning of the history. Then the file is written.
+play change_list(king history, queen<WebAddress> address, queen<black pawn> title, king adds) -> king {
+    PageList old = PageList { memory: 0, bytes: 0 };
+    check (!need_folder(BROWSER_FOLDER) || !read_list(history, 0, &old)) { checkmate false; }
+    black rook new = take_memory(old.bytes + LIST_LINE * 2 + 4096);
+    black rook text = take_memory(LIST_LINE);
+    king good = new != 0 && text != 0;
+    check (good) {
+        write_entry_address(text, address);
+        black rook to = new;
+        black rook entries = 0;
+        black rook at = old.memory;
+        king added = !adds;
+        perpetual (at < old.memory + old.bytes) {
+            black rook next = line_behind(&old, at);
+            king entry = entry_address(at) != vacant;
+            check (entry && history && !added) { to = add_entry_line(to, text, title, true); added = true; entries = 1; }
+            check (entry) { entries = entries + 1; }
+            king stays = !is_entry_of(at, underpromote text to queen<black pawn>) && !(history && entry && (entries > MOST_HISTORY || next - old.memory > LARGEST_LIST / 2));
+            check (stays) { copy(to, at, next - at); to = to + (next - at); }
+            at = next;
+        }
+        // The last line of a file that somebody has written may have no end.
+        check (!added) { check (to > new && get8(to - 1) != 10) { set8(to, 10); to = to + 1; } to = add_entry_line(to, text, title, history); }
+        queen<black pawn> path = BOOKMARKS;
+        check (history) { path = HISTORY; }
+        good = start_writing(&kept_writer);
+        check (good && !add_to_file(&kept_writer, new, to - new)) { stop_writing(&kept_writer); good = false; }
+        good = good && finish_writing(&kept_writer, path);
+    } else { fail("there isn't enough memory for it"); }
+    check (new != 0) { give_memory(new); }
+    check (text != 0) { give_memory(text); }
+    forget_list(&old);
+    checkmate good;
+}
+
+play add_entry_line(black rook at, black rook address, queen<black pawn> title, king with_date) -> black rook {
+    at = add_line(at, LIST_START);
+    at = add_line(add_line(at, underpromote address to queen<black pawn>), "\">");
+    check (title[0] == 0) { at = add_line(at, underpromote address to queen<black pawn>); } else { at = add_html(at, title); }
+    at = add_line(at, "</a>");
+    check (with_date) {
+        Date date = Date { year: 0, month: 0, day: 0, hour: 0, minute: 0, second: 0, weekday: 0 };
+        find_date(&date, seconds_now());
+        at = add_two(add_line(add_number(add_line(at, " <small>"), date.year), "-"), date.month);
+        at = add_two(add_line(add_two(add_line(at, "-"), date.day), " "), date.hour);
+        at = add_line(add_two(add_line(at, ":"), date.minute), "</small>");
+    }
+    set8(at, 10);
+    checkmate at + 1;
+}
+
+// Is it one of our own pages? A link there is as good as an address that somebody has typed.
+play is_own_page(queen<WebAddress> address) -> king { checkmate is_on_disk(address) && begins(&address.path[0], "/browser/"); }
+
+// A list that somebody wants to see has to be there, even if it's empty.
+play need_lists() {
+    white rook i = 0;
+    perpetual (i < 2) {
+        queen<black pawn> path = BOOKMARKS;
+        check (i == 1) { path = HISTORY; }
+        Place place = Place { folder: 0, node: 0, kind: 0, size: 0, birth: 0, name: [0; 60] };
+        PageList list = PageList { memory: 0, bytes: 0 };
+        check (need_folder(BROWSER_FOLDER) && walk(path, &place, 0) && place.node == 0 && read_list(i == 1, 0, &list) && start_writing(&kept_writer)) {
+            check (add_to_file(&kept_writer, list.memory, list.bytes)) { finish_writing(&kept_writer, path); } else { stop_writing(&kept_writer); }
+        }
+        forget_list(&list);
+        i = i + 1;
+    }
+}
+
+// ---- The commands ----
+
+play help_browser() {
+    print("browse    opens it, and with an address also a page: browse ADDRESS\n");
+    print("bookmarks the list, or bookmarks add ADDRESS, or bookmarks remove ADDRESS\n");
+    print("history   where you have been, the last one first: history, or history forget\n");
+    print("cookies   what web sites have left here: cookies, or cookies forget SITE\n");
+    print("cache     what doesn't have to come again: cache, or cache forget\n");
+    print("In its window: Ctrl+L address, Ctrl+F find, Ctrl+R reload, Ctrl+D bookmark,\n");
+    print("Ctrl+B all bookmarks, Ctrl+S save, Backspace back. Files go to /downloads.\n");
+}
+
+// Prints the addresses of a list, or the first 20.
+play print_list(king history) {
+    PageList list = PageList { memory: 0, bytes: 0 };
+    check (!read_list(history, 0, &list)) { print(why); print("\n"); checkmate; }
+    black rook at = list.memory;
+    black rook amount = 0;
+    perpetual (at < list.memory + list.bytes) {
+        queen<black pawn> text = entry_address(at);
+        at = line_behind(&list, at);
+        check (text == vacant) { tempo; }
+        amount = amount + 1;
+        check (amount > 20) { tempo; }
+        white rook i = 0;
+        perpetual (text[i] != 0 && text[i] != '"' && text[i] != '\n') {
+            king mark = begins(&text[i], "&amp;");
+            print_foreign(underpromote &text[i] to black rook, 1);
+            check (mark) { i = i + 4; }
+            i = i + 1;
+        }
+        print("\n");
+    }
+    forget_list(&list);
+    check (amount == 0) { print("nothing is in here\n"); }
+    check (amount > 20) { print("... and "); print_count(amount - 20); print(" more. The browser shows all of them\n"); }
+}
+
+// `history` and `history forget`
+play history_command() {
+    check (!split_words(&line[0])) { checkmate; }
+    check (word_count > 2 || word_count == 2 && !same(word(1), "forget")) { how_to("history, or history forget"); checkmate; }
+    check (word_count == 1) { print_list(true); checkmate; }
+    Place place = Place { folder: 0, node: 0, kind: 0, size: 0, birth: 0, name: [0; 60] };
+    check (!walk(HISTORY, &place, 0)) { check (files_on) { print("nothing is in here\n"); } else { print(why); print("\n"); } checkmate; }
+    check (place.node != 0 && !remove_path(HISTORY)) { say_why(HISTORY); checkmate; }
+    print("the history is empty now\n");
+}
+
+// `bookmarks`, `bookmarks add ADDRESS` and `bookmarks remove ADDRESS`. The star types them.
+play bookmarks_command() {
+    check (!split_words(&line[0])) { checkmate; }
+    king adds = word_count == 3 && same(word(1), "add");
+    check (word_count != 1 && !adds && !(word_count == 3 && same(word(1), "remove"))) { how_to("bookmarks, bookmarks add ADDRESS, or bookmarks remove ADDRESS"); checkmate; }
+    check (word_count == 1) { print_list(false); checkmate; }
+    WebAddress address = NO_ADDRESS;
+    king guessed = false;
+    queen<black pawn> wrong = vacant;
+    // Here, a path is written as the browser shows it, with `%20` for a space.
+    check (word(2)[0] == '/') { WebAddress disk = NO_ADDRESS; wrong = read_web_address(word(2), &disk, &address); }
+    else { wrong = read_typed(word(2), &address, &guessed); }
+    check (wrong != vacant) { print(wrong); print("\n"); checkmate; }
+    queen<black pawn> title = "";
+    check (web_shown.there && same_page(&address, &web_shown.address)) { title = &web_shown.title[0]; }
+    check (!change_list(false, &address, title, adds)) { web_says = why; say_why(BOOKMARKS); } else { web_says = "The bookmark is gone."; check (adds) { web_says = "This page is a bookmark now."; } }
+    note_star();
+}
+
+// Is the page that is shown a bookmark?
+play note_star() { web_star = web_shown.there && files_on && list_has(false, &web_shown.address); web_dirty = true; }
+
+// Somebody has come to a page.
+play note_history(queen<Page> p) {
+    check (!files_on || p.made_here || is_own_page(&p.address)) { checkmate; }
+    check (!change_list(true, &p.address, &p.title[0], true)) { print("the history can't be written: "); print(why); print("\n"); }
+}

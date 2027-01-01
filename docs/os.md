@@ -92,6 +92,9 @@ You can type in the window or in the terminal. Everything it prints appears in b
 | `forms.pwny` | what clicks and keys do to controls, and packing a form for sending |
 | `cookies.pwny` | keeping cookies, and who gets them |
 | `suffixes.pwny` | the public suffix list, written by `suffixes.py` |
+| `keeping.pwny` | how long an answer of a server may be kept, and names for saved files |
+| `web_cache.pwny` | what came from the web, on the disk, and the command `cache` |
+| `bookmarks.pwny` | the commands `bookmarks` and `history`, and their lists on the disk |
 | `draw_photos.pwny` | the pictures of a page, in any size |
 | `photos.pwny` | which address belongs to which picture |
 | `load_page.pwny` | getting a page with its sheets, for the browser |
@@ -192,7 +195,7 @@ what somebody else has left there. `test` in the shell takes and gives back 20,0
 | `0x900000` | PwnSlopSy itself, and after it the global variables that start with zeros |
 | after that | free pages |
 
-The image has 3.9 MB, and it could have almost 32 MiB. So PwnSlopSy needs a PC with at least 14 MiB, and 24 MiB more for the desktop.
+The image has 4.3 MB, and it could have almost 32 MiB. So PwnSlopSy needs a PC with at least 15 MiB, and 24 MiB more for the desktop.
 
 ## Date
 `set_date` reads the PC's clock at the start and once a minute, and `seconds_now` counts on with the ticks in between. The clock is taken as the
@@ -554,7 +557,7 @@ cover less count less. `paint_photo` is for `<img>` with `object-fit`, and `pain
 - `read_typed` is for what people type. Without `https://` it guesses that, and never changes to `http://` by itself: somebody in the middle only has to block a connection to make that happen. The
   page about the mistake has a link for it.
 - A picture that somebody opens by itself becomes the only thing on a page (`show_picture_alone`). `kind_of_text` asks what the server says, and looks at the text if it says nothing. Plain text becomes a page that begins with `<plaintext>`, where nothing is a tag any more.
-- `visits` has the last 40 addresses and how far each was scrolled. Going back asks the server again.
+- `visits` has the last 40 addresses and how far each was scrolled. Going back takes what is on the disk, even if it isn't good any more, and only asks the server if nothing is there or `no-cache` forbids it.
 - The search goes through the texts of a block as if they were one, so it finds words that are half bold. It marks up to 2000 parts.
 - The picture of a page is always 970 dots wide.
 - A page that was the answer to a form keeps what was sent (`sent`), since loading it again sends that again, after a question. Going back to one never sends anything: a page says so instead.
@@ -584,6 +587,31 @@ connections. All cookies are in one block of 1 MiB (`open_jar`), and the oldest 
 - Scripts can't steal any, as there are none. `HttpOnly` is kept but changes nothing.
 - `Referer` is never sent. A form says in `Origin` which page it was on, since many servers refuse it otherwise.
 - At most 180 for each site, 4096 bytes each, for 400 days.
+
+### What the browser keeps on the disk
+Without a disk for files, nothing of this happens, and everything else works as before. Only the shell reads and writes here: the star and the buttons type commands.
+
+**The cache.** `load_address` asks `find_kept` before it asks a server, for the page and for each of its parts. `keeping.pwny` has the rules of RFC 9111, for a cache that belongs to one person, and touches no disk.
+
+- Each answer is a file in `/browser/cache`: a `Kept`, what is known about the server's certificates, and then the bytes, already unpacked. Its name is a hash of the site whose page wanted it and of the address. Both
+  are compared again, since two could have the same hash. Nothing in the file is believed before its lengths are checked.
+- **Kept apart for each site**, as in other browsers today. Otherwise, a site could measure whether a picture of another one is already here, and so know where you have been.
+- `cache_way` says how new things have to be: `NEW_ENOUGH`, `ASK_AGAIN` for Ctrl+R, and `AS_IT_WAS` for going back. If something is too old but has an `ETag` or a `Last-Modified`, the server is asked whether it has
+  changed. With 304, `load_once` gives `LOAD_SAME`. If the disk has lost it meanwhile, all of it is asked for again.
+- If a server doesn't say how long something is good, a page is always asked about. Its parts are good for a tenth of the time since they last changed, and at most for a day.
+- `Vary: Cookie` belongs to the cookies that were sent, and with any other value than that, only `*` matters: all other lines of our questions are always the same. Answers to forms are never kept, and sending a form
+  forgets what is there for its address.
+- A page with a closed lock needs its certificates, so they are kept with it. An answer without them, such as a picture that is opened by itself later, is asked about again.
+- At most 1000 files, 2 MiB each, and together an eighth of the disk or 64 MiB. The oldest make room. If the disk is nearly full, nothing is kept.
+
+**Files.** `load_once` decides as soon as the header is there: `Content-Disposition: attachment`, a kind that can't be shown, or `GO_SAVE` from Ctrl+S and `<a download>`. Then the bytes go straight to the disk and never into
+memory. `is_file` says that there is no page, and `save_says` how it went. `name_for_answer` makes a name of whatever the server says: no folders, no signs that can't be seen, at most 52 bytes. A file that isn't complete is never there.
+
+**The lists.** `bookmarks.html` and `history.html` are pages with one entry on each line. `change_list` only touches lines that begin as its own do, so people can write more into the file. Links in there count as typed (`is_own_page`),
+so cookies with `SameSite=Strict` go along. The history has 500 entries, each address once. Going back, loading again, and pages about mistakes don't count as visits.
+
+- A folder is shown as a page, with the same functions as in `serve`.
+- **Missing:** cookies stay in memory. They are often as good as a password, and the disk isn't encrypted.
 
 ### Pictures
 `images.pwny` knows what kind a file is from its first bytes, and never from its name. `measure_image` finds the size and how much memory the work needs, `start_image` begins, and each
@@ -903,6 +931,7 @@ new JPEG pictures, and with a file behind that it writes `jpegs.dat` again. `PRO
 `tests/cookies.rs` has 94 questions about the rules for cookies, and 235 random walks through sites with what Chromium sent on each (`random.txt`). `tests/forms.rs` has 21 forms of our own, 300 random ones
 with what Chromium sent for the same clicks and keys, and damaged ones with keys that make no sense. `python3 tests/forms/chromium.py PROGRAM SEED 300` compares new ones, and with a file behind that it
 writes `random.txt` again. `tests/cookies/chromium.py` is the same for cookies. The programs are made from `form.pwny` and `jar.pwny`. In a few rare forms, Chromium does something else than the standard.
+`tests/keeping.rs` asks `keeping.pwny` about 42 headers whose meaning is in the standard, 28 names for files, and 5000 headers of nonsense. `python3 tests/keeping/rules.py PROGRAM SEED` makes others, with a program from `rules.pwny`.
 `tests/css.rs` compares all properties but one of each element with Chromium 150, for 780 pages: every element and kind of input, single rules, and 300 random pages (`tests/css/own.txt` and
 `random.txt`). `trouble.py` sends damaged and endless sheets, some that take very long, and too little memory. More seeds: `PWNY_CSS_SEEDS=20 cargo test --test css`. With Chromium,
 `python3 tests/css/chromium.py PROGRAM SEED 700` compares new random pages, `PROGRAM pages FILES` saved ones, and `PROGRAM own` writes `own.txt` again from `tests/css/pages.py`. It makes
@@ -915,7 +944,7 @@ It also compares how 289 random pages without text are drawn (`painted.txt`): ev
 own pictures of 15 more pages, with letters, controls, marks and boxes that scroll. They only show that something has changed: after a change that is meant, `python3 tests/layout/drawn.py PROGRAM FOLDER`
 makes them again, and the pictures to look at. `paint_trouble.py` draws the pages of `trouble.py`, and checks that a page looks the same when it's scrolled. `python3 tests/layout/paint_chromium.py PROGRAM 7 400`
 compares new random pages with Chromium. `PROGRAM` is made from `tests/layout/paint.pwny`. About 17 of 20 are the same, and without tables almost all.
-The browser itself is in `tests/desktop.rs` (`browses_files`, `shows_pictures`) and `tests/network.rs` (`browses`, `browses_with_a_lock`, `sends_forms_and_keeps_cookies`), with pages of plain colors, so that the tests can see what is where.
+The browser itself is in `tests/desktop.rs` (`browses_files`, `shows_pictures`) and `tests/network.rs` (`browses`, `browses_with_a_lock`, `sends_forms_and_keeps_cookies`, `keeps_things_on_the_disk`), with pages of plain colors, so that the tests can see what is where.
 `tests/letters.rs` compares `fonts.pwny` with pictures made by FreeType (`tests/letters/freetype.txt`), and its UTF-8 with Rust's. It also draws every sign, with a place behind the memory
 that has to stay as it is. `python3 tests/letters/freetype.py PROGRAM` compares all signs with FreeType, if that and the DejaVu fonts are installed. `PROGRAM` is made from `tests/letters/draw.pwny`.
 `tests/names.rs` gives `names.pwny` right answers, whose result it knows, and damaged ones (`tests/names/answers.pwny`). Each lies right before memory that nobody may read. More

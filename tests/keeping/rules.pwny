@@ -1,0 +1,51 @@
+// What keeping.pwny says about answers of web servers. The input is one case after the other: a line `A ADDRESS`, then the answer's header with an empty line behind
+// it. For each, this prints whether it may be kept, whether we always have to ask, its life in seconds for a page and for a part, and its name as a file.
+import "../../os/keeping.pwny";
+import "../crypto/linux.pwny";
+
+WebAnswer a = WebAnswer {
+    state: 0, status: 0, reason: [0; 64], has_length: false, length: 0, chunked: false, packing: 0, left: 0, moved: false, location: [0; 2048], type: [0; 128], caching: [0; 512], forbids_keeping: false, has_end: false, expires: [0; 64], date: [0; 64], modified: [0; 64],
+    mark: [0; 256], age: 0, varies: false, varies_cookies: false, disposition: [0; 512], cookies: 0, cookie_bytes: 0, line: [0; 8193],
+    line_length: 0, cut_off: false, mattered: false, header_bytes: 0, part: 0, part_bytes: 0, broken: underpromote 0 to queen<black pawn>,
+};
+
+play say_king(king yes) { check (yes) { print("yes "); } else { print("no "); } }
+
+opening {
+    black rook at = linux(9, 0, 1 << 24, 3);
+    black rook end = at;
+    perpetual (true) { black rook got = linux(0, 0, end, 65536); check (got == 0) { draw; } end = end + got; }
+    black rook now = 1800000000;
+    WebAddress address = WebAddress { encrypted: false, port: 0, host: [0; 256], path: [0; 2048], path_length: 0 };
+    perpetual (at < end) {
+        black rook line_end = at;
+        perpetual (get8(line_end) != 10) { line_end = line_end + 1; }
+        set8(line_end, 0);
+        check (read_web_address(underpromote at + 2 to queen<black pawn>, vacant, &address) != vacant) { resign "a wrong address"; }
+        at = line_end + 1;
+        start_answer(&a);
+        // `state` is THE_PAGE right behind the empty line.
+        perpetual (a.state < THE_PAGE) { at = at + hear_answer(&a, at, 1); }
+        check (a.state == NONSENSE) { print(a.broken); resign "this is no answer"; }
+        say_king(may_keep(&a));
+        say_king(always_asks(&a));
+        say_king(a.varies_cookies);
+        print_int(underpromote life_of(&a, now, false, 0) to white rook);
+        print(" ");
+        print_int(underpromote life_of(&a, now, true, 0) to white rook);
+        print(" ");
+        print_int(underpromote life_of(&a, now, true, 77) to white rook);
+        print(" ");
+        print_int(underpromote a.age to white rook);
+        print(" ");
+        say_king(is_attachment(&a.disposition[0]));
+        black pawn[60] name = [0; 60];
+        black pawn[60] other = [0; 60];
+        name_for_answer(&a, &address, &name[0]);
+        name_with_number(&name[0], 999, &other[0]);
+        print(&name[0]);
+        print("|");
+        print(&other[0]);
+        print("\n");
+    }
+}
