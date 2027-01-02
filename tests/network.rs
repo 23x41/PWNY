@@ -1179,6 +1179,35 @@ fn browses() {
     pc.wait("pwny> ");
     pc.send("test\r");
     pc.wait("taken and given back");
+    // Some sites refuse whoever doesn't ask as browsers do. Only a page is asked for as a page.
+    for (path, accepts) in [("/", "text/html,application/xhtml+xml,*/*;q=0.8"), ("/a/b/s.css?x=1", "*/*"), ("/deep/corners.png", "*/*")] {
+        let question = questions.lock().unwrap().iter().find(|q| q.starts_with(&format!("GET {path} "))).unwrap().clone();
+        for line in ["User-Agent: PwnSlopSy/1.0", &format!("Accept: {accepts}"), "Accept-Language: en", "Connection: keep-alive"] {
+            assert!(question.contains(&format!("\r\n{line}\r\n")), "{line}: {question}");
+        }
+    }
+    // The server would wait for more questions, but the browser hangs up as soon as it has everything.
+    let server = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let open = server.local_addr().unwrap().port();
+    let line = std::thread::spawn(move || {
+        use std::io::{Read, Write};
+        let mut line = server.accept().unwrap().0;
+        line.set_read_timeout(Some(std::time::Duration::from_secs(20))).unwrap();
+        let (mut asked, mut bytes) = (Vec::new(), [0; 1024]);
+        while !asked.ends_with(b"\r\n\r\n") {
+            let count = line.read(&mut bytes).unwrap();
+            assert!(count > 0, "no whole question");
+            asked.extend(&bytes[..count]);
+        }
+        line.write_all(b"HTTP/1.1 200 OK\r\nContent-Type: text/html\r\nContent-Length: 17\r\n\r\n<p>still open</p>").unwrap();
+        match line.read(&mut bytes) {
+            Ok(count) => count == 0,
+            Err(e) => e.kind() == std::io::ErrorKind::ConnectionReset,
+        }
+    });
+    pc.send(&format!("browse http://10.0.2.2:{open}/\r"));
+    pc.wait("17 bytes\n");
+    assert!(line.join().unwrap(), "the browser didn't hang up");
     // Whoever is stopped right after connecting asks nothing.
     let asked: Vec<String> = questions.lock().unwrap().iter().map(|q| q.split(' ').nth(1).unwrap_or("").to_string()).collect();
     assert_eq!(asked[..6], ["/", "/a/b/s.css?x=1", "/a/b/deep.css", "/a/wrong.css", "/moved", "/b/second"], "{asked:?}");

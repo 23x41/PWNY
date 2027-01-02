@@ -369,7 +369,7 @@ browse /docs/page.html
 ```
 
 The first one is a page from the web, and the second one a file on the disk. An address that begins with neither `http://` nor `https://` is asked for with encryption. If that isn't possible,
-the browser says so, and a link tries it without. In the window, Ctrl+L is for the address, Ctrl+F for searching in the page, Ctrl+R loads it again, and Backspace leads back. Arrows, Page Up,
+the browser says so, and a link tries it without. Servers get to know that it is `PwnSlopSy/1.0` and prefers English. In the window, Ctrl+L is for the address, Ctrl+F for searching in the page, Ctrl+R loads it again, and Backspace leads back. Arrows, Page Up,
 Page Down, Space and the wheel scroll, and Escape stops a page that is still coming. Below the page is where the link at the pointer leads. Until the next page is there, the old one stays.
 
 The lock is closed and green if the page is encrypted and the server has proven who it is. Click on it to see the certificates. A server that can't prove it gets no question, and there is no way

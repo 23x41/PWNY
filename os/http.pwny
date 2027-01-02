@@ -163,6 +163,7 @@ play usual_port(queen<WebAddress> address) -> king { checkmate address.port == 4
 // ---- Questions ----
 
 book black rook LONGEST_QUESTION = 2560;
+book queen<black pawn> AS_GET = "User-Agent: get/1.0\nAccept: */*";
 
 // Adds text at `at`, and gives back where it ends. Lines end with two letters here, 13 and 10.
 play add_line(black rook at, queen<black pawn> text) -> black rook {
@@ -184,16 +185,18 @@ play add_number(black rook at, black rook value) -> black rook {
 
 // Writes the question for a page, which has at most LONGEST_QUESTION bytes. Gives back how many. Whoever says that the page may come `packed`
 // has to look at `packing` in the answer, and to unpack it (`deflate.pwny`).
-play write_web_question(queen<WebAddress> address, king packed, black rook to) -> black rook { checkmate end_question(begin_question("GET", address, packed, to)) - to; }
+play write_web_question(queen<WebAddress> address, king packed, black rook to) -> black rook { checkmate end_question(begin_question("GET", address, AS_GET, packed, to)) - to; }
 
 // The same in two parts. In between, more lines can follow, each with a new line in front of it. Both give back where they end.
-play begin_question(queen<black pawn> method, queen<WebAddress> address, king packed, black rook to) -> black rook {
+// `asker` has the lines that say who asks, and for what.
+play begin_question(queen<black pawn> method, queen<WebAddress> address, queen<black pawn> asker, king packed, black rook to) -> black rook {
     black rook at = add_line(add_line(to, method), " ");
     at = add_line(at, &address.path[0]);
     at = add_line(at, " HTTP/1.1\nHost: ");
     at = add_line(at, &address.host[0]);
     check (!usual_port(address)) { at = add_number(add_line(at, ":"), address.port); }
-    at = add_line(at, "\nUser-Agent: get/1.0\nAccept: */*\nAccept-Encoding: ");
+    at = add_line(add_line(at, "\n"), asker);
+    at = add_line(at, "\nAccept-Encoding: ");
     check (packed) { checkmate add_line(at, "gzip"); }
     checkmate add_line(at, "identity");
 }

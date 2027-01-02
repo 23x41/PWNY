@@ -403,7 +403,9 @@ our file. `answer_callers` is for many callers at once, without files.
 - `read_web_address` reads an address into a `WebAddress`. With the page it was on as `base`, it also understands `../other` and the like, as RFC 3986 says. Letters that aren't
   visible turn into `%0A` and so on, so an address can't add lines to the question.
 - `write_web_question` writes the question. It always asks the server to hang up afterwards. With `packed`, the server may use gzip.
-  `begin_question` and `end_question` do it in two steps, for those who have more lines to say.
+  `begin_question` and `end_question` do it in two steps, for those who have more lines to say. `asker` has the lines about who asks.
+- The browser has its own `asker` and its own end (`write_page_question`). It says `PwnSlopSy/1.0`, asks for a page in English, and says `keep-alive`, since some sites refuse
+  everybody who doesn't. It hangs up anyway when the answer is complete.
 - `hear_answer` gets the answer in pieces of any size. Its `state` says what comes next, and after each call `part` and `part_bytes` say which bytes belong to the page. The end is
   known by a length, by chunks, or by the end of the connection, which `end_answer` reports. From `ALL_HERE` on, there is nothing more to read, and with `NONSENSE`, `broken` says why.
 - A header can have 64 KiB, a line that matters 8192 bytes, and an address 2048. Two different lengths, and transfers packed in other ways than `chunked`, are refused.

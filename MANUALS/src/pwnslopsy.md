@@ -998,6 +998,8 @@ Imagine walking around the letter. Where you go down, everything to your right b
 
 If you leave out `https://`, the browser adds it. Some old servers have no encryption. Then you can try it without, but the browser never does that by itself: whoever sits in the middle would only have to block the encrypted way.
 
+The browser tells each server its name, `PwnSlopSy/1.0`, and that you prefer English. {ix:Access Denied}Some sites let only browsers in that they know, and answer with *Access Denied*. Such a message may name the address with `http://` even if the page was encrypted. The lock and the address at the top are right.
+
 A page is drawn from the back to the front, and only what you can see. A click on it asks the same code again: which box was the last one drawn here? If that is in a link, a button or something else that can be used, the browser does what it is for:
 
 ```pwny file=os/draw_page.pwny take=clickable_around

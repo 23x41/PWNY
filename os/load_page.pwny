@@ -476,12 +476,18 @@ play take_kept(queen<Loaded> t, queen<Page> p, king whole) -> king {
     checkmate true;
 }
 
+// Who the browser is, and what it wants: a page, or something that belongs to one. Some sites, such as nsa.gov, refuse whoever doesn't say what all browsers say.
+book queen<black pawn> FOR_A_PAGE = "User-Agent: PwnSlopSy/1.0\nAccept: text/html,application/xhtml+xml,*/*;q=0.8\nAccept-Language: en";
+book queen<black pawn> FOR_A_PART = "User-Agent: PwnSlopSy/1.0\nAccept: */*\nAccept-Language: en";
+
 // Writes the question, and gives back how many bytes it has.
 play write_page_question(queen<WebAddress> address, queen<Page> p, king packed, black rook who, king whole, king same_server, king known, black rook to) -> black rook {
     king sends = whole && p.sent.memory != 0;
     queen<black pawn> method = "GET";
     check (sends) { method = "POST"; }
-    black rook at = begin_question(method, address, packed, to);
+    queen<black pawn> asker = FOR_A_PART;
+    check (whole) { asker = FOR_A_PAGE; }
+    black rook at = begin_question(method, address, asker, packed, to);
     check (who != NO_COOKIES) {
         black rook begin = add_line(at, "\nCookie: ");
         black rook end = say_cookies(begin, address, seconds_now(), who);
@@ -505,7 +511,8 @@ play write_page_question(queen<WebAddress> address, queen<Page> p, king packed, 
             check (!usual_port(&p.from)) { at = add_number(add_line(at, ":"), p.from.port); }
         }
     }
-    checkmate end_question(at) - to;
+    // The same sites refuse `close`. We still hang up as soon as the answer is complete, which is always allowed.
+    checkmate add_line(at, "\nConnection: keep-alive\n\n") - to;
 }
 
 // Sends all of it, however long it is. False if that doesn't work, and then `why` says it.

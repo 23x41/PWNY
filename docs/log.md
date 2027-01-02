@@ -1074,3 +1074,13 @@ Bookmarks, a history, downloads, and a cache. `keeping.pwny` has the rules, `web
 - An answer is written again when the server says that it hasn't changed, since files can't be changed in place. If it has to be asked about every time anyway, that isn't done.
 - The test `browses` could fail if it stopped a page right after connecting, since the server then heard an empty question. It did so twice now, and the test accepts it.
 - The image is a bit larger, so PwnSlopSy needs 15 MiB now, and not 14. With 16, the desktop said that there is no graphics card, when there was only no memory for it. A test noticed that, and the message is right again.
+
+## Online, after step 42: nsa.gov
+
+nsa.gov answered the browser with "Access Denied". Now it shows its page.
+
+- The message names `http://nsa.gov/`, so it looked as if the browser had forgotten the encryption. It hadn't: only port 443 was used. The server writes that into its message in any case.
+- The reason was the question. The browser used the one of `get`, with `Accept: */*`, no language and `Connection: close`. I tried the lines one by one, and the site wants to have a page asked for, a language, and `keep-alive`.
+- The browser doesn't pretend to be another one. It says `PwnSlopSy/1.0`, which was enough. Sites that only let in the names they know will still refuse it.
+- Every question still has a connection of its own. After `keep-alive`, hanging up is allowed at any time, and the browser does so when it has the whole answer.
+- `get` still asks as before, so nsa.gov refuses it.
